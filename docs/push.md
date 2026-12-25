@@ -72,8 +72,9 @@ make up  DOMAIN=<domain>
 apushd is not run then, and our push module decides nothing. The server's stock
 push goes on: it tells whatever push service a client names that there is a "New
 message". Nothing more is lost by it: apushd's keys and every phone's
-registration stay, and `APUSHD=1` finds them again. Meanwhile another.im's apps
-that use your `push.<domain>` ring only while they are open.
+registration stay, and `APUSHD=1` finds them again. Until then another.im's apps
+get no push at all through your `push.<domain>`, and ring only while they are
+open, unless they register at another push service.
 
 - `PUBLIC_PUSH=1` cannot stand beside it.
 - A push service of your own choice can take the name `push.<domain>`.
