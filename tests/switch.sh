@@ -107,7 +107,7 @@ case $SERVER in
         overlay() {     # tests/openfire.sh's, with those of the parts that are on (the Telegram gateway on its fake); the stores in RIG_TMP
             local files p v; files=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env")
             printf tests/compose.openfire.yaml
-            for p in mux tackygram; do case $files in *":compose.openfire-$p.yaml"*) printf ':tests/compose.openfire-%s.yaml' $p ;; esac; done
+            for p in tackygram; do case $files in *":compose.openfire-$p.yaml"*) printf ':tests/compose.openfire-%s.yaml' $p ;; esac; done
             [ -n "$mem" ] || return 0
             { echo "volumes:"
               for v in $(COMPOSE_FILE=$files compose config --volumes 2>/dev/null | grep -vE -- '-tls$|^openfire$'); do
@@ -127,6 +127,7 @@ for f in "$root"/components/*/component; do
     if why=$(cval "$p" planned) && [ -n "$why" ]; then left+=("$p: planned"); continue; fi
     if why=$(cval "$p" withdrawn) && [ -n "$why" ]; then left+=("$p: withdrawn"); continue; fi
     if why=$(cval "$p" said) && [ -n "$why" ]; then left+=("$p: chosen by $why, which tests/push-fpush.sh changes there and back"); continue; fi
+    [ -z "$(cval "$p" rooms_as)" ] || { left+=("$p: the rooms' service, chosen before the first start (ROOMS=$p; tests/rooms.sh)"); continue; }
     [ -n "$(cval "$p" "compose_$SERVER")" ] || { left+=("$p: no overlay for $SERVER"); continue; }
     [ -n "$(cval "$p" secret)" ] || { left+=("$p: it has no address on the server (the web client: tests/web.sh)"); continue; }
     [ -n "$img" ] || { left+=("$p: its description names no image"); continue; }
