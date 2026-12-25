@@ -13,6 +13,14 @@ does nothing stays on `IMAGE=...:0.1` and goes on working. It can be moved by ha
 tokens and unused invitations do not come along: everybody signs in once more with their password. A new installation
 takes this line.
 
+## Unreleased
+
+- **A limit on the size and structure of a message, on all three servers.** One from a client, another server or a
+  component that is larger than 256 KiB, has more than 4096 elements or is nested deeper than 64 levels is refused to its
+  sender (`not-acceptable`) before it is stored or passed on, and the connection stays. The three numbers are settings
+  ([docs/settings.md](docs/settings.md), "The size of a message"). On an ejabberd or a Prosody of your own:
+  `ejabberd-mod-message-bounds`, and `message_bounds` in our Prosody package.
+
 ## 20261225.2 — 2026-12-25
 
 - **The README is short:** what this is, the way to a running server, the choices, the limits, what is tested. Everything

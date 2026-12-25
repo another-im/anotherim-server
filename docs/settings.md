@@ -100,6 +100,29 @@ alone. Later, change them inside it first (`ALTER USER`).
 | `DELTAGRAM`, `MATRIGRAM` | no released image ([not-yet.md](not-yet.md)) | 0 | free |
 | `IMAGE`, `APUSHD_IMAGE`, `..._IMAGE` | another image ([update-backup.md](update-backup.md)) | the release's | free |
 
+## The size of a message
+
+These are not `make env`'s: they are in each server's own configuration. A
+message past one of the three is refused to its sender (`not-acceptable`, "The
+message is too large"), nobody else gets it, and the connection stays. 0 is no
+limit.
+
+| | bytes | elements | levels | in |
+|---|---|---|---|---|
+| default | 262144 | 4096 | 64 | |
+| ejabberd | `max_size` | `max_elements` | `max_depth` | `mod_message_bounds` in `ejabberd/ejabberd.yml` |
+| Prosody | `message_max_size` | `message_max_elements` | `message_max_depth` | `prosody/prosody.cfg.lua` |
+| Openfire | `bounds.size` | `bounds.elements` | `bounds.depth` | properties, with `plugin.anotherim.` before the name |
+
+An encrypted message in a room carries a key for each device of its members, by
+calculation about 160 bytes each and about 290 where it is the first to that
+device, so 256 KiB are reached at about 1600 devices (900 if all are first);
+for more, raise the bytes here together with the client's stream limit, which
+ends the connection at the same number (`max_stanza_size` of the listeners on
+5222 and 5223 in ejabberd, `c2s_stanza_size_limit` in Prosody; Openfire's is
+1 MiB, `xmpp.parser.buffer.size`), and past 512 KiB those for other servers
+too (`max_stanza_size` on 5269, `s2s_stanza_size_limit`).
+
 ## What a server refuses
 
 `make env` says why, names the server that can, and writes nothing.
