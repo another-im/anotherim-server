@@ -60,8 +60,12 @@ install`.
 > **First, if `dpkg-query -W ejabberd-mod-matrix-gw` finds the Matrix gateway:**
 > it has no new versions, and it does not go with a newer
 > `ejabberd-mod-megolm`. Take `mod_matrix_gw` and its listener out of
-> `ejabberd.yml` and its `-pa` out of `ejabberdctl.cfg`, restart, then
-> `apt-get remove ejabberd-mod-matrix-gw`. Its table and its key stay.
+> `ejabberd.yml` and its `-pa` out of `ejabberdctl.cfg`,
+> `systemctl restart ejabberd`, then `apt-get remove ejabberd-mod-matrix-gw`. In
+> the other order the next start fails: ejabberd's own module of that name does
+> not know our options. `dpkg -i` does not remove it, and apt then refuses every
+> install until `apt-get --fix-broken install`, which does. Its table and its
+> key stay.
 
 Keep the packages you have: they are the way back.
 
