@@ -47,6 +47,7 @@ function archive:find(_, q)
 		end
 	end;
 end
+function archive:get(_, id) local s = slots[id]; if s then return s.request, s.when, s.with end return nil, "item-not-found" end
 function archive:summary()
 	if broken then return nil, "down" end
 	local counts = {};
@@ -73,6 +74,7 @@ local function load_module(host, kind, options)
 	function module:hook_global(name, f) handlers["global/" .. name] = f end
 	function module:shared() return {} end
 	function module:hourly() end
+	function module:add_feature(name) handlers.feature = name end
 	function module:log() end
 	function module:may(action, who) return action == "http_file_share:upload" and not who:find "^guest" end
 	function module:add_item(_, item) commands[item.name] = item.handler end
@@ -83,6 +85,7 @@ local function load_module(host, kind, options)
 end
 load_module(UPLOAD, "component", { http_file_share_size_limit = 5000, upload_quota_pause = 0 });
 load_module(HOST, "local", { upload_quota = 1000 });
+prosody.hosts[UPLOAD].modules.http_file_share = { get_url = function (id, name) return "https://up.test/files/" .. id .. "/" .. name end };
 
 local n = 0;
 -- what http_file_share does with a slot that nothing before it refused
@@ -142,6 +145,36 @@ eq("what cannot be counted is let through", (slot(ann, 1)), "slot");
 broken = false;
 
 ---------------------------------------------------------------------------
+-- A file deleted by its uploader
+---------------------------------------------------------------------------
+local DELETE = "urn:xmpp:http:upload:delete:0";
+local function delete(who, url)
+	local answer;
+	assert(handlers["iq-set/host/" .. DELETE .. ":delete"] { origin = { send = function (s) answer = s end };
+		stanza = st.iq({ from = who .. "/other", to = UPLOAD, type = "set", id = "d" }):tag("delete", { xmlns = DELETE, url = url }):reset() });
+	if answer.attr.type == "result" then return #answer.tags == 0 and "result" or "more" end
+	return (("%s %s"):format(answer:get_error()));
+end
+local dan = "dan@" .. HOST; accounts.dan = true;
+eq("deleting is announced", handlers.feature, DELETE);
+local id = send(dan, 600);
+eq("full before", (slot(dan, 401)), FULL);
+eq("another's file", delete(ann, "https://up.test/files/" .. id .. "/f"), "auth forbidden");
+for _, url in ipairs { "https://up.test/files/" .. id .. "/g", "https://else.test/files/" .. id .. "/f", "https://up.test/files/none/f",
+	"https://up.test/files/../f", "https://up.test/files/%2e%2e/f", "https://up.test/f" } do eq("no file: " .. url, delete(dan, url), "auth forbidden") end
+eq("no URL", delete(dan, nil), "modify bad-request");
+for _, url in ipairs { "", "f", "https://up.test/files/" .. id .. "/%zz" } do eq("no URL: " .. url, delete(dan, url), "modify bad-request") end
+eq("still there", require "lfs".attributes(files .. "/" .. id, "size"), 600);
+eq("one's own, however it is written", delete(dan, "https://up.test/files/" .. id .. "/%66"), "result");
+eq("... gone", require "lfs".attributes(files .. "/" .. id, "size"), nil);
+eq("... and its entry", slots[id], nil);
+eq("... there is room at once", (slot(dan, 1000)), "slot");
+eq("... once more", delete(dan, "https://up.test/files/" .. id .. "/f"), "auth forbidden");
+eq("a slot with no file yet", delete(dan, "https://up.test/files/slot" .. n .. "/f"), "auth forbidden");
+id = send("7@telegram." .. HOST, 5);
+eq("a gateway's own", delete("7@telegram." .. HOST, "https://up.test/files/" .. id .. "/f"), "result");
+
+---------------------------------------------------------------------------
 -- The commands
 ---------------------------------------------------------------------------
 shift = shift + 601;   -- no slot is open
@@ -187,6 +220,8 @@ eq("... another word deletes nothing", run("files", ann, "90", "YES"):match('"de
 eq("... deleted with yes", run("files", ann, "90", "yes"), [[{"account":"ann@home.test","older_than_days":90,"files":3,"bytes":4900,"deleted":true}]]);
 eq("... they are gone", run("files", ann, "90"):match('"files":(%d+)'), "0");
 eq("... and there is room", (slot(ann, 1000)), "slot");
+send("old@" .. HOST, 8);
+eq("the files of an account that is gone", run("files", "old@" .. HOST):match('"files":(%d+),"bytes":8'), "1");
 eq("not days", run("files", ann, "0", "yes"):match("^error"), "error");
 
 os.execute("rm -r '" .. files .. "'");

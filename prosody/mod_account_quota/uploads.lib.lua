@@ -14,9 +14,15 @@
 -- when that says a file does not fit (at most every ten seconds) or is an
 -- hour old. Prosody does one thing at a time, so two slots asked at once
 -- are given one after the other.
+--
+-- Who uploaded a file deletes it, from any of their clients, by an IQ with
+-- its URL, as proposed for XEP-0363 in https://github.com/xsf/xeps/pull/1584
+-- (open: the text may still change).
+local DELETE = "urn:xmpp:http:upload:delete:0";
 local dm = require "prosody.core.storagemanager".olddm;
 local jid = require "prosody.util.jid";
 local st = require "prosody.util.stanza";
+local urldecode = require "prosody.util.http".urldecode;
 local lfs = require "lfs";
 local async = require "prosody.util.async";
 local human = module:require "human";
@@ -86,28 +92,36 @@ function ages(uploader)
 	return all;
 end
 
--- files, bytes older than DAYS; with DELETE they are gone, entries and all
-function older(uploader, days, delete)
-	local due, bytes, before = {}, 0, os.time() - days * DAY;
-	local ok, err = each(uploader, function (slot, size, when)
-		if when < before then due[#due + 1] = { slot, size } end
-	end, true);
-	if not ok then return nil, err end
-	local files, gone = 0, {};
-	for _, file in ipairs(due) do
-		local removed, why = true, nil;
-		if delete then
-			removed, why = os.remove(path(file[1]));
-			if removed then gone[#gone + 1] = file[1] else module:log("error", "Cannot delete the upload %s: %s", file[1], why) end
-		end
-		if removed then files, bytes = files + 1, bytes + file[2] end
+-- an uploader's files go: what they took is free at once. Returns those of
+-- SLOTS whose file is deleted, or nil and why their entries are not
+local function remove(uploader, slots)
+	local gone = {};
+	for _, slot in ipairs(slots) do
+		local ok, why = os.remove(path(slot));
+		if ok then gone[#gone + 1] = slot else module:log("error", "Cannot delete the upload %s: %s", slot, why) end
 	end
+	known:set(uploader, nil);
 	for i = 1, #gone, 500 do   -- (a statement takes only so many)
 		local done, why = store:delete(nil, { ids = { table.unpack(gone, i, math.min(i + 499, #gone)) } });
 		if not done then return nil, "the files are deleted, their entries are not: " .. tostring(why) end
 	end
-	known:set(uploader, nil);
-	return files, bytes;
+	return gone;
+end
+
+-- files, bytes older than DAYS; with DELETE they are gone, entries and all
+function older(uploader, days, delete)
+	local due, sizes, before = {}, {}, os.time() - days * DAY;
+	local ok, err = each(uploader, function (slot, size, when)
+		if when < before then due[#due + 1] = slot; sizes[slot] = size; end
+	end, true);
+	if not ok then return nil, err end
+	if delete then
+		due, err = remove(uploader, due);
+		if not due then return nil, err end
+	end
+	local bytes = 0;
+	for _, slot in ipairs(due) do bytes = bytes + sizes[slot] end
+	return #due, bytes;
 end
 
 -- { { address, files, bytes }, ... }: what others than this host's accounts
@@ -195,4 +209,40 @@ module:hook("iq-get/host/urn:xmpp:http:upload:0:request", function (event)
 		"Your storage for files on this server is full (" .. human(limit) .. ")"));
 	return true;
 end, 10);
+
+-- the entry's slot, uploader for the URL of a file, "bad" for what is no URL,
+-- nil for one of no file here
+local function file_of(url)
+	if not url or not url:match("^https?://[^/]+/") or url:find("%%%X") or url:find("%%%x%X") or url:find("%%.?$") then return "bad" end
+	local slot = url:match("/([^/]+)/[^/]+$");
+	if not slot or not slot:match("^[%w_-]+$") then return end
+	local request, _, uploader = store:get(nil, slot);
+	if not request or not lfs.attributes(path(slot), "size") then return end
+	local share = prosody.hosts[module.host].modules.http_file_share;
+	-- (a client may have written the name's letters another way)
+	if urldecode(share.get_url(slot, request.attr.filename)) ~= urldecode(url) then return end
+	return slot, uploader;
+end
+
+module:hook("iq-set/host/" .. DELETE .. ":delete", function (event)
+	local stanza, origin = event.stanza, event.origin;
+	local slot, uploader = file_of(stanza.tags[1].attr.url);
+	local asker = jid.bare(stanza.attr.from);
+	if slot == "bad" then
+		origin.send(st.error_reply(stanza, "modify", "bad-request", "Not the URL of a file"));
+	elseif not slot or uploader ~= asker then   -- the same for both, not to tell whether there is such a file
+		origin.send(st.error_reply(stanza, "auth", "forbidden"));
+	else
+		local gone, err = remove(asker, { slot });
+		if err then module:log("error", "%s: %s", slot, err) end
+		if gone and not gone[1] then
+			origin.send(st.error_reply(stanza, "wait", "internal-server-error"));
+		else
+			module:log("info", "The upload %s is deleted, as %s asked", slot, asker);
+			origin.send(st.reply(stanza));
+		end
+	end
+	return true;
+end);
+module:add_feature(DELETE);
 module:log("info", "ready: the uploads of %s's accounts are counted", parent);
