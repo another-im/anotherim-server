@@ -19,6 +19,9 @@ takes this line.
   such a message as a XEP-0452 notification (`urn:xmpp:mmn:0`), at the member's level `mentions` and at `all`, and Prosody's
   module did not know it: somebody signed out who had asked for mentions alone was never rung. Opened and judged as ejabberd's
   module does.
+- `prosody/mod_apush`: pushes made while apushd is not connected are held, not lost, as ejabberd's module does: the latest
+  message of each chat for two minutes, a call for one, a thousand at most. Before, a message in the first ten seconds or so
+  after a start of the whole deployment could ring no phone.
 
 ## 20261225.1 — 2026-12-25
 

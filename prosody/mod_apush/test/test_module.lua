@@ -79,7 +79,12 @@ local function pass(s)
 	local due = timers;
 	timers = {};
 	for _, t in ipairs(due) do
-		if t.at <= clock then t.f() else table.insert(timers, t) end
+		if t.at <= clock then
+			local again = t.f();   -- a number: once more, that many seconds on
+			if again then table.insert(timers, { at = clock + again, f = t.f }) end
+		else
+			table.insert(timers, t);
+		end
 	end
 end
 
@@ -533,6 +538,136 @@ do
 	eq("nor with one that is no groupchat message", flags(push(info, mmn("m6@mux.test", nil, { inner_type = "chat" }))), NOTHING);
 	eq("nor from an account of this server", flags(push(info, mmn("eve@" .. HOST))), NOTHING);
 	eq("an empty one is nothing", flags(push(info, msg("m7@mux.test", "<mentions xmlns='urn:xmpp:mmn:0'/>", { type = "normal" }))), NOTHING);
+end
+
+---------------------------------------------------------------------------
+-- A push made while the App Server, a component of this server, is not
+-- connected (apushd restarting, or the whole deployment starting)
+---------------------------------------------------------------------------
+do
+	local component = { connected = true };
+	prosody.hosts["push.test"] = { type = "component", modules = { component = component } };
+	sessions.phone, sessions.iphone = nil, nil;
+	stores.cloud_notify.ann = {};
+	local info = register(session_at("held"), "held", PUB);
+	sessions.phone = nil;
+	local HELD = "apush: the push service is not connected: held";
+	hooks["cloud-notify-ping"] = { function (event)
+		for _, i in pairs(event.push_services) do
+			local s, why = push(i, nil);
+			table.insert(pings, s and s.kind .. " " .. s.chat .. " " .. tostring(s.id) .. (s.count and " count " .. s.count or "") or why);
+		end
+	end };
+	local function away() component.connected = false; pings = {} end
+	local function back(s) component.connected = true; pass(s or 1) end
+	local function got() return table.concat(pings, ", ") end
+	local function why_not(i, stanza) local s, why = push(i, stanza); return s and "pushed " .. s.kind or why end
+	local function whole(s) for _ = 1, s do pass(1) end end
+
+	away();
+	eq("a message is held", why_not(info, msg("h1@x.test/r", nil, { id = "a" })), HELD);
+	eq("and the next of its chat", why_not(info, msg("h1@x.test/r", nil, { id = "b" })), HELD);
+	whole(10);
+	eq("nothing goes while the service is away", got(), "");
+	back();
+	eq("when it is back the chat's latest goes, once, with their count", got(), "message h1@x.test b count 2");
+	whole(30);
+	eq("and nothing after it", #pings, 1);
+
+	away();
+	push(info, msg("h2@x.test/r"));
+	whole(3);
+	reads("desktop", "h2@x.test");
+	back();
+	eq("one read elsewhere meanwhile is not sent", got(), "");
+
+	away();
+	push(info, msg("h3@x.test/r"));
+	sessions.held = session_at("held");
+	sessions.held.push_identifier = "push.test<held";
+	back();
+	eq("nor one whose app was opened", got(), "");
+	sessions.held = nil;
+
+	away();
+	push(info, msg("h4@x.test/r"));
+	whole(121);
+	back();
+	eq("nor one older than apush_deferred_max", got(), "");
+
+	away();
+	push(info, msg("h5@x.test/r", nil, { id = "old" }));
+	component.connected = true;
+	eq("a newer message after it is back goes at once", (push(info, msg("h5@x.test/r", nil, { id = "new" })) or {}).id, "new");
+	pass(1);
+	eq("and the held one, older, does not follow", got(), "");
+
+	away();
+	push(info, msg("h6@x.test/r"));
+	stores.cloud_notify.ann = {};
+	back();
+	eq("a registration gone meanwhile gets none", got(), "");
+	stores.cloud_notify.ann = { ["push.test<held"] = info };
+
+	-- a window open when the service goes: its trailing push is the latest
+	component.connected = true;
+	push(info, msg("h7@x.test/r", nil, { id = "1" }));
+	push(info, msg("h7@x.test/r", nil, { id = "2" }));   -- held for the window
+	away();
+	push(info, msg("h7@x.test/r", nil, { id = "3" }));
+	whole(25);
+	back();
+	whole(25);
+	eq("with a window open too it is the latest, once", got(), "message h7@x.test 3 count 3");
+	component.connected = true;
+	push(info, msg("h8@x.test/r", nil, { id = "1" }));
+	push(info, msg("h8@x.test/r", nil, { id = "2" }));
+	away();
+	whole(21);
+	back();
+	eq("a window's trailing push that falls into it is held", got(), "message h8@x.test 2 count 2");
+
+	local function call(id) return msg("caller@x.test/r", PROPOSE:format(id, described "audio")) end
+	local function retract(id) fire("message/bare", { stanza = msg("caller@x.test/r", "<retract xmlns='urn:xmpp:jingle-message:0' id='" .. id .. "'/>") }) end
+	away();
+	eq("a call is held", why_not(info, call("hc1")), HELD);
+	whole(5);
+	back();
+	eq("and rings when the service is back", got(), "call caller@x.test hc1");
+	pings = {};
+	retract("hc1");
+	eq("its end then ends the ringing", got(), "callend caller@x.test hc1");
+	away();
+	push(info, call("hc2"));
+	whole(2);
+	retract("hc2");
+	back();
+	eq("one that ended meanwhile does not ring, nor is its end told", got(), "");
+	away();
+	push(info, call("hc3"));
+	whole(61);
+	back();
+	eq("nor one older than a minute", got(), "");
+	away();
+	eq("a wake-up is not held", why_not(info, nil), "pushed wake");
+
+	-- many: bounded, and not all at once
+	for i = 1, 1005 do push(info, msg("many" .. i .. "@x.test/r")) end
+	local last = why_not(info, msg("many1006@x.test/r"));
+	eq("past a thousand held a push is lost", last, "apush: the push service is not connected: lost, too many are held");
+	eq("one for a chat already held still takes its place", why_not(info, msg("many1@x.test/r")), HELD);
+	push(info, call("hc4"));
+	pings = {};
+	component.connected = true;
+	pass(1);
+	eq("back, they go a few at a time", #pings > 0 and #pings <= 20, true);
+	whole(130);
+	eq("until those that are still fresh are sent", #pings >= 500 and #pings <= 1000, true);
+
+	prosody.hosts["push.test"] = { type = "component", modules = {} };
+	eq("a component of Prosody's own kind is never away", why_not(info, msg("h9@x.test/r")), "pushed message");
+	prosody.hosts["push.test"] = nil;
+	eq("nor a service of another server", why_not(info, msg("h10@x.test/r")), "pushed message");
 end
 
 print(string.format("%d of %d", ran - failed, ran));

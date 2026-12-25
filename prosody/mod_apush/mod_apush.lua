@@ -869,6 +869,74 @@ local function close_window(wkey)
 	end
 end
 
+-- A push whose App Server is a component of this server and is not
+-- connected now (apushd restarting, or not up yet at a start of the whole
+-- deployment): published, it would be bounced and lost. Held instead, as
+-- the ejabberd module does: a registration's latest message of each chat,
+-- decided again when the service is back (so gone when the chat was read or
+-- the app opened) or dropped once older than apush_deferred_max; and a call,
+-- by its id, for a minute, unless it ended. Any other push is lost. At most
+-- AWAY_MAX are held; when the service is back they go AWAY_BATCH every
+-- AWAY_POLL seconds, calls first, then the oldest: a seal for a device new
+-- to seal_cache takes tens of milliseconds.
+local AWAY_POLL, AWAY_BATCH, AWAY_MAX, CALL_HOLD_MS = 0.5, 5, 1000, 60000;
+local HELD_AWAY = "the push service is not connected: held";
+local held_away, held_away_n = {}, 0; -- identifier\0chat or \0call\0id -> { username, identifier, msg, at, call = the call's id }
+
+local function is_away_service(service)
+	local h = prosody.hosts[service];
+	local component = h and h.type == "component" and h.modules and h.modules.component;
+	return component ~= nil and component ~= false and not component.connected;
+end
+
+local function unhold(hkey)
+	if held_away[hkey] then
+		held_away[hkey] = nil;
+		held_away_n = held_away_n - 1;
+	end
+end
+
+local release; -- below
+
+local function look_away()
+	local now, due = now_ms(), {};
+	for hkey, h in pairs(held_away) do
+		if now - h.at > (h.call and CALL_HOLD_MS or deferred_max_ms) then
+			unhold(hkey);
+		elseif not is_away_service(h.service) then
+			due[#due + 1] = hkey;
+		end
+	end
+	table.sort(due, function (a, b)
+		local x, y = held_away[a], held_away[b];
+		if (x.call ~= nil) ~= (y.call ~= nil) then return x.call ~= nil end
+		return x.at < y.at;
+	end);
+	for i = 1, math.min(#due, AWAY_BATCH) do
+		local h = held_away[due[i]];
+		unhold(due[i]);
+		release(h);
+	end
+	if held_away_n > 0 then return AWAY_POLL end
+end
+
+-- nil and why, as decide says it.
+local function hold_away(hkey, h)
+	if not held_away[hkey] then
+		if held_away_n >= AWAY_MAX then
+			module:log("warn", "apush: %s is not connected and %d pushes are held: one is lost", h.service, held_away_n);
+			return nil, "the push service is not connected: lost, too many are held";
+		end
+		held_away_n = held_away_n + 1;
+		if held_away_n == 1 then
+			module:log("info", "apush: %s is not connected: pushes are held", h.service);
+			module:add_timer(AWAY_POLL, look_away);
+		end
+	end
+	held_away[hkey] = h;
+	return nil, HELD_AWAY;
+end
+
 local function open_window(wkey, account)
 	if window_s <= 0 then return end
 	windows[wkey] = { account = account };
@@ -920,6 +988,12 @@ function decide(username, push_info, msg, opts)
 	end
 	local wkey = ck(identifier, chat);
 	local w = windows[wkey];
+	unhold(wkey); -- an older one: this stands for it
+	if is_away_service(push_info.jid) then
+		bump(account, chat, mkey);
+		if w then w.held = nil end
+		return hold_away(wkey, { username = username, identifier = identifier, service = push_info.jid, msg = msg, at = at });
+	end
 	if w and not opts.trailing and verdict ~= "mention" then
 		bump(account, chat, mkey);
 		w.held = { username = username, push_info = push_info, msg = msg, at = at };
@@ -938,6 +1012,22 @@ end
 
 -- Calls pushed, for their call-end push: account\0call id -> { caller, at, regs = { identifier -> push_info } }
 local calls = cache.new(1000);
+
+-- A push held for its service, which is back: to the registration as it is
+-- stored now, if it is.
+function release(h)
+	local push_info = registrations(h.username)[h.identifier];
+	local reg = push_info and push_info.apush;
+	if not reg then return end
+	if not h.call then
+		decide(h.username, push_info, h.msg, { deferred = true, at = h.at });
+		return;
+	end
+	local c = calls:get(ck(reg.account, h.call));
+	if not c or is_active(session_of(h.username, h.identifier, push_info)) then return end
+	c.regs[h.identifier] = push_info;
+	send_summary(h.username, h.identifier, push_info, call_summary(h.username, reg.account, h.msg));
+end
 
 -- Each message and call is decided once per registration, whichever path
 -- brings it first: the session's queue (below), mod_cloud_notify's offline
@@ -959,13 +1049,18 @@ local function verdict_for(username, push_info, stanza, at)
 	if kind == "call" then
 		if not reg.calls then return nil, "a call, and the registration takes no calls" end
 		local s = call_summary(username, reg.account, msg);
+		local is_away_now = is_away_service(push_info.jid);
 		if s.id then
 			local c = calls:get(ck(reg.account, s.id)) or { caller = s.chat, regs = {} };
 			c.at = os.time();
-			c.regs[identifier] = push_info;
+			-- one held is not ringing yet: its end is only remembered
+			if not is_away_now then c.regs[identifier] = push_info end
 			calls:set(ck(reg.account, s.id), c);
 		end
-		return s;
+		if not is_away_now then return s end
+		if not s.id then return nil, "the push service is not connected: lost, a call without an id" end
+		return hold_away(ck(identifier, "call", s.id), { username = username, identifier = identifier,
+			service = push_info.jid, msg = msg, at = at or now_ms(), call = s.id });
 	end
 	if reg.calls == "only" then return nil, "not a call, and the registration takes only calls" end
 	if kind == "wake" then return { v = 2, kind = "wake", account = reg.account } end

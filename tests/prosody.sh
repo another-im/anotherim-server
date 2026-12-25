@@ -260,7 +260,8 @@ check "and a client connected before goes on" [ "$(xargs < "$state/hold.log")" =
 # that falls into the start. Each run says whether apushd was connected
 # when the message was sent, and a push that did not come within the 20
 # seconds is waited for two minutes more, so that late and lost are told apart.)
-pushes() { [ "$(compose logs --no-log-prefix apushd 2>&1 | grep -c 'demo push envelope')" -ge 1 ]; }
+envelopes() { compose logs --no-log-prefix apushd 2>&1 | grep -c 'demo push envelope' || true; }
+pushes() { [ "$(envelopes)" -ge 1 ]; }
 for run in $(seq "${RESTART_RUNS:-1}"); do
     mk down >/dev/null 2>&1
     mk up >/dev/null 2>&1
@@ -281,6 +282,17 @@ for run in $(seq "${RESTART_RUNS:-1}"); do
         compose logs --no-log-prefix --tail 12 apushd 2>&1 | sed 's/^/        apushd: /' | cut -c1-220
         compose logs --no-log-prefix --tail 12 prosody 2>&1 | sed 's/^/        prosody: /' | cut -c1-220
     fi
+    # apushd not there for ten seconds: a message meanwhile is held for it (another chat's: erin's)
+    wait_for 60 logged apushd msg=connected || true
+    n0=$(envelopes)
+    compose stop -t 2 apushd >/dev/null 2>&1
+    c send erin@$DOMAIN secret-erin ann@$DOMAIN "while apushd was away" >/dev/null
+    sleep 10
+    compose start apushd >/dev/null 2>&1
+    more() { [ "$(envelopes)" -gt "$n0" ]; }
+    wait_for 30 more || true
+    sleep 3
+    check "a push made while apushd is away for ten seconds comes when it is back, once" [ "$(envelopes)" = $((n0 + 1)) ]
 done
 
 # --- CERTS=acme, with the parts whose images are here
