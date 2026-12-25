@@ -26,6 +26,7 @@ local base64 = require "prosody.util.encodings".base64;
 local idna = require "prosody.util.encodings".idna;
 local filters = require "prosody.util.filters";
 local array = require "prosody.util.array";
+local it = require "prosody.util.iterators";
 local rostermanager = require "prosody.core.rostermanager";
 local watchdog = require "prosody.util.watchdog";
 local seal_lib = module:require "apush_seal";
@@ -465,9 +466,10 @@ local function chat_of(msg)
 	return key(msg.attr.from);
 end
 
+-- SEALED: the registration asked for sealed wakes.
 -- What a stanza wakes the device for: "call", "message", "wake" (no
 -- stanza: mod_cloud_notify's ping) or "skip"; and the message itself.
-local function classify(stanza, account)
+local function classify(stanza, account, sealed)
 	if not stanza then return "wake" end
 	if stanza.name ~= "message" then return "skip" end
 	local msg, sent = own_carbon(stanza, account);
@@ -486,7 +488,7 @@ local function classify(stanza, account)
 	if t == "groupchat" and msg:get_child("subject") and not msg:get_child_text("body") then return "skip", msg end
 	if has_content(msg) and (not is_quiet_kind(msg) and (not is_no_push(msg) or may_concern(msg, account))
 		-- also what is no push otherwise, a correction that adds a mention (filter)
-		or t == "groupchat" and any_sign(msg) == "1" and is_encrypted(msg)) then
+		or sealed and t == "groupchat" and any_sign(msg) == "1" and is_encrypted(msg)) then
 		return "message", msg;
 	end
 	return "skip", msg;
@@ -1051,20 +1053,20 @@ end
 -- unknown one's is its window, the signed one's is there while something is
 -- held. Either holds the newest message of each room; what the
 -- user has read since, or does not want any more, is found out when it would go.
-local SEALED_ROW, SEALED_LONG, SEALED_MAX = 10, 600, 10000;
-local sealed_rows, sealed_n = {}, 0; -- account -> { identifier\0any -> { username, identifier, account, resource, signed, held = { room -> { msg, at } }, wakes, turn } }
+local SEALED_ROW, SEALED_LONG, SEALED_MAX, SEALED_ACCOUNT_MAX = 10, 600, 10000, 20; -- rows: a host's, an account's
+local sealed_rows, sealed_n = {}, 0; -- account -> { identifier\0any -> { username, identifier, account, resource, signed, held = { room -> { msg, at } }, wakes, turn, grace } }
 local wakes_back = cache.new(10000); -- registration -> when (ms) all its wakes are back
 
 local sealed_close; -- below
 
-local function sealed_open(row, seconds)
+local function sealed_open(row, seconds, grace)
 	local rows = sealed_rows[row.account] or {};
 	sealed_rows[row.account] = rows;
 	local rkey = ck(row.identifier, tostring(row.signed));
 	if not rows[rkey] then sealed_n = sealed_n + 1 end
 	rows[rkey] = row;
 	local turn = {};
-	row.turn = turn;
+	row.turn, row.grace = turn, grace;
 	module:add_timer(seconds, function ()
 		if row.turn == turn then sealed_close(row) end
 	end);
@@ -1093,20 +1095,30 @@ local function brake_measure(service)
 	return 5, 725000;
 end
 
+-- When all of the registration's wakes are back: now at the earliest, and
+-- never further than a whole store away, whatever the clock did.
+local function wakes_back_at(push_info)
+	local now, burst, every = now_ms(), brake_measure(push_info.jid);
+	local back = wakes_back:get(registration_of(push_info)) or now;
+	if back > now + burst * every then
+		back = now + burst * every;
+		wakes_back:set(registration_of(push_info), back);
+	end
+	return math.max(back, now);
+end
+
 -- 0, or the ms until the registration has a wake for such a message; an
 -- unknown one leaves the last half of them to the signed ones.
 local function brake(push_info, signed)
 	local burst, every = brake_measure(push_info.jid);
-	local now, most = now_ms(), signed and burst or burst // 2;
-	return math.max(0, (wakes_back:get(registration_of(push_info)) or now) - now - (most - 1) * every);
+	return math.max(0, wakes_back_at(push_info) - now_ms() - ((signed and burst or burst // 2) - 1) * every);
 end
 
 local function send_sealed(row, push_info, msg)
 	local summary = sealed_summary(row.username, row.account, msg, row.signed);
 	if not summary then return end
 	local _, every = brake_measure(push_info.jid);
-	local registration, now = registration_of(push_info), now_ms();
-	wakes_back:set(registration, math.max(wakes_back:get(registration) or now, now) + every);
+	wakes_back:set(registration_of(push_info), wakes_back_at(push_info) + every);
 	send_summary(row.username, row.identifier, push_info, summary);
 end
 
@@ -1142,7 +1154,7 @@ function sealed_close(row)
 	end
 	if not busy_ms then return sealed_over(row) end
 	row.held = busy;
-	sealed_open(row, busy_ms / 1000 + 0.05);
+	sealed_open(row, busy_ms / 1000 + 0.05, true);
 end
 
 -- One message for the sealed wake: sent, or held for later. Nil and why, as decide says it.
@@ -1158,23 +1170,28 @@ local function sealed_line(username, push_info, msg, at, signed)
 	local room, line = chat_of(msg), { msg = msg, at = at, n = line_n };
 	local rows = sealed_rows[reg.account];
 	local row = rows and rows[ck(identifier, tostring(signed))];
-	if row then
+	local busy_ms = held_ms(username, reg.account, room, reg.resource);
+	-- a row that waits for a room the user is in on another device holds no other room's line
+	if row and not (row.grace and busy_ms == 0) then
 		row.held[room] = line;
 		return nil, "a sealed wake, held";
 	end
-	row = { username = username, identifier = identifier, account = reg.account, resource = reg.resource, signed = signed, held = {}, wakes = 0 };
-	local wait = held_ms(username, reg.account, room, reg.resource) / 1000;
-	if wait > 0 then wait = wait + 0.05
-	elseif is_away_service(push_info.jid) then wait = sealed_away_s()
-	else wait = brake(push_info, signed) / 1000 end
-	if (wait > 0 or not signed) and sealed_n >= SEALED_MAX then return nil, "a sealed wake, lost: too many windows" end
+	local wait = busy_ms > 0 and busy_ms / 1000 + 0.05
+		or is_away_service(push_info.jid) and sealed_away_s()
+		or brake(push_info, signed) / 1000;
+	if not row then
+		if (wait > 0 or not signed) and (sealed_n >= SEALED_MAX or rows and it.count(pairs(rows)) >= SEALED_ACCOUNT_MAX) then
+			return nil, "a sealed wake, lost: too many windows";
+		end
+		row = { username = username, identifier = identifier, account = reg.account, resource = reg.resource, signed = signed, held = {}, wakes = 0 };
+	end
 	if wait > 0 then
 		row.held[room] = line;
-		sealed_open(row, wait);
+		sealed_open(row, wait, busy_ms > 0);
 		return nil, "a sealed wake, held";
 	end
 	if not signed then
-		row.wakes = 1;
+		row.wakes = row.wakes + 1;
 		sealed_open(row, sealed_window_s);
 	end
 	send_sealed(row, push_info, msg);
@@ -1199,6 +1216,18 @@ local function one_wake(f, ...)
 	if not r[1] then error(r[2], 0) end
 	return table.unpack(r, 2, r.n);
 end
+
+-- Push disabled: what was held for the registration goes with it.
+module:wrap_event("iq-set/self/" .. xmlns_push .. ":disable", function (handlers, name, event)
+	local ret = handlers(name, event);
+	local username = event.origin.username;
+	local account = username and key(username .. "@" .. host);
+	local regs = account and sealed_rows[account] and registrations(username);
+	for _, row in pairs(regs and sealed_rows[account] or {}) do
+		if not regs[row.identifier] then sealed_over(row) end
+	end
+	return ret;
+end);
 
 -- The registration's phone is connected: it fetches what its wakes were held
 -- for. In use (XEP-0352), its windows are over too: merely connecting does
@@ -1258,7 +1287,6 @@ function decide(username, push_info, msg, opts)
 	if verdict == "signed" or verdict == "unknown" then
 		return sealed_line(username, push_info, msg, at, verdict == "signed");
 	end
-	if batch then batch[registration_of(push_info)] = true end
 	local wkey = ck(registration_of(push_info), chat);
 	unhold(wkey); -- an older one: this stands for it
 	local held = held_ms(username, account, chat, reg.resource);
@@ -1279,6 +1307,7 @@ function decide(username, push_info, msg, opts)
 		w.held = { username = username, push_info = push_info, msg = msg, at = at };
 		return nil, "held for the window's trailing push";
 	end
+	if batch then batch[registration_of(push_info)] = true end -- it goes now: one put off may never go
 	local summary = message_summary(username, account, msg, verdict);
 	if w and verdict == "mention" then w.held = nil end
 	if not w and not opts.trailing then open_window(wkey, account) end
@@ -1317,7 +1346,7 @@ local seen = cache.new(20000); -- registration\0message key -> true
 -- at: when the stanza came (unix ms), where the caller knows.
 local function verdict_for(username, push_info, stanza, at)
 	local reg = push_info.apush;
-	local kind, msg = classify(stanza, reg.account);
+	local kind, msg = classify(stanza, reg.account, reg.sealed);
 	if kind == "skip" then return nil, "nothing to wake for" end
 	local identifier = identifier_of(push_info);
 	if kind == "call" or kind == "message" then
@@ -1327,7 +1356,6 @@ local function verdict_for(username, push_info, stanza, at)
 		seen:set(sk, true);
 	end
 	if kind == "call" then
-		if batch and reg.calls then batch[registration_of(push_info)] = true end
 		if not reg.calls then return nil, "a call, and the registration takes no calls" end
 		local s = call_summary(username, reg.account, msg);
 		local is_away_now = is_away_service(push_info.jid);
@@ -1338,7 +1366,10 @@ local function verdict_for(username, push_info, stanza, at)
 			if not is_away_now then c.regs[identifier] = push_info end
 			calls:set(ck(reg.account, s.id), c);
 		end
-		if not is_away_now then return s end
+		if not is_away_now then
+			if batch then batch[registration_of(push_info)] = true end
+			return s;
+		end
 		if not s.id then return nil, "the push service is not connected: lost, a call without an id" end
 		return hold_away(ck(registration_of(push_info), "call", s.id), { username = username, identifier = identifier,
 			service = push_info.jid, msg = msg, at = at or now_ms(), call = s.id });
@@ -1413,7 +1444,7 @@ module:hook("cloud_notify/push", function (event)
 	payload:remove_children("x", xmlns_data);
 	payload:add_child(notification_form(reg, summary));
 	module:log("info", "apush: %s push to %s (%s)", summary.kind, push_info.jid,
-		summary.chat and ("count " .. tostring(summary.count or "-")) or "");
+		summary.chat and summary.kind ~= "sealed" and ("count " .. tostring(summary.count or "-")) or "");
 end, -10);
 
 -- mod_cloud_notify holds a hibernated session with push for
@@ -1508,6 +1539,8 @@ local function note_activity(session, chat, read)
 	for wkey, w in pairs(windows) do
 		if w.account == account and wkey:sub(-#chat - 1) == "\0" .. chat then w.held = nil end
 	end
+	-- (held for up to an hour by the brake, longer than read_at may remember)
+	for _, row in pairs(sealed_rows[account] or {}) do row.held[chat] = nil end
 	if had then read_pushes(session.username, account, session.resource, chat) end
 end
 
@@ -1621,7 +1654,7 @@ local function unacked_filter(stanza, session)
 	local q = session.outgoing_stanza_queue;
 	if not q then return stanza end
 	local push_info = session.push_settings;
-	local kind = classify(stanza, push_info.apush.account);
+	local kind = classify(stanza, push_info.apush.account, push_info.apush.sealed);
 	if kind ~= "message" and kind ~= "call" then return stanza end
 	local delay = kind == "call" and unacked_call or unacked_message;
 	if delay <= 0 then return stanza end

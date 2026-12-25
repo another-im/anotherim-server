@@ -116,8 +116,9 @@ goes later as one wake: apushd would drop it without a word.
 
 What is held is dropped when the room was read, the phone has connected or its
 session is active; for a user who is in the room on another device it waits.
+Such a room holds back no other room's line.
 A session that goes to sleep with several messages queued gets one wake at
-most, and none beside a push the user hears of. A sealed wake does not start
+most, and none beside a push the user hears of there and then. A sealed wake does not start
 the end of a held session, as another push does.
 
 The publish says `apushKind` `wake` and `apushSealed` `any` or `1`; the sealed

@@ -51,7 +51,8 @@ end
 module.get_option_number, module.get_option_boolean = option, option;
 function module:get_option_inherited_set() return require "prosody.util.set".new { "smacks" } end
 function module:depends() end
-function module:log() end
+local logged = {};
+function module:log(_, text, ...) table.insert(logged, (text:format(...))) end
 function module:add_feature() end
 function module:require() return seal_lib end
 function module:open_store(name)
@@ -752,10 +753,14 @@ do
 		return table.concat(t, " ") .. (math.type(o.s.t) and "" or " and no t");
 	end
 	fresh();
+	logged = {};
 	push(wakes, room(BODY .. OMEMO2 .. any "1", { id = "s1" }));
+	local line_of_signed = table.concat(logged, "|");
 	eq("signed: the publish", form(out()), "FORM_TYPE=urn:xmpp:push:summary apushKind=wake apushSealed=any");
 	eq("signed: the summary", said(out()), "account=" .. ME .. " any=true chat=" .. ROOM .. " id=s1 kind=sealed v=2");
+	logged = {};
 	push(wakes, room(BODY .. OMEMO2, { id = "u1" }));
+	eq("the log does not tell signed from unsigned", table.concat(logged, "|"), line_of_signed);
 	eq("unknown: the publish", form(out()), "FORM_TYPE=urn:xmpp:push:summary apushKind=wake apushSealed=1");
 	eq("unknown: the summary", said(out()), "account=" .. ME .. " any=false id=u1 kind=sealed v=2");
 	prosody.hosts[HOST].modules.pep = { get_pep_service = function ()
@@ -843,6 +848,10 @@ do
 	eq("the room read elsewhere: nothing", ids(), "");
 	hold(true); clock = clock + 1; reads("desktop", ROOM2); whole(61);
 	eq("another room's line still wakes", ids(), "held");
+	hold(); clock = clock + 1; reads("desktop", ROOM);
+	for i = 1, 10001 do reads("desktop", "chat" .. i .. "@x.test") end   -- more than the reads that are remembered
+	whole(61);
+	eq("read, and ten thousand other chats after it: nothing still", ids(), "");
 	hold(); wakes = enable("wakes", fields()); sent = {}; push(wakes, line "later"); eq("the phone enabled push anew: the window goes on", ids(), "");
 	whole(61); eq("with what came since", ids(), "later");
 	hold(); wakes = enable("wakes", fields()); whole(61); eq("and without: nothing", ids(), "");
@@ -907,6 +916,27 @@ do
 	eq("and a signed one after them", ids(), "d4");
 	stores.cloud_notify.ann["push.test<tok-elsewhere"] = nil;
 
+	start();
+	for i = 1, 10 do signed("k" .. i) end ids();
+	clock = clock - 3600;
+	signed "k11"; whole(370);
+	eq("the clock set back an hour: held no longer for it", ids(), "k11");
+
+	-- the rows: some for each account, none for a registration that is gone
+	start();
+	local many = {};
+	for i = 1, 21 do many[i] = enable("many" .. i, fields()) end
+	sent = {};
+	for i = 1, 21 do push(many[i], line("m" .. i)) end
+	eq("twenty windows an account, and no wake without one", #sent, 20);
+	stores.cloud_notify.ann = { [session.push_identifier] = wakes_too };
+	hold();
+	local DISABLE = "iq-set/self/urn:xmpp:push:0:disable";
+	local function off() stores.cloud_notify.ann = {}; return true end
+	if wrappers[DISABLE] then wrappers[DISABLE](off, DISABLE, { origin = session }) else off() end
+	wakes = enable("wakes", fields()); sent = {}; push(wakes, line "again");
+	eq("push disabled and enabled again: its old window is gone", ids(), "again");
+
 	-- the grace period
 	local function there()
 		sessions.desktop = sessions.desktop or session_at("desktop");
@@ -924,6 +954,21 @@ do
 	fire("pre-message/bare", { origin = sessions.desktop, stanza = msg(nil, "<displayed xmlns='urn:xmpp:chat-markers:0' id='x'/>", { to = ROOM }) });
 	whole(130);
 	eq("read there: nothing", ids(), "");
+	start(); there(); push(wakes, line("g4", { sign = "1" })); push(wakes, line("g5", { sign = "1", room = ROOM2 }));
+	eq("a signed line of another room does not wait for them to leave this one", ids(), "g5");
+	whole(125);
+	eq("and this one's waits on for its own time", ids(), "g4");
+	start(); for i = 1, 10 do signed("x" .. i) end ids();
+	there(); push(wakes, line("g4", { sign = "1" })); push(wakes, line("g5", { sign = "1", room = ROOM2 }));
+	eq("the brake holds every room's", ids(), "");
+	whole(370);
+	eq("and one wake is for all", ids(), "g5");
+	start(); there(); push(wakes, line "g6"); push(wakes, line("g7", { room = ROOM2 }));
+	eq("nor an unsigned one", ids(), "g7");
+	push(wakes, line("g8", { room = ROOM2 }));
+	eq("whose window is open then", ids(), "");
+	start(); there(); push(wakes, line("g9", { sign = "1" })); there(); push(wakes, line("g10", { sign = "1" }));
+	eq("another line of the same room waits with the first", ids(), "");
 	sessions.desktop = nil;
 
 	-- the App Server away
@@ -955,11 +1000,52 @@ do
 	eq("unsigned ones alone: the newest", sleeps { line "q4", line "q5" }, "q5");
 	eq("nobody mentioned: none", sleeps { line("q6", { sign = "0" }) }, "");
 	eq("beside a message the user hears of: none", sleeps { line("q7", { sign = "1" }), msg("dora@x.test/r") }, "");
+	-- a contact's message that is only put off (they are in that chat on the desktop) stands for nothing
+	sessions.desktop = session_at("desktop");
+	local start_ = start;
+	start = function ()
+		start_();
+		fire("pre-message/bare", { origin = sessions.desktop, stanza = msg(nil, "<composing xmlns='http://jabber.org/protocol/chatstates'/>", { to = "dora@x.test" }) });
+	end
+	eq("beside a message whose push is put off: the wake goes", sleeps { line("q9", { sign = "1" }), msg("dora@x.test/r") }, "q9");
+	start = start_;
+	sessions.desktop = nil;
+	-- nor one held for the push window, nor a call held while the App Server is away
+	start_ = start;
+	start = function () start_(); push(wakes, msg("dora@x.test/r", nil, { id = "w0" })) end
+	eq("beside one the push window holds: the wake goes", sleeps { line "q10", msg("dora@x.test/r") }, "q10");
+	start = start_;
+	local gone = { connected = false };
+	prosody.hosts[OURS] = { type = "component", modules = { component = gone } };
+	sleeps { line("q11", { sign = "1" }), msg("caller@x.test/r", PROPOSE:format("c11", described "audio")) };
+	gone.connected = true;
+	whole(5);
+	local told = ids();
+	eq("beside a call that is held: both, when the App Server is back", told == "q11 c11" or told == "c11 q11" or told, true);
+	prosody.hosts[OURS] = nil;
 	start(); session.hibernating = true; sessions.wakes = session; sent = {};
 	fire("smacks-hibernation-stanza-queued", { origin = session, stanza = line("q8", { sign = "1" }) });
 	eq("one queued while it sleeps", ids(), "q8");
 	eq("a sealed wake does not shorten the session's hold", session.first_hibernated_push, nil);
 	sessions.wakes = nil;
+
+	-- a session that does not acknowledge a signed correction: away only for a registration that asked
+	local function marked(f)
+		fresh();
+		local i, s = enable("frozen", f);
+		local q = { count_acked = function () return 0 end, count_unacked = function () return 1 end };
+		s.smacks, s.outgoing_stanza_queue = "urn:xmpp:sm:3", q;
+		require "prosody.util.filters".initialize(s);
+		sessions.frozen = s;
+		fire("resource-bind", { session = s });
+		s.filter("stanzas/out", room(BODY .. OMEMO2 .. CORRECTS .. any "1"));
+		pass(6);
+		sessions.frozen = nil;
+		stores.cloud_notify.ann[s.push_identifier] = nil;
+		return i and s.apush_away_h ~= nil, #sent;
+	end
+	eq("a signed correction not acknowledged: a wake, the session away", table.concat({ tostring((marked(fields()))), #sent }, " "), "true 1");
+	eq("without the flag as before: neither", table.concat({ tostring((marked(fields { apushSealed = false }))), #sent }, " "), "false 0");
 
 	-- two accounts on the phone
 	start();
