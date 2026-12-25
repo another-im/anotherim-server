@@ -18,7 +18,7 @@ For adding a part or a server to the frame, see
 | core | what it is here | its clients | alone |
 |---|---|---|---|
 | **XMPP** | ejabberd, Prosody or Openfire (`SERVER`), with our modules or without | any XMPP client; another.im's apps | yes: this repository's first purpose |
-| **mail** | Postfix and Dovecot, the image `mailhost` of [deltagram](https://dev.another.im/another-im/deltagram) 0.2: mail in (25), sending (465), IMAP (993), a quota per mailbox, web mail as a second image | any mail program; the Delta Chat app | planned, and then **experimental**: accounts in a password file, DKIM by the gateway's engine run as a signer only |
+| **mail** | Postfix and Dovecot, the image `mailhost` of [deltagram](https://dev.another.im/another-im/deltagram) 0.1: mail in (25), sending (465), IMAP (993), a quota per mailbox, web mail as a second image | any mail program; the Delta Chat app | planned, and then **experimental**: accounts in a password file, DKIM by the gateway's engine run as a signer only |
 | **Matrix** | a Matrix homeserver of the operator's choice | any Matrix client | planned: nothing of ours is in it, none is chosen or tested |
 
 Accounts when cores stand together:
@@ -36,8 +36,8 @@ Accounts when cores stand together:
 | [apushd](https://dev.another.im/another-im/apushd) | XMPP → the phones' push services | XMPP | |
 | [MUX](https://dev.another.im/another-im/mux) (group rooms) | adds rooms to XMPP | XMPP | guests |
 | [tackygram](https://dev.another.im/another-im/tackygram) | XMPP ↔ Telegram | XMPP | privileges (XEP-0356) |
-| [deltagram](https://dev.another.im/another-im/deltagram) 0.0.6 and 0.1 | XMPP ↔ Delta Chat, over mail it sends and takes itself: no mail core, no mailbox | XMPP | privileges |
-| deltagram 0.2 | XMPP ↔ mail: Delta Chat contacts as chats, ordinary mail as messages | XMPP **and** the mail core, in one pod with it | privileges; web mail |
+| [deltagram](https://dev.another.im/another-im/deltagram) 0.0.6 | XMPP ↔ Delta Chat, over mail it sends and takes itself: no mail core, no mailbox | XMPP | privileges |
+| deltagram 0.1 | XMPP ↔ mail: Delta Chat contacts as chats, ordinary mail as messages | XMPP **and** the mail core, in one pod with it | privileges; web mail |
 | [matrigram](https://dev.another.im/another-im/matrigram) | XMPP ↔ Matrix | XMPP | |
 | web mail (Roundcube) | a browser → the mail core | mail | |
 
@@ -56,10 +56,10 @@ with XMPP can be made today.
 | XMPP | yes | | | with deltagram | | with matrigram | |
 | mail | | yes | | | yes | | |
 | Matrix | | | | | | | yes |
-| XMPP + mail | yes | yes | with deltagram 0.2 | with deltagram | yes | with matrigram | |
+| XMPP + mail | yes | yes | with deltagram 0.1 | with deltagram | yes | with matrigram | |
 | XMPP + Matrix | yes | | | with deltagram | | with matrigram (below) | yes |
 | mail + Matrix | | yes | | | yes | | yes |
-| XMPP + mail + Matrix | yes | yes | with deltagram 0.2 | with deltagram | yes | with matrigram (below) | yes |
+| XMPP + mail + Matrix | yes | yes | with deltagram 0.1 | with deltagram | yes | with matrigram (below) | yes |
 
 - **The mail core is two things at once**: an ordinary mail server, and
   the server a Delta Chat app signs in to.
@@ -99,7 +99,7 @@ apps is listed, client by client, in the
 |---|---|
 | XMPP server + any gateway | a component name and secret; for some features privileges, which that gateway's page in this directory names |
 | XMPP server + mail core | the mail core reaches the XMPP client port to check a password. A server that locks an address out after failed sign-ins would have to exempt the mail core's: this repository's ejabberd does so (`mod_fail2ban`: twenty in a row, but never a private address, which the mail core has); Prosody and Openfire are not settled |
-| mail core + deltagram 0.2 | one pod: two unix sockets (the mail filter, the delivery of the copy) and the loopback; nothing else joins that pod |
+| mail core + deltagram 0.1 | one pod: two unix sockets (the mail filter, the delivery of the copy) and the loopback; nothing else joins that pod |
 | XMPP server + homeserver | nothing: they meet only through a gateway |
 | mail core + homeserver | nothing |
 
