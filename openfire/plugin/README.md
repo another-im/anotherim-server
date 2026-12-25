@@ -137,6 +137,7 @@ The other modules:
 |---|---|---|
 | tombstones, moderation | on (tombstones with PostgreSQL) | off (below): `plugin.anotherim.tombstones.on`, `plugin.anotherim.moderation.on` = true turn them on |
 | quota | off until `quota.limit` is set: it deletes history | the same, and not tried there |
+| bounds | on | off, not tried there: `plugin.anotherim.bounds.on` = true turns it on |
 | register, guests, access | on | off: Openfire's own registration and anonymous logins stay as they are |
 
 What is off is said in the log too. Run on a released 5.1.2 with its embedded
@@ -232,6 +233,24 @@ stores it: the next one, sent within the same moment, may pass the limit.
 |---|---|---|
 | `quota.limit` | none | bytes (up to 2147483647); 0 none. Our image sets 134217728 where there is no value |
 | `quota.interval` | 3600 | seconds; 0 by `openfirectl` alone |
+
+## bounds
+
+A limit on the size and structure of a message, as
+[mod_message_bounds](../../ejabberd/modules/mod_message_bounds/src/mod_message_bounds.erl) has it: one from a client,
+another server or an external component that is past a bound is refused to its sender with `not-acceptable`, before the
+archive, the offline store, carbons, push and the rooms. The connection stays; Openfire's own `xmpp.parser.buffer.size`
+(1 MiB) is for every stanza and ends it. A pubsub event that is the content is held to the elements and the depth alone,
+MUC/Sub's event and a carbon are judged by the message inside, and an archive's results from a room of another server
+or a component pass.
+
+| property | default | |
+|---|---|---|
+| `bounds.size` | 262144 | bytes of the message as XML; 0 none |
+| `bounds.elements` | 4096 | elements, the `<message/>` too; 0 none |
+| `bounds.depth` | 64 | levels; 0 none |
+
+On 5.1.2 it is off and was not tried; `bounds.on` = true turns it on.
 
 ## moderation
 
