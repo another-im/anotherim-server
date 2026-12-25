@@ -304,6 +304,8 @@ if [ -n "${MANY:-}" ]; then
     get=$(t quota get many) list=$(t quota list)
     sleep 11
     quota set many uploads 1K; first=$(t slots many 100) second=$(t slots many 100)
+    quota set many uploads 1G; again=$(t client delfile localhost 5223 many@$DOMAIN secret-many bob@$DOMAIN secret-bob $service http://localhost:5445 10)
+    echo "      ... one more file, deleted, and a slot asked again, with logins and all: $again ms"
     echo "      an account of $MANY files: quota.sh get $get ms (of none: $none ms), list $list ms; a slot, login and refusal and all, $first ms, once more $second ms (before the files: $login ms)"
 fi
 out=$(compose logs "$SERVER" 2>&1 | grep -iE '(\[error\]|\[critical\]| error[ 	]| ERROR ).*(quota|upload)' | grep -v 'no such file' || true); show

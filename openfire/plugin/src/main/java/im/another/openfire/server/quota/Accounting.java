@@ -17,7 +17,7 @@ import java.util.function.LongSupplier;
  * Whether a slot fits, one at a time for each account.
  *
  * What an account had when it was last counted is remembered with the slots asked for since, never less than the truth; it
- * is counted again when that says a file does not fit (at most every ten seconds, and later the longer a count takes) or is
+ * is counted again when that says a file does not fit (at most every ten seconds, and a hundredth of the time) or is
  * an hour old. An account has at most 200 slots not used yet. A slot asked for and
  * not answered yet is in no table: it is kept here until then, a minute at most.
  */
@@ -88,7 +88,7 @@ final class Accounting {
                 if (account.known == null || now - account.known.at() > FRESH) {
                     account.known = count(owner, account);
                 }
-                if (fits(account.known, size, limit) != Answer.YES && now - account.known.at() >= PAUSE + 10 * account.known.took()) {
+                if (fits(account.known, size, limit) != Answer.YES && now - account.known.at() >= Math.max(PAUSE, 100 * account.known.took())) {
                     account.known = count(owner, account);
                 }
                 Answer answer = fits(account.known, size, limit);
@@ -106,11 +106,13 @@ final class Accounting {
         return known.bytes() + size > limit ? Answer.FULL : known.open() >= OPEN ? Answer.MANY : Answer.YES;
     }
 
-    /** Files of OWNER were deleted: what it has is counted at the next slot. */
-    void deleted(String owner) {
+    /** A file of OWNER was deleted: its bytes are free at once, without another count. */
+    void deleted(String owner, long bytes) {
         Account account = account(owner);
         synchronized (account) {
-            account.known = null;
+            if (account.known != null) {
+                account.known = new Known(Math.max(account.known.bytes() - bytes, 0), account.known.open(), account.known.at(), account.known.took());
+            }
         }
     }
 

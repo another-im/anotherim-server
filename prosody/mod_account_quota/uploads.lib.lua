@@ -10,10 +10,13 @@
 -- and while its file is being received, however long that takes.
 --
 -- What an account had when it was last looked at is remembered with the
--- slots given since, never less than the truth; its files are looked at again
--- when that says a file does not fit (at most every ten seconds) or is an
--- hour old. Prosody does one thing at a time, so two slots asked at once
--- are given one after the other.
+-- slots given since, never less than the truth. When that says a file does
+-- not fit, what is younger than that look is looked at again (at most every
+-- ten seconds): slots that were never used, files that came. The rest is a
+-- sum that is kept: all files again only hourly, or before a refusal if the
+-- last time took less than a thousandth of the time since, so that no
+-- account keeps Prosody from its other work. Prosody does one thing at a
+-- time, so two slots asked at once are given one after the other.
 --
 -- Who uploaded a file deletes it, from any of their clients, by an IQ with
 -- its URL, as proposed for XEP-0363 in https://github.com/xsf/xeps/pull/1584
@@ -25,6 +28,7 @@ local st = require "prosody.util.stanza";
 local urldecode = require "prosody.util.http".urldecode;
 local lfs = require "lfs";
 local async = require "prosody.util.async";
+local ENOENT = require "prosody.util.pposix".ENOENT;
 local human = module:require "human";
 
 local SLOT = 600;       -- seconds a token is good for (http_file_share's constant)
@@ -38,7 +42,7 @@ local parent = module:get_option_string("parent_host", (module.host:gsub("^[^.]+
 accounts_of = parent;   -- for the module on that host, which shows and changes the limits
 local size_limit = module:get_option_integer("http_file_share_size_limit", 10 * 1024 * 1024, 0);
 local store = module:open_store("uploads", "archive");
-local known = require "prosody.util.cache".new(10000);   -- [jid] = { bytes, open, at, took }
+local known = require "prosody.util.cache".new(10000);   -- [jid]: what look() returns
 local clock = require "prosody.util.time".monotonic;
 
 local function path(slot)
@@ -52,11 +56,44 @@ local function pause(n)   -- others' turn, in a long look at many files
 	wait();
 end
 
--- an entry, and what bars its token, after the token's end
+-- a file, "directory", or nil for nothing there; false when that cannot be told
+local function there(name)
+	local a, _, errno = lfs.attributes(name);
+	if a then return a.mode == "file" and a or a.mode end
+	if errno == ENOENT then return nil end
+	return false;
+end
+
+-- What bars a token: a directory where http_file_share would write to, with
+-- something in it, since an upload of the same token that was open before and
+-- breaks off removes what has that name, an empty directory too; one that
+-- ends moves it to where the file would be.
+local function bar(slot)
+	local name = path(slot) .. "~";
+	if there(name) ~= "directory" then
+		local ok, why = lfs.mkdir(name);
+		if not ok then return nil, why end
+	end
+	lfs.mkdir(name .. "/x");
+	return there(name .. "/x") == "directory" or nil, "it cannot be barred";
+end
+
+-- entries, and what bars their tokens, after the tokens' end. Not one that a
+-- file came to all the same: nobody would count or could delete that
 local function drop(slots)
-	for _, slot in ipairs(slots) do lfs.rmdir(path(slot) .. "~") end
-	for i = 1, #slots, 500 do   -- (a statement takes only so many)
-		local done, why = store:delete(nil, { ids = { table.unpack(slots, i, math.min(i + 499, #slots)) } });
+	local over = {};
+	for _, slot in ipairs(slots) do
+		local living;
+		for _, name in ipairs { path(slot), path(slot) .. "~" } do
+			local what = there(name);
+			if what == "directory" then
+				lfs.rmdir(name .. "/x"); lfs.rmdir(name);
+			elseif what ~= nil then living = true end
+		end
+		if not living then over[#over + 1] = slot end
+	end
+	for i = 1, #over, 500 do   -- (a statement takes only so many)
+		local done, why = store:delete(nil, { ids = { table.unpack(over, i, math.min(i + 499, #over)) } });
 		if not done then return nil, tostring(why) end
 	end
 	return true;
@@ -64,26 +101,30 @@ end
 
 -- each stored file of UPLOADER: F(slot, bytes, when); returns the bytes of
 -- the slots that can still become one and their number, or nil and why.
+-- SINCE: of entries from then on alone; each such slot: OPENED(slot, bytes, when).
 -- Entries of today that never will are dropped: a slot not used, which
 -- http_file_share keeps for good. Not older ones, and none while the
 -- directory is not there: a disk that is away takes nobody's files.
 -- (A deleted file's go whenever they are met.)
-local function each(uploader, f, polite)
-	local iter, err = store:find(nil, { with = uploader });
+local function each(uploader, f, polite, since, opened)
+	local iter, err = store:find(nil, { with = uploader; start = since });
 	if not iter then return nil, err or "the store does not answer" end
 	local bytes, open, now, n, dead = 0, 0, os.time(), 0, {};
 	for slot, request, when in iter do
 		local name = path(slot);
-		local size = lfs.attributes(name, "size");
-		if size then
-			f(slot, size, when);
+		local file, part = there(name), nil;
+		if type(file) == "table" then
+			f(slot, file.size, when);
 		else
-			local part = lfs.attributes(name .. "~") or {};
-			if part.mode == "directory" and now - when <= DEAD then
-				size = nil;   -- deleted, its token barred: neither a file nor a slot
-			elseif now - when <= SLOT or part.mode == "file" and now - part.modification <= RECEIVING then
-				bytes, open = bytes + (tonumber(request.attr.size) or 0), open + 1;
-			elseif now - when > DEAD and (part.mode == "directory" or not part.mode and now - when < DAY) then
+			part = there(name .. "~");
+			local barred = file == "directory" or part == "directory";
+			if barred and now - when <= DEAD then
+				part = nil;   -- deleted: neither a file nor a slot
+			elseif not barred and (now - when <= SLOT or type(part) == "table" and now - part.modification <= RECEIVING) then
+				local asked = tonumber(request.attr.size) or 0;
+				bytes, open = bytes + asked, open + 1;
+				if opened then opened(slot, asked, when) end
+			elseif now - when > DEAD and (barred or file == nil and part == nil and now - when < DAY) then
 				dead[#dead + 1] = slot;
 			end
 		end
@@ -123,22 +164,25 @@ end
 -- http_file_share takes a token as often as it comes until its time is over,
 -- if the file is not there: the same upload again, of a file nobody would
 -- count or could delete. So until then a directory stands where it would
--- write to, and the entry stays; both go when the token is dead, by the
+-- write to (bar), and the entry stays; both go when the token is dead, by the
 -- timer or, after a restart, when the account is next looked at.
 local function remove(uploader, slots)
-	local gone, over = {}, {};
+	local gone, over, have = {}, {}, known:get(uploader);
 	for _, file in ipairs(slots) do
 		local slot, left = file[1], file[2] + DEAD - os.time();
-		local ok, why = true, nil;
-		if left > 0 and lfs.attributes(path(slot) .. "~", "mode") ~= "directory" then ok, why = lfs.mkdir(path(slot) .. "~") end
+		local size, ok, why = lfs.attributes(path(slot), "size") or 0, true, nil;
+		if left > 0 then ok, why = bar(slot) end
 		if ok then ok, why = os.remove(path(slot)) end
 		if not ok then module:log("error", "Cannot delete the upload %s: %s", slot, why);
 		else
 			gone[#gone + 1] = slot;
 			if left > 0 then module:add_timer(left, function () drop({ slot }) end) else over[#over + 1] = slot end
+			if have then
+				have.bytes = have.bytes - size;
+				if file[2] < have.since then have.base = have.base - size end
+			end
 		end
 	end
-	known:set(uploader, nil);
 	local ok, why = drop(over);
 	if not ok then module:log("error", "Files are deleted, their entries are not: %s", why) end
 	return gone;
@@ -192,14 +236,31 @@ function others()
 	return list;
 end
 
-local function read(uploader)
-	local bytes, before = 0, clock();
-	local more, open = each(uploader, function (_, size) bytes = bytes + size end);
+-- what UPLOADER has: bytes (at least), open (slots); base: of the files of
+-- before `since`, but for the uploads from before then still under way
+-- (long); full: when all was looked at, and what that took; at: the last look.
+-- HAVE: from that on, else all.
+local function look(uploader, have)
+	local before, now = clock(), os.time();
+	local since, base, recent, open, long = now - DEAD, have and have.base or 0, 0, 0, {};
+	for slot, asked in pairs(have and have.long or {}) do
+		local file, part = there(path(slot)), there(path(slot) .. "~");
+		if type(file) == "table" then base = base + file.size;
+		elseif type(part) == "table" and now - part.modification <= RECEIVING then
+			long[slot], recent, open = asked, recent + asked, open + 1;
+		end
+	end
+	local more, slots = each(uploader, function (_, size, when)
+		if when < since then base = base + size else recent = recent + size end
+	end, false, have and have.since, function (slot, asked, when)
+		if when < since then long[slot] = asked end
+	end);
 	if not more then
-		module:log("warn", "What %s has stored cannot be read: %s", uploader, open);
+		module:log("warn", "What %s has stored cannot be read: %s", uploader, slots);
 		return nil;
 	end
-	return { bytes = bytes + more, open = open, at = os.time(), took = clock() - before };
+	return { bytes = base + recent + more, open = open + slots, base = base, since = since, long = long, at = now,
+		full = have and have.full or now, took = have and have.took or clock() - before };
 end
 
 -- whether a file of SIZE more fits LIMIT, or why not; one that cannot be told does
@@ -207,10 +268,13 @@ local function fits(uploader, size, limit)
 	local function why(have)
 		return have and (have.bytes + size > limit and "full" or have.open >= OPEN and "many");
 	end
-	local have = known:get(uploader);
-	if not have or os.time() - have.at > FRESH then have = read(uploader); end
-	-- not again at once, and later the longer it took: ten times that at least
-	if why(have) and os.time() - have.at >= PAUSE * (1 + math.floor(have.took)) then have = read(uploader); end
+	local have, now = known:get(uploader), os.time();
+	if not have or now - have.full > FRESH then
+		have = look(uploader);
+	elseif why(have) and now - have.at >= PAUSE then
+		have = look(uploader, have);
+		if have and why(have) and now - have.full >= math.max(PAUSE, 1000 * have.took) then have = look(uploader) end
+	end
 	if not have then return true end
 	local no = why(have);
 	if not no then have.bytes, have.open = have.bytes + size, have.open + 1 end
@@ -257,7 +321,7 @@ local function file_of(url)
 	local slot = url:match("/([^/]+)/[^/]+$");
 	if not slot or not slot:match("^[%w_-]+$") then return end
 	local request, when, uploader = store:get(nil, slot);
-	if not request or not lfs.attributes(path(slot), "size") then return end
+	if not request or type(there(path(slot))) ~= "table" then return end
 	local share = prosody.hosts[module.host].modules.http_file_share;
 	-- (a client may have written the name's letters another way)
 	if urldecode(share.get_url(slot, request.attr.filename)) ~= urldecode(url) then return end

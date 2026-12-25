@@ -101,8 +101,12 @@ Component "upload.example.org" "http_file_share"
     modules_enabled = { "account_quota" }
     http_file_share_daily_quota = 1073741824
     http_file_share_expires_after = "never"      -- its default is a week
-http_max_content_size = 16384            -- global: else an upload under 10 MiB that takes more than ten minutes fails
 ```
+
+Prosody keeps an upload under 10 MiB in memory and refuses it at its end if it
+took more than ten minutes. `http_max_content_size = 16384`, global, mends that.
+**Not with `mod_bosh`** or another module that takes HTTP requests with a body:
+it is their limit too, and larger ones would be cut off.
 
 With `upload_delete = true` beside it (off unless set) people may delete files
 they uploaded, with a client that can: as proposed for XEP-0363 (xsf/xeps 1584,

@@ -166,16 +166,20 @@ final class Uploads {
 
     enum Deleted { DONE, NONE, NOT_YOURS }
 
+    record Deletion(Deleted what, long bytes) {
+    }
+
     /** Deletes the file ID when it is OWNER's; one that nobody is written down for is nobody's. */
-    static Deleted delete(Path directory, String owner, String id) throws SQLException, IOException {
-        if (stored(directory, id) == null) {
-            return Deleted.NONE;
+    static Deletion delete(Path directory, String owner, String id) throws SQLException, IOException {
+        Stored file = stored(directory, id);
+        if (file == null) {
+            return new Deletion(Deleted.NONE, 0);
         }
         if (Sql.query("SELECT 1 FROM anotherim_upload WHERE id = ? AND owner = ?", rs -> 1, id, owner).isEmpty()) {
-            return Deleted.NOT_YOURS;
+            return new Deletion(Deleted.NOT_YOURS, 0);
         }
         remove(directory, id);
-        return Deleted.DONE;
+        return new Deletion(Deleted.DONE, file.bytes());
     }
 
     record Others(String address, Sum sum) {

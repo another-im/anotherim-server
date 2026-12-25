@@ -125,11 +125,11 @@ class LimitsTest {
     void whatIsDeletedMakesRoomAtOnce() throws Exception {
         stored = 1000;
         assertFalse(ask("1", 400));
-        stored = 0;
-        accounting.deleted("ann");
+        accounting.deleted("ann", 500);
         assertTrue(ask("1", 400));
-        accounting.deleted("ann");
-        assertFalse(ask("2", 601), "what is not answered yet still counts");
+        assertFalse(ask("2", 101), "for its own bytes alone");
+        assertEquals(1, counts, "and not by counting all again");
+        accounting.deleted("bob", 5); // never seen: nothing to do
     }
 
     @Test

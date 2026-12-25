@@ -31,6 +31,13 @@ trimmed() ->
     ok = ?L:set(messages, <<"bob">>, ?HOST, infinity),
     ?assertEqual({ok, 2, 1 + 3, 4000}, ?M:cleanup_host(?HOST)),
     ?assertEqual([4000, 5000, 2000], [mam(U) || U <- [<<"ann">>, <<"bob">>, <<"joe">>]]),
+    %% one that got its first own limit while a run was going on
+    archive(<<"joe">>, [{TS, 1000} || TS <- lists:seq(11, 15)]),
+    ok = ?L:set(messages, <<"joe">>, ?HOST, infinity),
+    ?assertEqual({0, 0, 0}, ?M:account(?HOST, <<"joe">>, 7000, false, {0, 0, 0})),
+    ?assertEqual(7000, mam(<<"joe">>)),
+    ok = ?L:reset(messages, <<"joe">>, ?HOST),
+    ?assertEqual({ok, 1, 5, 5000}, ?M:cleanup_host(?HOST)),
     %% an account by itself
     ok = ?L:set(messages, <<"ann">>, ?HOST, 3000),
     ?assertEqual({ok, 1, 1000}, ?M:cleanup_account(<<"ann">>, ?HOST)),

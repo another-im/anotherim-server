@@ -73,7 +73,7 @@
 -include("ejabberd_commands.hrl").
 
 -ifdef(TEST).
--export([payload_size/1, rebuild/2, node_rows/2, ledger/2, total/1, set_pause/1, leader/0]).
+-export([payload_size/1, rebuild/2, node_rows/2, ledger/2, total/1, set_pause/1, leader/0, account/5]).
 -endif.
 
 %% the least time between two rebuilds of one account a refusal asks for,
@@ -271,19 +271,18 @@ pages(S, Own, After, {A, R, B} = Acc) ->
 
 %% A room's archive is under its JID (name@service), not an account's.
 account(S, U, Mam, HasOwn, {A, R, B} = Acc) ->
-    %% its own limit is asked for now: it may have changed since the start of a long run
+    %% before anything is deleted its own limit is asked for: it may be of
+    %% later than the start of a long run
     case binary:match(U, <<"@">>) == nomatch andalso applies(U, S)
-	andalso (case HasOwn of true -> cleanup_account(U, S); false -> trim(U, S, Mam, limit(S)) end) of
+	andalso (HasOwn orelse over(U, S, Mam, limit(S)) > 0) andalso cleanup_account(U, S) of
 	{ok, Rows, Bytes} when Rows > 0 -> {A + 1, R + Rows, B + Bytes};
 	_ -> Acc
     end.
 
 %% The oldest archived messages deleted until the account is within the
 %% quota, or its archive is empty.
-trim(_, _, _, infinity) ->
-    {ok, 0, 0};
 trim(U, S, Mam, Limit) ->
-    Over = Mam + rest(U, S) - Limit,
+    Over = over(U, S, Mam, Limit),
     case Over > 0 andalso Mam > 0 of
 	true ->
 	    Jid = jid:encode(jid:make(U, S)),
@@ -299,6 +298,9 @@ trim(U, S, Mam, Limit) ->
 	false ->
 	    {ok, 0, 0}
     end.
+
+over(_, _, _, infinity) -> 0;
+over(U, S, Mam, Limit) -> Mam + rest(U, S) - Limit.
 
 applies(U, S) ->
     acl:match_rule(S, gen_mod:get_module_opt(S, ?MODULE, access), jid:make(U, S)) == allow.

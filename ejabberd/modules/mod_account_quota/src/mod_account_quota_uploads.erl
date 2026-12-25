@@ -16,7 +16,8 @@
 %%% slot given since: never less than the truth, as nothing is added to an
 %%% account but by a slot. Only when the row says that a file does not fit,
 %%% or is an hour old, the directory is read again (at most once in
-%%% ?PAUSE); so an account is refused on what the disk has. All of that is
+%%% ?PAUSE, and a hundredth of the time); so an account is refused on what
+%%% the disk has. A file it deletes itself is taken off the row. All of that is
 %%% under a lock on the account across the cluster, whose nodes share the
 %%% directory: two slots at once on two nodes are given one after the other.
 %%%
@@ -145,8 +146,9 @@ take(US, Size, Limit) ->
     case give(Known, Size, Limit) of
 	true -> true;
 	Why ->
-	    %% not again at once, and later the longer it took: ten times that at least
-	    case Now - Read >= pause() * (1 + Took div 1000) of
+	    %% not again at once, and a hundredth of the time at most: it is
+	    %% mod_http_upload's one process
+	    case Now - Read >= max(pause(), 100 * Took * min(pause(), 1)) of
 		true -> give(read(US, [Known]), Size, Limit);
 		false -> Why
 	    end
@@ -154,9 +156,12 @@ take(US, Size, Limit) ->
 
 give(#account_quota_upload{used = Used, slots = Slots} = R, Size, Limit) ->
     {New, Res} = if Used + Size > Limit -> {R, full};
-		    length(Slots) >= ?OPEN -> {R, many};
-		    true -> {R#account_quota_upload{used = Used + Size,
-						    slots = Slots ++ [{erlang:system_time(second), Size, undefined}]}, true}
+		    true ->
+			case length([open || {_, _, undefined} <- Slots]) >= ?OPEN of
+			    true -> {R, many};
+			    false -> {R#account_quota_upload{used = Used + Size,
+							     slots = Slots ++ [{erlang:system_time(second), Size, undefined}]}, true}
+			end
 		 end,
     mnesia:dirty_write(New),
     Res.
@@ -175,8 +180,8 @@ now_ms() ->
 %% be used, and the slots to remember.
 -spec outstanding([upload()], [slot()], pos_integer(), integer()) -> {non_neg_integer(), [slot()]}.
 outstanding(Files, Slots0, Life, Now) ->
-    Known = [Dir || {_, _, Dir} <- Slots0, Dir /= undefined],
-    Free0 = [F || {Dir, _, _, _} = F <- Files, not lists:member(Dir, Known)],
+    Known = maps:from_keys([Dir || {_, _, Dir} <- Slots0, Dir /= undefined], used),
+    Free0 = [F || {Dir, _, _, _} = F <- Files, not is_map_key(Dir, Known)],
     {Slots, Free} = pair(Slots0, Free0, Life, fun(Slot, {_, _, Size, _}) -> Size == Slot end),
     Open = [Sl || {_, _, undefined} = Sl <- Slots],
     {Begun, _} = pair(Open, Free, Life, fun(Slot, {_, _, Size, Last}) -> Size < Slot andalso Last >= Now - ?WRITING end),
@@ -203,16 +208,22 @@ pair(Slots, Files, Life, Is) ->
 bytes(Files) ->
     lists:sum([Size || {_, _, Size, _} <- Files]).
 
-%% Files of the account are about to be deleted, by their directories: their
-%% slots no longer count, others not used yet still do, and the disk is read
-%% at the next slot.
-release({U, S} = US, Gone) ->
+%% Files of the account, by their directories, are about to be deleted: what
+%% they took is free at once, without a look at all the others. A slot of
+%% a file's size it may have used goes with it.
+release(US, Dirs) ->
     case mnesia:dirty_read(account_quota_upload, US) of
-	[#account_quota_upload{slots = Slots0} = R] ->
-	    Known = [D || {_, _, D} <- Slots0, D /= undefined],
-	    {Slots, _} = pair(Slots0, [F || {D, _, _, _} = F <- account_files(U, S), not lists:member(D, Known)], slot_life(S),
-			      fun(Slot, {_, _, Size, _}) -> Size == Slot end),
-	    mnesia:dirty_write(R#account_quota_upload{read = 0, took = 0, slots = [Sl || {_, _, D} = Sl <- Slots, not lists:member(D, Gone)]});
+	[#account_quota_upload{used = Used, slots = Slots} = R] ->
+	    Gone = lists:append([files_in(D) || D <- Dirs]),
+	    Left = lists:foldl(
+		     fun({Dir, Made, Size, _}, Acc) ->
+			     case lists:search(fun({_, _, D}) when D /= undefined -> D == Dir;
+						  ({T, Sz, _}) -> Sz == Size andalso T =< Made end, Acc) of
+				 {value, Slot} -> lists:delete(Slot, Acc);
+				 false -> Acc
+			     end
+		     end, Slots, Gone),
+	    mnesia:dirty_write(R#account_quota_upload{used = max(Used - bytes(Gone), 0), slots = Left});
 	[] ->
 	    ok
     end.
@@ -243,8 +254,9 @@ forget(US) ->
 %% it has at the others' go here, where that is mod_http_upload's rule too.
 remove_user(U, S) ->
     forget({U, S}),
+    Own = [dir(U, S, S) || gen_mod:is_loaded(S, mod_http_upload)],
     [delete(Dir) || H <- services(S), H /= S, mod_http_upload_opt:rm_on_unregister(H),
-		    Dir <- [dir(U, S, H)], filelib:is_dir(Dir)],
+		    Dir <- [dir(U, S, H)] -- Own, filelib:is_dir(Dir)],
     ok.
 
 %%--------------------------------------------------------------------
@@ -260,11 +272,13 @@ services(S) ->
 %% The files of a directory of mod_http_upload's: <random>/<name> each.
 -spec files(file:filename_all()) -> [upload()].
 files(Dir) ->
-    [{join([Dir, D]), Made, Size, Last}
-     || D <- names(Dir),
-	{ok, #file_info{type = directory, mtime = Made}} <- [info([Dir, D])],
-	F <- names([Dir, D]),
-	{ok, #file_info{type = regular, size = Size, mtime = Last}} <- [info([Dir, D, F])]].
+    lists:append([files_in(join([Dir, D])) || D <- names(Dir)]).
+
+files_in(Dir) ->
+    [{Dir, Made, Size, Last}
+     || {ok, #file_info{type = directory, mtime = Made}} <- [info([Dir])],
+	F <- names(Dir),
+	{ok, #file_info{type = regular, size = Size, mtime = Last}} <- [info([Dir, F])]].
 
 names(Path) ->
     case file:list_dir_all(join(Path)) of

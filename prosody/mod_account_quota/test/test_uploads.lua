@@ -43,7 +43,7 @@ function archive:find(_, q)
 		while i < #order do
 			i = i + 1;
 			local s = slots[order[i]];
-			if s and (not q or s.with == q.with) then return order[i], s.request, s.when, s.with end
+			if s and (not q or s.with == q.with and (not q.start or s.when >= q.start)) then return order[i], s.request, s.when, s.with end
 		end
 	end;
 end
@@ -180,8 +180,28 @@ eq("the same token again finds no way in", io.open(files .. "/" .. id .. "~", "w
 eq("... and is no file nor slot", run("get", dan):match('"used":(%d+)'), "0");
 shift = shift + 590; due();
 eq("... to its end", io.open(files .. "/" .. id .. "~", "w"), nil);
+do   -- a second upload of the same token, open since before, breaks off (http_file_share's on_destroy) or ends (its rename)
+	os.remove(files .. "/" .. id .. "~");
+	eq("... nor through another connection that breaks off", io.open(files .. "/" .. id .. "~", "w"), nil);
+	eq("one that ends moves the bar to the file's place", (os.rename(files .. "/" .. id .. "~", files .. "/" .. id)), true);
+	eq("... which is no file", run("get", dan):match('"used":(%d+)') .. delete(dan, "https://up.test/files/" .. id .. "/f"), "0cancel item-not-found");
+end
 shift = shift + 80; due();
 eq("then nothing is left of it", tostring(slots[id]) .. tostring(require "lfs".attributes(files .. "/" .. id .. "~", "mode")), "nilnil");
+do   -- whatever comes in all the same is somebody's
+	local a, b = send(dan, 10), send(dan, 10);
+	for _, x in ipairs { a, b } do
+		delete(dan, "https://up.test/files/" .. x .. "/f");
+		local l = require "lfs"; l.rmdir(files .. "/" .. x .. "~/x"); l.rmdir(files .. "/" .. x .. "~");
+	end
+	put(a, 10); put(b, 4, "~");
+	shift = shift + 700; due();
+	assert(require "lfs".touch(files .. "/" .. b .. "~", os.time()));
+	eq("a file there when the timer comes keeps its entry, one under way too", tostring(slots[a] ~= nil and slots[b] ~= nil), "true");
+	eq("... it counts", run("get", dan):match('"used":(%d+)'), "10");
+	eq("... and can be deleted", delete(dan, "https://up.test/files/" .. a .. "/f"), "result");
+	os.remove(files .. "/" .. b .. "~");
+end
 do   -- a restart in between: no timer, the next look does it
 	local again = send(dan, 10);
 	delete(dan, "https://up.test/files/" .. again .. "/f");
@@ -208,6 +228,52 @@ local keep = send(joe, 1);
 os.remove(files .. "/" .. keep); shift = shift + 90000;
 run("get", joe);
 eq("not those of another day: the disk may be away", slots[keep] ~= nil, true);
+
+do   -- a file the server may not see is there
+	local l = require "lfs";
+	local hidden, attributes = send(joe, 1), l.attributes;
+	shift = shift + 700;
+	l.attributes = function (name, what) if name:find(hidden, 1, true) then return nil, "Permission denied", 13 end return attributes(name, what) end;
+	run("get", joe);
+	l.attributes = attributes;
+	eq("what cannot be looked at is not dropped", slots[hidden] ~= nil, true);
+end
+
+---------------------------------------------------------------------------
+-- No look at all files again and again
+---------------------------------------------------------------------------
+accounts.kim = true;
+local kim = "kim@" .. HOST;
+local seen, find = 0, archive.find;
+function archive:find(user, q)   -- counts the entries looked at
+	local iter, err = find(self, user, q);
+	if not iter then return nil, err end
+	return function () local id, request, when, with = iter(); if id then seen = seen + 1 end return id, request, when, with end;
+end
+local kims = {};
+for i = 1, 100 do kims[i] = send(kim, 5) end
+shift = shift + 700;
+slot(kim, 1); seen = 0;
+for _ = 1, 20 do assert(slot(kim, 600) == FULL) end
+-- (all of them twice, at the first: then the one slot that is new)
+eq("refused again and again: what is new alone is looked at", seen < 250, true);
+seen = 0;
+for i = 1, 50 do delete(kim, "https://up.test/files/" .. kims[i] .. "/f"); send(kim, 5) end
+eq("deleted and sent again and again: nothing is", seen, 0);
+eq("... and the sum is right", (slot(kim, 499)), "slot");
+eq("... to the byte", (slot(kim, 1)), FULL);
+local _, slow2 = nil, nil;
+shift = shift + 700;
+_, slow2 = slot(kim, 100);
+put(slow2, 10, "~");
+for _ = 1, 3 do
+	shift = shift + 800; assert(require "lfs".touch(files .. "/" .. slow2 .. "~", os.time()));
+	eq("a long upload counts at every look", (slot(kim, 401)), FULL);
+end
+os.remove(files .. "/" .. slow2 .. "~"); put(slow2, 100);
+eq("... and once when it is there", (slot(kim, 401)), FULL);
+eq("... and no more", (slot(kim, 400)), "slot");
+archive.find = find;
 
 ---------------------------------------------------------------------------
 -- The commands

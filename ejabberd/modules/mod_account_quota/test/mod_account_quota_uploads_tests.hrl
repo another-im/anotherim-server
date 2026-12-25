@@ -202,13 +202,18 @@ deleted() ->
 	Dir = filename:dirname(filename:dirname(F)),
 	ejabberd_hooks:run(http_upload_delete_file, ?HOST, [?HOST, jid:make(U, ?HOST, <<"r">>), Dir, Rand]),
 	ok = file:del_dir_r(filename:dirname(F)),
-	%% ... for its own bytes: the slot not used yet still counts
+	%% ... for its own bytes: the slot not used yet still counts; and by no
+	%% second look at the disk, which this file would be seen at
+	Unseen = filename:join([Dir, <<"unseen">>, <<"f">>]),
+	ok = filelib:ensure_dir(Unseen),
+	ok = file:write_file(Unseen, <<"123">>),
 	?assertEqual(?PASSED, slot(U, 701)),
 	?assertMatch([_ | _], slot(U, 700)),
 	?assertEqual(?PASSED, slot(U, 1)),
 	%% another host's, and an account never seen: nothing to do
 	?assertEqual(ok, ?U:delete_file(?HOST, jid:make(<<"1">>, ?GW), Dir, Rand)),
-	?assertEqual(ok, ?U:delete_file(?HOST, jid:make(<<"nobody">>, ?HOST), Dir, Rand))
+	?assertEqual(ok, ?U:delete_file(?HOST, jid:make(<<"nobody">>, ?HOST), Dir, Rand)),
+	ok = file:del_dir_r(filename:dirname(Unseen))
     after
 	?U:set_pause(0)
     end,
@@ -426,6 +431,10 @@ open() ->
     #stanza_error{reason = 'resource-constraint', type = wait, text = Text} = Ask(),
     ?assertMatch(<<"Too many files", _/binary>>, xmpp:get_text(Text)),
     timer:sleep(3100),
+    ?assertEqual(allow, Ask()),
+    %% used ones are none of them, though one stays open beside them
+    [201 = put_file(slot(U, 1), 1) || _ <- lists:seq(1, 201)],
+    _ = slot(U, 1 bsl 30),
     ?assertEqual(allow, Ask()),
     ok = ?L:reset(uploads, U, ?HOST).
 

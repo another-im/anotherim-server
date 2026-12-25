@@ -197,7 +197,7 @@ class UploadsDatabaseTest extends DatabaseTest {
         file("gate", "7@telegram.example.com", 10, 10, 5);
         Files.write(dir.resolve("nobodys"), new byte[9]);
         boolean[] on = {false};
-        DeleteHandler handler = new DeleteHandler((owner, id) -> Uploads.delete(dir, owner, id), "httpfileupload.example.com", () -> on[0]);
+        DeleteHandler handler = new DeleteHandler((owner, id) -> Uploads.delete(dir, owner, id).what(), "httpfileupload.example.com", () -> on[0]);
         String url = "https://upload.example.com:443/httpfileupload/%s/a%%20b.jpg";
         assertEquals("service-unavailable cancel", outcome(ask(handler, ANN + "/phone", IQ.Type.set, url.formatted("mine"))), "off");
         on[0] = true;

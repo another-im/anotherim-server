@@ -2582,7 +2582,15 @@ def delfile(host, port, jid, password, other, other_password, service, base, siz
         return
     headers = {h.get("name"): h.text for h in sl.iter("{%s}header" % NS_UPLOAD)}
     get = sl.find("{%s}get" % NS_UPLOAD).get("url")
-    print("put: %d" % put_slowly(sl.find("{%s}put" % NS_UPLOAD).get("url"), base, headers, int(size), 0), flush=True)
+    put, second = sl.find("{%s}put" % NS_UPLOAD).get("url"), None
+    if headers:
+        # a slot that is a token (Prosody's) begins a second upload on another connection, which stays open
+        u, b = urllib.parse.urlsplit(put), urllib.parse.urlsplit(base)
+        second = socket.create_connection((b.hostname, b.port), timeout=30)
+        second.sendall(("PUT %s HTTP/1.1\r\nHost: %s\r\nContent-Length: %s\r\n%s\r\n" % (
+            u.path, u.netloc, size, "".join("%s: %s\r\n" % h for h in headers.items()))).encode() + bytes(min(int(size) - 1, 1000)))
+        time.sleep(1)
+    print("put: %d" % put_slowly(put, base, headers, int(size), 0), flush=True)
 
     def status():
         u, b = urllib.parse.urlsplit(get), urllib.parse.urlsplit(base)
@@ -2600,8 +2608,12 @@ def delfile(host, port, jid, password, other, other_password, service, base, siz
     print("a slot again: %s" % ("yes" if ask(t, request, "u2", "get", service).get("type") == "result" else "no"), flush=True)
     print("get after: %s" % ("gone" if status() in (404, 410) else "there"), flush=True)
     print("once more: %s" % delete(t), flush=True)
-    # the same PUT again: a server whose slot is a token must not take it for a file that is nobody's
-    again = put_slowly(sl.find("{%s}put" % NS_UPLOAD).get("url"), base, headers, int(size), 0)
+    # the same PUT again: a server whose slot is a token must not take it for a file that is nobody's,
+    # also when the second upload has broken off meanwhile
+    if second:
+        second.close()
+        time.sleep(1)
+    again = put_slowly(put, base, headers, int(size), 0)
     print("the same upload again: %s" % ("TAKEN" if again == 201 else "refused"), flush=True)
     print("get then: %s" % ("gone" if status() in (404, 410) else "there"), flush=True)
     for x in (s, o, t):
