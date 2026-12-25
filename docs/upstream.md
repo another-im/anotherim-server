@@ -211,7 +211,7 @@ External Service Discovery, which tells clients the TURN server
 
 **Ours, new code**:
 
-- [openfire/plugin](../openfire/plugin/README.md): push, registration, moderation, quotas, guests, deleted names, a limit on the size and structure of a message
+- [openfire/plugin](../openfire/plugin/README.md): push, registration, rooms behind a CAPTCHA, moderation, quotas, guests, deleted names, a limit on the size and structure of a message
 - [openfire/privilege-plugin](../openfire/privilege-plugin/README.md): what a gateway may do for people (XEP-0356). GPL-3.0, after tackygram's plugin
 
 Also ours: `openfire/Setup.java`, which prepares the database and the settings,

@@ -5,6 +5,7 @@
 package im.another.openfire.server.register;
 
 import im.another.openfire.server.Props;
+import im.another.openfire.server.captcha.Challenges;
 import im.another.openfire.server.common.HashcashTest;
 import im.another.openfire.server.tombstones.Tombstones;
 import org.dom4j.DocumentHelper;
@@ -42,7 +43,9 @@ class RegisterHandlerTest {
     private final Invites invites = mock(Invites.class);
     private final Contacts contacts = mock(Contacts.class);
     private final Map<JID, LocalClientSession> sessions = new HashMap<>();
-    private final RegisterHandler handler = new RegisterHandler(sessions::get, accounts, invites, contacts);
+    private String page;
+    private final RegisterHandler handler = new RegisterHandler(sessions::get, accounts, invites, contacts, new Challenges(),
+        id -> page == null ? null : page + id);
     private Props props;
 
     @BeforeEach
@@ -425,5 +428,16 @@ class RegisterHandlerTest {
         assertEquals("xmpp:a%3Fb@example.com?register;preauth=T",
             Invites.uri(Invites.Kind.ACCOUNT_AND_CONTACT, "T", "example.com", "ann", "a?b", true));
         assertEquals(64, Invites.hash("T").length());
+    }
+
+    @Test
+    void theFormNamesTheWebPageFirst() throws Exception {
+        LocalClientSession session = stream("192.0.2.1");
+        assertEquals(1, form(ask(session, "get", GET)).elements("instructions").size());
+        page = "https://example.com:5443/captcha/";
+        Element form = form(ask(session, "get", GET));
+        assertEquals("If your client cannot solve the proof of work, open " + page + field(form, "challenge").elementText("value")
+            + " and enter the answer it shows.", form.elementText("instructions"));
+        assertEquals("Choose a username and password to register with this server", form.elements("instructions").get(1).getText());
     }
 }

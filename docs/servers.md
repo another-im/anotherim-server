@@ -24,7 +24,7 @@ what people have instead.
 | password login, over TLS alone | SCRAM-SHA-1, -256, -512 | SCRAM-SHA-256; PLAIN | SCRAM-SHA-1, -256, -512 |
 | SASL2, Bind 2, FAST tokens | yes | community modules | yes |
 | password change from a session on a device's token | refused | refused, our module | refused, our plugin |
-| open registration behind a proof of work | yes | no: by invitation only | our plugin |
+| open registration behind a proof of work, with a web page for clients that cannot solve it | yes | no: by invitation only | our plugin |
 | invitations, an `xmpp:` link without a web page | any account, ten each | the admins; any account with `USER_INVITES=1` | our plugin: any account, ten each |
 | a deleted name never registered again | our module | yes, and our module until its next release | our plugin |
 | the user sees and ends their devices' access (XEP-0494) | our module | community module, an older namespace | our plugin |
@@ -36,7 +36,7 @@ what people have instead.
 | resuming a session (XEP-0198) for five minutes; 24 hours with push | yes | yes | yes, held by our plugin |
 | rooms with an archive | yes | yes | yes |
 | moderation in rooms (XEP-0425) | yes | community module | our plugin |
-| rooms behind a CAPTCHA | yes, with patches | no: members-only rooms | no |
+| rooms behind a CAPTCHA ([rooms.md](rooms.md)) | yes, with patches | no: members-only rooms | our plugin |
 | one-time keys for Megolm channels | our module | no: the device's fallback key | no: the fallback key |
 | **Push** | | | |
 | any client (XEP-0357) | yes | yes | our plugin, unit tests only |

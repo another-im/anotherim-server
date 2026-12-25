@@ -58,6 +58,7 @@
 #                                      the records, ports and certificate the deployment needs against what is
 #                                      there: ok, WRONG or not checkable a line each (check.sh)
 #   make test-check                    make check against a stand-in resolver (tests/check.sh; no image needed)
+#   make test-captcha [SERVER=prosody|openfire]  live: the proof of work before a registration and a room, its web page (tests/captcha.sh)
 #   make test-federation [SERVER=prosody]  live: FEDERATION on, a list, off, beside two other servers (tests/federation.sh)
 #   make test-web [SERVER=] BROWSER_IMAGE=  live: the web client in a real browser, with no way out to the
 #                                      internet (tests/web.sh)
@@ -407,6 +408,12 @@ test-federation:
 .PHONY: test-message-bounds
 test-message-bounds:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/message-bounds.sh $(server)
+
+# The proof of work before a registration and a room's join, its web page in
+# a browser, invitations (tests/captcha.sh); SERVER=prosody or openfire for the others. ~6 min.
+.PHONY: test-captcha
+test-captcha:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) tests/captcha.sh $(server)
 
 # MORE_DOMAINS: what make env writes and refuses, a zone a domain, the
 # quota's exempt file (tests/domains.sh; dry, no image). LIVE=1 with IMAGE

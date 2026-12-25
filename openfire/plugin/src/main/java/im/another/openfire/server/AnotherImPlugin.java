@@ -7,6 +7,9 @@ package im.another.openfire.server;
 import im.another.openfire.server.access.AccessModule;
 import im.another.openfire.server.access.PushRegistrations;
 import im.another.openfire.server.bounds.BoundsModule;
+import im.another.openfire.server.captcha.CaptchaModule;
+import im.another.openfire.server.captcha.Challenges;
+import im.another.openfire.server.captcha.Page;
 import im.another.openfire.server.guests.GuestsModule;
 import im.another.openfire.server.moderation.ModerationModule;
 import im.another.openfire.server.push.PushModule;
@@ -32,10 +35,13 @@ public class AnotherImPlugin implements Plugin {
 
     private static List<Module> modules() {
         PushModule push = new PushModule();
+        Challenges challenges = new Challenges();
+        Page page = new Page(challenges);
         return List.of(
             new BoundsModule(), // a message's size and structure
             new TombstonesModule(), // accounts
-            new RegisterModule(), // accounts
+            new RegisterModule(challenges, page::url), // accounts
+            new CaptchaModule(challenges, page), // accounts
             new GuestsModule(), // accounts
             push, // push
             new AccessModule(PushRegistrations.of(push)), // accounts

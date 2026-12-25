@@ -5,6 +5,7 @@
 package im.another.openfire.server.register;
 
 import im.another.openfire.server.Module;
+import im.another.openfire.server.captcha.Challenges;
 import im.another.openfire.server.common.Sql;
 import im.another.openfire.server.common.StreamFeatures;
 import org.dom4j.DocumentHelper;
@@ -25,6 +26,7 @@ import org.slf4j.LoggerFactory;
 import java.lang.ref.WeakReference;
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 
 /**
  * Registration and invitations. Properties, all plugin.anotherim.*: register.pow (hex digits, 6; 0 none),
@@ -40,9 +42,17 @@ public class RegisterModule implements Module, SessionEventListener, UserEventLi
     private final List<InviteCommand> commands = List.of(
         new InviteCommand(InviteCommand.INVITE, invites, accounts),
         new InviteCommand(InviteCommand.CREATE_ACCOUNT, invites, accounts));
+    private final Challenges challenges;
+    private final UnaryOperator<String> page;
     private Contacts contacts;
     private RegisterHandler handler;
     private StreamFeatures features;
+
+    /** CHALLENGES: those the web page knows; PAGE: the address of one's page, or null. */
+    public RegisterModule(Challenges challenges, UnaryOperator<String> page) {
+        this.challenges = challenges;
+        this.page = page;
+    }
 
     @Override
     public String name() {
@@ -57,7 +67,7 @@ public class RegisterModule implements Module, SessionEventListener, UserEventLi
         }
         XMPPServer server = XMPPServer.getInstance();
         contacts = new Contacts(invites);
-        handler = new RegisterHandler(server.getSessionManager()::getSession, accounts, invites, contacts);
+        handler = new RegisterHandler(server.getSessionManager()::getSession, accounts, invites, contacts, challenges, page);
         server.getIQRouter().addHandler(handler);
         InterceptorManager.getInstance().addInterceptor(preLogin);
         InterceptorManager.getInstance().addInterceptor(contacts);

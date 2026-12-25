@@ -154,7 +154,7 @@ The whole comparison: [docs/servers.md](docs/servers.md).
 - The user sees which devices have access, and ends any of them
 - History (MAM), offline messages, carbons, bookmarks, avatars, blocking
 - Stream management: a phone's session is held for 24 hours
-- Rooms with history and moderation; rooms behind a proof of work (ejabberd)
+- Rooms with history and moderation; rooms behind a proof of work (ejabberd, Openfire)
 - Pushes sealed for the device: who wrote, how many; mutes; calls ring and stop
 - A mention in an encrypted room wakes the phone, if the app asks for it
 - Standard push (XEP-0357) for every other client

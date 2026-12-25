@@ -54,13 +54,14 @@ removing accounts, restarting the server.
   invitation from a user adds a contact, and makes accounts only with
   `USER_INVITES=1`. That is off because Prosody sets no limit: one invited
   stranger could make accounts without end.
-- On ejabberd an invited person registers without the proof of work. The people
-  they invite in turn have to solve it.
+- On ejabberd and Openfire an invited person registers without the proof of work.
+  The people they invite in turn have to solve it.
 - **Conversations** cannot register openly: it has no proof of work. Give its
   users an invitation link to open on the phone.
 - **Gajim and Dino** show a form whose first line is a link to a web page. The
   page solves the proof of work and shows an answer; paste it into the form.
-  There are 120 seconds to finish it.
+  There are 120 seconds to finish it. The page is the server's own, on port 5443,
+  and works without the internet.
 - `prosodyctl shell user clients <name>@<domain>` lists who has access to an
   account.
 - An account may have ten sessions at once on ejabberd.

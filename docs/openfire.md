@@ -36,6 +36,9 @@ A new room is open to others at once, as on the other two servers. A client
 that wants it private sends its settings right after making it. A room keeps
 its history unless its owner turns archiving off.
 
+A room can be put behind a CAPTCHA, as on ejabberd:
+[rooms.md](rooms.md#a-room-behind-a-proof-of-work).
+
 A room rings a phone whose app is closed while the person has it bookmarked to
 be entered by itself. This is for another.im's apps. Any other client is pushed
 for a room as before: while its session, or another device of the person's, is
