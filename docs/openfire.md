@@ -35,6 +35,10 @@ A new room is open to others at once, as on the other two servers. A client
 that wants it private sends its settings right after making it. A room keeps
 its history unless its owner turns archiving off.
 
+What a person shared with one named contact on 20261225.2 or older, that
+contact cannot read: Openfire kept the one named as shut out. Naming the
+contact again mends it.
+
 ## Our plugins on an Openfire of your own
 
 Both can be added to a released Openfire 5.1.2 too. What to set, and what is

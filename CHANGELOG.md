@@ -13,6 +13,25 @@ does nothing stays on `IMAGE=...:0.1` and goes on working. It can be moved by ha
 tokens and unused invitations do not come along: everybody signs in once more with their password. A new installation
 takes this line.
 
+## Unreleased
+
+Openfire:
+
+- **No message is late, lost or doubled at a login.** Of 160 messages written at the moment their receiver signed in 25 to
+  29 came only at the next login. With 300 messages waiting, 15 of 1,520 were never handed over, all in the archive; and
+  two devices that signed in together got every waiting message twice. Now all come at once, once, in order (measured on
+  PostgreSQL; patch 09).
+- **Its own rooms go on ringing** a phone whose app is closed, if the person has the room bookmarked to be entered by
+  itself. Before, they fell silent some minutes after the phone did.
+- **A mention in an encrypted room on "mentions only" rings a closed app**, as on ejabberd: see [docs/push.md](docs/push.md).
+- **Rooms made in Dino and Gajim work without a hand:** a new room is open at once, and Gajim's keep their history.
+- Bookmarks as XEP-0402 has them: the second one was refused.
+- What a person shares with one named contact, that contact can read. Openfire had shut out the very one who was named. Who was
+  named before must be named again.
+- A mention in a MUX room is in the person's archive too.
+- A request to a name nobody has is answered with an error. The gateways waited in vain.
+- With tackygram 0.7 Telegram's groups appear by themselves; with 0.6 they come as invitations, as before.
+
 ## 20261225.2 — 2026-12-25
 
 - **The README is short:** what this is, the way to a running server, the choices, the limits, what is tested. Everything
