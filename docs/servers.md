@@ -93,5 +93,4 @@ XEP-0402 bookmarks, XEP-0425 moderation, XEP-0449 stickers, XEP-0494 devices.
 - Leave the guests' proof of work on. With `ANONYMOUS_POW=0` or
   `POW_DIFFICULTY=0` guests of apps on libtacky 1.5.0-rc1 or older cannot log
   in.
-- Rooms made in Dino and Gajim need a hand: [openfire.md](openfire.md).
 - Give the uploads a disk of their own ([uploads.md](uploads.md)).

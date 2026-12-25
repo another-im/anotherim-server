@@ -31,10 +31,9 @@ state/<domain>/compose.env exec openfire openfirectl ...`):
 
 ## Its own rooms with other clients
 
-- A room made in Dino is locked for others until its owner changes a setting in
-  the room's details.
-- A room made in Gajim keeps no history, since Gajim asks for that. Gajim then
-  shows "Fetching messages..." for ever.
+A new room is open to others at once, as on the other two servers. A client
+that wants it private sends its settings right after making it. A room keeps
+its history unless its owner turns archiving off.
 
 ## Our plugins on an Openfire of your own
 
