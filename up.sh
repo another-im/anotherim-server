@@ -25,6 +25,7 @@ die() { echo "make up: $*" >&2; exit 1; }
 SERVER=$(saved compose.env SERVER || echo ejabberd)
 image=$(saved compose.env IMAGE)
 old=$(before_202612); [ -z "$old" ] || die "$old. Nothing was stopped"
+both=$(both_rooms); [ -z "$both" ] || die "$(both_words "$both"). Nothing was stopped"
 [ "$(saved compose.env PUSH_SERVICE || :)" != apushd-public ] || die "$push_gone: make env DOMAIN=$DOMAIN IP=<its address> PUSH_SERVICE=apushd, then make up. Nothing was stopped"
 getall "$here/$SERVER/server" knows | while read -r setting file word; do
     if [ "$setting" = - ]; then    # needed always, by this tree's compose files

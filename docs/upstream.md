@@ -82,7 +82,7 @@ The versions are tags in the file named.
 | image | repository | licence | where the tag is |
 |---|---|---|---|
 | apushd, push | [apushd](https://dev.another.im/another-im/apushd) | MIT | [Makefile](../Makefile) `APUSHD_IMAGE` |
-| MUX, group rooms | [mux](https://dev.another.im/another-im/mux) | GPL-3.0 | [components/mux/component](../components/mux/component) `image_default`, `image_rooms` |
+| MUX, group rooms | [mux](https://dev.another.im/another-im/mux) | GPL-3.0 | [components/mux/component](../components/mux/component) `image_default` |
 | tackygram, the Telegram gateway | [tackygram](https://dev.another.im/another-im/tackygram) | GPL-3.0 | [components/tackygram/component](../components/tackygram/component) `image_default` |
 | the web client | [anotherim-js](https://dev.another.im/another-im/anotherim-js) | MPL-2.0 | [components/web/component](../components/web/component) `image_default` |
 

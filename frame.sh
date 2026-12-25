@@ -104,8 +104,8 @@ image_note() {  # image_note NAME DEFAULT: the line, when compose.env's NAME is 
     _r=$(saved compose.env "$1") && [ -n "$2" ] && [ "$_r" != "$2" ] || return 0
     echo "the deployment runs $_r, this tree would take $2: make env DOMAIN=$DOMAIN IP=... $1=$2 and make up DOMAIN=$DOMAIN update it"
 }
-part_image() {  # part_image NAME: the image this tree would take for the part (as the rooms, its image_rooms=); nothing where it has no default
-    _d=$( { [ "${rooms:-muc}" = "$1" ] && cget "$1" image_rooms; } || cget "$1" image_default) || return 1
+part_image() {  # part_image NAME: the image this tree would take for the part; nothing where it has no default
+    _d=$(cget "$1" image_default) || return 1
     # a whole name, with its registry: somebody else's image; else one of REGISTRY's
     case $_d in *.*/*) echo "$_d"; return ;; esac
     [ -n "${REGISTRY:-}" ] && echo "$REGISTRY/$_d"
@@ -286,21 +286,24 @@ fits() {    # fits NAME: the servers the part goes with, "A, B"
 
 # --- what serves the rooms
 # $rooms is muc, the server's own service (conference.<domain>), or the name
-# of a part whose description has rooms_as=LABEL (mux: conference). That
-# part is then the rooms' service under that label, the server's own is not
-# loaded, and the part's own name (the NAME of its secret=) is not used.
+# of a part whose description has rooms_as=LABEL (mux: conference): that part
+# is then the rooms' service under that label, and the server's own is not
+# loaded. One or the other, never both: ROOMS alone turns such a part on.
 rooms_label() { # rooms_label PART: the label PART goes by
     if [ "${rooms:-muc}" = "$1" ]; then cget "$1" rooms_as
     else set -- $(cget "$1" secret); echo "$3"; fi
 }
-# part_names PART: its name= lines, "LABEL KIND NOTE", its own name left out
-# when it serves the rooms (conference.<domain> is in the zone already)
-part_names() {
-    _own=$(set -- $(cget "$1" secret || :); echo "${3:-}")
-    getall "$here/components/$1/component" name | while read -r _l _k _note; do
-        [ "${rooms:-muc}" != "$1" ] || [ "$_l" != "$_own" ] || continue
-        echo "$_l $_k $_note"
-    done
+rooms_alone() { # rooms_alone PART GIVEN: its switch given as 1 is refused
+    [ "$2" != 1 ] || die "$(cget "$1" switch)=1 is ROOMS=$1 now: $(cget "$1" title) takes the place of the server's rooms, both at once cannot be"
+}
+# both_rooms: prints the part whose rooms stand BESIDE the server's own, which
+# 202612.1 could do (MUX=1) and no later release does; nothing for any other
+both_rooms() {
+    [ "$(saved compose.env ROOMS || echo muc)" = muc ] || return 0
+    for _c in $(components); do ! cget "$_c" rooms_as >/dev/null || ! was_on "$_c" || echo "$_c"; done
+}
+both_words() {  # both_words PART: what such a deployment is told
+    echo "$state has rooms twice: the server's own at conference.$DOMAIN and those of $(cget "$1" title) at $1.$DOMAIN ($(cget "$1" switch)=1). From 202612.2 on it is one or the other, and nothing moves a room from one to the other. Choose: ROOMS=muc given to make env keeps the server's rooms, and $(cget "$1" title) stops for good: its rooms are not reachable any more, its volume \`$1\` stays. Or stay on 202612.1, that tag's tree and images, where both go on"
 }
 
 # has_rooms DOMAIN: the domain has a rooms' service, conference.<domain>:
@@ -316,7 +319,7 @@ has_rooms() {
 # --- names and ports
 # names_of NAME KIND: the part's name= labels of that kind (federated or host)
 names_of() {
-    part_names "$1" | while read -r _l _k _; do [ "$_k" != "$2" ] || echo "$_l"; done
+    getall "$here/components/$1/component" name | while read -r _l _k _; do [ "$_k" != "$2" ] || echo "$_l"; done
 }
 # cert_names: the names the certificate is for: the domain, its rooms and
 # the federated names of the parts that are on

@@ -9,7 +9,7 @@
 #                  proof of work, POW_DIFFICULTY when it is not 6,
 #                  UPLOAD_URL, ACME_URL, ACME_NAMES (the certificate's, with
 #                  CERTS=acme), the PostgreSQL's SQL_*, PUBLIC_IP, ANONYMOUS_POW
-#                  (the guests' with MUX=1; auto is POW_DIFFICULTY), MUX, TACKYGRAM, DELTAGRAM,
+#                  (the guests' with ROOMS=mux; auto is POW_DIFFICULTY), MUX, TACKYGRAM, DELTAGRAM,
 #                  UPLOAD_QUOTA (1G) and MESSAGE_QUOTA (128M) when they are
 #                  not that, UPLOAD_DELETE when it is 0, FEDERATION when it is not on, MATRIGRAM=1 when the
 #                  Matrix gateway is (and then MATRIX_SECRET in

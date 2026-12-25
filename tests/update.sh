@@ -10,7 +10,7 @@
 # release, unless given), in a directory of its own, and puts this one (what
 # is committed or in the index) in its place, as git checkout does. It ends
 # with the way back: that tree and OLD_IMAGE again. OLD_TREE= (empty): this
-# tree alone, the images change. SETTINGS="MUX=1 ..." are more settings of make env, for parts that
+# tree alone, the images change. SETTINGS="ROOMS=mux ..." are more settings of make env, for parts that
 # run; each is connected before and after.
 # OLD_PARTS="MUX_IMAGE=..." are the parts' images beside OLD_IMAGE, where
 # they are others than the environment's.
@@ -91,7 +91,7 @@ esac
 settings+=(${SETTINGS:-})
 started() { "$ENGINE" inspect -f '{{.State.StartedAt}}' "$(compose ps -q "${1:-$SERVER}" 2>/dev/null)" 2>/dev/null || true; }
 # the parts that run (apushd, and those of SETTINGS) are connected
-parts=1; case " ${SETTINGS:-} " in *" MUX=1 "*) parts=$((parts + 1)) ;; esac; case " ${SETTINGS:-} " in *" TACKYGRAM=1 "*) parts=$((parts + 1)) ;; esac
+parts=1; case " ${SETTINGS:-} " in *" ROOMS=mux "*) parts=$((parts + 1)) ;; esac; case " ${SETTINGS:-} " in *" TACKYGRAM=1 "*) parts=$((parts + 1)) ;; esac
 joined() { [ "$(links "$(compose ps -q "$SERVER")")" = $parts ]; }
 image() { "$ENGINE" inspect -f '{{.ImageName}}' "$(compose ps -q "$SERVER" 2>/dev/null)" 2>/dev/null || true; }
 # (read whole, then looked at: piped into grep -q, which leaves at the first
@@ -125,8 +125,8 @@ check "on the older image ($OLD_IMAGE): the server answers" apply "$OLD_IMAGE"
 account ann; account bob
 c roster ann@$DOMAIN secret-ann bob@$DOMAIN Bob >/dev/null
 c send bob@$DOMAIN secret-bob ann@$DOMAIN "the first day" >/dev/null
-# (Openfire keeps a new room locked, as XEP-0045 has it, until its maker has sent its configuration)
-[ $SERVER != openfire ] || c mucroom ann@$DOMAIN secret-ann room@conference.$DOMAIN ann >/dev/null
+# (a new room is locked, as XEP-0045 has it, on Openfire and in MUX until its maker has sent its configuration)
+c mucroom ann@$DOMAIN secret-ann room@conference.$DOMAIN ann >/dev/null
 c groupchat ann@$DOMAIN secret-ann room@conference.$DOMAIN ann "hello room" >/dev/null
 day "on the older image"
 

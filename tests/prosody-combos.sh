@@ -12,7 +12,7 @@
 #          of it and loads it; `both` is that combination)
 #   OURS   all           our modules as the image has them
 #          none          none of them: apush, tombstones_stored, token_session,
-#                        account_quota, proxy65_flush (guests comes with MUX=1 alone)
+#                        account_quota, proxy65_flush (guests comes with ROOMS=mux alone)
 #          NAME          that one alone, of the five
 #
 # The image's own configuration is what runs (and this tree's mod_apush.lua

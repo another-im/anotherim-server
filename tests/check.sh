@@ -71,7 +71,7 @@ for t in sh sed awk grep sort tr cat rm mkdir rmdir printf head cut paste dirnam
     ln -s "$(command -v $t)" "$tmp/bin/$t"
 done
 
-mk env DOMAIN=$D IP=$IP TACKYGRAM=1 DELTAGRAM=1 DELTAGRAM_IMAGE=registry.example.org/im/deltagram:test MUX=1 MATRIGRAM=1 MATRIGRAM_IMAGE=registry.example.org/im/matrigram:test >/dev/null 2>&1
+mk env DOMAIN=$D IP=$IP TACKYGRAM=1 DELTAGRAM=1 DELTAGRAM_IMAGE=registry.example.org/im/deltagram:test ROOMS=mux MATRIGRAM=1 MATRIGRAM_IMAGE=registry.example.org/im/matrigram:test >/dev/null 2>&1
 mk certs-selfsigned DOMAIN=$D >/dev/null
 mk dns DOMAIN=$D IP=$IP IP6=$IP6 DELTAGRAM=1 > "$tmp/zone"
 sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p' "$state/certs/server.pem" > "$tmp/cert.pem"
@@ -100,15 +100,15 @@ check "everything as make dns says: exit 0, no WRONG line" eval '[ $rc = 0 ] && 
 check "the zone's own name server is found and asked" \
     eval 'grep -q "DNS asked of ns1.example.net, a name server of the zone $D" <<<"$out" && grep -q "^A $D ns1.example.net" "$tmp/asked"'
 check "A, AAAA, SRV, MX, SPF, DKIM, DMARC and PTR are each ok" \
-    eval 'for w in "A $D" "AAAA mux.$D" "SRV _xmpps-client._tcp.$D" "SRV _xmpp-server._tcp.mux.$D" "MX $D" "TXT $D (SPF)" "TXT deltagram._domainkey.$D (DKIM)" "TXT _dmarc.$D (DMARC)" "PTR $IP"; do grep -qF "ok     $w " <<<"$out" || { echo "      missing: $w"; exit 1; }; done'
+    eval 'for w in "A $D" "AAAA conference.$D" "SRV _xmpps-client._tcp.$D" "SRV _xmpp-server._tcp.conference.$D" "MX $D" "TXT $D (SPF)" "TXT deltagram._domainkey.$D (DKIM)" "TXT _dmarc.$D (DMARC)" "PTR $IP"; do grep -qF "ok     $w " <<<"$out" || { echo "      missing: $w"; exit 1; }; done'
 check "the mail records are checked though DELTAGRAM=1 was not given" grep -q "^ok .*MX $D" <<<"$out"
 check "IP and IP6 are those of the last make dns" grep -q "^make check: $D at $IP and $IP6" <<<"$out"
 check "UDP ports are not checkable, TCP ones ok" \
     eval 'grep -q "^--     3478/udp" <<<"$out" && grep -q "^ok     5222/tcp" <<<"$out" && grep -q "^ok     8448/tcp" <<<"$out"'
 check "a port that is a setting is probed at its value (the gateway's media links, 5444)" grep -q '^ok     5444/tcp' <<<"$out"
 check "a self-signed certificate is ok for its names, and said to be self-signed" grep -q "^ok .* on 5223 .*self-signed" <<<"$out"
-check "the certificate: the files and what is presented cover the domain, conference and mux" \
-    eval '[ "$(grep -c "^ok     certs/ covers" <<<"$out")" = 3 ] && grep -q "^ok     mux.$D on 5269" <<<"$out" && grep -q "^ok     $D on 5223" <<<"$out"'
+check "the certificate: the files and what is presented cover the domain and conference" \
+    eval '[ "$(grep -c "^ok     certs/ covers" <<<"$out")" = 2 ] && grep -q "^ok     conference.$D on 5269" <<<"$out" && grep -q "^ok     $D on 5223" <<<"$out"'
 check "no direct TLS record for servers: ok" grep -q "^ok     SRV _xmpps-server._tcp.$D" <<<"$out"
 check "the uploads' address, upload.<domain> on 443, answers: ok" \
     eval 'grep -q "^ok     https://upload.$D/files/" <<<"$out" && grep -qx "upload.$D 443 tcp upload.$D" "$tmp/probed"'
@@ -118,7 +118,7 @@ check "nothing but the stand-ins was asked: the probes went to $IP and the uploa
 sed -i "s/^A $D .*/A $D 198.51.100.1/" "$tmp/records";              spoiled "the domain's A elsewhere" "A $D .*is: 198.51.100.1; needed: $IP"
 sed -i "/^SRV _xmpp-client._tcp.$D /d" "$tmp/records";              spoiled "no SRV for clients" "SRV _xmpp-client._tcp.$D .*is: nothing; needed: 0 5 5222 $D"
 echo "SRV _xmpp-server._tcp.$D 0 5 5269 old.example.net." >> "$tmp/records"; spoiled "a second SRV target for servers" "SRV _xmpp-server._tcp.$D .*old.example.net"
-sed -i "/^AAAA mux.$D /d" "$tmp/records";                           spoiled "mux without AAAA" "AAAA mux.$D .*is: nothing; needed: $IP6"
+sed -i "/^AAAA conference.$D /d" "$tmp/records";                           spoiled "conference without AAAA" "AAAA conference.$D .*is: nothing; needed: $IP6"
 sed -i "s/^MX $D .*/MX $D 10 mail.example.net./" "$tmp/records";    spoiled "the MX elsewhere" "MX $D .*is: 10 mail.example.net; needed: 10 $D"
 sed -i "/^TXT $D \"v=spf1/d" "$tmp/records";                        spoiled "no SPF" "SPF.*is: nothing"
 sed -i "s/^TXT $D \"v=spf1.*/TXT $D \"v=spf1 include:example.net -all\"/" "$tmp/records"; spoiled "an SPF without this host" "SPF.*names this host"
@@ -155,13 +155,13 @@ check "an IPv6 address, without a port and with one" \
 
 # the certificate
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj "/CN=$D" \
-    -addext "subjectAltName=DNS:$D,DNS:conference.$D" -keyout "$tmp/k" -out "$tmp/cert.pem" 2>/dev/null
+    -addext "subjectAltName=DNS:$D" -keyout "$tmp/k" -out "$tmp/cert.pem" 2>/dev/null
 rc=0; chk $D >/dev/null || rc=$?
-check "a certificate presented without mux.<domain>: WRONG for that name alone, exit 1" \
-    eval '[ $rc = 1 ] && [ "$(count WRONG)" = 1 ] && grep -q "^WRONG  mux.$D on 5269" <<<"$out"'
+check "a certificate presented without conference.<domain>: WRONG for that name alone, exit 1" \
+    eval '[ $rc = 1 ] && [ "$(count WRONG)" = 1 ] && grep -q "^WRONG  conference.$D on 5269" <<<"$out"'
 cp "$state/certs/server.pem" "$tmp/server.pem.keep" && cat "$tmp/cert.pem" "$tmp/k" > "$state/certs/server.pem"
 rc=0; chk $D >/dev/null || rc=$?
-check "and in certs/: WRONG there too" grep -q "^WRONG  certs/ covers mux.$D" <<<"$out"
+check "and in certs/: WRONG there too" grep -q "^WRONG  certs/ covers conference.$D" <<<"$out"
 # a certificate that is right, beside the key of another
 sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p' "$tmp/server.pem.keep" | cat - "$tmp/k" > "$state/certs/server.pem"
 rc=0; chk $D >/dev/null || rc=$?
@@ -169,7 +169,7 @@ check "a certificate whose key is not in certs/ (another's is): WRONG, saying so
     eval '[ $rc = 1 ] && grep -q "^WRONG  certs/ covers $D .*the key in state/$D/certs is not its key" <<<"$out"'
 # a certificate that names everything and has run out (an OpenSSL that can date one: 3.4 on)
 if openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$D" \
-    -addext "subjectAltName=DNS:$D,DNS:conference.$D,DNS:mux.$D" -not_before 20200101000000Z -not_after 20200201000000Z \
+    -addext "subjectAltName=DNS:$D,DNS:conference.$D" -not_before 20200101000000Z -not_after 20200201000000Z \
     -keyout "$tmp/k" -out "$tmp/cert.pem" 2>/dev/null; then
     cat "$tmp/cert.pem" "$tmp/k" > "$state/certs/server.pem"
     rc=0; chk $D >/dev/null || rc=$?
@@ -185,7 +185,7 @@ cp "$tmp/server.pem.keep" "$state/certs/server.pem"; sed -n '/BEGIN CERTIFICATE/
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj "/CN=$D" \
     -addext "subjectAltName=DNS:$D,DNS:*.$D" -keyout "$tmp/k" -out "$tmp/cert.pem" 2>/dev/null
 rc=0; chk $D >/dev/null || rc=$?
-check "a certificate for the domain and *.<domain> covers every name" eval '[ $rc = 0 ] && grep -q "^ok     mux.$D on 5269" <<<"$out"'
+check "a certificate for the domain and *.<domain> covers every name" eval '[ $rc = 0 ] && grep -q "^ok     conference.$D on 5269" <<<"$out"'
 good; sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p' "$state/certs/server.pem" > "$tmp/cert.pem"
 
 # nothing answers

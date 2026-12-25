@@ -42,8 +42,8 @@ what people have instead.
 | our apps: who wrote, sealed; mutes; calls ring and stop; a wake for encrypted rooms | our module | our module | our plugin |
 | **Parts** | | | |
 | Telegram | yes | yes | yes; with tackygram 0.6, which an older deployment keeps, groups come as invitations |
-| MUX with voice | yes | yes | yes |
-| MUX's guests from a link | our module | our module | our plugin; a guest inside a MUX room is not tested |
+| MUX as the rooms (`ROOMS=mux`), with voice | yes | yes | yes |
+| MUX's guests from a link | our module | our module | our plugin |
 | **Files and calls** | | | |
 | uploads | 100 MiB a file | 100 MiB a file | 100 MiB a file |
 | SOCKS5 proxy for transfers between clients | yes | yes, and our module that sends the last block | no: uploads |
@@ -80,7 +80,7 @@ XEP-0402 bookmarks, XEP-0425 moderation, XEP-0449 stickers, XEP-0494 devices.
   phone whose session has ended (five minutes after its first notice, or at a
   restart) is not rung for a room until its app is opened again, unless another
   device of the person is in the room. Nothing is lost: the archive has it. For
-  rooms that ring, take MUX: `ROOMS=mux`, or `MUX=1` beside.
+  rooms that ring, take MUX before the first start: `ROOMS=mux`.
 - **Pushes while apushd is away**, or not up yet after a start, are held on all
   three servers: the latest message of each chat for two minutes, a call for
   one. On Openfire this is seen in its unit tests alone.

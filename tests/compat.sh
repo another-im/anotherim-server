@@ -67,9 +67,10 @@ copy() {    # copy FROM TO: TO is a copy of the directory FROM, whatever it was
 }
 
 # explained FILE: this tree's FILE on stdin, the differences that are meant
-# taken out, each with its reason beside it. None since 202612.1.
+# taken out, each with its reason beside it. 
 explained() {
     case $1 in
+        mux/env) sed 's/^\(# .*rewritten by every make env\))$/\1 MUX=1)/' ;;    # a comment: ROOMS=mux alone turns it on
         *) cat ;;
     esac
 }
@@ -123,7 +124,7 @@ run() {
         { cat "$tmp/out"; check "$name: $old makes it" false; return; }
     step "$old" "$name" again ${again[@]+"${again[@]}"}
     step "$old" "$name" given ${first[@]+"${first[@]}"} ${again[@]+"${again[@]}"}
-    step "$old" "$name" off TACKYGRAM=0 DELTAGRAM=0 MUX=0 PUSH_SERVICE=apushd \
+    step "$old" "$name" off TACKYGRAM=0 DELTAGRAM=0 PUSH_SERVICE=apushd \
         ${again[@]+"${again[@]}"}
     copy "$(st "$old" "$d")" "$(st new "$d")"
     for t in "$old" new; do
@@ -142,17 +143,17 @@ run() {
 
 run old plain
 run old every TACKYGRAM=1 TG_API_ID=12345 TG_API_HASH=0123abcd TACKYGRAM_CALL_PORTS=50300-50349 TACKYGRAM_TEST_DC=1 \
-    DELTAGRAM=1 LEGACY_MX=mx.example.net:25 "SMARTHOST=smtp.example.net:587 gw:pass" MUX=1 \
+    DELTAGRAM=1 LEGACY_MX=mx.example.net:25 "SMARTHOST=smtp.example.net:587 gw:pass" ROOMS=mux \
     PUSH_SERVICE=apushd CERTS=acme FCM_KEY="$tmp/fcm.json" \
     POW_DIFFICULTY=4 REGISTRATION_TIMEOUT=60 ANONYMOUS_POW=3 UPLOAD_PORT=6445 NOFILE=65536 TACKYGRAM_HTTPS_PORT=6444
-run old database SQL_HOST=db.example.org SQL_PASSWORD=sEcret-1 SQL_PORT=6432 SQL_DATABASE=chat SQL_USER=chat SQL_SSL=1 SQL_POOL=20 MUX=1
-run old first-node MODE=cluster NODE=10.0.0.1 MUX=1 "NODES=10.0.0.1 10.0.0.2" -- UPLOAD_DIR="$tmp/uploads"
+run old database SQL_HOST=db.example.org SQL_PASSWORD=sEcret-1 SQL_PORT=6432 SQL_DATABASE=chat SQL_USER=chat SQL_SSL=1 SQL_POOL=20 ROOMS=mux
+run old first-node MODE=cluster NODE=10.0.0.1 ROOMS=mux "NODES=10.0.0.1 10.0.0.2" -- UPLOAD_DIR="$tmp/uploads"
 run old node MODE=cluster NODE=10.0.0.2 SEED=10.0.0.1 SQL_HOST=10.0.0.1 ERL_DIST_PORT=4371 TACKYGRAM=1 -- PARTS_HERE=1 UPLOAD_DIR="$tmp/uploads"
 run old prosody SERVER=prosody
-run old prosody-every SERVER=prosody TACKYGRAM=1 DELTAGRAM=1 LEGACY_MX=mx.example.net:25 MUX=1 CERTS=acme USER_INVITES=1 PUSH_SERVICE=apushd \
+run old prosody-every SERVER=prosody TACKYGRAM=1 DELTAGRAM=1 LEGACY_MX=mx.example.net:25 ROOMS=mux CERTS=acme USER_INVITES=1 PUSH_SERVICE=apushd \
     REGISTRATION_TIMEOUT=infinity ANONYMOUS_POW=2 SQL_HOST=db.example.org SQL_PASSWORD=sEcret-1
 run old openfire SERVER=openfire
-run old openfire-every SERVER=openfire TACKYGRAM=1 DELTAGRAM=1 MUX=1 CERTS=acme PUSH_SERVICE=apushd HEAP=1g \
+run old openfire-every SERVER=openfire TACKYGRAM=1 DELTAGRAM=1 ROOMS=mux CERTS=acme PUSH_SERVICE=apushd HEAP=1g \
     POW_DIFFICULTY=4 ANONYMOUS_POW=2 SQL_HOST=db.example.org SQL_PASSWORD=sEcret-1 SQL_POOL=20
 # iOS push: apns.p8 put there by hand, its settings given at every make env
 d=apns.example.org
@@ -198,7 +199,7 @@ both() {    # both OLDTREE DOMAIN: every line of stdin, settings, refused by OLD
     done
 }
 d=refuse.example.org
-for t in old new; do mk $t env $d MUX=1 TACKYGRAM=1; done
+for t in old new; do mk $t env $d ROOMS=mux TACKYGRAM=1; done
 both old $d <<'LIST'
 CERTS=dns
 MUX=2

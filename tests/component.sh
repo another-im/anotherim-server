@@ -105,7 +105,7 @@ echo "      $out"
 check "with SERVER=prosody, no compose file for it: refused, naming the server that has" \
     eval 'grep -q "SERVER=prosody has no BRIDGE=1: there is no compose file for it with prosody yet" <<<"$out" && grep -q "SERVER=ejabberd does" <<<"$out" && [ ! -e "$t/state/p.$D" ]'
 echo "port=5555/tcp another thing" >> "$t/components/mux/component"
-out=$(mk env DOMAIN=$D IP=192.0.2.8 BRIDGE=1 MUX=1 || true)
+out=$(mk env DOMAIN=$D IP=192.0.2.8 BRIDGE=1 ROOMS=mux || true)
 echo "      $out"
 check "two parts on one port: refused, naming both" grep -q 'port 5555/tcp is asked for twice' <<<"$out"
 out=$(mk env DOMAIN=$D IP=192.0.2.8 SYNAPSE=1 || true)
@@ -383,7 +383,7 @@ check "with it, RESERVED_NAMES is that list" line "$t/state/ro.$D/settings.env" 
 # a cluster: what runs once (a component with a secret) runs on the hosts
 # that say so; the settings of the server are the same on all
 cl=(MODE=cluster SQL_HOST=10.0.0.9 UPLOAD_DIR="$tmp" IP=192.0.2.8 BRIDGE_TEST=1)
-mk env DOMAIN=c1.$D "${cl[@]}" NODE=10.0.0.1 MUX=1 BRIDGE=1 >/dev/null
+mk env DOMAIN=c1.$D "${cl[@]}" NODE=10.0.0.1 ROOMS=mux BRIDGE=1 >/dev/null
 c1=$t/state/c1.$D
 check "MODE=cluster: the parts run on the first host" \
     line "$c1/compose.env" COMPOSE_FILE=compose.yaml:compose.cluster.yaml:compose.mux-cluster.yaml:components/bridge/cluster.yaml:state/c1.$D/compose.nodes.yaml
@@ -469,14 +469,12 @@ refused "the uploads" MODE=cluster NODE=10.0.0.1 UPLOAD_DIR="$tmp"
 echo "      $(fenv SQL_HOST=db2.example.org | head -1 | cut -c1-400)"
 check "the refusal ends with the other way: a new start, which loses everything" grep -q 'not that word but a new start (docs/install.md: its volumes and state directory go, and everything with them)' <<<"$(fenv SQL_HOST=db2.example.org)"
 check "a procedure that is not there yet is said plainly" grep -q 'there is no procedure for it yet' <<<"$(fenv SQL_HOST=db2.example.org)"
-check "the rooms' conversion: written, not released yet, and no path named" \
-    eval 'out=$(fenv ROOMS=mux); grep -q "written, not released yet" <<<"$out" && ! grep -q "migrate/" <<<"$out"'
-out=$(fenv MUX=1 FEDERATION=off MORE_DOMAINS="b.$D d.$D" POW_DIFFICULTY=7 UPLOAD_PORT=5446 IMAGE=registry.example.org/im/knows:3 CERTS=files SQL_POOL=20 SQL_USER=other)
+out=$(fenv TACKYGRAM=1 FEDERATION=off MORE_DOMAINS="b.$D d.$D" POW_DIFFICULTY=7 UPLOAD_PORT=5446 IMAGE=registry.example.org/im/knows:3 CERTS=files SQL_POOL=20 SQL_USER=other)
 check "started: what is free changes as ever: a part on, federation, a domain added, limits, a port, an image, the database's user" \
-    eval 'grep -q ":compose.mux.yaml" "$fx/compose.env" && line "$fx/compose.env" FEDERATION=off && line "$fx/compose.env" "MORE_DOMAINS=b.$D d.$D" &&
+    eval 'grep -q ":compose.tackygram.yaml" "$fx/compose.env" && line "$fx/compose.env" FEDERATION=off && line "$fx/compose.env" "MORE_DOMAINS=b.$D d.$D" &&
           line "$fx/compose.env" IMAGE=registry.example.org/im/knows:3 && line "$fx/settings.env" EJABBERD_MACRO_POW_DIFFICULTY=7 && ! grep -q "is fixed" <<<"$out" && [ ! -e "$fx/unstarted" ]'
-fenv MUX=0 FEDERATION=on PUSH_SERVICE= >/dev/null
-check "  and back: the part off again, and no push service" eval '! grep -q compose.mux.yaml "$fx/compose.env" && line "$fx/compose.env" PUSH_SERVICE='
+fenv TACKYGRAM=0 FEDERATION=on PUSH_SERVICE= >/dev/null
+check "  and back: the part off again, and no push service" eval '! grep -q compose.tackygram.yaml "$fx/compose.env" && line "$fx/compose.env" PUSH_SERVICE='
 fenv SQL_HOST=db1.example.org SERVER=ejabberd ROOMS=muc MODE=single MORE_DOMAINS="d.$D b.$D" >/dev/null
 check "a fixed choice given as it is, is no change" eval '! grep -q "is fixed" <<<"$(fenv SQL_HOST=db1.example.org SERVER=ejabberd ROOMS=muc MODE=single)"'
 out=$(fenv SQL_HOST=db2.example.org CONVERTED=1)
@@ -499,7 +497,7 @@ check "a deployment without the mark, as every one made before, counts as starte
 mk env DOMAIN=fc.$D IP=192.0.2.8 MODE=cluster NODE=10.0.0.1 SQL_HOST=10.0.0.9 UPLOAD_DIR="$tmp" $K >/dev/null; start fc.$D
 check "the server's own fixed choice: the uploads' directory of a cluster" \
     grep -q 'UPLOAD_DIR is fixed once a deployment has started' <<<"$(mkdir -p "$tmp/u2"; mk env DOMAIN=fc.$D IP=192.0.2.8 UPLOAD_DIR="$tmp/u2" || true)"
-mk env DOMAIN=fh.$D IP=192.0.2.8 MODE=cluster NODE=10.0.0.1 UPLOAD_DIR="$tmp" MUX=1 $K >/dev/null; start fh.$D
+mk env DOMAIN=fh.$D IP=192.0.2.8 MODE=cluster NODE=10.0.0.1 UPLOAD_DIR="$tmp" ROOMS=mux $K >/dev/null; start fh.$D
 check "a started first host with the bundled database, its state copied to another host: SQL_HOST is the first's address there, and nothing is refused" \
     eval 'out=$(mk env DOMAIN=fh.$D IP=192.0.2.8 NODE=10.0.0.2 SEED=10.0.0.1 SQL_HOST=10.0.0.1 || true); ! grep -q "is fixed" <<<"$out" && line "$t/state/fh.$D/settings.env" EJABBERD_MACRO_SQL_HOST=10.0.0.1 && line "$t/state/fh.$D/compose.env" PARTS_HERE=0'
 check "and on that host it is fixed again" grep -q 'SQL_HOST is fixed' <<<"$(mk env DOMAIN=fh.$D IP=192.0.2.8 SQL_HOST=10.0.0.9 || true)"
@@ -588,7 +586,7 @@ check "and make env from a tree of another release says so in a line, with the w
     grep -q "make env: this tree is registry.example.org/im/anotherim-server:.*, the deployment runs registry.example.org/im/anotherim-server:20261224.1: make env DOMAIN=im-ejabberd.$D IP=... IMAGE=.* and make up DOMAIN=im-ejabberd.$D update it" <<<"$out"
 check "make show says the same" grep -q "this tree is .*, the deployment runs registry.example.org/im/anotherim-server:20261224.1: make env" <<<"$(mk show DOMAIN=im-ejabberd.$D)"
 # the parts' images and apushd's the same way: kept as named, and said when this tree would take another
-mk env DOMAIN=old.$D IP=192.0.2.8 MUX=1 TACKYGRAM=1 MUX_IMAGE=registry.example.org/im/mux:0.2 TACKYGRAM_IMAGE=registry.example.org/im/tackygram:0.6.4 APUSHD_IMAGE=registry.example.org/im/apushd:0.5.2 >/dev/null
+mk env DOMAIN=old.$D IP=192.0.2.8 ROOMS=mux TACKYGRAM=1 MUX_IMAGE=registry.example.org/im/mux:0.2 TACKYGRAM_IMAGE=registry.example.org/im/tackygram:0.6.4 APUSHD_IMAGE=registry.example.org/im/apushd:0.5.2 >/dev/null
 out=$(mk env DOMAIN=old.$D IP=192.0.2.8)
 check "a deployment keeps the images of MUX, the Telegram gateway and apushd that it names" \
     eval 'line "$t/state/old.$D/compose.env" MUX_IMAGE=registry.example.org/im/mux:0.2 && line "$t/state/old.$D/compose.env" TACKYGRAM_IMAGE=registry.example.org/im/tackygram:0.6.4 && line "$t/state/old.$D/compose.env" APUSHD_IMAGE=registry.example.org/im/apushd:0.5.2'
@@ -606,7 +604,7 @@ check "make publish away from a release tag pushes nothing, and says that :lates
 check "at a release tag it pushes that one name" \
     eval '[ "$(pub VERSION=20261224.1)" = "engine-would-run push registry.example.org/im/anotherim-server:20261224.1" ]'
 # Prosody: registration open behind a proof of work, off unless asked for
-mk env DOMAIN=pw.$D IP=192.0.2.8 SERVER=prosody MUX=1 >/dev/null
+mk env DOMAIN=pw.$D IP=192.0.2.8 SERVER=prosody ROOMS=mux >/dev/null
 check "SERVER=prosody: no line of the open registration or the proof of work unless given; the guests' is 6" \
     eval '! grep -q "OPEN_REGISTRATION\|POW_DIFFICULTY" "$t/state/pw.$D/settings.env" && line "$t/state/pw.$D/settings.env" ANONYMOUS_POW=6'
 mk env DOMAIN=pw.$D IP=192.0.2.8 OPEN_REGISTRATION=1 POW_DIFFICULTY=5 >/dev/null

@@ -6,7 +6,6 @@
 # (uploads, certificates, a plain push registration).
 #
 #   MUX_IMAGE=... TACKYGRAM_IMAGE=... tests/cluster-parts.sh [IMAGE]
-#   ROOMS=mux ...                 conference.<domain> is MUX
 #   PARTS="uploads certs push rooms guests telegram loss"   these alone (all)
 #
 # uploads  put on each node, read through each: nine pairs.
@@ -39,9 +38,7 @@ PARTS=${PARTS:-uploads certs push rooms guests telegram loss}
 wants() { case " $PARTS " in *" $1 "*) ;; *) return 1 ;; esac; }
 on_exit rig_cleanup
 trap 'echo "stopped by a failing command at line $LINENO"' ERR
-ROOMS=${ROOMS:-muc}
-set --; [ "$ROOMS" = muc ] || set -- ROOMS="$ROOMS"
-rig_env "$@"
+rig_env
 rig_up
 accounts ann bob carol dave fay >/dev/null
 show() { sed 's/^/      /' <<<"$out"; }

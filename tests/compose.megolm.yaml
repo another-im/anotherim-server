@@ -35,7 +35,7 @@ services:
       interval: 2s
       retries: 60
 
-  # MUX on its own component listener of ejabberd's (make env MUX=1's
+  # MUX on its own component listener of ejabberd's (make env ROOMS=mux's
   # mux/env), as compose.mux.yaml runs it in a deployment. No
   # voice server (-voice off: a voice channel's chat needs none).
   mux:

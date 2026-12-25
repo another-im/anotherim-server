@@ -1,15 +1,15 @@
 # Group rooms, MUX (https://dev.another.im/another-im/mux; Multi-User
-# eXchange), as the component mux.<domain>
-# (MUX=1 at make env): rooms that hold several channels, with members,
+# eXchange), as the rooms' service conference.<domain>, in place of the
+# server's own (ROOMS=mux at make env): rooms that hold several channels, with members,
 # roles (hats) and invite links, whose text channels every MUC client joins
 # as XEP-0045 rooms, and voice channels on the LiveKit server the image
 # runs itself (the box, its docs/in-a-box.md). It reaches its own
-# component listener at ejabberd:5348 (mux.<domain> alone, with a secret of
+# component listener at ejabberd:5348 (conference.<domain> alone, with a secret of
 # its own: ejabberd.yml), and nothing reaches it but the voice ports
 # below. It needs no privilege and no module of ejabberd's: users of this
-# server and of every other one reach mux.<domain> over XMPP, the others
+# server and of every other one reach it over XMPP, the others
 # over federation (5269), which ejabberd serves for the component's name as
-# for its own (make dns's records, the certificate naming mux.<domain>).
+# for its own (make dns's records, the certificate naming it).
 #
 # Its store is the volume `mux`, SQLite (mux.db): rooms, channels, members,
 # hats, invites and the channels' archives, and the box's secrets (the

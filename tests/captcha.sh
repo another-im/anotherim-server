@@ -6,7 +6,7 @@
 #
 #   tests/captcha.sh [ejabberd|prosody|openfire]     `make test-captcha [SERVER=openfire]`
 #
-# IMAGE, APUSHD_IMAGE and MUX_IMAGE are the images; BROWSER_IMAGE is made of
+# IMAGE and APUSHD_IMAGE are the images; BROWSER_IMAGE is made of
 # tests/captcha/browser.Dockerfile when it is not there. The clients are
 # tests/captcha/client.py and, in a browser, tests/captcha/solve.mjs. The
 # rig's network has no way out. Checked: the registration's form and a
@@ -16,8 +16,7 @@
 # answer shown, pasted into the client's form (Gajim, Dino) or sent from the
 # page (Conversations); its answers to what is no challenge; somebody from a
 # component; an invited person is asked for none, whom they invite is; a
-# challenge that runs out; the option after a restart; a guest at a
-# room's door (with MUX_IMAGE on the machine, since guests come with MUX=1); one account of an
+# challenge that runs out; the option after a restart; one account of an
 # address in ten minutes; no error in the log. KEEP=1 leaves the project. ~6 min.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -30,7 +29,6 @@ case $SERVER in ejabberd | prosody | openfire) ;; *) echo "tests/captcha.sh: $SE
 [ $SERVER != prosody ] || open="OPEN_REGISTRATION=1 USER_INVITES=1"
 IMAGE=${IMAGE:?IMAGE=<the $SERVER image>}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:0.6.0-rc2}
-MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4.0-rc2}
 BROWSER_IMAGE=${BROWSER_IMAGE:-localhost/anotherim-captcha-browser:1}
 project anotherim-captcha-test-$SERVER
 project_free
@@ -216,12 +214,9 @@ check "and the join is refused with it" has_in "$(cat "$work/out")" "join error:
 rm -rf "$work"
 
 part "a challenge that runs out" late $DOMAIN ann erin
-# guests come with MUX=1 alone
-"$ENGINE" image exists "$MUX_IMAGE" 2>/dev/null && mux=1 || mux=0
-menv REGISTRATION_TIMEOUT=600 POW_DIFFICULTY=2 MUX=$mux MUX_IMAGE="$MUX_IMAGE" >/dev/null
+menv REGISTRATION_TIMEOUT=600 POW_DIFFICULTY=2 >/dev/null
 export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$state/rig.yaml:$(tests/noports.sh "$state")
 start
-if [ $mux = 1 ]; then part "a guest" guest $DOMAIN ann; else echo "--    a guest: not tried, $MUX_IMAGE is not on this machine"; fi
 part "one account of an address in ten minutes" timeout $DOMAIN otto olga
 
 keep_log; log=$(cat "$state/server.log")

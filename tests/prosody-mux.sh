@@ -1,29 +1,24 @@
 #!/usr/bin/env bash
-# The group rooms (MUX) inside a deployment with SERVER=prosody, as a person
+# The group rooms (MUX) as the rooms of a deployment with SERVER=prosody (ROOMS=mux), as a person
 # with a stock client meets them; MUX's own suites test MUX, this tests the
 # deployment around it.
 #
-#   tests/prosody-mux.sh [side|rooms]     IMAGE, APUSHD_IMAGE, MUX_IMAGE are the images to run
-#
-#   side    MUX=1: mux.<domain> beside Prosody's own rooms on conference.<domain>
-#   rooms   ROOMS=mux: MUX is conference.<domain>, Prosody's own rooms are not loaded
+#   tests/prosody-mux.sh     IMAGE, APUSHD_IMAGE, MUX_IMAGE are the images to run
 #
 # The image's configuration is what runs (and this tree's mod_apush.lua over
 # the image's), with SASL PLAIN allowed (the stock
 # client of these checks logs in with it). Nothing is published on the host.
 #
-# Checked: MUX connects under the name of the mode; a room made the stock
-# way (entering an address nobody has) is measured, not judged (it depends
-# on the MUX version and its policy), one made by MUX's own request must
-# work; a stock client speaks there and another reads the archive; in side
-# mode Prosody's own rooms still work beside it. Push, measured: a phone
+# Checked: MUX connects as conference.<domain>; a room made the stock
+# way (entering an address nobody has) and one made by MUX's own request; a
+# stock client speaks there and another reads the archive. Push, measured: a phone
 # hibernating (XEP-0198) inside the MUX room, registered as another.im's
 # and as any app does it, for a message and a mention; and two members who
 # are NOT in the room (subscribed by MUC/Sub, logged out), for a message:
 # what lies in their offline store and what is pushed. A member at MUX's
 # level mentions, logged out: nothing for a message, one push when named.
 # Encrypted lines with a room on mentions only (the sealed wake): signed out in
-# the MUX room, and held in Prosody's own. A phone signed out while a desktop
+# the MUX room. A phone signed out while a desktop
 # of its account is online outside the MUX room, and while it stands in a room. MUX stopped and
 # started: it connects again, the room and its archive are there. KEEP=1
 # leaves it running.
@@ -32,8 +27,6 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
-MODE=${1:-side}
-case $MODE in side|rooms) ;; *) echo "usage: $0 [side|rooms]" >&2; exit 2 ;; esac
 IMAGE=${IMAGE:?} APUSHD_IMAGE=${APUSHD_IMAGE:?} MUX_IMAGE=${MUX_IMAGE:?}
 DOMAIN=${COMBO_DOMAIN:-pmux.test} IP=192.0.2.62
 state=$root/state/$DOMAIN
@@ -60,7 +53,7 @@ on_exit cleanup
 [ ! -f "$state/combo.yaml" ] || compose down -v >/dev/null 2>&1 || true
 wipe
 
-mk env SERVER=prosody IP=$IP REGISTRATION_TIMEOUT=infinity ANONYMOUS_POW=1 MUX=1 $([ $MODE = side ] || echo ROOMS=mux) \
+mk env SERVER=prosody IP=$IP REGISTRATION_TIMEOUT=infinity ANONYMOUS_POW=1 ROOMS=mux \
     IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" MUX_IMAGE="$MUX_IMAGE" 2>&1 | sed 's/^/      /'
 mk certs-selfsigned >/dev/null
 cfg=$state/combo.cfg.lua
@@ -79,8 +72,7 @@ s = json.load(open(sys.argv[1]))
 s["pushModules"]["demo"] = {"type": "demo"}
 json.dump(s, open(sys.argv[1], "w"), indent=2)
 PY
-svc=$([ $MODE = side ] && echo mux || echo conference).$DOMAIN
-echo "      $MODE: MUX $MUX_IMAGE is $svc"
+svc=conference.$DOMAIN
 
 compose up -d >/dev/null 2>&1 || true
 up() { pctl shell "server:version()" >/dev/null 2>&1; }
@@ -89,23 +81,18 @@ check "Prosody runs" wait_for 120 up
 wait_for 150 logged mux "connected as $svc" || true
 check "MUX is connected as $svc" logged mux "connected as $svc"
 [ "$fail" = 0 ] || { compose logs --tail 30 mux; exit 1; }
-for u in ann bob carol faye dave frank olga pia mona rhea sam hugo tess ulla vera wade xena yuri; do pctl register $u $DOMAIN secret-$u >/dev/null 2>&1; done
+for u in ann bob carol faye dave frank olga pia mona rhea sam tess ulla vera wade; do pctl register $u $DOMAIN secret-$u >/dev/null 2>&1; done
 
 # --- rooms
 # as a client does it: it enters an address nobody has and, told that the room is new (201), sends the settings form
-out=$(c room ann@$DOMAIN secret-ann stock@$svc ann | tail -2; c groupchat ann@$DOMAIN secret-ann stock@$svc ann "made the stock way" | tail -1)
-note "a room made the stock way, by entering stock@$svc and sending its form ($(sed -n 's/^MUX_POLICY_CREATE_BY_PRESENCE=/the frame set create-by-presence to /p' "$state/mux/env")): $(tr '\n' ' ' <<<"$out" | cut -c1-200)"
-out=$(c mammuc bob@$DOMAIN secret-bob stock@$svc bob | tail -3)
-note "and read by another: $(tr '\n' ' ' <<<"$out" | cut -c1-200)"
+out=$(c ownroom ann@$DOMAIN secret-ann stock@$svc ann "made the stock way"; c mammuc bob@$DOMAIN secret-bob stock@$svc bob)
+check "a room made the stock way, by entering an unused address and sending its form, and read by another" \
+    eval 'has "made: result" && matches "^archived stock@.*made the stock way"'
 out=$(c muxroom ann@$DOMAIN secret-ann $svc lounge)
 check "a room made by MUX's own request ($out)" matches "^created lounge@$svc"
 room=lounge@$svc
 out=$(c groupchat ann@$DOMAIN secret-ann $room ann "hello mux"; c mammuc bob@$DOMAIN secret-bob $room bob)
 check "a stock client speaks there and another reads its archive" matches "^archived lounge@.*hello mux"
-if [ $MODE = side ]; then
-    out=$(c groupchat ann@$DOMAIN secret-ann own@conference.$DOMAIN ann "hello muc"; c mammuc bob@$DOMAIN secret-bob own@conference.$DOMAIN bob)
-    check "Prosody's own rooms beside it: a room made by joining, its archive read" matches "^archived own@conference.*hello muc"
-fi
 out=$(c services ann@$DOMAIN secret-ann)
 note "the domain's services: $(sed -n 's/^items: //p' <<<"$out")"
 
@@ -242,10 +229,9 @@ within() {      # within ROOM ALL ONLY WHAT
     check "a desktop standing in $what, the account's own lines from another device: none for them [$t] [$v]" [ "$t / $v" = "message+1 read+1 / read+1" ]
 }
 within $room vera wade "the MUX room"
-[ $MODE != side ] || within own@conference.$DOMAIN xena yuri "Prosody's own room"
 
-# --- the sealed wake: encrypted lines in a room on mentions only. rhea is signed out, in the MUX room; hugo's
-# session is held, in Prosody's own (side mode); both phones asked for it (apushSealed). sam's, as rhea's, did not.
+# --- the sealed wake: encrypted lines in a room on mentions only. rhea is signed out, in the MUX room;
+# her phone asked for it (apushSealed), sam's did not.
 PRIV=0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20
 gap=16      # an apushd that does not know apushSealed lets one wake-up through per 15 seconds and phone
 summaries() {       # summaries TOKEN: what was pushed to it, opened, one JSON a line
@@ -286,11 +272,6 @@ enable rhea offline "${apush_fields[@]}" apushSealed=1 "apushMentionsOnly=$room 
 enable sam offline "${apush_fields[@]}" "apushMentionsOnly=$room sam" >/dev/null
 sealed_row rhea $room "a member of the MUX room, signed out"
 check "the phone that did not ask gets none of them ($(kinds tok-sam))" [ "$(kinds tok-sam)" = "message=0 wake=0 sealed=0 call=0 read=0 callend=0" ]
-if [ $MODE = side ]; then
-    out=$(enable hugo hibernate "join=own@conference.$DOMAIN/hugo" "${apush_fields[@]}" apushSealed=1 "apushMentionsOnly=own@conference.$DOMAIN hugo")
-    check "a phone held in Prosody's own room enables push" matches "^push: result"
-    sealed_row hugo own@conference.$DOMAIN "a held session in Prosody's own room"
-fi
 
 # --- MUX away and back
 compose stop mux >/dev/null 2>&1

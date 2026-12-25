@@ -9,7 +9,7 @@ make up  DOMAIN=chat.example.org
 
 `make env` checks everything before it writes, so a refused one changes
 nothing. It keeps every setting you do not name, all secrets and all keys. A
-part is turned off with `0` (`MUX=0`); its data stays.
+part is turned off with `0` (`TACKYGRAM=0`); its data stays.
 
 **Fixed** in the last column: the choice decides where data lies or who an
 address is. Until the first `make up` you may change it. After that `make env`
@@ -29,7 +29,7 @@ deployment holds nothing you keep, start over: [install.md](install.md),
 | `ACME_URL` | the ACME directory, with `CERTS=acme` | Let's Encrypt's | free |
 | `FEDERATION` | `on`, `off`, or the domains it is with ([federation-domains.md](federation-domains.md)) | `on` | free |
 | `MORE_DOMAINS` | more domains on the one server; ejabberd alone | none | adding is free, taking out is fixed |
-| `ROOMS` | `muc`: the server's rooms; `mux`: MUX in their place ([rooms.md](rooms.md)) | `muc` | fixed |
+| `ROOMS` | `muc`: the server's rooms; `mux`: MUX in their place, never beside them ([rooms.md](rooms.md)) | `muc` | fixed |
 | `ROOMS_BY_JOIN` | with `ROOMS=mux`: 1 lets a client make a room by joining an unused address | 1 on a new deployment, else 0 | free |
 | `ROOMS_DOMAINS` | with `ROOMS=mux` and `MORE_DOMAINS`: the domains that have rooms | all | taking out is fixed |
 | `PROTOCOLS` | a short way to the parts: `xmpp`, `imap`, `matrix`. Nothing is released behind the last two ([not-yet.md](not-yet.md)) | `xmpp` | free |
@@ -93,8 +93,7 @@ alone. Later, change them inside it first (`ALTER USER`).
 |---|---|---|---|
 | `WEB` | 1: the web client at `https://web.<domain>` ([web.md](web.md)) | 0 | free |
 | `WEB_PORT` | its port on the host's loopback, for your proxy | 5446 | free |
-| `MUX` | 1: the group rooms ([rooms.md](rooms.md)) | 0 | free |
-| `MUX_WEB` | the web app that takes the rooms' guests; empty for none | `https://web.<domain>/` | free |
+| `MUX_WEB` | with `ROOMS=mux`: the web app that takes the rooms' guests; empty for none | `https://web.<domain>/` | free |
 | `TACKYGRAM` | 1: the Telegram gateway ([telegram.md](telegram.md)) | 0 | free |
 | `TG_API_ID`, `TG_API_HASH` | your application's, from https://my.telegram.org | none | free |
 | `TACKYGRAM_HTTPS_PORT` | the port of its media links | 5444 | free |

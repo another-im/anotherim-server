@@ -69,8 +69,8 @@ these pages.
   a minute, and their apps reconnect.
 - When nothing changed it touches no container.
 
-Turning MUX on or off makes the server's container anew. Turning the Telegram
-gateway on or off does not on ejabberd.
+Turning the Telegram gateway on or off makes the server's container anew, but
+not on ejabberd.
 
 Compose by hand works too, but does none of this:
 `docker compose --env-file state/<domain>/compose.env up -d`.

@@ -15,7 +15,7 @@ parts=; [ -z "${MUX_IMAGE:-}" ] || parts=mux
 [ -z "${TACKYGRAM_IMAGE:-}" ] || parts=${parts:+$parts,}tackygram
 [ -z "$parts" ] || export COMPOSE_PROFILES=$parts COMPOSE_FILE=$COMPOSE_FILE:$here/compose.cluster-parts.yaml
 net=${COMPOSE_PROJECT_NAME}_default
-mux=mux.$DOMAIN; [ "${ROOMS:-muc}" = muc ] || mux=conference.$DOMAIN    # ROOMS=mux: MUX is the rooms' service
+mux=conference.$DOMAIN    # with MUX_IMAGE: ROOMS=mux
 work=$(mktemp -d)
 bg_pids=()
 compose() { $COMPOSE "$@"; }
@@ -71,7 +71,7 @@ room_on() {
 }
 # rig_env SETTING...: make env, the certificate, apushd's demo module (it logs each push)
 rig_env() {
-    make_env IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" ${MUX_IMAGE:+MUX=1 MUX_IMAGE="$MUX_IMAGE"} \
+    make_env IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" ${MUX_IMAGE:+ROOMS=mux MUX_IMAGE="$MUX_IMAGE"} \
         ${TACKYGRAM_IMAGE:+TACKYGRAM=1 TG_API_ID=1 TG_API_HASH=x TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE"} "$@" 2>"$work/env.log" ||
         { cat "$work/env.log"; exit 1; }
     certs
@@ -110,19 +110,17 @@ sum() {
     awk -v kind="$1" -v col="$2" '$1 == "phase" { for (i = 1; i <= NF; i++) if ($i == col) c = i }
         c && $2 == kind && $1 != "vanish" && $1 != "total" && NF >= 14 { n += $c } END { print n + 0 }' "$people_log"
 }
-# people_start: the accounts, the rooms, and everybody in them (MUX_IMAGE: a room of MUX's too)
+# people_start: the accounts, the rooms, and everybody in them (MUX_IMAGE: MUX's)
 people_start() {
     accounts w1 w2 w3 r1 r2 r3 $(for p in 1 2 3 4 5 6 7 8 9; do for w in 1 2 3; do echo "o${p}w$w"; done; done) >/dev/null
-    local rooms=
-    kinds=
-    if [ "${ROOMS:-muc}" = muc ]; then
+    local rooms
+    if [ -z "${MUX_IMAGE:-}" ]; then
         x mucroom ejabberd1 5223 "w1@$DOMAIN" secret-w1 "loss@conference.$DOMAIN" w1 >/dev/null
         rooms=muc=loss@conference.$DOMAIN kinds=muc
-    fi
-    if [ -n "${MUX_IMAGE:-}" ]; then
+    else
         wait_for 60 eval '[ "$(mux_said "connected as $mux")" -gt 0 ]' || true
         echo "      MUX $MUX_IMAGE: $(x muxroom ejabberd1 5223 "w1@$DOMAIN" secret-w1 "$mux" loss 2>&1 | tail -1 || true)"
-        rooms=${rooms:+$rooms,}mux=loss@$mux kinds="$kinds mux"
+        rooms=mux=loss@$mux kinds=mux
     fi
     names=
     mkfifo "$work/in"

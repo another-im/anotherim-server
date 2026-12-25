@@ -330,7 +330,7 @@ done
 
 # --- CERTS=acme, with the parts whose images are here
 parts=()
-! "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1 || parts+=(MUX=1)
+! "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1 || parts+=(ROOMS=mux CONVERTED=1 ROOMS_BY_JOIN=1)   # the rooms of its own are left behind
 ! "$ENGINE" image inspect "$TACKYGRAM_IMAGE" >/dev/null 2>&1 || parts+=(TACKYGRAM=1 TG_API_ID=1 TG_API_HASH=x)
 ! "$ENGINE" image inspect "$DELTAGRAM_IMAGE" >/dev/null 2>&1 || parts+=(DELTAGRAM=1)
 echo "      with CERTS=acme ${parts[*]:-and no optional part (their images are not here)}"
@@ -357,15 +357,14 @@ check "a renewed one is served" wait_for 90 changed
 check "without a restart" [ "$(started)" = "$t0" ]
 out=$(c cinvite ann@$DOMAIN secret-ann)
 check "with USER_INVITES=1 an account's invitation makes an account" has "invite: account too"
-case " ${parts[*]:-} " in *" MUX=1 "*)
+case " ${parts[*]:-} " in *" ROOMS=mux "*)
     mux=1
-    wait_for 90 logged mux "connected as mux.$DOMAIN" || true
-    check "the group rooms' component is connected, its certificate copied" logged mux "connected as mux.$DOMAIN"
-    out=$(c muxroom ann@$DOMAIN secret-ann mux.$DOMAIN lounge)
-    check "a user makes a room there ($out)" matches '^created lounge@mux'
-    out=$(c groupchat ann@$DOMAIN secret-ann lounge@mux.$DOMAIN ann "hello mux"; c mammuc bob@$DOMAIN secret-bob lounge@mux.$DOMAIN bob)
-    check "and another reads its archive" matches '^archived lounge@mux.*hello mux'
-    check "the certificate names mux.$DOMAIN" names mux.$DOMAIN
+    wait_for 90 logged mux "connected as conference.$DOMAIN" || true
+    check "the group rooms' component is connected, its certificate copied" logged mux "connected as conference.$DOMAIN"
+    out=$(c muxroom ann@$DOMAIN secret-ann conference.$DOMAIN lounge)
+    check "a user makes a room there ($out)" matches '^created lounge@conference'
+    out=$(c groupchat ann@$DOMAIN secret-ann lounge@conference.$DOMAIN ann "hello mux"; c mammuc bob@$DOMAIN secret-bob lounge@conference.$DOMAIN bob)
+    check "and another reads its archive" matches '^archived lounge@conference.*hello mux'
     # the rooms' guests (tests/guests.sh has the same for ejabberd)
     kept() { compose exec -T postgres psql -qAt -U prosody -c "select count(*) from (select \"user\" from prosody union all select \"user\" from prosodyarchive) as x where \"user\" = '$1'"; }
     out=$(c anon $DOMAIN nopow; c anon $DOMAIN wrong; c anon $DOMAIN pow; c anon2 $DOMAIN pow)
@@ -373,23 +372,23 @@ case " ${parts[*]:-} " in *" MUX=1 "*)
     check "an anonymous login wants the proof of work, over SASL and SASL2 (Bind 2, no token)" \
         eval '[ "$(grep -c "refused not-authorized (proof of work required)" <<<"$out")" = 2 ] &&
               has "anonymous: accepted" "anonymous2: accepted" "bind2: bound" "token: none"'
-    client guest localhost 5223 $DOMAIN ann@$DOMAIN room@conference.$DOMAIN lounge@mux.$DOMAIN 60 > "$state/guest.log" 2>&1 &
+    client guest localhost 5223 $DOMAIN ann@$DOMAIN lounge@conference.$DOMAIN - 60 > "$state/guest.log" 2>&1 &
     held=$!
     wait_for 90 grep -q '^ready \|Traceback' "$state/guest.log" || true
     out=$(cat "$state/guest.log")
     sed 's/^/      /' <<<"$out"
     guest=$(sed -n "s/^ready \([^@]*\)@.*/\1/p" <<<"$out")
-    check "a guest ($guest) speaks in a room and in a MUX channel" \
-        eval '[[ "$guest" =~ ^[0-9]{16,}$ ]] && has "room@conference.$DOMAIN message: echoed" "lounge@mux.$DOMAIN message: echoed"'
+    check "a guest ($guest) speaks in a room" \
+        eval '[[ "$guest" =~ ^[0-9]{16,}$ ]] && has "lounge@conference.$DOMAIN message: echoed"'
     check "the fence: nobody else, no other server, no gateway, push, TURN, invitation, password, upload, node, room" \
         eval '[ "$(grep -c "^fence .*: error not-allowed" <<<"$out")" = 8 ] && has "invite create-account: error not-allowed" \
               "password change: error not-allowed" "upload slot: error not-allowed" "pubsub node: error not-allowed" &&
-              matches "^room create: join refused .*Room creation is denied"'
+              matches "^room create: join refused .*Guests may not create rooms"'
     check "what it stores is kept while it is there" [ "$(kept "$guest")" -gt 0 ]
     wait $held || true
     sleep 3
     check "and gone when it leaves" [ "$(kept "$guest")" = 0 ]
-    client guest localhost 5223 $DOMAIN ann@$DOMAIN room@conference.$DOMAIN - 100 > "$state/guest.log" 2>&1 &
+    client guest localhost 5223 $DOMAIN ann@$DOMAIN lounge@conference.$DOMAIN - 100 > "$state/guest.log" 2>&1 &
     held=$!
     wait_for 90 grep -q '^ready \|Traceback' "$state/guest.log" || true
     guest=$(sed -n "s/^ready \([^@]*\)@.*/\1/p" "$state/guest.log")
@@ -434,7 +433,7 @@ case " ${parts[*]:-} " in *" TACKYGRAM=1 "*)
     out=$(client pepnodes localhost 5350 telegram.$DOMAIN "$(secret TELEGRAM_SECRET)" ann@$DOMAIN secret-ann 2>&1 || true)
     check "of pubsub it reaches ann's bookmarks alone, and no OMEMO device list" pep_nodes "$out" telegram
     [ -z "${mux:-}" ] ||
-        check "MUX's name is granted nothing" [ "$(client component localhost 5348 mux.$DOMAIN "$(secret MUX_SECRET)" | xargs)" = "handshake: ok privilege: none" ] ;;
+        check "MUX's name is granted nothing" [ "$(client component localhost 5348 conference.$DOMAIN "$(secret MUX_SECRET)" | xargs)" = "handshake: ok privilege: none" ] ;;
 esac
 case " ${parts[*]:-} " in *" DELTAGRAM=1 "*)
     wait_for 60 logged deltagram "connected as delta.$DOMAIN" || true

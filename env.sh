@@ -21,7 +21,7 @@
 #               is ejabberd's). What a server has none of is refused.
 #               A state directory of a release before 202612.1 is refused.
 #   the parts   a directory under components/, each with its switch:
-#               TACKYGRAM, DELTAGRAM, MATRIGRAM, MUX (1 or 0). On when
+#               TACKYGRAM, DELTAGRAM, MATRIGRAM (1 or 0). On when
 #               compose.env's COMPOSE_FILE names its file. A part the server
 #               cannot carry is refused, with the servers that can.
 #   PROTOCOLS   the protocols the deployment speaks, by name: the server's
@@ -39,9 +39,10 @@
 #               server has one domain it is refused.
 #   ROOMS       what serves the rooms, conference.<domain>: muc (the
 #               default), the server's own; or mux, the group rooms'
-#               component in their place (it implies MUX=1; the server's
-#               own rooms are then not loaded, and mux.<domain> is not
-#               used). With MORE_DOMAINS one MUX a domain, each
+#               component in their place, never beside them (the server's
+#               own rooms are then not loaded; MUX=1 is refused, and a
+#               deployment of 202612.1 that has both must choose:
+#               frame.sh, both_rooms). With MORE_DOMAINS one MUX a domain, each
 #               conference.<its domain> with a secret, a store and a
 #               container of its own; ROOMS_DOMAINS names the domains that
 #               have one (not given: all; the first always), and a domain
@@ -49,10 +50,11 @@
 #               first domain's MUX's alone. Kept in compose.env when not muc. A change on a
 #               deployment there is leaves its rooms behind and is refused
 #               once it has started (the file `choices`: what is fixed then,
-#               and CONVERTED=1, the operator's word that the data was moved).
+#               and CONVERTED=1, the operator's word that the data was moved
+#               or that they give the rooms up).
 #               ROOMS_BY_JOIN (the part's own, components/mux/env.sh): 1
 #               or 0, whether a client makes a room by entering an unused
-#               address; 1 for a deployment made new, 0 after a conversion.
+#               address; 1 for a deployment made new, 0 where rooms were left behind.
 #   FEDERATION  on (the default), off, or the domains federation is with
 #               (spaces or commas; their subdomains too; the deployment's
 #               own names always). XMPP's. Kept in compose.env when not on.
@@ -153,10 +155,20 @@ done
 switches
 gone_parts
 
-# --- ROOMS: the server's own rooms (muc), or a part in their place
+# --- ROOMS: the server's own rooms (muc), or a part in their place; one or
+# the other, never both, so ROOMS alone turns such a part on
 # (an empty ROOMS= is not given: it must not be a way from a part back to
 # the server's own rooms past the fixed choices)
+both=$(both_rooms)
+[ -z "$both" ] || [ -n "${ROOMS:-}" ] || die "$(both_words "$both"). Nothing was written"
 rooms=$(pick compose.env ROOMS muc)
+for c in $(components); do
+    cget "$c" rooms_as >/dev/null || continue
+    sw=$(cget "$c" switch)
+    ! has_word "$c" $given || rooms_alone "$c" 1
+    eval "$sw="
+done
+[ -z "$both" ] || [ "$rooms" != muc ] || echo "make env: rooms: the server's own alone from the next make up on; $(cget "$both" title) stops, and its rooms with it. They stay in the volume $both" >&2
 if [ "$rooms" != muc ]; then
     cget "$rooms" rooms_as >/dev/null 2>&1 ||
         die "ROOMS is muc or $(for c in $(components); do ! cget "$c" rooms_as >/dev/null || echo "$c"; done | paste -sd, - | sed 's/,/, /g; s/, \([^,]*\)$/ or \1/'), not '$rooms'"
@@ -251,7 +263,7 @@ for c in $(components); do
     fi
     if img=$(cget "$c" image); then
         # the image: IMAGE_NAME as given, else the deployment's own, else
-        # REGISTRY's (image_default=; image_rooms= as the rooms). A part whose
+        # REGISTRY's (image_default=). A part whose
         # image is not released yet (awaits=) has no default: it is taken
         # with an image given, or as the deployment has it, and else refused.
         # (a deployment that keeps another image than this tree would take is told: the newer one may be a security release)

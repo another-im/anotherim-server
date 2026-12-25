@@ -1,9 +1,9 @@
 # Guests
 
-With `MUX=1` or `ROOMS=mux` a person without an account opens a room's link in
+With `ROOMS=mux` ([rooms.md](rooms.md)) a person without an account opens a room's link in
 the web app and is in. They log in anonymously (SASL ANONYMOUS) on the domain
-itself and are gone when they leave. No DNS record is needed. Without MUX the
-server takes no anonymous logins.
+itself and are gone when they leave. No DNS record is needed. With
+`ROOMS=muc`, the default, there are no guests: the server takes no anonymous logins.
 
 | | ejabberd | Prosody | Openfire |
 |---|---|---|---|
@@ -22,8 +22,9 @@ node counts by itself.
 
 ## What a guest may do
 
-- Write to the rooms: `conference.<domain>` and `mux.<domain>`. In MUX's rooms
-  they carry the role `guest`.
+- Write to the rooms at `conference.<domain>`, where they carry the role `guest`.
+  A room takes guests when its owner allows it in our apps; one made by joining,
+  from Conversations or Gajim, is closed to them until then.
 - Ask the server the plain questions every client asks.
 
 Everything else is refused: writing to a person here or elsewhere, contacts,

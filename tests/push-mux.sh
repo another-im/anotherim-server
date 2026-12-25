@@ -3,7 +3,6 @@
 # rung by what is said in it.
 #
 #   tests/push-mux.sh [ours|noapush]    IMAGE, APUSHD_IMAGE and MUX_IMAGE are the images to run
-#                                       ROOMS=mux: MUX as conference.<domain>, else as mux.<domain>
 #
 # bob makes a public room with a second text channel (clear where the MUX
 # has clear channels, else OMEMO: what is said there then carries an
@@ -26,10 +25,8 @@
 # member there (XEP-0513, by occupant id), a message in the channel, one
 # mentioning each there. Then what our app writes in an encrypted room, a
 # mention with it or not: an OMEMO 2 envelope, its fallback body and nothing
-# else in the clear (libtacky's BuildMessageStanza), once in an encrypted
-# channel of the room and, where the server's own rooms are there, once in
-# one of those (talk@conference., off and only subscribed by MUC/Sub): it
-# rings who takes every message and not `only`; ejabberd's reason, when
+# else in the clear (libtacky's BuildMessageStanza), in an encrypted channel
+# of the room: it rings who takes every message and not `only`; ejabberd's reason, when
 # LOGLEVEL=debug shows it, is printed. A table of the pushes, then the checks. About five
 # minutes. KEEP=1, WORK as in tests/probe.sh. LOGLEVEL=debug: ejabberd's and
 # MUX's. ONLY="default" joins `only` with the room's own levels, ONLY="all
@@ -56,7 +53,7 @@ cleanup() {
 on_exit cleanup
 
 rm -rf "$state"
-make_env IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" MUX_IMAGE="$MUX_IMAGE" MUX=1 ${ROOMS:+ROOMS=$ROOMS} 2>/dev/null
+make_env IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" MUX_IMAGE="$MUX_IMAGE" ROOMS=mux 2>/dev/null
 certs
 service=$(sed -n 's/^MUX_DOMAIN=//p' "$state/mux/env")
 conf=()
@@ -112,14 +109,6 @@ out=$(as bob "$lobby" "<create-channel xmlns='$M'><x xmlns='jabber:x:data' type=
 <field var='kind'><value>text</value></field></x></create-channel>")
 enc=$(grep -o "hall\.enc@[a-z.]*" <<<"$out" | head -1)
 check "and an encrypted one ($enc)" [ -n "$enc" ]
-muc=
-[ "$service" = "conference.$DOMAIN" ] || {      # the server's own rooms, beside
-    muc=talk@conference.$DOMAIN
-    client room localhost 5223 "bob@$DOMAIN" secret-bob "$muc" bob >/dev/null 2>&1 || true
-    for u in off only; do
-        check "$u subscribes to $muc" grep -qxF subscribed <<<"$(client room localhost 5223 "$u@$DOMAIN" "secret-$u" "$muc" $u 2>&1 || true)"
-    done
-}
 erl() {
     "$ENGINE" exec "$NAME" sh -c 'cd /opt/ejabberd-[0-9]*/bin && e=$(find .. -path "*/bin/erl" -type f | head -1) &&
         b=$(find ../releases -name start_clean.boot | head -1) &&
@@ -138,7 +127,7 @@ $([ $2 = default ] || echo "<subscribe channel='$lobby' level='$2'/><subscribe c
     check "$1 joined, level $2 ($(grep -o 'subscription [^>]*' <<<"$out" | sed 's/.*channel="\([^@]*\)@.*level="\([a-z]*\)".*/\1:\2/' | paste -sd' '))" [ -n "${occ[$1]}" ]
     [ "${3:-}" != unbookmarked ] || return 0
     # as libtacky does with -autojoin and our nick
-    for c in "$lobby" "$side" "$enc" $muc; do
+    for c in "$lobby" "$side" "$enc"; do
         as $1 "$1@$DOMAIN" "<pubsub xmlns='http://jabber.org/protocol/pubsub'><publish node='urn:xmpp:bookmarks:1'><item id='$c'>\
 <conference xmlns='urn:xmpp:bookmarks:1' autojoin='true'><nick>$1</nick></conference></item></publish><publish-options>\
 <x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE' type='hidden'><value>http://jabber.org/protocol/pubsub#publish-options</value></field>\
@@ -146,7 +135,7 @@ $([ $2 = default ] || echo "<subscribe channel='$lobby' level='$2'/><subscribe c
 <field var='pubsub#send_last_published_item'><value>never</value></field><field var='pubsub#access_model'><value>whitelist</value></field>\
 </x></publish-options></pubsub>"
     done | grep -c '^iq: result' >"$work/bookmarked"
-    check "$1 bookmarked them" [ "$(cat "$work/bookmarked")" = $([ -n "$muc" ] && echo 4 || echo 3) ]
+    check "$1 bookmarked them" [ "$(cat "$work/bookmarked")" = 3 ]
 }
 : >"$work/joined"
 join off all; join men mentions; join only ${ONLY:-all}
@@ -159,7 +148,7 @@ app() {         # app USER [FIELD...]: our app's registration
     f=("apushEncryptionPublicKey=$pub" apushCalls=also "$@")
     phones+=("$u,offline,push.$DOMAIN,app-$u,pushModule=demo,$(IFS=,; echo "${f[*]}")")
 }
-app off; app men "apushMentionsOnly=$lobby men|$side men|$enc men"; app only "apushMentionsOnly=$lobby only|$side only|$enc only${muc:+|$muc only}"
+app off; app men "apushMentionsOnly=$lobby men|$side men|$enc men"; app only "apushMentionsOnly=$lobby only|$side only|$enc only"
 phones+=("off,offline,telegram.$DOMAIN,conv-off,secret=s3cr3t" "off,offline,telegram.$DOMAIN,noform-off")
 phones+=("old,offline,telegram.$DOMAIN,conv-old,secret=s3cr3t,join=$lobby/old" "held,hibernated,telegram.$DOMAIN,conv-held,secret=s3cr3t,join=$lobby/held")
 nclient fleet fleet localhost 5223 "$DOMAIN" 1 "${phones[@]}" >"$work/fleet" 2>&1 || true
@@ -222,7 +211,6 @@ sealedstep() {  # sealedstep NAME ROOM: an envelope there, counted, ejabberd's w
     reasons | tail -n +$((before + 1)) | sed 's/^/      ejabberd: /'
 }
 sealedstep enc "$enc"
-[ -z "$muc" ] || sealedstep muc "$muc"
 is() { [ "${n[$1]}" = "$2" ]; }
 for c in lobby side; do
     for r in app-off conv-off noform-off; do check "$c: level all, a message rings $r once (${n[$c-$r]})" is $c-$r 1; done
@@ -233,10 +221,8 @@ for c in lobby side; do
         check "$c: $u's mention is flagged in the summary" eval '[ "${n[$c-mention-app-$u]}" -ge 1 ] && grep "^$c $u " "$work/summaries" | grep -q "\"mention\":true"'
     done
 done
-for c in enc ${muc:+muc}; do
-    check "$c: an envelope with nothing else in the clear rings who takes every message once (${n[$c-app-off]})" is $c-app-off 1
-    [ "$mode" != ours ] || check "$c: and not the mentions-only member (${n[$c-app-only]})" is $c-app-only 0
-done
+check "enc: an envelope with nothing else in the clear rings who takes every message once (${n[enc-app-off]})" is enc-app-off 1
+[ "$mode" != ours ] || check "enc: and not the mentions-only member (${n[enc-app-only]})" is enc-app-only 0
 check "an ordinary client hibernated in the lobby is rung by its messages (${n[lobby-conv-held]}, ${n[lobby-mention-conv-held]})" \
     [ "${n[lobby-conv-held]}" -ge 1 -a "${n[lobby-mention-conv-held]}" -ge 1 ]
 echo "note  an ordinary client that left the lobby offline: ${n[lobby-conv-old]} by a message, ${n[lobby-mention-conv-old]} by a mention"

@@ -135,3 +135,4 @@ runs=$(saved compose.env IMAGE || :)
 [ -z "${IMAGE_DEFAULT:-}" ] || [ -z "$runs" ] || [ "$runs" = "$IMAGE_DEFAULT" ] ||
     row "" "this tree is $IMAGE_DEFAULT, the deployment runs $runs: make env DOMAIN=$DOMAIN IP=... IMAGE=$IMAGE_DEFAULT and make up DOMAIN=$DOMAIN update it"
 old=$(before_202612); [ -z "$old" ] || row "" "$old"
+both=$(both_rooms); [ -z "$both" ] || row "" "$(both_words "$both")"

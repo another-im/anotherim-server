@@ -1,30 +1,25 @@
-# The group rooms, MUX (https://dev.another.im/another-im/mux): mux.<domain>.
+# The group rooms, MUX (https://dev.another.im/another-im/mux): the rooms' service,
+# conference.<domain>, in place of the server's own (ROOMS=mux), and never beside it.
 # docs/components.md describes the keys.
 title=the group rooms (MUX)
+# (its switch is the frame's own: ROOMS turns it on, and MUX=1 is refused)
 switch=MUX
 order=30
 needs=component
 # with anonymous logins on the server, the rooms' guests come in by a link
 uses=anonymous
-guests=mux
-# ROOMS=mux: it is the rooms' service, conference.<domain>, in place of the
-# server's own
+guests=1
 rooms_as=conference
 # with more domains one instance a domain (env.sh here: mux_secrets, mux_files, mux_write)
 rooms_many=1
 # its own fixed choice (the file `choices` says how these lines read): a
 # domain that has rooms keeps them
-fixed=ROOMS_DOMAINS compose.env list @DOMAINS the rooms of %s would be left behind in their MUX's store, which would not be run any more | the rooms' conversion is written, not released yet
-domains_note=the accounts of the other domains are to it users of another server
+fixed=ROOMS_DOMAINS compose.env list @DOMAINS the rooms of %s would be left behind in their MUX's store, which would not be run any more | nothing moves a room from one service to the other
 rooms_note=Meant for MUX 0.4.0 on: an older MUX lets no ordinary client (Conversations, Gajim, Dino, Monal) make a room.
 image=MUX_IMAGE
-# under REGISTRY, when none is given and the deployment names none: the 0.3
-# line beside the server's own rooms; as the rooms (ROOMS=mux) the 0.4
-# line, whose rooms an ordinary client can make, a pre-release for now.
-# When 0.4.0 is out the two become one and the note goes.
+# under REGISTRY, when none is given and the deployment names none
 image_default=mux:0.4.0-rc2
-image_rooms=mux:0.4.0-rc2
-image_rooms_note=a pre-release of MUX
+image_note=a pre-release of MUX
 secret=MUX_COMPONENT m mux
 component_port=5348
 compose_ejabberd=compose.mux.yaml
@@ -33,9 +28,8 @@ compose_ejabberd_acme=compose.mux-acme.yaml
 compose_prosody=compose.prosody-mux.yaml
 compose_openfire=compose.openfire-mux.yaml
 # names: LABEL federated|host NOTE (federated: other servers reach it, so SRV and the certificate)
-name=mux federated the group rooms (MUX=1), which other servers reach on 5269;
 name=sfu host the voice signalling, your TLS proxy to 127.0.0.1:7880 (docs/rooms.md)
-port=50000-50200/udp the group rooms' voice (MUX=1), 50000-50200
-port=3479/udp the group rooms' TURN (MUX=1), 3479
+port=50000-50200/udp the group rooms' voice (ROOMS=mux), 50000-50200
+port=3479/udp the group rooms' TURN (ROOMS=mux), 3479
 port=7881/tcp the group rooms' voice over TCP
 port=5349/tcp the group rooms' TURN over TLS

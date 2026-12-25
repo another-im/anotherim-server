@@ -2,7 +2,7 @@
 
 ```sh
 make test                                             # the modules' unit tests, in the image's build
-make test-ejabberd SETTINGS="MUX=1 TACKYGRAM=1"       # a deployment with these settings, used as a person uses it
+make test-ejabberd SETTINGS="ROOMS=mux TACKYGRAM=1"   # a deployment with these settings, used as a person uses it
 ```
 
 Everything runs in containers. The live tests make deployments and take them
@@ -29,7 +29,7 @@ every check holds.
 
 | `make` | tests |
 |---|---|
-| `test-ejabberd [SETTINGS=]`, `test-prosody`, `test-openfire` | one person's day on each server; about 6 minutes. `SETTINGS="MUX=1 TACKYGRAM=1"`: with those parts |
+| `test-ejabberd [SETTINGS=]`, `test-prosody`, `test-openfire` | one person's day on each server; about 6 minutes. `SETTINGS="ROOMS=mux TACKYGRAM=1"`: with those parts |
 | `test-switch [SERVER=]` | parts turned on and off, with data in it |
 | `test-web [SERVER=] BROWSER_IMAGE=` | the web client in a real browser, two people, no internet |
 | `test-alone [SERVER=]` | each container killed, all restarted in any order: everything is back by itself |
@@ -39,7 +39,7 @@ every check holds.
 | `test-message-bounds [SERVER=]` | the limit on the size and structure of a message, beside another server |
 | `test-acme` | `CERTS=acme` against a test authority |
 | `test-captcha [SERVER=]` | the proof of work before a registration and a room, its web page in a browser, invitations; about 6 minutes |
-| `test-prosody-mux [ROOMS_AS=side\|rooms]`, `test-prosody-combos [PUSH=] [OURS=]` | Prosody with MUX; by combination of modules |
+| `test-prosody-mux`, `test-prosody-combos [PUSH=] [OURS=]` | Prosody with MUX as its rooms; by combination of modules |
 
 ## One subject on ejabberd
 
