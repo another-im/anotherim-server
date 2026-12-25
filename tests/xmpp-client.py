@@ -4556,10 +4556,12 @@ def late(host, port, jid, password, sender, sender_password, rounds, before=0):
         after = numbers(again.events, tag)
         gone = want - set(got) - set(after)
         if gone:
+            print("not come in round %d: %s" % (i, sorted(gone)), flush=True)
             again.events.clear()
             again.ask("<query xmlns='%s'><set xmlns='http://jabber.org/protocol/rsm'><max>500</max><before/></set></query>" % NS_MAM, "set", jid)
             kept += len(gone & set(numbers([m for el in again.events for m in el.iter(q(NS_CLIENT, "message")) if m is not el], tag)))
         again.s.close()
+        time.sleep(1)   # the server has seen its end: without stream management what is written into a line just closed is lost
         first += len(set(got))
         next_login += len(set(after) - set(got))
         lost += len(gone)
