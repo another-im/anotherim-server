@@ -43,7 +43,9 @@ log() { in_ cat /var/log/prosody/prosody.log; }
 said() { grep -q -- "$1" <<<"$(log)"; }
 running() { sed -n 's/^\(Prosody [0-9.]*\)$/\1/p' <<<"$(in_ prosodyctl about 2>/dev/null)"; }
 up() { in_ bash -c ': < /dev/tcp/127.0.0.1/5223' 2>/dev/null; }
-LOG_EXPECTED=('a fault in the file' 'Unable to load module')     # both this script's own doing
+# this script's own doing: the fault it writes, the removed package, and what the modules say with half a configuration
+LOG_EXPECTED=('a fault in the file' 'Unable to load module' 'does nothing, no account is limited: it needs storage' \
+    'guests_services is empty' 'does nothing: it needs mod_sasl2_fast')
 restart() {     # Prosody as its unit runs it, its log afresh
     log_look log
     in_ sh -c 'kill "$(cat /run/prosody/prosody.pid 2>/dev/null)" 2>/dev/null; sleep 2; rm -f /var/log/prosody/*
