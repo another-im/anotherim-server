@@ -30,6 +30,7 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -61,6 +62,9 @@ import org.jivesoftware.util.Obfuscator;
  *   Setup check    nothing: is there a certificate with its key in /certs
  *   Setup tombstones [NAME]   openfirectl's: the deleted accounts' names our
  *                  plugin keeps, or NAME given free
+ *   Setup invite   openfirectl's: a link with which one person makes an
+ *                  account, the server's own invitation (our plugin's
+ *                  Invites.java keeps and checks them)
  */
 public class Setup {
     static final Path HOME = Path.of(System.getProperty("openfireHome", "/opt/openfire"));
@@ -71,6 +75,10 @@ public class Setup {
         String only = args.length > 0 ? args[0] : "";
         if (only.equals("tombstones")) {
             tombstones(args.length > 1 ? args[1] : null);
+            return;
+        }
+        if (only.equals("invite")) {
+            invite();
             return;
         }
         for (int n = 0; !keystore(!only.equals("check")); n++) {
@@ -185,6 +193,20 @@ public class Setup {
                 while (r.next()) System.out.println(r.getString(1));
             }
         }
+    }
+
+    /** A row as Invites.create writes it, with no inviter: 192 random bits, the table holds their SHA-256; good for five days. */
+    static void invite() throws Exception {
+        byte[] random = new byte[24];
+        new SecureRandom().nextBytes(random);
+        String token = HexFormat.of().formatHex(random);
+        byte[] hash = MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8));
+        long now = System.currentTimeMillis() / 1000;
+        try (Connection db = database()) {
+            run(db, "INSERT INTO anotherim_invites (token_hash, kind, created_at, expires_at) VALUES (?, 'ACCOUNT', ?, ?)",
+                HexFormat.of().formatHex(hash), now, now + 5 * 86400);
+        }
+        System.out.println("xmpp:" + need("XMPP_DOMAIN") + "?register;preauth=" + token);
     }
 
     static int run(Connection db, String sql, Object... args) throws SQLException {

@@ -53,7 +53,8 @@ make dns DOMAIN=chat.example.org IP=203.0.113.7
 Enter the records it prints at your DNS provider and wait until they resolve.
 `CERTS=acme` gets a certificate from Let's Encrypt. For your own, leave it out
 and put the PEM files into `state/chat.example.org/certs/`; for a trial let
-`make certs-selfsigned DOMAIN=chat.example.org` make one.
+`make certs-selfsigned DOMAIN=chat.example.org` make one. Dino does not connect
+with such a certificate; Conversations and Psi ask first.
 
 **3. Start it.**
 
@@ -105,8 +106,9 @@ make check DOMAIN=chat.example.org
 
 It prints `ok`, `WRONG` or `--` (cannot be seen from here) for each thing. Then
 register in an app: it computes for some seconds, or shows a web page that does.
-For apps that cannot, such as Conversations, make an invitation:
-`ejabberdctl generate_invite chat.example.org`, run as in step 4.
+For apps that cannot, such as Conversations, make an invitation and send the
+link it prints: `./invite.sh chat.example.org`
+([what the person sees](docs/accounts.md#an-invitation)).
 
 Steps 4 and 5 differ with [Prosody](docs/prosody.md) and
 [Openfire](docs/openfire.md). More: [docs/install.md](docs/install.md).

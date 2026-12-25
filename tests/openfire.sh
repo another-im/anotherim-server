@@ -211,6 +211,11 @@ if ours; then
     octl unregister frank >/dev/null || true
     out=$(c cinvite ann@$DOMAIN secret-ann)
     check "an account's invitation makes an account too ($out)" has "invite: account too"
+    check "invite.sh prints the server's own invitation, one clean link" invite_line $DOMAIN
+    out=$(c invitereg $DOMAIN dora secret-dora "$token"; c invitereg $DOMAIN mallory secret-mallory "$token")
+    show
+    check "it makes one account" eval 'matches "^register dora: result" && ! matches "^register mallory: result"'
+    octl unregister dora >/dev/null || true
     out=$(c invitereg $DOMAIN mallory secret-mallory -)
     check "invitations are announced before the login" matches '^features: register=yes ibr-token=yes'
 fi

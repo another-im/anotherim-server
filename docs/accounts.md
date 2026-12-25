@@ -44,9 +44,9 @@ removing accounts, restarting the server.
 | | ejabberd | Prosody | Openfire |
 |---|---|---|---|
 | people register in an app | yes, after a proof of work; one per address in 10 minutes | with an invitation; with `OPEN_REGISTRATION=1` as on ejabberd | yes, after a proof of work; one per address in 10 minutes |
-| an invitation from you | `ejabberdctl generate_invite <domain>` | `prosodyctl shell invite create_account <domain>` (good for a week) | from the app |
+| an invitation from you | `./invite.sh <domain>`, on the host | the same (good for a week) | the same |
 | you make the account | `ejabberdctl register <name> <domain> <password>` | `prosodyctl adduser <name>@<domain>` | `openfirectl register <name>` |
-| a new password | `ejabberdctl change_password <name> <domain> <password>` | `prosodyctl shell invite create_reset <name>@<domain>`, a link | `openfirectl password <name>` |
+| a new password | `ejabberdctl change_password <name> <domain> <password>` | `prosodyctl passwd <name>@<domain>` | `openfirectl password <name>` |
 | remove it | `ejabberdctl unregister <name> <domain>` | `prosodyctl shell user delete <name>@<domain>` | `openfirectl unregister <name>` |
 | list them | `ejabberdctl registered_users <domain>` | `prosodyctl shell user list <domain>` | `openfirectl users` |
 
@@ -63,15 +63,42 @@ removing accounts, restarting the server.
   clients' addresses (rootless Podman, a proxy), that is one account in ten
   minutes for everybody: see [The clients'
   addresses](certificates-dns-ports.md#the-clients-addresses).
-- **Conversations** cannot register openly: it has no proof of work. Give its
-  users an invitation link to open on the phone.
-- **Gajim and Dino** show a form whose first line is a link to a web page. The
+- **Conversations** cannot register openly: it has no proof of work, and says
+  only "Registration failed". Send its users [an invitation](#an-invitation).
+- **Gajim, Dino and Psi** show a form whose first line is a link to a web page. The
   page solves the proof of work and shows an answer; paste it into the form.
   There are 120 seconds to finish it. The page is the server's own, on port 5443,
   and works without the internet.
+- On Prosody `prosodyctl shell invite create_reset <name>@<domain>` prints a link
+  with which a person chooses a new password. It is for somebody who no longer
+  has the account in the app: where it is still there, Conversations says "This
+  account already exists" and does nothing.
 - `prosodyctl shell user clients <name>@<domain>` lists who has access to an
   account.
 - An account may have ten sessions at once on ejabberd.
+
+### An invitation
+
+On the host, with any of the three servers:
+
+```sh
+./invite.sh chat.example.org
+```
+
+It prints one line, a link such as
+`xmpp:chat.example.org?register;preauth=...`. It makes one account. Send it as it
+is, or as a QR code, by any way you trust: whoever opens it first has the
+account. It is no web address, so some mail programs and messengers do not make
+it a link one can press; then a QR code is easier.
+
+The person installs Conversations, opens the link on the phone, or presses the
+QR code's sign on Conversations' first screen and scans it. Conversations says
+"You have been invited to chat.example.org", asks for a name, then shows a
+password, which can be changed there, and is in. Dino 0.5 and Psi 2.1 do nothing
+with such a link: there people register openly (ejabberd, Openfire, Prosody with
+`OPEN_REGISTRATION=1`), or you make the account.
+
+With more domains: `./invite.sh chat.example.org b.example.org`, on ejabberd.
 
 ## Logging in
 
@@ -85,8 +112,10 @@ Other clients (Conversations, Dino, Gajim) log in with address and password.
 - **"Could not change password" in Conversations**: from its second login on it
   too uses a token, so the server refuses the change. Best: change it in a client
   that logs in with the password (Gajim, Psi) or in another.im's app, or set it
-  yourself with the command of the table above ("a new password"); Conversations
-  then asks for the new one, and nothing is lost. Removing the account in
+  yourself with the command of the table above ("a new password"). A session that
+  is open stays open; at the next login Conversations says "Unauthorized" beside
+  the account in "Manage accounts". The person opens the account there, types the
+  new password and presses "Connect"; nothing is lost. Removing the account in
   Conversations and adding it again also works, in the session right after, but
   its OMEMO key and the history on the phone are lost.
 - **"Wrong username or password" in Dino 0.5 on ejabberd**, though it is right:

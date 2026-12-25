@@ -25,7 +25,8 @@ make certs-selfsigned DOMAIN=chat.test      # state/chat.test/certs/server.pem, 
 make up DOMAIN=chat.test
 ```
 
-Clients warn about such a certificate, and other servers refuse it.
+Conversations and Psi ask whether to trust such a certificate; Dino does not
+connect with it; other servers refuse it.
 
 ## The commands
 
