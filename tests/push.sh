@@ -531,12 +531,13 @@ sealed_line() {     # sealed_line ID CHILDREN: bob's encrypted line in the room
 }
 sign() { echo "<mention xmlns='https://ns.another.im/hints/0' any='$1'/>"; }
 says() { client roomraw localhost 5223 "bob@$DOMAIN" secret-bob "$room" bob "$@" >/dev/null; }
-is_sealed() {       # is_sealed SUMMARY ID ANY [CHAT]: the summary and nothing else in it
-    python3 -c '
-import json, sys
+whose=ann
+is_sealed() {       # is_sealed SUMMARY ID ANY [CHAT]: the summary, $whose, and nothing else in it
+    WHOSE=$whose python3 -c '
+import json, os, sys
 s = json.loads(sys.argv[1])
 assert isinstance(s.pop("t"), int)
-want = {"v": 2, "kind": "sealed", "account": "ann@" + sys.argv[2], "id": sys.argv[3], "any": sys.argv[4] == "true"}
+want = {"v": 2, "kind": "sealed", "account": os.environ["WHOSE"] + "@" + sys.argv[2], "id": sys.argv[3], "any": sys.argv[4] == "true"}
 if len(sys.argv) > 5:
     want["chat"] = sys.argv[5]
 assert s == want, s
@@ -621,32 +622,40 @@ rm -f "$holdlog"
 # and is busy: nothing is acknowledged for longer than unacked_message. The
 # phone is not woken for the old line (it was, 2026-12-25); for a new one it
 # is. What the server remembers of the lines told is cleared, as after ten
-# minutes.
+# minutes. (Gina, in a room of hers and bob's: ann wrote from her laptop just
+# now, which holds her phone.)
+whose=gina room=old@conference.$DOMAIN
 node_eval() {   # an Erlang expression on stdin, in the server
     compose exec -T ejabberd sh -c '. /opt/ejabberd/conf/ejabberdctl.cfg
         $(ls -d /opt/ejabberd-*/erts-*/bin)/erl_call -sname "$ERLANG_NODE" -c "$(cat ~/.erlang.cookie)" -e' 2>&1
 }
-client push localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" Bob "push.$DOMAIN" tok-1 \
-    pushModule=demo apushSealed=1 "apushMentionsOnly=$room Ann" "apushEncryptionPublicKey=$pub" >/dev/null 2>&1
+ctl register gina "$DOMAIN" secret-gina >/dev/null
+client room localhost 5223 "gina@$DOMAIN" secret-gina "$room" Gina >/dev/null 2>&1 || true
+client push localhost 5223 "gina@$DOMAIN" secret-gina "bob@$DOMAIN" Bob "push.$DOMAIN" tok-gina \
+    pushModule=demo apushSealed=1 "apushMentionsOnly=$room Gina" "apushEncryptionPublicKey=$pub" >/dev/null 2>&1
 says "$(sealed_line s-old "$(sign 1)")"
 wait_for 20 eval 'is_sealed "$(opened "$(envelopes | tail -1)")" s-old true "$room"' || true
-check "a mention, nobody of ann's there: her phone is woken" is_sealed "$(opened "$(envelopes | tail -1)")" s-old true "$room"
+check "a mention, nobody of gina's there: her phone is woken" is_sealed "$(opened "$(envelopes | tail -1)")" s-old true "$room"
 sleep $((sealed_window + 3))
 echo 'ets_cache:clear(apush_told).' | node_eval >/dev/null
 before=$(envelopes | wc -l)
 deaflog=$(mktemp)
-client deaf localhost 5223 "ann@$DOMAIN" secret-ann "$room/Ann" 40 >"$deaflog" 2>&1 &
+client deaf localhost 5223 "gina@$DOMAIN" secret-gina "$room/Gina" 40 >"$deaflog" 2>&1 &
 wait_for 30 grep -qxF entered "$deaflog" || true
 sleep 9
 n=$(($(envelopes | wc -l) - before))
 check "her desktop enters, is sent the old line and acknowledges nothing for nine seconds: no push ($n)" \
     eval '[ "$n" = 0 ] && grep -qxF "history: s-old" "$deaflog" && ! grep -qxF left "$deaflog"'
 says "$(sealed_line s-new "$(sign 1)")"
-wait_for 90 eval '[ "$(envelopes | wc -l)" -gt "$before" ]' || true
-wait_for 60 grep -qxF left "$deaflog" || true
+wait_for 20 eval '[ "$(envelopes | wc -l)" -gt "$before" ]' || true
+sleep 7
 n=$(($(envelopes | wc -l) - before))
-check "a new mention behind it: one push ($n)" [ "$n" = 1 ]
+check "a new mention behind it: one push ($n)" eval '[ "$n" = 1 ] && ! grep -qxF left "$deaflog"'
 check "the new line's" is_sealed "$(opened "$(envelopes | tail -1)")" s-new true "$room"
+# Not checked, for 202612.2: she signs out with the history still not
+# acknowledged and nobody of hers is online: a wake for the old line.
+wait_for 60 grep -qxF left "$deaflog" || true
+sleep 3
 rm -f "$deaflog"
 
 # A phone falling asleep with more than messages unacknowledged: carol's app
