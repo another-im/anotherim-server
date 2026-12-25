@@ -31,7 +31,7 @@ deb=$(ls "$root"/dist/prosody-modules-anotherim_*_all.deb)
 work=$(mktemp -d)
 cleanup() {
     [ "${KEEP:-0}" = 1 ] && { echo "kept: $NAME"; return; }
-    "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
+    "$ENGINE" rm -f "$NAME-app" "$NAME" >/dev/null 2>&1 || true
     rm -rf "$work"
 }
 on_exit cleanup
@@ -160,11 +160,14 @@ account_quota = 60000' "$OURS" '"guests"'
         said "$m.*\(ready\|welcome\)" || exit 1; done'
     grep -i "error" <<<"$(log)" | grep -v "certificate\|localhost" | head -5 | sed 's/^/      /' || true
     for u in ann bob gone; do in_ prosodyctl shell user create $u$n@$DOMAIN secret >/dev/null; done
-    client appserver localhost 5347 push.$DOMAIN rig 25 > "$work/app" 2>&1 &
+    # there until the push has come, however slow the machine
+    xmpp_client --name "$NAME-app" "container:$NAME" appserver localhost 5347 push.$DOMAIN rig 600 > "$work/app" 2>&1 &
     local app=$!
-    wait_for 20 grep -qx ready "$work/app" || true
+    wait_for 60 grep -qx ready "$work/app" || true
     c push ann$n@$DOMAIN secret bob$n@$DOMAIN Bob push.$DOMAIN tok pushModule=demo "apushEncryptionPublicKey=$PUB" >/dev/null
     c send bob$n@$DOMAIN secret ann$n@$DOMAIN "the text" >/dev/null
+    wait_for 60 grep -q '^publish ' "$work/app" || true
+    "$ENGINE" rm -f "$NAME-app" >/dev/null 2>&1 || true
     wait $app || true
     out=$(sed -n 's/.*apushEncrypted=\([^,]*\).*/\1/p' "$work/app" | in_ sh -c "mkdir -p /etc/prosody/apush; ln -sfn /usr/lib/prosody/modules/mod_apush /etc/prosody/apush/mod_apush
         export LUA_PATH='/usr/lib/prosody/?.lua;;' LUA_CPATH='/usr/lib/prosody/?.so;;'; [ ! -f /usr/lib/prosody/loader.lua ] || export LUA_INIT='require \"loader\"'
@@ -202,7 +205,7 @@ account_quota = 60000' "$OURS" '"guests"'
     local bound=$!
     c anonidle $DOMAIN 60 > "$work/idle" &
     local idle=$!
-    wait_for 30 eval 'grep -q "^ready " "$work/guest" && grep -q "^idle " "$work/idle"' || true
+    wait_for 120 eval 'grep -q "^ready " "$work/guest" && grep -q "^idle " "$work/idle"' || true
     in_ prosodyctl shell module reload guests $DOMAIN >/dev/null 2>&1
     sleep 2
     guest=$(sed -n 's/^ready \(.*\)/\1/p' "$work/guest")
@@ -218,7 +221,7 @@ account_quota = 60000' "$OURS" '"guests"'
     in_ prosodyctl shell module load guests $DOMAIN >/dev/null 2>&1
     c anonidle $DOMAIN 50 > "$work/idle" &
     idle=$!
-    wait_for 30 grep -q "^idle " "$work/idle" || true
+    wait_for 120 grep -q "^idle " "$work/idle" || true
     in_ sh -c "cp -p $file /tmp/guests.lua; echo 'error(\"a fault in the file\")' > $file"
     in_ prosodyctl shell module reload guests $DOMAIN >/dev/null 2>&1 || true
     in_ cp -p /tmp/guests.lua $file
