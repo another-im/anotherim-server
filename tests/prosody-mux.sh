@@ -173,6 +173,12 @@ step "the same, members not in the room" olga pia
 out=$(c recv pia@$DOMAIN secret-pia 3 | head -5)
 note "what the plain member's client gets at its next login: $(tr '\n' ' ' <<<"$out" | cut -c1-240)"
 
+# a desktop signs in and gets the kept lines of the room: old ones, told when they came
+last[olga]=$(kinds tok-olga) o0=$(offline olga)
+c hold olga@$DOMAIN secret-olga 25 +20 >/dev/null
+check "a desktop signs in and takes the room's kept lines ($o0, then $(offline olga)): the phone is told of none ($(delta "${last[olga]}" "$(kinds tok-olga)"))" \
+    eval '[ "$o0" -gt 0 ] && [ "$(offline olga)" = 0 ] && [ "$(kinds tok-olga)" = "${last[olga]}" ]'
+
 sealed_line() {     # sealed_line ROOM ID CHILDREN
     echo "<message to='$1' type='groupchat' id='$2'><body>[encrypted]</body><encrypted xmlns='urn:xmpp:omemo:2'><header sid='1'/><payload>eA==</payload></encrypted>$3<store xmlns='urn:xmpp:hints'/></message>"
 }

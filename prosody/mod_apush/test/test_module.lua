@@ -1730,6 +1730,11 @@ do
 	sessions.all = phone;
 	reaches(line("i1", { to = "all" })); reaches(line "i2"); whole(21);
 	eq("the phone connected: nothing", got(), "");
+	local pid, pset = phone.push_identifier, phone.push_settings;
+	phone.push_identifier, phone.push_settings = nil, nil;
+	reaches(line "i4"); whole(21);
+	eq("nor connected and its push not enabled yet", got(), "");
+	phone.push_identifier, phone.push_settings = pid, pset;
 	phone.hibernating = true;
 	reaches(line "i3"); whole(21);
 	eq("the phone asleep: its queue decides", got(), "");
