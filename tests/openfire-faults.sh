@@ -21,11 +21,14 @@ ours=$(cd "$root/openfire" && find modules/*/src/main -name '*.java' | sed 's|.*
     }
     # a line of the log begins with its date; what follows without one belongs to it
     /^[0-9]+-[0-9]+-[0-9]+ [0-9:]+ / {
-        end(); lines = 1; block = substr($0, 1, 240) "\n"
+        end(); lines = 1; dump = 0; block = substr($0, 1, 240) "\n"
         name = $4; sub(/[:\[].*/, "", name)
         if ($3 == "ERROR" && name in logger) bad = 1
         next
     }
+    # the threads as they stand, asked for with kill -3 (tests/openfire.sh): no error
+    /^Full thread dump/ { dump = 1 }
+    dump { next }
     {
         if (++lines <= 12) block = block "    " substr($0, 1, 200) "\n"
         if ($1 == "at") {
