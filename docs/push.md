@@ -39,6 +39,19 @@ seconds. While the person is active on another device pushes wait up to two
 minutes. A chat read on one device withdraws its notice on the others. A call
 answered or given up stops ringing everywhere.
 
+**Encrypted rooms on "mentions only"** (Prosody). The server cannot read
+whom a message mentions, so it wakes the phone without a sound, and the app
+rings if the person is named. This needs an app that asks for it.
+
+- Our newer apps say with each message whether it mentions anybody, never
+  whom. Those that do wake the phone at once, the others never.
+- A message from any other app wakes the phone at once, then at most once a
+  minute, and less often in a long talk, down to once in ten minutes.
+- Anyone in the room can say "somebody is mentioned" falsely. No phone rings
+  for it. But after ten such wakes a phone gets one in six minutes, so one
+  person can make a real mention that much late.
+- `apush_sealed_window = 0` in `prosody.cfg.lua` turns it off.
+
 Other clients (Conversations, Monal) use their own push services through the
 server's stock XEP-0357 push. **Not tried: a real push to a phone with somebody
 else's client**, on any server.
