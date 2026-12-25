@@ -15,6 +15,7 @@ Switched on by name:
 - `SERVER=prosody` or `SERVER=openfire`: another XMPP server in ejabberd's place
 - `MUX=1`: group rooms with channels, voice and invite links ([MUX](https://dev.another.im/another-im/mux))
 - `TACKYGRAM=1`: a Telegram gateway ([tackygram](https://dev.another.im/another-im/tackygram))
+- `WEB=1`: a web client at `https://web.<domain>`, behind your TLS proxy ([docs/web.md](docs/web.md)) <!-- WEB -->
 - `PUSH_SERVICE=apushd-public`: our push service for other servers' accounts too;
   `PUSH_SERVICE=` (empty): none of ours
 - `MODE=cluster`: several ejabberd hosts for one domain
@@ -89,6 +90,9 @@ server {
 }
 ```
 
+With `WEB=1` the same proxy serves the web client, and `https://chat.example.org`
+needs two lines more: [docs/web.md](docs/web.md) has them. <!-- WEB -->
+
 No proxy? Run `make env` again with
 `UPLOAD_URL=https://chat.example.org:5443/files/`, then `make up`.
 
@@ -118,7 +122,7 @@ cannot be changed after the first `make up`: they decide where data lies.
 | `CERTS` | `files`: your certificate; `acme`: Let's Encrypt | `files` |
 | `FEDERATION` | `on`, `off`, or the domains to talk to | `on` |
 | `ROOMS` | `muc`: the server's rooms; `mux`: MUX in their place (*fixed*) | `muc` |
-| `MUX`, `TACKYGRAM` | 1 or 0, at any time | 0 |
+| `MUX`, `TACKYGRAM`, `WEB` | 1 or 0, at any time | 0 |
 | `PUSH_SERVICE` | `apushd`, `apushd-public` or empty, at any time | `apushd` |
 | `SIP`, `MATRIGRAM`, `DELTAGRAM` | not available yet: the next release | - |
 | `MORE_DOMAINS` | more domains on one ejabberd | none |
@@ -218,7 +222,7 @@ part of it. Rows with (1) ran on 20261225.0 or .1; what changed since is in
 |---|---|---|---|
 | one person's day | **NN/0** | **NN/0** | **NN/0** |
 | MUX and Telegram at once | **NN/0** | in the first row | in the first row |
-| pushes | **88/0** | in the first row | in the first row |
+| pushes | **NN/0** | in the first row | in the first row |
 | guests | **NN/0** | in the first row | in the first row |
 | the limit on files, deleting them | **64/0**, two nodes **15/0** | **58/0** | **58/0** |
 | the limit on a message's size | **74/0** | **72/0** | **66/0** |

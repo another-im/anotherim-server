@@ -18,6 +18,7 @@ Start with the [README](../README.md).
 
 - [push.md](push.md): waking phones; which push service; keys for Apple and Google; pushes for other servers
 - [rooms.md](rooms.md): the server's rooms, and MUX's with voice
+- [web.md](web.md): the web client in the browser, and its proxy
 - [guests.md](guests.md): people without an account in a room
 - [telegram.md](telegram.md): the Telegram gateway
 - [not-yet.md](not-yet.md): telephone calls, Delta Chat and Matrix, which come with the next release
