@@ -138,7 +138,7 @@ Prosody itself is unchanged.
 - [mod_message_bounds](../prosody/mod_message_bounds): a limit on the size and structure of a message
 - [mod_guests](../prosody/mod_guests): anonymous logins for the guests of rooms
 - [mod_token_session](../prosody/mod_token_session): no password change with a device's token alone
-- [mod_push_fence](../prosody/mod_push_fence): closes `push.<domain>` to other servers when the push service is not ours
+- [mod_push_fence](../prosody/mod_push_fence): closes `push.<domain>` to other servers
 - [mod_tombstones_stored](../prosody/mod_tombstones_stored): a deleted name is refused at once; goes when Prosody's own module does it
 - [mod_proxy65_flush](../prosody/mod_proxy65_flush): file transfers through `proxy65` that finish; for a fault of Prosody 13.0
 

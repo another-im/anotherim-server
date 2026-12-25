@@ -59,7 +59,6 @@ every check holds.
 |---|---|
 | `test-push`, `test-push-dead` | a push end to end; phones gone quiet, apushd away |
 | `test-push-ways`, `test-push-mux` | every kind of registration; MUX's rooms |
-| `test-push-public`, `test-prosody-apush` | other servers' accounts; our module on their Prosody |
 | `test-push-fpush [SERVER=] [WAY=instead\|foreign]` | Monal's push service, fpush, as `push.<domain>` with `PUSH_SERVICE=`, and back to apushd; a client whose push service is on another server; on each server |
 
 ## A cluster

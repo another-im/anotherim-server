@@ -263,14 +263,14 @@ echo bridge > "$tmp/netmode"
 rc=0; out=$(pup localhost/im/own:latest) || rc=$?
 check "  every container with a network of its own: nothing is taken down, make up alone" \
     eval '[ $rc = 0 ] && [ "$(moves)" = up ]'
-# PUSH_SERVICE: apushd, open to other servers or not, or none is push.<domain>; its files stay as they were while there is none
+# PUSH_SERVICE: apushd or none is push.<domain>; its files stay as they were while there is none
 as=$t/state/as.$D
 asenv() { mk env DOMAIN=as.$D IP=192.0.2.8 "$@"; }
 asenv >/dev/null
 check "the push service is apushd unless something else is chosen, and nothing is written of it" \
     eval '! grep -q "^PUSH\|no-apushd" "$as/compose.env" && ! grep -q "APUSHD=" "$as/settings.env" && grep -q "^  PUSH_SERVICE *apushd: .*push.as.$D" <<<"$(mk show DOMAIN=as.$D)"'
 (cd "$as/apushd" && sha256sum *) > "$tmp/apushd.sums"
-check "and a push service there is not" grep -q "PUSH_SERVICE is apushd, apushd-public or empty (none), not 'monal'" <<<"$(asenv PUSH_SERVICE=monal || true)"
+check "and a push service there is not" grep -q "PUSH_SERVICE is apushd or empty (none), not 'monal'" <<<"$(asenv PUSH_SERVICE=monal || true)"
 check "APUSHD= is no setting" grep -q 'APUSHD is no setting: PUSH_SERVICE is' <<<"$(asenv APUSHD=0 || true)"
 out=$(asenv PUSH_SERVICE=)
 check "PUSH_SERVICE=: the compose file that leaves apushd out, the server told, apushd's keys and settings untouched" \
@@ -288,13 +288,21 @@ done
 out=$(asenv PUSH_SERVICE=apushd)
 check "PUSH_SERVICE=apushd: it is there again with the same keys" \
     eval 'grep -q "push: our own apushd, for this server.s accounts" <<<"$out" && ! grep -q no-apushd "$as/compose.env" && ! grep -q APUSHD= "$as/settings.env" && (cd "$as/apushd" && sha256sum --quiet -c "$tmp/apushd.sums")'
-out=$(asenv PUSH_SERVICE=apushd-public)
-check "PUSH_SERVICE=apushd-public: apushd with its public path, said in words, push. has its records" \
-    eval 'grep -q "push: our own apushd, also for accounts of other servers" <<<"$out" && grep -q "\"public\": {\"enabled\": true" "$as/apushd/settings.json" && grep -q "^push " <<<"$(mk dns DOMAIN=as.$D IP=192.0.2.8)" && grep -q "PUSH_SERVICE *apushd-public: " <<<"$(mk show DOMAIN=as.$D)"'
-asenv >/dev/null
-check "  kept by the next make env" line "$as/compose.env" PUSH_SERVICE=apushd-public
-asenv PUSH_SERVICE= >/dev/null
-check "  and gone without a service: the zone has no push." eval '! mk dns DOMAIN=as.$D IP=192.0.2.8 | grep -q "^push "'
+check "push.<domain> has no record and no name in the certificate, with it or without" \
+    eval '! mk dns DOMAIN=as.$D IP=192.0.2.8 | grep -q "^push \|_tcp.push " && ! (cd "$t" && DOMAIN=as.$D ./dns.sh certnames) | grep -q push'
+# a deployment of 202612.1 whose apushd served other servers too: said, and stopped until it is told to go on
+sed -i '/^PUSH_SERVICE=/d' "$as/compose.env"; printf 'PUSH_SERVICE=apushd-public\nPUBLIC_PUSH_DENY=spam.example.net\n' >> "$as/compose.env"
+echo a-key > "$as/apushd/register-1.key"
+before=$(cat "$as/compose.env" "$as/apushd/settings.json")
+rc=0; out=$(asenv) || rc=$?; echo "      $out"
+check "PUSH_SERVICE=apushd-public in the state: make env says that it is gone and what to say, and changes nothing" \
+    eval '[ $rc != 0 ] && grep -q "PUSH_SERVICE=apushd-public is gone: phones with accounts on other servers get no push from here any more. .*apushd#other-servers. Say PUSH_SERVICE=apushd to go on" <<<"$out" && [ "$(cat "$as/compose.env" "$as/apushd/settings.json")" = "$before" ]'
+check "  given, the same" grep -q 'PUSH_SERVICE=apushd-public is gone' <<<"$(mk env DOMAIN=plain.$D IP=192.0.2.8 PUSH_SERVICE=apushd-public || true)"
+check "  make up stops too, before compose" eval 'grep -q "PUSH_SERVICE=apushd-public is gone.*Nothing was stopped" <<<"$(mk up DOMAIN=as.$D COMPOSE="echo compose-would-run" || true)"'
+asenv PUSH_SERVICE=apushd >/dev/null
+check "  told to go on: apushd for this server alone, the signing key where it was, and nothing more to say" \
+    eval 'line "$as/compose.env" PUSH_SERVICE=apushd && ! grep -q PUBLIC_PUSH "$as/compose.env" && ! grep -q "\"public\"" "$as/apushd/settings.json" && [ "$(cat "$as/apushd/register-1.key")" = a-key ] && ! grep -q "is gone" <<<"$(asenv)"'
+rm "$as/apushd/register-1.key"; asenv PUSH_SERVICE= >/dev/null
 for s in prosody openfire; do
     mk env DOMAIN=as-$s.$D IP=192.0.2.8 SERVER=$s PUSH_SERVICE= >/dev/null || true
     check "PUSH_SERVICE= with SERVER=$s: none, the server told" eval 'line "$t/state/as-$s.$D/settings.env" APUSHD=0 && line "$t/state/as-$s.$D/compose.env" PUSH_SERVICE= && grep -q compose.no-apushd.yaml "$t/state/as-$s.$D/compose.env"'
@@ -430,8 +438,8 @@ out=$(fenv MUX=1 FEDERATION=off MORE_DOMAINS="b.$D d.$D" POW_DIFFICULTY=7 UPLOAD
 check "started: what is free changes as ever: a part on, federation, a domain added, limits, a port, an image, the database's user" \
     eval 'grep -q ":compose.mux.yaml" "$fx/compose.env" && line "$fx/compose.env" FEDERATION=off && line "$fx/compose.env" "MORE_DOMAINS=b.$D d.$D" &&
           line "$fx/compose.env" IMAGE=registry.example.org/im/knows:3 && line "$fx/settings.env" EJABBERD_MACRO_POW_DIFFICULTY=7 && ! grep -q "is fixed" <<<"$out" && [ ! -e "$fx/unstarted" ]'
-fenv MUX=0 FEDERATION=on PUSH_SERVICE=apushd-public >/dev/null
-check "  and back: the part off again, push for other servers on" eval '! grep -q compose.mux.yaml "$fx/compose.env" && line "$fx/compose.env" PUSH_SERVICE=apushd-public'
+fenv MUX=0 FEDERATION=on PUSH_SERVICE= >/dev/null
+check "  and back: the part off again, and no push service" eval '! grep -q compose.mux.yaml "$fx/compose.env" && line "$fx/compose.env" PUSH_SERVICE='
 fenv SQL_HOST=db1.example.org SERVER=ejabberd ROOMS=muc MODE=single MORE_DOMAINS="d.$D b.$D" >/dev/null
 check "a fixed choice given as it is, is no change" eval '! grep -q "is fixed" <<<"$(fenv SQL_HOST=db1.example.org SERVER=ejabberd ROOMS=muc MODE=single)"'
 out=$(fenv SQL_HOST=db2.example.org CONVERTED=1)

@@ -22,11 +22,8 @@
 #                                      live tests of the image (tests/)
 #   make test-load [CLIENTS=2000 RATE=100 DURATION=60 INTERVAL=10]
 #                                      bounded load smoke: logins/s, msgs/s, latency, RAM per session (tests/load.sh)
-#   make test-push-public              live: push.<domain> as the App Server of a stock ejabberd's and a
-#                                      Prosody's accounts over federation (tests/push-public.sh; also a rig)
 #   make test-push-fpush [SERVER=...] [WAY=instead|foreign]
 #                                      live: Monal's fpush in apushd's place, and as another server's push service (tests/push-fpush.sh)
-#   make test-prosody-apush            live: prosody/mod_apush beside Prosody 13's mod_cloud_notify on that rig (tests/prosody-apush.sh)
 #   make test-ejabberd [SETTINGS="MUX=1 ..."]  live: a deployment made by make env on ejabberd, with those settings (tests/ejabberd.sh)
 #   make test-prosody                  live: a deployment made by make env SERVER=prosody (tests/prosody.sh)
 #   make test-prosody-mux [ROOMS_AS=side|rooms]  live: MUX inside a Prosody deployment, beside its rooms or as them (tests/prosody-mux.sh)
@@ -43,7 +40,7 @@
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
 #            [TACKYGRAM=1 TG_API_ID=... TG_API_HASH=...]
 #            [DELTAGRAM=1 [LEGACY_MX=host[:port]] [SMARTHOST='host:port [user:pass]']]
-#            [PUSH_SERVICE=apushd-public PUBLIC_PUSH_DENY=...] [MUX=1]
+#            [PUSH_SERVICE=] [MUX=1]
 #            [SQL_HOST=db.example SQL_PASSWORD=... [SQL_PORT=5432] [SQL_DATABASE=ejabberd] [SQL_USER=ejabberd] [SQL_SSL=1]]
 #            [SERVER=prosody [USER_INVITES=1]] [SERVER=openfire [HEAP=512m]]
 #            [PROTOCOLS="xmpp imap"] [FEDERATION=off|"friend.example other.example"] [ROOMS=mux] [MORE_DOMAINS="b.example c.example"]
@@ -82,7 +79,7 @@
 # Every setting of make env (IP, CERTS, TACKYGRAM, MUX, ...) is described in
 # env.sh and docs/settings.md; make env keeps every setting not
 # given (a part is turned off with 0: MUX=0).
-.PHONY: image publish test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-public test-prosody-apush test-push-dead test-probe test-push-ways test-push-mux test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-cluster-hosts test-megolm env dns certs-selfsigned pg-schema up down logs status leave forget test-archive-partition test-load
+.PHONY: image publish test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-dead test-probe test-push-ways test-push-mux test-ping test-offline test-client-access test-admin-api test-account-quota test-cluster test-cluster-hosts test-megolm env dns certs-selfsigned pg-schema up down logs status leave forget test-archive-partition test-load
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -164,13 +161,6 @@ test-acme: image
 test-push: image
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/push.sh
 
-# Other servers' accounts pushed through push.<domain>: a stock ejabberd and
-# a Prosody federating with the deployment under a test CA, apushd's public
-# path (its secret, its limits). `tests/push-public.sh up` keeps it running
-# as a rig for libtacky's and apushd's own tests and prints where it is. ~10 min.
-test-push-public: image
-	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/push-public.sh
-
 # Monal's push App Server, fpush, in apushd's place, and on another server, on any of
 # the three servers (SERVER=), against stand-ins for Apple and Google
 # (tests/push-fpush.sh). IMAGE is the server's. fpush is built from source the
@@ -178,14 +168,6 @@ test-push-public: image
 .PHONY: test-push-fpush
 test-push-fpush:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/push-fpush.sh $(server) $(WAY)
-
-# prosody/mod_apush (Prosody 13, beside mod_cloud_notify) on the push-public
-# rig: one traffic mix to an apush registration and to a plain one, each
-# hibernated, the sealed summaries opened with the device's key; a read
-# elsewhere; a frozen session. APUSHD_IMAGE needs the public path's sealed
-# summaries (apushd 0.5 on). ~4 min.
-test-prosody-apush: image
-	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/prosody-apush.sh
 
 # A deployment with SERVER=prosody as make env writes it: login, invitations,
 # messages, rooms, uploads, a sealed push, a component, TURN, certificate
@@ -497,9 +479,9 @@ pg-schema:
 # mistyped or a registry away then leaves the old containers running (the
 # engine is asked, not compose, which asks for a :latest that is here too). Then,
 # with CERTS=acme, once ejabberd has started: the certificate for the domain
-# and conference.<domain>, push.<domain> with PUSH_SERVICE=apushd-public and mux.<domain>
+# and conference.<domain> and mux.<domain>
 # with MUX=1, asked for when ejabberd holds none for one of them (a fresh
-# database volume, PUSH_SERVICE=apushd-public or MUX=1 newly given); it is kept there
+# database volume, MUX=1 newly given); it is kept there
 # and ejabberd renews it. With SERVER=prosody the service acme asks by
 # itself, and Prosody (Openfire) starts once it has one.
 up:

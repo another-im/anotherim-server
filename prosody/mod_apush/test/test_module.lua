@@ -1,8 +1,8 @@
 -- mod_apush.lua itself against Prosody's own util libraries, the server
 -- around it a stub: what a registration, a stanza or a session does is seen
 -- as the summary mod_cloud_notify would publish, opened with the device's
--- key. No network, no clock (tests/prosody-apush.sh has those).
---   lua5.4 test_module.lua DIR [FROM TO] (the seeds of the random days, 1 60) (in the Prosody image; tests/prosody-apush.sh runs it)
+-- key. No network, no clock (tests/prosody.sh has those).
+--   lua5.4 test_module.lua DIR [FROM TO] (the seeds of the random days, 1 60) (in the Prosody image, whose build runs it)
 local dir = arg[1] or "..";
 package.path = dir .. "/?.lib.lua;/usr/share/lua/5.4/?.lua;" .. package.path;
 package.cpath = "/usr/lib/x86_64-linux-gnu/lua/5.4/?.so;" .. package.cpath;

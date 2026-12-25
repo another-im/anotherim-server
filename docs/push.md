@@ -78,8 +78,11 @@ A deployment has one push service or none, `push.<domain>`:
 | `PUSH_SERVICE=` | | for whom |
 |---|---|---|
 | `apushd` (the default) | ours | another.im's apps, this server's accounts |
-| `apushd-public` | ours | [other servers' accounts](#pushes-for-other-servers) too |
 | empty | none, or one of your own choice | |
+
+`push.<domain>` is for this server's accounts alone, always: it is closed to other
+servers. A public push service, for accounts on any server, is not part of a
+deployment; [apushd](https://dev.another.im/another-im/apushd#other-servers) can be run as one by hand.
 
 With each of them, a client that names its own push service on another server is
 pushed there, over federation: Monal's and Conversations' users need nothing
@@ -101,7 +104,6 @@ stay. With none:
   no ringing call, nothing withdrawn.
 - A message that comes during the change is delivered, but its notice is not sent
   later.
-- `push.<domain>` is closed to other servers.
 
 ### fpush, Monal's push service, as `push.<domain>`
 
@@ -142,35 +144,3 @@ Your app enables push at `push.<domain>` with its token as the node and
 - On ejabberd a short failure at Apple or Google costs a phone its registration:
   one push fails, and the phone stays silent until its app enables push again.
 - After a time on apushd, the apps of fpush register again when they connect.
-
-## Pushes for other servers
-
-`PUSH_SERVICE=apushd-public` lets accounts on any XMPP server use your `push.<domain>`, as
-Conversations' users use `p2.siacs.eu`.
-
-```sh
-make env DOMAIN=<domain> IP=<address> PUSH_SERVICE=apushd-public
-make dns DOMAIN=<domain> IP=<address>       # push. gets an address and an SRV record: enter them
-make up  DOMAIN=<domain>
-docker compose --env-file state/<domain>/compose.env restart apushd
-make check DOMAIN=<domain>
-```
-
-- The certificate must name `push.<domain>`, and `FEDERATION` must be `on`.
-- Such a phone learns that something came, not from whom, and a call does not
-  ring as a call. If the other server runs our `mod_apush`, its users get the
-  sealed notice and ringing calls too.
-- Each account gets a secret of its own. A push without it is refused, and
-  more than 600 a minute from one server have to wait.
-- `PUBLIC_PUSH_DENY="spam.example other.example"` refuses servers and their
-  subdomains. `PUSH_SERVICE=apushd` turns it all off. Restart apushd after either.
-- To change the signing key:
-
-  ```sh
-  head -c 32 /dev/urandom | base64 > state/<domain>/apushd/register-2.key
-  make env DOMAIN=<domain> IP=<address>
-  docker compose --env-file state/<domain>/compose.env restart apushd
-  ```
-
-  The highest number signs, the others are still accepted. Delete
-  `register-1.key` after 30 days and run both lines again.

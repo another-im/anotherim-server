@@ -15,10 +15,8 @@
 # Two accounts, each with every registration at once: off, offline and
 # subscribed to a room (MUC/Sub), and hib, in the room when its sessions
 # hibernated (XEP-0198). The registrations:
-#   app     our app's: `ours`, an apush one at push.<domain> (a key, calls,
-#           read pushes); else apushd's public path (a secret of its
-#           ad-hoc command, XEP-0357 and nothing of ours at the server)
-#   bare    not on `ours` (mod_apush refuses it): the same without a secret
+#   app     on `ours` alone, our app's: an apush one at push.<domain> (a
+#           key, calls, read pushes)
 #   conv    a secret of the client's, at a stand-in App Server
 #   noform  no publish-options at all, there too
 # The steps: a message; a receipt and a chat state; a room's message and a
@@ -27,7 +25,7 @@
 # there and has just written to the sender; ejabberd restarted, a message
 # and a room's message; apushd restarted, a message. A table of the pushes
 # each registration got, then the checks: whatever the way, a message, a
-# room's message, a mention and a call ring every registration (but bare),
+# room's message, a mention and a call ring every registration,
 # before and after the restarts, a message to an offline account once. On
 # `ours` the app's: once each, the mention flagged, the call's end and the
 # read each one push, the three messages two, receipts none, the laptop's
@@ -58,7 +56,7 @@ cleanup() {
 }
 on_exit cleanup
 
-make_env IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" PUSH_SERVICE=apushd-public 2>/dev/null
+make_env IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" 2>/dev/null
 certs
 conf=()
 [ "$mode" != noapush ] || OFF="mod_apush ${OFF:-}"
@@ -102,7 +100,7 @@ erl() {     # Erlang's crypto, of our image whatever server runs
         b=$(find ../releases -name start_clean.boot | head -1) &&
         "$e" -boot "${b%.boot}" -boot_var RELEASE_LIB ../lib -noshell -pa ../lib/*/ebin -eval "$0"' "$1"
 }
-[ -z "$apush" ] || read -r pub priv < <(erl '{P, S} = crypto:generate_key(ecdh, x25519),
+pub=; [ -z "$apush" ] || read -r pub priv < <(erl '{P, S} = crypto:generate_key(ecdh, x25519),
     io:format("~s ~s~n", [base64:encode(P), base64:encode(S)]), halt().')
 
 room=talk@conference.$DOMAIN
@@ -111,21 +109,13 @@ out=$(client room localhost 5223 "off@$DOMAIN" secret-off "$room" off 2>&1 || tr
 occ_off=$(sed -n 's/^occupant id: //p' <<<"$out")
 sub=; ! grep -qxF subscribed <<<"$out" || sub=1    # ProcessOne's default takes no MUC/Sub subscription
 [ -n "$sub" ] || echo "note  off cannot subscribe to the room (MUC/Sub): $(tail -1 <<<"$out")"
-regs="app conv noform"; [ -n "$apush" ] || regs="app bare conv noform"
+regs="${apush:+app }conv noform"
 phones=()
 for u in off hib; do
     st=offline; [ $u = off ] || st=hibernated
-    app=(pushModule=demo)
-    if [ -n "$apush" ]; then app+=("apushEncryptionPublicKey=$pub" apushCalls=also apushRead=1)
-    else
-        out=$(client pubreg localhost 5223 "$u@$DOMAIN" "secret-$u" "push.$DOMAIN" push-module=demo "node=app-$u" "tag=acct-$u" 2>&1 || true)
-        secret=$(sed -n 's/^secret: //p' <<<"$out")
-        check "$u's app has a secret from push.$DOMAIN's command" [ -n "$secret" ]
-        app+=("secret=$secret" "apushTag=acct-$u")
-        phones+=("$u,$st,push.$DOMAIN,bare-$u,pushModule=demo$([ $u = off ] || echo ",join=$room/hib-bare")")
-    fi
+    app=(pushModule=demo "apushEncryptionPublicKey=$pub" apushCalls=also apushRead=1)
     j() { [ $u = off ] || echo ",join=$room/hib-$1"; }
-    phones+=("$u,$st,push.$DOMAIN,app-$u,$(IFS=,; echo "${app[*]}")$(j app)")
+    [ -z "$apush" ] || phones+=("$u,$st,push.$DOMAIN,app-$u,$(IFS=,; echo "${app[*]}")$(j app)")
     phones+=("$u,$st,telegram.$DOMAIN,conv-$u,secret=s3cr3t$(j conv)" "$u,$st,telegram.$DOMAIN,noform-$u$(j noform)")
 done
 nclient fleet fleet localhost 5223 "$DOMAIN" 1 "${phones[@]}" >"$work/fleet" 2>&1 || true
@@ -136,11 +126,12 @@ occ_hib=$(sed -n 's/^occupant hib //p' "$work/fleet" | head -1)
 fp() { printf '#%s' "$(printf %s "$1" | sha256sum | cut -c1-8)"; }
 got() {         # got REGISTRATION USER: its pushes so far
     case $1 in
-        app|bare) apushd_log | grep -F 'msg="demo push"' | grep -c -F "token=$(fp "$1-$2") " || true ;;
+        app) apushd_log | grep -F 'msg="demo push"' | grep -c -F "token=$(fp "$1-$2") " || true ;;
         *) grep -c "^publish $1-$2 " "$work/app" || true ;;
     esac
 }
 kinds() {       # kinds USER FROM: the kinds of the app's pushes after the first FROM
+    [ -n "$apush" ] || return 0
     apushd_log | grep -F 'msg="demo push"' | grep -F "token=$(fp "app-$1") " | tail -n +$(($2 + 1)) |
         sed -n 's/.* kind=\([a-z]*\) .*/\1/p' | sort | uniq -c | awk '{printf "%s%s×%s", (NR > 1 ? "+" : ""), $2, $1}'
 }
@@ -162,7 +153,7 @@ counted() {     # counted STEP [USERS]: the pushes since the last mark, into n[S
     for u in ${2:-off hib}; do
         row=
         for r in $regs; do n[$1-$r-$u]=$(($(got $r $u) - was[$r-$u])); row="$row | ${n[$1-$r-$u]}"; done
-        echo "      $1 | $u$row | $(kinds $u ${was[app-$u]})" | tee -a "$work/table"
+        echo "      $1 | $u$row | $(kinds $u ${was[app-$u]:-0})" | tee -a "$work/table"
     done
 }
 window=${WINDOW:-22}    # mod_apush's push_window (20) and a little
@@ -215,7 +206,7 @@ step apushd-restart $window both send "after apushd's restart"
 
 one() { [ "${n[$1-$2-$3]}" = "${4:-1}" ]; }
 some() { [ "${n[$1-$2-$3]}" -ge 1 ]; }
-for r in $regs; do [ $r != bare ] || continue
+for r in $regs; do
     for u in off hib; do
         for s in message room mentions call ej-restart apushd-restart; do
             [ -n "$sub" ] || [ $u = hib ] || case $s in room|mentions) continue ;; esac

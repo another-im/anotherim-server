@@ -1,7 +1,7 @@
 #!/bin/sh
 # CERTS=acme with SERVER=prosody (compose.prosody-acme.yaml): a Let's Encrypt
 # certificate for ACME_NAMES (settings.env: the domain, conference.<domain>,
-# push. with PUSH_SERVICE=apushd-public, mux. with MUX=1) from ACME_URL, by lego over
+# mux. with MUX=1) from ACME_URL, by lego over
 # HTTP-01 on 8080, the host's port 80. It is kept with the account key in
 # the volume acme and written, with its chain and key, to server.pem there,
 # where Prosody (entrypoint.sh) and tls-sync.sh read it. Renewed 30 days

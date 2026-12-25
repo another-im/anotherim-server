@@ -9,8 +9,7 @@
 #
 # The Makefile runs it with DOMAIN, IP, IP6, NODES, UPLOAD_URL, SERVER,
 # PUSH_SERVICE and the parts' switches as given. The zone: the host and the
-# MUC service, the SRV records clients, servers and calls look up; with
-# PUSH_SERVICE=apushd-public push.<domain>'s; each name of a part that is on (name= in
+# MUC service, the SRV records clients, servers and calls look up; each name of a part that is on (name= in
 # components/<part>/component: MUX=1 gives mux.<domain>, which other
 # servers look up, and sfu.<domain>); the uploads' host; and what a part's
 # own dns.sh adds (components/deltagram/dns.sh: the domain's mail). With
@@ -79,14 +78,7 @@ zone() {
             _xmpp-server._tcp 5269 $([ -n "${noconf:-}" ] || echo _xmpp-server._tcp.conference 5269) \
             _stun._udp 3478 _stun._tcp 3478 _turn._udp 3478 _turn._tcp 3478
     done
-    if [ "$public" = 1 ]; then
-        echo "; push.$DOMAIN: the App Server of other servers' accounts (PUSH_SERVICE=apushd-public), reached on 5269;"
-        echo "; its A record is for the certificate's HTTP-01 with CERTS=acme"
-        a push
-        printf '%-30s IN SRV   0 5 5269 %s.\n' _xmpp-server._tcp.push "$DOMAIN"
-    else
-        echo "; push.$DOMAIN needs no record while only this server's accounts push there (PUSH_SERVICE=apushd-public adds them)"
-    fi
+    echo "; push.$DOMAIN needs no record: only this server's accounts push there"
     for c in $(components); do
         is_on "$c" || continue
         part_names "$c" | while read -r label kind note; do
@@ -111,7 +103,7 @@ zone() {
 # (MORE_DOMAINS): the host and its rooms, the SRV records; the uploads, push
 # and the parts are the first domain's, in the first domain's zone
 zone_more() {
-    (first=$DOMAIN public=
+    (first=$DOMAIN
      # whether it has rooms is asked while DOMAIN is still the first
      noconf=; has_rooms "$1" || noconf=1
      DOMAIN=$1
@@ -133,7 +125,6 @@ zone)
     done ;;
 certnames)  # the certificate's names: the deployment's, or with `all` every name a part could add
     if [ "${2:-}" = all ]; then
-        public=1
         for c in $(components); do eval "$(cget "$c" switch)=1"; done
     else parts 1; fi
     cert_names ;;

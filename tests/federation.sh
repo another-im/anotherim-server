@@ -24,7 +24,7 @@
 # Checked, with ejabberd: on, both peers both ways; with
 # FEDERATION=friend.fedrig, friend.fedrig both ways, its subdomain
 # conference.friend.fedrig in (and out), stranger.fedrig neither way; off,
-# neither peer either way; make env's refusals beside (PUSH_SERVICE=apushd-public, the
+# neither peer either way; make env's refusals beside (the
 # Matrix gateway without MATRIX_FEDERATION=on). With Prosody: on, a peer
 # both ways; off, neither way, and no listener on 5269; a list refused by
 # make env. With Openfire, which has on alone: that it federates at all, TLS
@@ -225,8 +225,6 @@ if [ $SERVER = ejabberd ]; then
     check "not out to stranger.fedrig" no out stranger
     check "not in from stranger.fedrig" no in_ stranger.fedrig
     check "not in from its subdomain either" no in_ conference.stranger.fedrig
-    out=$(menv PUSH_SERVICE=apushd-public || true)
-    check "PUSH_SERVICE=apushd-public beside a list is refused" grep -q 'PUSH_SERVICE=apushd-public with FEDERATION=friend.fedrig' <<<"$out"
     out=$(menv MATRIGRAM=1 MATRIGRAM_IMAGE=registry.example.org/unused/matrigram:0 || true)
     check "the Matrix gateway beside a list is refused unless MATRIX_FEDERATION=on says it is meant" \
         grep -q 'MATRIX_FEDERATION=on says that is meant' <<<"$out"

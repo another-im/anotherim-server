@@ -12,7 +12,6 @@ It must name:
 | name | when |
 |---|---|
 | `<domain>`, `conference.<domain>` | always |
-| `push.<domain>` | `PUSH_SERVICE=apushd-public` |
 | `mux.<domain>` | `MUX=1` beside the server's own rooms |
 | every domain of `MORE_DOMAINS` and its `conference.` | with more domains |
 
@@ -47,9 +46,9 @@ certbot leaves them. A wildcard certificate will do.
 
 | records | for |
 |---|---|
-| A, AAAA | `<domain>`, `conference`, `upload`; with parts `push`, `mux`, `sfu`, `web` |
+| A, AAAA | `<domain>`, `conference`, `upload`; with parts `mux`, `sfu`, `web` |
 | SRV `_xmpp-client._tcp` 5222, `_xmpps-client._tcp` 5223 | clients |
-| SRV `_xmpp-server._tcp` 5269, also for `conference`, `push`, `mux` | other servers |
+| SRV `_xmpp-server._tcp` 5269, also for `conference`, `mux` | other servers |
 | SRV `_stun`, `_turn`, udp and tcp, 3478 | calls |
 
 `telegram.<domain>`, `proxy.<domain>` and `pubsub.<domain>` need no record.

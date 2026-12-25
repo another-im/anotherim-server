@@ -49,7 +49,6 @@ call each check the `<what>: <outcome>` lines it prints):
   invitereg HOST PORT DOMAIN USER PASSWORD TOKEN|-
   unregister HOST PORT JID PASSWORD
   cam HOST PORT JID PASSWORD OTHERJID OTHERPASSWORD
-  pubreg HOST PORT JID PASSWORD PUSHJID FIELD=VALUE...
   burst HOST PORT JID PASSWORD READER PASSWORD COUNT PAGE [ROOM]
   deaf HOST PORT JID PASSWORD ROOM/NICK SECONDS
   fenable HOST PORT JID PASSWORD PUSHJID NODE offline|hibernate|frozen:SECONDS|resumed:SECONDS|cut:ID FIELD=VALUE...
@@ -2247,36 +2246,6 @@ def form_fields(x):
     """[(var, [values])] of a data form."""
     return [(f.get("var"), [v.text or "" for v in f.iter("{jabber:x:data}value")])
             for f in x.iter("{jabber:x:data}field")]
-
-
-def pubreg(host, port, jid, password, push_jid, *answers):
-    s = legacy_login(host, port, jid, password)
-    node = "https://ns.another.im/push/register/0"
-    first = ask(s, "<command xmlns='%s' node='%s' action='execute'/>" % (NS_COMMANDS, node), "reg1", "set", push_jid)
-    if outcome(first) != "result":
-        print("register: %s" % outcome(first), flush=True)
-        s.close()
-        return
-    cmd = first.find(q(NS_COMMANDS, "command"))
-    if cmd.get("status") != "completed":
-        form = "".join("<field var=%s><value>%s</value></field>" % (quoteattr(k), escape(v))
-                       for k, v in (a.split("=", 1) for a in answers))
-        answer = ask(s, "<command xmlns='%s' node='%s' sessionid=%s action='complete'>"
-                     "<x xmlns='jabber:x:data' type='submit'>%s</x></command>"
-                     % (NS_COMMANDS, node, quoteattr(cmd.get("sessionid", "")), form), "reg2", "set", push_jid)
-        if outcome(answer) != "result":
-            print("register: %s" % outcome(answer), flush=True)
-            s.close()
-            return
-        cmd = answer.find(q(NS_COMMANDS, "command"))
-    print("register: %s" % cmd.get("status"), flush=True)
-    x = cmd.find("{jabber:x:data}x")
-    for var, values in (form_fields(x) if x is not None else []):
-        if var != "FORM_TYPE":
-            print("%s: %s" % (var, "|".join(values)), flush=True)
-    for note in cmd.iter(q(NS_COMMANDS, "note")):
-        print("note %s: %s" % (note.get("type", "info"), note.text or ""), flush=True)
-    s.close()
 
 
 def deaf(host, port, jid, password, room, seconds):
@@ -4943,8 +4912,6 @@ if __name__ == "__main__":
         phone(args[0], int(args[1]), *args[2:])
     elif cmd == "idle" and len(args) == 6 and args[4] in ("answer", "mute", "mute-sm"):
         idle(args[0], int(args[1]), *args[2:])
-    elif cmd == "pubreg" and len(args) >= 5:
-        pubreg(args[0], int(args[1]), *args[2:])
     elif cmd == "deaf" and len(args) == 6:
         deaf(args[0], int(args[1]), *args[2:])
     elif cmd == "fenable" and len(args) >= 7 and (args[6] in ("offline", "hibernate") or args[6].startswith(("frozen:", "resumed:", "cut:"))):

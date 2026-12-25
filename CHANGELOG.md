@@ -23,6 +23,11 @@ newer release refuses it and leaves it as it is. A 0.1.x one that does nothing s
 
 - **From before 202612.1 go to 202612.1 first.** `make env` and `make up` stop at a deployment of 0.1.x, 20261225.0 or .1
   and say so. The move from 0.1.x, `PUBLIC_PUSH=1` (it is `PUSH_SERVICE=apushd-public`) and `MATRIX_GW` are gone.
+- **`PUSH_SERVICE=apushd-public` is gone.** `push.<domain>` serves this server's accounts alone and is always closed to
+  other servers. Where a deployment has it, `make env` and `make up` stop and say so: phones with accounts on other servers
+  get no push from it any more. `make env ... PUSH_SERVICE=apushd` goes on; then `make up`, and restart apushd. The signing
+  keys stay in `apushd/`, unused. The records of `push.<domain>` can go from the DNS, and a certificate need not name it.
+  [apushd](https://dev.another.im/another-im/apushd#other-servers) can still do it, run by hand.
 - **`quota-exempt.yml` is not read any more** (ejabberd). `make env` stops where one is. Before the update, for each account
   in it: `./quota.sh <domain> set <name> messages unlimited`; then delete the file.
 - `ROOMS_CONVERTED=1` is `CONVERTED=1`.

@@ -159,30 +159,29 @@ was_on() {
 }
 # said NAME: how the operator asks for the part: PART=1, or what said= in its description says
 said() { cget "$1" said || echo "$(cget "$1" switch)=1"; }
-# --- push.<domain>, one setting: PUSH_SERVICE is apushd (the default),
-# apushd-public (open to other servers' accounts too) or nothing (given
-# empty; `none` and `off` are the same). push_setting sets $push to that
-# word (none for nothing), $public to 1 with apushd-public, $push_line to what
-# compose.env keeps of it, no line where nothing was ever chosen, and the
-# inner switch of the part behind it, APUSHD, which nobody gives.
+# --- push.<domain>, one setting: PUSH_SERVICE is apushd (the default) or nothing
+# (given empty; `none` and `off` are the same). It is for this server's own
+# accounts: push.<domain> is closed to other servers. push_setting sets $push to
+# that word (none for nothing), $push_line to what compose.env keeps of it, no
+# line where nothing was ever chosen, and the inner switch of the part behind
+# it, APUSHD, which nobody gives.
+push_gone="PUSH_SERVICE=apushd-public is gone: phones with accounts on other servers get no push from here any more. apushd can still do it on its own: https://dev.another.im/another-im/apushd#other-servers. Say PUSH_SERVICE=apushd to go on"
 push_setting() {
-    [ -z "${APUSHD:-}" ] || die "APUSHD is no setting: PUSH_SERVICE is apushd, apushd-public or empty (none)"
+    [ -z "${APUSHD:-}" ] || die "APUSHD is no setting: PUSH_SERVICE is apushd or empty (none)"
     push_line=
     if push=$(printenv PUSH_SERVICE) || push=$(saved compose.env PUSH_SERVICE); then push_line="PUSH_SERVICE=$push"
     else push=apushd; fi
-    public=
     case $push in
         apushd) APUSHD=1 ;;
-        apushd-public) APUSHD=1 public=1 ;;
+        apushd-public) die "$push_gone" ;;
         fpush) die "PUSH_SERVICE=fpush comes with the next release. Until then: PUSH_SERVICE= (empty), and fpush run by hand as push.$DOMAIN (docs/push.md)" ;;
         ''|none|off) push=none push_line=PUSH_SERVICE= APUSHD=0 ;;
-        *) die "PUSH_SERVICE is apushd, apushd-public or empty (none), not '$push'" ;;
+        *) die "PUSH_SERVICE is apushd or empty (none), not '$push'" ;;
     esac
 }
 push_words() {  # what $push is, in words
     case $push in
         apushd) echo "our own apushd, for this server's accounts" ;;
-        apushd-public) echo "our own apushd, also for accounts of other servers" ;;
         none) echo "none here; $SERVER's stock push serves whatever push service a client names elsewhere" ;;
     esac
 }
@@ -315,9 +314,8 @@ has_rooms() {
 names_of() {
     part_names "$1" | while read -r _l _k _; do [ "$_k" != "$2" ] || echo "$_l"; done
 }
-# cert_names: the names the certificate is for: the domain, its rooms,
-# push.<domain> when it is open to other servers ($public), and the
-# federated names of the parts that are on
+# cert_names: the names the certificate is for: the domain, its rooms and
+# the federated names of the parts that are on
 own_reserved() {   # the deployment's own reserved names (state/<domain>/reserved-names), in one line; nothing without the file
     [ -f "$state/reserved-names" ] || return 0
     _n=$(sed 's/#.*//' "$state/reserved-names" | tr -s ' \t' '\n\n' | grep . || true)
@@ -330,7 +328,6 @@ own_reserved() {   # the deployment's own reserved names (state/<domain>/reserve
 
 cert_names() {
     _n="$DOMAIN conference.$DOMAIN"
-    [ "${public:-}" != 1 ] || _n="$_n push.$DOMAIN"
     for _c in $(components); do
         ! is_on "$_c" || for _l in $(names_of "$_c" federated); do _n="$_n $_l.$DOMAIN"; done
     done

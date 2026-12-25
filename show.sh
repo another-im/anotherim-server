@@ -43,7 +43,6 @@ if [ -z "$DOMAIN" ]; then
     echo
     echo "PUSH_SERVICE  the push service, push.<domain>: one or none"
     row apushd "ours (default)"
-    row "" "apushd-public: open to the accounts of other servers too"
     row "(empty)" "none here; a client's own service elsewhere still works"
     echo
     echo "MORE_DOMAINS  more domains beside DOMAIN on one server: with $(for s in $(servers); do [ "$(get "$here/$s/server" domains || echo one)" != many ] || echo "$s"; done | paste -sd, - | sed 's/,/, /g')"
@@ -115,7 +114,7 @@ for c in $(components); do
 done
 row parts "${on:- none on}${off:+; off:$off}"
 for c in $(components); do ! is_on "$c" || cget "$c" said >/dev/null || row "" "$(cget "$c" switch): $(cget "$c" title)"; done
-row PUSH_SERVICE "$push: $([ "$push" = none ] || echo "push.$DOMAIN is ")$(push_words)$([ "$public" = 1 ] && d=$(saved compose.env PUBLIC_PUSH_DENY) && [ -n "$d" ] && echo ", refusing $d")"
+row PUSH_SERVICE "$push: $([ "$push" = none ] || echo "push.$DOMAIN is ")$(push_words)"
 if [ -f "$state/postgres.env" ]; then row database "the bundled PostgreSQL"
 else row database "your PostgreSQL at $(saved settings.env SQL_HOST || echo '?')"; fi
 row CERTS "$(saved compose.env CERTS || echo files)"

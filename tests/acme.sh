@@ -11,8 +11,8 @@
 # asks for nothing; apushd is connected; and ejabberd renews by itself:
 # step-ca's certificates here last a week and a minute, so a minute later
 # ejabberd serves a new one, with no command and no restart. Then
-# PUSH_SERVICE=apushd-public at make env: make up asks again, for push.<domain> too, and
-# ejabberd serves that name (other servers reach apushd there). Exit status 0
+# MUX=1 at make env: make up asks again, for mux.<domain> too, and
+# ejabberd serves that name (MUX itself is not run here). Exit status 0
 # when every check holds; KEEP=1 leaves the project running.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -101,20 +101,20 @@ done
 echo "      served: ${s2:-nothing valid}"
 check "ejabberd renews by itself and serves the new one" [ -n "$s2" -a "$s2" != "$s" ]
 
-# PUSH_SERVICE=apushd-public newly given: push.<domain> is asked for and served
-make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 CERTS=acme POW_DIFFICULTY=1 PUSH_SERVICE=apushd-public \
+# MUX=1 newly given: mux.<domain> is asked for and served
+make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 CERTS=acme POW_DIFFICULTY=1 MUX=1 \
     IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" ACME_URL=https://localhost:9000/acme/acme/directory >/dev/null 2>&1
 out=$(make --no-print-directory up DOMAIN=$DOMAIN 2>&1) || true
 grep '^make up' <<<"$out" | sed 's/^/      /' || true
-check "with PUSH_SERVICE=apushd-public make up asks again, push.$DOMAIN too" \
-    matches "^make up: asking Let's Encrypt for $DOMAIN, conference.$DOMAIN and push.$DOMAIN" "$out"
+check "with MUX=1 make up asks again, mux.$DOMAIN too" \
+    matches "^make up: asking Let's Encrypt for $DOMAIN, conference.$DOMAIN and mux.$DOMAIN" "$out"
 listed=$(compose exec -T ejabberd ejabberdctl list_certificates 2>/dev/null || true)
-check "ejabberd holds one for push.$DOMAIN" matches "^push.$DOMAIN[[:space:]]" "$listed"
+check "ejabberd holds one for mux.$DOMAIN" matches "^mux.$DOMAIN[[:space:]]" "$listed"
 check "and serves it for that name" "$ENGINE" run --rm --network "container:$(compose ps -q ejabberd)" \
     -v "$STEP_ROOT:/root.crt:ro,z" "$PYTHON_IMAGE" python3 -c "
 import socket, ssl
 ctx = ssl.create_default_context(cafile='/root.crt')
-ctx.wrap_socket(socket.create_connection(('127.0.0.1', 5223)), server_hostname='push.$DOMAIN').close()"
+ctx.wrap_socket(socket.create_connection(('127.0.0.1', 5223)), server_hostname='mux.$DOMAIN').close()"
 out=$(make --no-print-directory up DOMAIN=$DOMAIN 2>&1) || true
 check "and a make up after it asks for nothing" eval '! matches "^make up: asking" "$out"'
 if [ "$fail" != 0 ]; then

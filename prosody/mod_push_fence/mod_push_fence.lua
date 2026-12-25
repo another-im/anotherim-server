@@ -1,8 +1,7 @@
 -- Copyright (C) 2026 Paavel A. SPDX-License-Identifier: MIT
 -- For a component that is for this server's own accounts and components
 -- alone: what comes from another server is refused. anotherim-server loads
--- it on push.<domain> with APUSHD=0: another push service there may take a
--- push from everybody (fpush does).
+-- it on push.<domain>.
 --
 -- Each stanza is answered by itself. Without mod_s2s on the component Prosody
 -- would refuse them too, by closing the whole connection, also when it is the

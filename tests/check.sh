@@ -71,7 +71,7 @@ for t in sh sed awk grep sort tr cat rm mkdir rmdir printf head cut paste dirnam
     ln -s "$(command -v $t)" "$tmp/bin/$t"
 done
 
-mk env DOMAIN=$D IP=$IP TACKYGRAM=1 DELTAGRAM=1 DELTAGRAM_IMAGE=registry.example.org/im/deltagram:test MUX=1 MATRIGRAM=1 MATRIGRAM_IMAGE=registry.example.org/im/matrigram:test PUSH_SERVICE=apushd-public >/dev/null 2>&1
+mk env DOMAIN=$D IP=$IP TACKYGRAM=1 DELTAGRAM=1 DELTAGRAM_IMAGE=registry.example.org/im/deltagram:test MUX=1 MATRIGRAM=1 MATRIGRAM_IMAGE=registry.example.org/im/matrigram:test >/dev/null 2>&1
 mk certs-selfsigned DOMAIN=$D >/dev/null
 mk dns DOMAIN=$D IP=$IP IP6=$IP6 DELTAGRAM=1 > "$tmp/zone"
 sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p' "$state/certs/server.pem" > "$tmp/cert.pem"
@@ -107,8 +107,8 @@ check "UDP ports are not checkable, TCP ones ok" \
     eval 'grep -q "^--     3478/udp" <<<"$out" && grep -q "^ok     5222/tcp" <<<"$out" && grep -q "^ok     8448/tcp" <<<"$out"'
 check "a port that is a setting is probed at its value (the gateway's media links, 5444)" grep -q '^ok     5444/tcp' <<<"$out"
 check "a self-signed certificate is ok for its names, and said to be self-signed" grep -q "^ok .* on 5223 .*self-signed" <<<"$out"
-check "the certificate: the files and what is presented cover the domain, conference, push and mux" \
-    eval '[ "$(grep -c "^ok     certs/ covers" <<<"$out")" = 4 ] && grep -q "^ok     mux.$D on 5269" <<<"$out" && grep -q "^ok     $D on 5223" <<<"$out"'
+check "the certificate: the files and what is presented cover the domain, conference and mux" \
+    eval '[ "$(grep -c "^ok     certs/ covers" <<<"$out")" = 3 ] && grep -q "^ok     mux.$D on 5269" <<<"$out" && grep -q "^ok     $D on 5223" <<<"$out"'
 check "no direct TLS record for servers: ok" grep -q "^ok     SRV _xmpps-server._tcp.$D" <<<"$out"
 check "the uploads' address, upload.<domain> on 443, answers: ok" \
     eval 'grep -q "^ok     https://upload.$D/files/" <<<"$out" && grep -qx "upload.$D 443 tcp upload.$D" "$tmp/probed"'
@@ -155,7 +155,7 @@ check "an IPv6 address, without a port and with one" \
 
 # the certificate
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj "/CN=$D" \
-    -addext "subjectAltName=DNS:$D,DNS:conference.$D,DNS:push.$D" -keyout "$tmp/k" -out "$tmp/cert.pem" 2>/dev/null
+    -addext "subjectAltName=DNS:$D,DNS:conference.$D" -keyout "$tmp/k" -out "$tmp/cert.pem" 2>/dev/null
 rc=0; chk $D >/dev/null || rc=$?
 check "a certificate presented without mux.<domain>: WRONG for that name alone, exit 1" \
     eval '[ $rc = 1 ] && [ "$(count WRONG)" = 1 ] && grep -q "^WRONG  mux.$D on 5269" <<<"$out"'
@@ -169,7 +169,7 @@ check "a certificate whose key is not in certs/ (another's is): WRONG, saying so
     eval '[ $rc = 1 ] && grep -q "^WRONG  certs/ covers $D .*the key in state/$D/certs is not its key" <<<"$out"'
 # a certificate that names everything and has run out (an OpenSSL that can date one: 3.4 on)
 if openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$D" \
-    -addext "subjectAltName=DNS:$D,DNS:conference.$D,DNS:push.$D,DNS:mux.$D" -not_before 20200101000000Z -not_after 20200201000000Z \
+    -addext "subjectAltName=DNS:$D,DNS:conference.$D,DNS:mux.$D" -not_before 20200101000000Z -not_after 20200201000000Z \
     -keyout "$tmp/k" -out "$tmp/cert.pem" 2>/dev/null; then
     cat "$tmp/cert.pem" "$tmp/k" > "$state/certs/server.pem"
     rc=0; chk $D >/dev/null || rc=$?

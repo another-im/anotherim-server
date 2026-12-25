@@ -1,7 +1,7 @@
 -- apush_seal.lib.lua against published vectors and a box made by Python's
 -- cryptography (the device's side): RFC 7748 X25519, NIST GCM test case 16
 -- (AES-256 with associated data), and the apush-v2 box byte for byte.
---   lua5.4 test_seal.lua (in the Prosody image; tests/prosody-apush.sh runs it)
+--   lua5.4 test_seal.lua (in the Prosody image, whose build runs it)
 package.path = (arg[1] or "..") .. "/?.lib.lua;/usr/share/lua/5.4/?.lua;" .. package.path;
 package.cpath = "/usr/lib/x86_64-linux-gnu/lua/5.4/?.so;" .. package.cpath;
 local seal = require "apush_seal";

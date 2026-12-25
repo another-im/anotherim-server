@@ -56,8 +56,7 @@
 #   FEDERATION  on (the default), off, or the domains federation is with
 #               (spaces or commas; their subdomains too; the deployment's
 #               own names always). XMPP's. Kept in compose.env when not on.
-#               What a server cannot do of it is refused. With PUSH_SERVICE=apushd-public
-#               it is on. A part that federates in its own protocol (the
+#               What a server cannot do of it is refused. A part that federates in its own protocol (the
 #               Matrix gateway, with every homeserver) is refused beside
 #               off or a list unless MATRIX_FEDERATION=on says it is meant.
 #   CERTS       files (the default) or acme
@@ -82,13 +81,10 @@
 #               prepares; not given or `postgres`: the bundled one. SQL_PORT
 #               5432, SQL_DATABASE and SQL_USER the server's name, SQL_POOL
 #               10, SQL_SSL 0 or 1.
-#   PUSH_SERVICE  the push service, push.<domain>: apushd (the default);
-#               apushd-public, open to the accounts of other servers too
-#               (XEP-0357 over federation: docs/push.md); or empty (given so): none
-#               here, and the server's stock push for a service elsewhere.
-#               Not given: as it is. PUBLIC_PUSH_DENY lists the server
-#               domains apushd-public refuses (spaces or commas; a domain's
-#               subdomains too)
+#   PUSH_SERVICE  the push service of this server's accounts, push.<domain>:
+#               apushd (the default) or empty (given so): none here, and
+#               the server's stock push for a service elsewhere. Not given:
+#               as it is.
 #
 # What it writes:
 #
@@ -106,13 +102,7 @@
 #   apushd/          the push daemon's, each file 0640, its group 65534 as the
 #                    containers see it (apushd runs as 65534:65534):
 #     settings.json  rewritten: the component, one module per key there is
-#                    and, with PUSH_SERVICE=apushd-public, the public path
 #     vapid.pem      Web Push, made once
-#     register-N.key with PUSH_SERVICE=apushd-public: the keys apushd signs the secrets of
-#                    other servers' registrations with (https://ns.another.im/push/register/0),
-#                    register-1.key made once; the highest N signs, the
-#                    others are still accepted (a rotation: add N+1, remove
-#                    the old one 30 days later, make env each time)
 #     apns.p8        iOS, put there by hand; needs APNS_KEY_ID, APNS_TEAM_ID, IOS_BUNDLE
 #     fcm.json       FCM, copied from FCM_KEY once checked, kept when not given
 #   <part>/          what a part that is on keeps (components/<part>/env.sh)
@@ -317,22 +307,11 @@ done
 # --- push (PUSH_SERVICE, frame.sh's push_setting), the uploads' port
 is_on apushd || getall "$here/$SERVER/server" knows | grep -q '^APUSHD ' ||
     die "PUSH_SERVICE=$([ $push = none ] || echo $push) does not go with SERVER=$SERVER yet: its push module cannot be turned off without losing registrations"
-[ "$public" != 1 ] || [ $kind = on ] ||
-    die "PUSH_SERVICE=apushd-public with FEDERATION=$federation: other servers' accounts reach push.$DOMAIN over federation, with any server. PUSH_SERVICE=apushd, or FEDERATION=on"
-deny=$(keep compose.env PUBLIC_PUSH_DENY '' | tr ',' ' ')
-deny=$(echo $deny)     # one space between names
-for d in $deny; do
-    case $d in *[!A-Za-z0-9.-]*|.*|*.|*..*) die "PUBLIC_PUSH_DENY: '$d' is not a domain" ;; esac
-done
 # the upload listener's port on the host's loopback, for the TLS proxy
 # that is https://upload.<domain>/ (compose.yaml)
 upload_port=$(keep compose.env UPLOAD_PORT 5445)
 case $upload_port in ''|0*|*[!0-9]*) die "UPLOAD_PORT is a port, not '$upload_port'" ;; esac
 [ "$upload_port" -le 65535 ] || die "UPLOAD_PORT is a port, not '$upload_port'"
-if [ "$public" = 1 ] && ls "$state/apushd"/register-*.key >/dev/null 2>&1; then
-    ls "$state/apushd" | grep -q '^register-[1-9][0-9]*\.key$' ||
-        die "$state/apushd has register-*.key files and none named register-<number>.key"
-fi
 if [ -n "${FCM_KEY:-}" ]; then
     [ -f "$FCM_KEY" ] && [ -r "$FCM_KEY" ] || die "FCM_KEY=$FCM_KEY: no such readable file"
     for want in '"type"[[:space:]]*:[[:space:]]*"service_account"' '"project_id"[[:space:]]*:' \
@@ -594,7 +573,6 @@ fi
         hook "${c}_compose"
     done
     [ -z "$push_line" ] || echo "$push_line"
-    [ -z "$deny" ] || echo "PUBLIC_PUSH_DENY=$deny"
     [ $kind = on ] || echo "FEDERATION=$federation"
     for v in $matrix_federation; do echo "$v"; done
     [ "$rooms" = muc ] || echo "ROOMS=$rooms"
@@ -637,12 +615,6 @@ if [ -n "${FCM_KEY:-}" ]; then
 fi
 [ -f "$dir/vapid.pem" ] ||
     (umask 077; openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out "$dir/vapid.pem")
-if [ "$public" = 1 ]; then
-    ls "$dir"/register-*.key >/dev/null 2>&1 ||
-        (umask 077; head -c 32 /dev/urandom | base64 > "$dir/register-1.key")
-    keys=$(ls "$dir" | sed -n 's/^register-\([1-9][0-9]*\)\.key$/\1/p' | sort -n)
-    signer=$(echo "$keys" | tail -1)
-fi
 apple() {   # apple NAME TOPIC PUSHTYPE ENVIRONMENT
     printf ',\n    "%s": {"type": "apple", "apns": {"auth": {"type": "token", "keyFilePath": "/etc/apushd/apns.p8", "keyId": "%s", "teamId": "%s"}, "topic": "%s", "pushType": "%s", "environment": "%s"}}' \
         "$1" "$APNS_KEY_ID" "$APNS_TEAM_ID" "$2" "$3" "$4"
@@ -662,13 +634,6 @@ apple() {   # apple NAME TOPIC PUSHTYPE ENVIRONMENT
         printf ',\n    "anotherimAndroid": {"type": "google", "fcm": {"fcmSecretPath": "/etc/apushd/fcm.json"}}'
     fi
     printf '\n  }'
-    if [ "$public" = 1 ]; then
-        # the highest N of register-N.key signs, the others are still accepted
-        printf ',\n  "public": {"enabled": true, "secretKeyId": "%s", "secretKeyPath": "/etc/apushd/register-%s.key",\n' "$signer" "$signer"
-        printf '             "oldSecretKeys": {%s},\n' "$(for n in $keys; do [ "$n" = "$signer" ] ||
-            printf '"%s": "/etc/apushd/register-%s.key"\n' "$n" "$n"; done | paste -sd, - | sed 's/,/, /g')"
-        printf '             "deniedDomains": [%s]}' "$(for d in $deny; do printf '"%s"\n' "$d"; done | paste -sd, - | sed 's/,/, /g')"
-    fi
     printf '\n}\n'
 } > "$dir/settings.json.tmp")
 mv "$dir/settings.json.tmp" "$dir/settings.json"
@@ -676,7 +641,6 @@ to_group "$dir"
 services="Web Push"
 [ -f "$dir/apns.p8" ] && services="$services, iOS ($IOS_BUNDLE)"
 [ -f "$dir/fcm.json" ] && services="$services, FCM"
-[ "$public" = 1 ] && services="$services; other servers' accounts by key $signer${deny:+, refusing $deny}"
 echo "make env: push: $(push_words): $services" >&2
 else
     echo "make env: push: $(push_words) (apushd's keys stay)" >&2

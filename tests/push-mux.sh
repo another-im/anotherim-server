@@ -16,7 +16,8 @@
 #   men   the same, "Mentions" chosen in the channels' notifications: level
 #         mentions at MUX in both
 #   off   both channels set to every message: level all, bookmarked, on no
-#         list; three registrations: our app's (`ours`: an apush one), a
+#         list; three registrations: our app's (`ours`: an apush one;
+#         `noapush`: an ordinary client's in its place), a
 #         Conversations-like one (a secret) and one with no form
 #   old   an ordinary client that joined the lobby as an XEP-0045 room and
 #         went offline; a Conversations-like registration
@@ -55,7 +56,7 @@ cleanup() {
 on_exit cleanup
 
 rm -rf "$state"
-make_env IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" MUX_IMAGE="$MUX_IMAGE" MUX=1 PUSH_SERVICE=apushd-public ${ROOMS:+ROOMS=$ROOMS} 2>/dev/null
+make_env IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" MUX_IMAGE="$MUX_IMAGE" MUX=1 ${ROOMS:+ROOMS=$ROOMS} 2>/dev/null
 certs
 service=$(sed -n 's/^MUX_DOMAIN=//p' "$state/mux/env")
 conf=()
@@ -152,12 +153,10 @@ join off all; join men mentions; join only ${ONLY:-all}
 
 phones=()
 app() {         # app USER [FIELD...]: our app's registration
-    local u=$1 f secret; shift
-    if [ "$mode" = ours ]; then f=("apushEncryptionPublicKey=$pub" apushCalls=also "$@")
-    else
-        secret=$(client pubreg localhost 5223 "$u@$DOMAIN" "secret-$u" "push.$DOMAIN" push-module=demo "node=app-$u" "tag=$u" 2>&1 | sed -n 's/^secret: //p')
-        f=("secret=$secret" "apushTag=$u")
-    fi
+    local u=$1 f; shift
+    # (without mod_apush our app has no push here: an ordinary client's in its place, at the stand-in)
+    [ "$mode" = ours ] || { phones+=("$u,offline,telegram.$DOMAIN,app-$u,secret=s3cr3t"); return; }
+    f=("apushEncryptionPublicKey=$pub" apushCalls=also "$@")
     phones+=("$u,offline,push.$DOMAIN,app-$u,pushModule=demo,$(IFS=,; echo "${f[*]}")")
 }
 app off; app men "apushMentionsOnly=$lobby men|$side men|$enc men"; app only "apushMentionsOnly=$lobby only|$side only|$enc only${muc:+|$muc only}"
@@ -170,7 +169,7 @@ for u in old held; do occ[$u]=$(sed -n "s/^occupant $u //p" "$work/fleet" | head
 
 fp() { printf '#%s' "$(printf %s "$1" | sha256sum | cut -c1-8)"; }
 got() {
-    case $1 in app-*) apushd_log | grep -F 'msg="demo push"' | grep -c -F "token=$(fp "$1") " || true ;;
+    case $mode:$1 in ours:app-*) apushd_log | grep -F 'msg="demo push"' | grep -c -F "token=$(fp "$1") " || true ;;
         *) grep -c "^publish $1 " "$work/app" || true ;; esac
 }
 summary() {     # summary USER: the app's latest push's, opened

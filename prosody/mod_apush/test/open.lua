@@ -1,4 +1,4 @@
--- Opens apush-v2 envelopes as the device does, for tests/prosody-apush.sh:
+-- Opens apush-v2 envelopes as the device does, for tests/prosody.sh:
 --   lua5.4 open.lua PRIVATE_KEY_HEX < envelopes (base64, one a line)
 -- prints each summary's JSON on a line of its own, or "unopened".
 package.path = "/etc/prosody/apush/mod_apush/?.lib.lua;/usr/share/lua/5.4/?.lua;" .. package.path;

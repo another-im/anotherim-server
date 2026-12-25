@@ -219,6 +219,6 @@ within ten minutes go at once. A call never waits.
 `cryptography`, and `test/test_module.lua` the module against Prosody's own
 libraries with the server a stub (`lua5.4 test/test_seal.lua .` in the
 Prosody image).
-`tests/prosody-apush.sh` (`make test-prosody-apush`) runs the module in a
-Prosody 13 container beside apushd and checks every case above with a
-device's key.
+`tests/prosody.sh` (`make test-prosody`) opens a push with a device's key;
+`tests/prosody-combos.sh` has a frozen phone and other clients' registrations beside
+ours.
