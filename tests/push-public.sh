@@ -60,6 +60,8 @@ mode=${1:-run}
 case $mode in run|up|down) ;; *) echo "usage: $0 [run|up|down]" >&2; exit 2 ;; esac
 DOMAIN=home.test EJ=foreign-ej.test PR=foreign-pr.test
 state=$root/state/$DOMAIN
+project anotherim-home-test
+[ "$mode" = down ] || project_free
 base=${SX_PORT_BASE:-56000}
 export RIG=$state/rig
 export SX_HOME_C2S=$((base + 122)) SX_HOME_C2S_TLS=$((base + 123))
@@ -157,7 +159,7 @@ client() { xmpp_client "$network" "$@"; }
 if [ "$mode" = up ]; then
     cat > "$RIG/rig.env" <<EOF
 # tests/push-public.sh up: the rig (written $(date -u +%FT%TZ))
-SX_COMPOSE="COMPOSE_FILE=$COMPOSE_FILE RIG=$RIG SX_HOME_C2S=$SX_HOME_C2S SX_HOME_C2S_TLS=$SX_HOME_C2S_TLS SX_EJ_C2S=$SX_EJ_C2S SX_EJ_C2S_TLS=$SX_EJ_C2S_TLS SX_PR_C2S=$SX_PR_C2S SX_PR_C2S_TLS=$SX_PR_C2S_TLS $COMPOSE --project-directory $root --env-file $state/compose.env"
+SX_COMPOSE="COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME COMPOSE_FILE=$COMPOSE_FILE RIG=$RIG SX_HOME_C2S=$SX_HOME_C2S SX_HOME_C2S_TLS=$SX_HOME_C2S_TLS SX_EJ_C2S=$SX_EJ_C2S SX_EJ_C2S_TLS=$SX_EJ_C2S_TLS SX_PR_C2S=$SX_PR_C2S SX_PR_C2S_TLS=$SX_PR_C2S_TLS $COMPOSE --project-directory $root --env-file $state/compose.env"
 SX_CA=$RIG/ca.pem
 SX_PUSH_JID=push.$DOMAIN
 SX_PUSH_MODULE=demo
@@ -179,7 +181,7 @@ SX_HOME_CONTAINER=$(compose ps -q ejabberd)
 SX_APUSHD_CONTAINER=$(compose ps -q apushd)
 EOF
     cat <<EOF
-push-public rig up ($(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$state/compose.env")), test CA $RIG/ca.pem
+push-public rig up ($COMPOSE_PROJECT_NAME), test CA $RIG/ca.pem
   $DOMAIN        clients 127.0.0.1:$SX_HOME_C2S (STARTTLS), :$SX_HOME_C2S_TLS (TLS); ann/secret-ann
   push.$DOMAIN   apushd, public path on, module "demo" (logs "demo push token=#<sha256[:4]> kind=...")
   $EJ  ProcessOne ejabberd 26.12, mod_push: 127.0.0.1:$SX_EJ_C2S / :$SX_EJ_C2S_TLS; alice, bob (secret-<name>)

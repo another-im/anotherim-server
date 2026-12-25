@@ -40,7 +40,8 @@ export PODMAN_COMPOSE_WARNING_LOGS=false
 # image is kept under another name here, and IMAGE is not left exported
 NEW_IMAGE=$IMAGE NEW_APUSHD=$APUSHD_IMAGE; unset IMAGE APUSHD_IMAGE MAKEFLAGS MAKELEVEL MFLAGS
 export ENGINE COMPOSE
-DOMAIN=${DOMAIN:-move01.test} IP=127.0.0.1
+DOMAIN=${DOMAIN:-move01${LANE:+-$LANE}.test} IP=127.0.0.1
+project_free "anotherim-${DOMAIN//./-}"
 old=$(mktemp -d "${TMPDIR:-/tmp}/move01.XXXXXX")
 tree=$old/tree state=$old/tree/state/$DOMAIN
 release=$(git -C "$root" rev-parse HEAD)

@@ -34,7 +34,8 @@ case $MODE in side|rooms) ;; *) echo "usage: $0 [side|rooms]" >&2; exit 2 ;; esa
 IMAGE=${IMAGE:?} APUSHD_IMAGE=${APUSHD_IMAGE:?} MUX_IMAGE=${MUX_IMAGE:?}
 DOMAIN=${COMBO_DOMAIN:-pmux.test} IP=192.0.2.62
 state=$root/state/$DOMAIN
-export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-prosody-mux}
+project anotherim-prosody-mux
+project_free
 cd "$root"
 
 mk() { make --no-print-directory -s "$@" DOMAIN=$DOMAIN; }

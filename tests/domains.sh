@@ -58,7 +58,8 @@ fi
 mk() { make --no-print-directory -s "$@" ENGINE="$engine" "${images[@]}" 2>&1; }
 menv() { mk env DOMAIN=$D IP=$IP "$@"; }
 line() { grep -qxF "$2" "$1"; }
-export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-domains-test}
+project anotherim-domains-test
+[ "$live" != 1 ] || project_free
 compose() { COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):tests/compose.domains.yaml $COMPOSE --env-file "$state/compose.env" "$@"; }
 wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || "$ENGINE" unshare rm -rf "$state"; }
 cleanup() {

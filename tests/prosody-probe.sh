@@ -29,7 +29,7 @@ COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 DOMAIN=${COMBO_DOMAIN:-combos.test}
 state=$root/state/$DOMAIN
-export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-prosody-combos}
+project anotherim-prosody-combos
 cd "$root"
 compose() { COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):tests/compose.prosody.yaml:$state/combo.yaml \
     $COMPOSE --env-file "$state/compose.env" "$@"; }

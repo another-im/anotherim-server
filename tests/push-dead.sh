@@ -47,6 +47,8 @@ COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 DOMAIN=pushdead.test
 state=$root/state/$DOMAIN
+project anotherim-pushdead-test
+project_free
 IP=127.0.0.1
 CHECK_MEASURE=${MEASURE:-0}    # MEASURE=1: the times alone, nothing checked
 LATE=190     # seconds after going quiet of the idle and second nosm message

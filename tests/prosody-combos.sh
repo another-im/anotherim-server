@@ -52,7 +52,8 @@ case $PUSH in both|cloud_notify|none) ;; *) echo "PUSH is both, cloud_notify or 
 case " all none $all_ours " in *" $OURS "*) ;; *) echo "OURS is all, none or one of: $all_ours" >&2; exit 2 ;; esac
 DOMAIN=${COMBO_DOMAIN:-combos.test} IP=192.0.2.61
 state=$root/state/$DOMAIN
-export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-prosody-combos}
+project anotherim-prosody-combos
+project_free
 cd "$root"
 
 mk() { make --no-print-directory -s "$@" DOMAIN=$DOMAIN; }

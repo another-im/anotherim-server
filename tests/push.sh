@@ -57,6 +57,8 @@ export PODMAN_COMPOSE_WARNING_LOGS=false   # podman compose's banner on stderr
 DOMAIN=push.test
 IP=127.0.0.1
 state=$root/state/$DOMAIN
+project anotherim-push-test
+project_free
 cd "$root"
 
 push_env() {    # push_env [FCM_KEY=...]: make env for this deployment

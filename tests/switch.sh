@@ -41,7 +41,8 @@ SERVER=${1:-ejabberd}
 COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 DOMAIN=${DOMAIN:-switch-$SERVER.test} IP=127.0.0.1
-export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-switch-$SERVER}
+project anotherim-switch-$SERVER
+project_free
 state=$root/state/$DOMAIN
 cd "$root"
 

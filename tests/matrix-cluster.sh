@@ -34,7 +34,9 @@ DOMAIN=another.test
 state=$root/state/$DOMAIN
 ca=$state/matrix-ca
 export IMAGE SYNAPSE_IMAGE CLIENT_IMAGE STATE=$state MATRIX_CA=$ca ROOT=$root POSTGRES_IMAGE
-export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-matrix-cluster} COMPOSE_FILE=$here/compose.matrix-cluster.yaml
+project anotherim-matrix-cluster
+project_free
+export COMPOSE_FILE=$here/compose.matrix-cluster.yaml
 compose() { $COMPOSE "$@"; }
 mx() { compose exec -T client python3 /rig/mx.py "$@"; }
 xmpp() { compose exec -T client python3 /rig/xmpp.py "$@"; }

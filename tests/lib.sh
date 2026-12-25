@@ -29,6 +29,29 @@ on_exit() {
     [ "${2:-}" = nohup ] || trap 'exit 129' HUP
 }
 
+# project NAME: the script's compose project, exported for compose and make:
+# COMPOSE_PROJECT_NAME where it is set, else NAME, with LANE behind it where
+# that is set (LANE=two: NAME-two), so that two runs stand beside each other,
+# each in a tree of its own.
+project() {
+    export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-$1${LANE:+-$LANE}}
+}
+
+# project_free [NAME]: ends the script when the project (NAME) has containers
+# or volumes already, another run's or one left behind: `up` would take that
+# run's containers over and `down -v` take them away. Before on_exit, whose
+# cleanup is a `down -v`.
+project_free() {
+    local name=${1:-$COMPOSE_PROJECT_NAME} label found
+    label=label=com.docker.compose.project=$name
+    found=$("$ENGINE" ps -a --filter "$label" --format '{{.Names}}'; "$ENGINE" volume ls --filter "$label" --format '{{.Name}}')
+    [ -n "$found" ] || return 0
+    { echo "$(basename "$0"): the compose project $name is there already: $(xargs <<<"$found")"
+        echo "Another run of this test: LANE=<a word> gives this one a name of its own (in a tree of its own)."
+        echo "One left behind: $ENGINE rm -f its containers, $ENGINE volume rm its volumes, then again."; } >&2
+    exit 2
+}
+
 # wait_for SECONDS COMMAND...: until COMMAND holds, once a second.
 wait_for() {
     local n=$1; shift

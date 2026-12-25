@@ -26,7 +26,8 @@ APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
 MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.3}
 TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:latest}
 export PODMAN_COMPOSE_WARNING_LOGS=false
-export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-parts-test}
+project anotherim-parts-test
+project_free
 DOMAIN=parts.test IP=127.0.0.1
 state=$root/state/$DOMAIN
 cd "$root"

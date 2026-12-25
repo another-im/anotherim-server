@@ -8,9 +8,11 @@ make test-ejabberd SETTINGS="MUX=1 TACKYGRAM=1"       # a deployment with these 
 Everything runs in containers. The live tests make deployments and take them
 down again; most build the image first. `IMAGE=`, `APUSHD_IMAGE=`, `MUX_IMAGE=`
 and `TACKYGRAM_IMAGE=` name other images; the parts' images must be on the
-machine. `KEEP=1` leaves most rigs running. Each script in `tests/` says at its
-head what it checks and what else it takes. A test ends with 0 when every check
-holds.
+machine. `KEEP=1` leaves most rigs running. A test ends at once, and touches
+nothing, when a deployment of its name is there already: a second run at the
+same time needs `LANE=<a word>` and a tree of its own. Each script in `tests/`
+says at its head what it checks and what else it takes. A test ends with 0 when
+every check holds.
 
 ## Without an image, in seconds to a minute
 
