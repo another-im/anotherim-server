@@ -28,7 +28,7 @@ with entries divided by semicolons:
 | `presence managed_entity` | see when users come, change and go |
 | `presence roster` | and the presence of their contacts elsewhere; needs `roster get` or `both` |
 | `iq get`, `set` or `both` and a namespace | send requests in that namespace as a user; one entry a namespace |
-| ... `http://jabber.org/protocol/pubsub node` and nodes | only these of the user's own personal nodes: read, publish, retract |
+| ... `http://jabber.org/protocol/pubsub node` and nodes | only these of the user's own personal nodes: read, publish, retract. A name that ends in `:*` stands for every node that goes on after that colon: `urn:xmpp:openpgp:0:public-keys:*` for the keys' own nodes, and not for `urn:xmpp:openpgp:0:public-keys` itself |
 
 A gateway that keeps contacts, mirrors messages and keeps its rooms in the
 users' bookmarks:

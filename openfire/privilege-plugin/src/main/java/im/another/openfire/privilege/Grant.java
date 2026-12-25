@@ -32,6 +32,7 @@ import java.util.Set;
  * presence managed_entity|roster
  * iq get|set|both NAMESPACE [node NODE...]
  * </pre>
+ * A NODE that ends in {@code :*} stands for every node whose name goes on after that colon.
  * A text with anything else in it is no grant at all.
  *
  * @param roster   which roster requests
@@ -45,6 +46,8 @@ record Grant(Access roster, boolean push, boolean message, Presence presence, Ma
     static final Grant NONE = new Grant(Access.NONE, false, false, Presence.NONE, Map.of());
     static final String NS_PUBSUB = "http://jabber.org/protocol/pubsub";
     private static final int MAX_LENGTH = 8192;
+    /** The end of a node's name that stands for whatever follows the colon. */
+    private static final String EVERY = ":*";
     /** The pubsub operations a grant limited to nodes covers. */
     private static final Set<String> NODE_OPERATIONS = Set.of("items", "publish", "retract");
 
@@ -68,7 +71,19 @@ record Grant(Access roster, boolean push, boolean message, Presence presence, Ma
     enum Presence { NONE, MANAGED_ENTITY, ROSTER }
 
     /** One namespace's grant; with nodes, only for these of the user's own personal nodes. */
-    record Iq(Access access, Set<String> nodes) { }
+    record Iq(Access access, Set<String> nodes) {
+
+        /** Whether the grant names the node, itself or by the part up to a colon. */
+        boolean names(final String node) {
+            return nodes.stream().anyMatch(named -> {
+                if (!named.endsWith(EVERY)) {
+                    return named.equals(node);
+                }
+                final String start = named.substring(0, named.length() - 1);
+                return node.length() > start.length() && node.startsWith(start);
+            });
+        }
+    }
 
     boolean isNone() {
         return equals(NONE);
@@ -170,6 +185,10 @@ record Grant(Access roster, boolean push, boolean message, Presence presence, Ma
         }
         final Set<String> nodes = new LinkedHashSet<>();
         for (int i = 4; i < w.length; i++) {
+            final int star = w[i].indexOf('*');
+            if (star >= 0 && (star != w[i].length() - 1 || star < 2 || !w[i].endsWith(EVERY))) {
+                throw new IllegalArgumentException("'" + w[i] + "': a * comes last and after a colon");
+            }
             nodes.add(w[i]);
         }
         return Collections.unmodifiableSet(nodes);
@@ -198,7 +217,7 @@ record Grant(Access roster, boolean push, boolean message, Presence presence, Ma
                 continue;
             }
             final String node = child.attributeValue("node");
-            if (!NODE_OPERATIONS.contains(child.getName()) || node == null || !granted.nodes().contains(node)) {
+            if (!NODE_OPERATIONS.contains(child.getName()) || node == null || !granted.names(node)) {
                 return false;
             }
             operation = true;

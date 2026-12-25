@@ -63,6 +63,7 @@ class GrantTest {
         "message", "message incoming", "message outgoing x", "message outgoing; message outgoing", "presence", "presence all",
         "presence roster", "presence roster; roster set", "iq", "iq both", "iq all urn:xmpp:blocking", "iq both *", "iq both any",
         "iq both urn:xmpp:blocking node x", "iq both " + PUBSUB + " node", "iq both " + PUBSUB + " urn:x:y",
+        "iq both " + PUBSUB + " node *", "iq both " + PUBSUB + " node :*", "iq both " + PUBSUB + " node urn:x*", "iq both " + PUBSUB + " node urn:*:y",
         "iq get urn:x:y; iq set urn:x:y", "iq both jabber:iq:roster", "iq both urn:xmpp:privilege:2", "admin", "*",
         "message outgoing, roster get", "roster=both"})
     void aWordNotUnderstoodRefusesTheWholeGrant(final String text) {
@@ -110,6 +111,23 @@ class GrantTest {
         }
         assertFalse(permits(grant, IQ.Type.set, "<pubsub xmlns='" + PUBSUB + "#owner'><delete node='urn:xmpp:bookmarks:1'/></pubsub>", true));
         assertTrue(permits("iq both " + PUBSUB, IQ.Type.get, open + "<items node='x'/></pubsub>", false));
+    }
+
+    /** What deltagram needs: the bookmarks, the list of OpenPGP keys, and the keys' own nodes, which are named by fingerprint. */
+    @Test
+    void aNodeMayBeNamedByTheBeginningOfItsName() {
+        final String grant = "iq both " + PUBSUB + " node urn:xmpp:bookmarks:1 urn:xmpp:openpgp:0:public-keys urn:xmpp:openpgp:0:public-keys:*";
+        final String[] good = {"urn:xmpp:bookmarks:1", "urn:xmpp:openpgp:0:public-keys", "urn:xmpp:openpgp:0:public-keys:0123456789ABCDEF0123456789ABCDEF01234567"};
+        final String[] bad = {"urn:xmpp:openpgp:0:public-keys:", "urn:xmpp:openpgp:0:public-keys2", "urn:xmpp:openpgp:0:public-keysX:0123",
+            "urn:xmpp:openpgp:0:secret-key", "urn:xmpp:openpgp:0", "xurn:xmpp:openpgp:0:public-keys:0123", "URN:XMPP:OPENPGP:0:PUBLIC-KEYS:0123",
+            "urn:xmpp:bookmarks:1:x", "urn:xmpp:omemo:2:devices", "eu.siacs.conversations.axolotl.devicelist"};
+        for (final String node : good) {
+            assertTrue(permits(grant, IQ.Type.set, "<pubsub xmlns='" + PUBSUB + "'><publish node='" + node + "'><item/></publish></pubsub>", true), node);
+        }
+        for (final String node : bad) {
+            assertFalse(permits(grant, IQ.Type.set, "<pubsub xmlns='" + PUBSUB + "'><publish node='" + node + "'><item/></publish></pubsub>", true), node);
+        }
+        assertFalse(permits("iq both " + PUBSUB + " node urn:x:*", IQ.Type.get, "<pubsub xmlns='" + PUBSUB + "'><items node='urn:x'/></pubsub>", true));
     }
 
     @Test
