@@ -1057,7 +1057,11 @@ ejabberd_test_() ->
 start_ejabberd() ->
     test_runner:start_ejabberd(?MODULE).
 
+%% The database outlives this suite in the build's one node, and the next
+%% counts what a user keeps: no PEP node is left, whatever a test did.
 stop_ejabberd(Dir) ->
+    [{result, _} = mod_pubsub:delete_node(PEP, Node, jid:make(PEP)) || {{_, _, _} = PEP, Node} <- mnesia:dirty_all_keys(pubsub_node)],
+    [] = [Key || {{_, _, _}, _} = Key <- mnesia:dirty_all_keys(pubsub_node)],
     test_runner:stop_ejabberd(Dir).
 
 %% A test, and no hook crashed in it: ejabberd_hooks logs a crash and goes on
