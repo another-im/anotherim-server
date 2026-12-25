@@ -112,6 +112,7 @@ hooks() ->
      {hook, pubsub_delete_item, pubsub_delete_item, 50},
      {hook, pubsub_delete_node, pubsub_delete_node, 50},
      {hook, http_upload_slot_request, mod_account_quota_uploads, slot_request, 50},
+     {hook, http_upload_delete_file, mod_account_quota_uploads, delete_file, 50},
      {hook, remove_user, remove_user, 50}].
 
 stop(Host) ->

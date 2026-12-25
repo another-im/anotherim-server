@@ -37,7 +37,7 @@
 %%% SPDX-License-Identifier: MIT
 -module(mod_account_quota_uploads).
 
--export([init/0, slot_request/6, limit/2, used/2, ages/2, older/3, delete_older/3, others/1, remove_user/2]).
+-export([init/0, slot_request/6, delete_file/4, limit/2, used/2, ages/2, older/3, delete_older/3, others/1, remove_user/2]).
 
 -include_lib("xmpp/include/xmpp.hrl").
 -include_lib("kernel/include/file.hrl").
@@ -168,6 +168,28 @@ pair(Slots, Files, Life, Is) ->
 bytes(Files) ->
     lists:sum([Size || {_, _, Size, _} <- Files]).
 
+%% Files of the account are about to be deleted, by their directories: their
+%% slots no longer count, others not used yet still do, and the disk is read
+%% at the next slot.
+release({_, S} = US, Dir, Gone) ->
+    case mnesia:dirty_read(account_quota_upload, US) of
+	[#account_quota_upload{slots = Slots0} = R] ->
+	    Known = [D || {_, _, D} <- Slots0, D /= undefined],
+	    {Slots, _} = pair(Slots0, [F || {D, _, _, _} = F <- files(Dir), not lists:member(D, Known)], slot_life(S),
+			      fun(Slot, {_, _, Size, _}) -> Size == Slot end),
+	    mnesia:dirty_write(R#account_quota_upload{read = 0, slots = [Sl || {_, _, D} = Sl <- Slots, not lists:member(D, Gone)]});
+	[] ->
+	    ok
+    end.
+
+%% mod_http_upload's hook: the account deletes one itself
+%% (ejabberd-http-upload-delete.patch).
+-spec delete_file(binary(), jid(), binary(), binary()) -> ok.
+delete_file(Host, #jid{luser = U, lserver = Host}, Dir, File) when U /= <<>> ->
+    locked({U, Host}, fun() -> release({U, Host}, Dir, [File]) end);
+delete_file(_, _, _, _) ->
+    ok.
+
 %% How long a slot can be used, in seconds: mod_http_upload's option, or
 %% what it had for a constant before there was one.
 slot_life(S) ->
@@ -260,9 +282,9 @@ older(U, S, Days) ->
 delete_older(U, S, Days) ->
     locked({U, S},
 	   fun() ->
-		   Gone = [F || {D, _, _, _} = F <- past(account_files(U, S), Days), delete(filename:join(dir(U, S), D))],
-		   forget({U, S}),
-		   sum(Gone)
+		   Old = past(account_files(U, S), Days),
+		   Old == [] orelse release({U, S}, dir(U, S), [D || {D, _, _, _} <- Old]),
+		   sum([F || {D, _, _, _} = F <- Old, delete(filename:join(dir(U, S), D))])
 	   end).
 
 %% A file's own directory, with the one file in it.

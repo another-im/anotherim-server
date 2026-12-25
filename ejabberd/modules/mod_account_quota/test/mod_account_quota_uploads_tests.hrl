@@ -91,6 +91,7 @@ server_test_() ->
 	      || {Name, F} <- [{"to the limit, past it, room again", fun boundary/0},
 			       {"many slots at once do not pass it", fun many/0},
 			       {"slots not used stop counting", fun unused/0},
+			       {"a file its uploader deletes makes room at once", fun deleted/0},
 			       {"files of before are counted; past the limit nothing goes", fun before/0},
 			       {"a long upload counts whole and is not cut", fun long/0},
 			       {"the pause between two readings", fun pause/0},
@@ -182,6 +183,30 @@ unused() ->
     timer:sleep(3100),
     ?assertEqual(403, put_file(Path, 1000)),
     ?assertMatch([_ | _], slot(U, 1000)).
+
+%% Without a wait: its slot is seconds old, and the disk was read just now.
+deleted() ->
+    U = <<"kim">>,
+    ?U:set_pause(3600000),
+    try
+	F = send(U, 600),
+	_Open = slot(U, 300),
+	?assertEqual(?PASSED, slot(U, 101)),
+	Rand = filename:basename(filename:dirname(F)),
+	Dir = filename:dirname(filename:dirname(F)),
+	ejabberd_hooks:run(http_upload_delete_file, ?HOST, [?HOST, jid:make(U, ?HOST, <<"r">>), Dir, Rand]),
+	ok = file:del_dir_r(filename:dirname(F)),
+	%% ... for its own bytes: the slot not used yet still counts
+	?assertEqual(?PASSED, slot(U, 701)),
+	?assertMatch([_ | _], slot(U, 700)),
+	?assertEqual(?PASSED, slot(U, 1)),
+	%% another host's, and an account never seen: nothing to do
+	?assertEqual(ok, ?U:delete_file(?HOST, jid:make(<<"1">>, ?GW), Dir, Rand)),
+	?assertEqual(ok, ?U:delete_file(?HOST, jid:make(<<"nobody">>, ?HOST), Dir, Rand))
+    after
+	?U:set_pause(0)
+    end,
+    timer:sleep(3100).
 
 before() ->
     U = <<"joe">>,

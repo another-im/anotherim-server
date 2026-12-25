@@ -1,0 +1,32 @@
+# The ejabberd http_upload_delete_tests starts: mod_http_upload on
+# example.com, its files under @DIR@; on node.example with the user's name in
+# the URL, and on ext.example with a secret shared with another server,
+# where files cannot be deleted.
+hosts:
+  - example.com
+  - node.example
+  - ext.example
+loglevel: warning
+default_db: mnesia
+listen: []
+modules:
+  mod_http_upload:
+    put_url: "https://example.com:5443/up"
+    get_url: "https://get.example.com/files/"
+    docroot: "@DIR@/upload"
+    access: all
+host_config:
+  node.example:
+    modules:
+      mod_http_upload:
+        put_url: "https://node.example/up"
+        docroot: "@DIR@/node"
+        access: all
+        jid_in_url: node
+  ext.example:
+    modules:
+      mod_http_upload:
+        put_url: "https://ext.example/up"
+        docroot: "@DIR@/ext"
+        access: all
+        external_secret: "s"
