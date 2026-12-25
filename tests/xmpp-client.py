@@ -254,8 +254,7 @@ def sasl2(host, port, jid, mechanism, initial, respond, inline, user_agent, devi
     Returns (stream, <success/>), or raises Refused with the <failure/>'s
     condition."""
     domain = jid.split("@", 1)[1]
-    # the release offers SASL2 only to a stream that says whose it is;
-    # with xmpp-sasl2-anonymous.patch to one that names nobody too
+    # ejabberd before 26.12 offers SASL2 only to a stream that says whose it is
     s = Stream(host, port, domain, jid if name_user else None)
     s.expect("{http://etherx.jabber.org/streams}features")
     s.write("<authenticate xmlns='%s' mechanism='%s'><initial-response>%s</initial-response>"
@@ -793,10 +792,10 @@ def pow_wrong(prefix, label):
 
 
 def anonymous_login(host, port, domain, mode="pow"):
-    """SASL ANONYMOUS the RFC 6120 way and a resource bind (a stock ejabberd
-    26.09 offers SASL2 only to a stream whose `from` names a user and then
-    refuses any identity but that user's; anonymous_login2 is the SASL2
-    way, with xmpp-sasl2-anonymous.patch). When the features
+    """SASL ANONYMOUS the RFC 6120 way and a resource bind (ejabberd
+    26.09 offered SASL2 only to a stream whose `from` names a user and then
+    refused any identity but that user's; anonymous_login2 is the SASL2
+    way). When the features
     carry the proof of work (https://ns.another.im/pow/0: the stream's
     prefix, the suffix), the trace is pow:PREFIX:SUFFIX:COUNTER (MODE pow), or no
     trace (nopow), or a wrong counter (wrong). Returns (stream, the SASL1
@@ -848,10 +847,10 @@ NS_UPGRADE = "urn:xmpp:sasl:upgrade:0"
 def anonymous_login2(host, port, domain, mode="pow", bind=True):
     """SASL ANONYMOUS over SASL2 (XEP-0388) with Bind 2 inline, on a stream
     whose header names no user, which ejabberd offers SASL2 with the
-    mechanisms of SASL (xmpp-sasl2-anonymous.patch). The proof of work as in
+    mechanisms of SASL. The proof of work as in
     anonymous_login, the trace the <initial-response/>. The <authenticate/>
     also asks, inline, for a FAST token and a SCRAM upgrade, which an
-    anonymous session must not get (ejabberd-sasl2-anonymous.patch).
+    anonymous session must not get.
     Returns (stream, what the features and the <success/> held); raises
     Refused with the failure's condition and text."""
     s = Stream(host, port, domain)

@@ -181,9 +181,9 @@ check "nor its invitation" [ "$(invites "$guest")" = 0 ]
 check "nor the archive" [ "$(archived "$guest")" = 0 ]
 check "and its user does not exist" eval '! ctl check_account "$guest" "$DOMAIN" >/dev/null 2>&1'
 
-# SASL2 (XEP-0388) with Bind 2 on a stream that names no user
-# (xmpp-sasl2-anonymous.patch): the proof of work holds there too, a guest
-# gets no FAST token nor a SCRAM upgrade (ejabberd-sasl2-anonymous.patch)
+# SASL2 (XEP-0388) with Bind 2 on a stream that names no
+# user: the proof of work holds there too, a guest gets no FAST token nor a
+# SCRAM upgrade
 out=$(client anon2 localhost 5223 $DOMAIN nopow 2>&1 || true)
 check "SASL2: an anonymous login without the proof of work is refused" \
     has "anonymous2: refused not-authorized (proof of work required)"
