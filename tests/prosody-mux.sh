@@ -21,7 +21,9 @@
 # and as any app does it, for a message and a mention; and two members who
 # are NOT in the room (subscribed by MUC/Sub, logged out), for a message:
 # what lies in their offline store and what is pushed. A member at MUX's
-# level mentions, logged out: nothing for a message, one push when named. MUX stopped and
+# level mentions, logged out: nothing for a message, one push when named.
+# Encrypted lines with a room on mentions only (the sealed wake): signed out in
+# the MUX room, and held in Prosody's own. MUX stopped and
 # started: it connects again, the room and its archive are there. KEEP=1
 # leaves it running.
 set -euo pipefail
@@ -62,6 +64,8 @@ mk certs-selfsigned >/dev/null
 cfg=$state/combo.cfg.lua
 cp prosody/prosody.cfg.lua "$cfg"
 sed -i 's/^disable_sasl_mechanisms = { "PLAIN"; /disable_sasl_mechanisms = { /' "$cfg"
+window=20       # the sealed wake's, a minute without this
+echo "apush_sealed_window = $window" | cat - "$cfg" > "$cfg.new" && mv "$cfg.new" "$cfg"
 printf '%s\n' 'services:' '  prosody:' '    cpus: 2' '    mem_limit: 2g' '    ports: !reset []' '    volumes:' \
     "      - $cfg:/etc/prosody/prosody.cfg.lua:ro,z" \
     "      - $root/prosody/mod_apush/mod_apush.lua:/usr/local/lib/prosody/modules/mod_apush/mod_apush.lua:ro,z" \
@@ -83,7 +87,7 @@ check "Prosody runs" wait_for 120 up
 wait_for 150 logged mux "connected as $svc" || true
 check "MUX is connected as $svc" logged mux "connected as $svc"
 [ "$fail" = 0 ] || { compose logs --tail 30 mux; exit 1; }
-for u in ann bob carol faye dave frank olga pia mona; do pctl register $u $DOMAIN secret-$u >/dev/null 2>&1; done
+for u in ann bob carol faye dave frank olga pia mona rhea sam hugo; do pctl register $u $DOMAIN secret-$u >/dev/null 2>&1; done
 
 # --- rooms
 # as a client does it: it enters an address nobody has and, told that the room is new (201), sends the settings form
@@ -161,6 +165,57 @@ check "named there, the member at mentions is rung once ($out)" [ "$out" = "mess
 step "the same, members not in the room" olga pia
 out=$(c recv pia@$DOMAIN secret-pia 3 | head -5)
 note "what the plain member's client gets at its next login: $(tr '\n' ' ' <<<"$out" | cut -c1-240)"
+
+# --- the sealed wake: encrypted lines in a room on mentions only. rhea is signed out, in the MUX room; hugo's
+# session is held, in Prosody's own (side mode); both phones asked for it (apushSealed). sam's, as rhea's, did not.
+PRIV=0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20
+gap=16      # an apushd that does not know apushSealed lets one wake-up through per 15 seconds and phone
+sealed_line() {     # sealed_line ROOM ID CHILDREN
+    echo "<message to='$1' type='groupchat' id='$2'><body>[encrypted]</body><encrypted xmlns='urn:xmpp:omemo:2'><header sid='1'/><payload>eA==</payload></encrypted>$3<store xmlns='urn:xmpp:hints'/></message>"
+}
+sign() { echo "<mention xmlns='https://ns.another.im/hints/0' any='$1'/>"; }
+summaries() {       # summaries TOKEN: what was pushed to it, opened, one JSON a line
+    { apushd_log | grep -F 'msg="demo push envelope"' | grep -F "token=$(fp "$1") " | sed -n 's/.*apushEncrypted="\{0,1\}\([^ "]*\).*/\1/p'; } |
+        "$ENGINE" run --rm -i --network none --entrypoint lua5.4 -v "$root/prosody/mod_apush:/etc/prosody/apush/mod_apush:ro,z" "$IMAGE" /etc/prosody/apush/mod_apush/test/open.lua $PRIV 2>&1 || true
+}
+ids() { summaries "$1" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p' | xargs; }
+sealed_row() {      # sealed_row WHO ROOM WHAT
+    local who=$1 at=$2 got
+    says() { c roomraw frank@$DOMAIN secret-frank $at frank "$@" >/dev/null; }
+    says "$(sealed_line $at one "$(sign 1)")"
+    sleep $gap
+    says "$(sealed_line $at edit "<replace xmlns='urn:xmpp:message-correct:0' id='one'/>$(sign 1)")"
+    says "$(sealed_line $at nobody "$(sign 0)")"
+    wait_for 10 eval '[ "$(ids tok-'$who')" = "one edit" ]' || true
+    sleep 3
+    got=$(ids tok-$who)
+    check "$3: a line whose sender says somebody is mentioned wakes the phone, a correction too, one with nobody does not ($got)" [ "$got" = "one edit" ]
+    out=$(summaries tok-$who | head -1)
+    check "$3: the wake names the room, not the sender ($(cut -c1-200 <<<"$out"))" \
+        eval 'matches "\"kind\":\"sealed\"" && matches "\"any\":true" && matches "\"chat\":\"$at\"" && ! matches frank'
+    sleep $gap
+    says "$(sealed_line $at first "")" "$(sealed_line $at second "")" "$(sealed_line $at third "")"
+    wait_for 10 eval '[ "$(ids tok-'$who')" = "one edit first" ]' || true
+    got=$(ids tok-$who)
+    check "$3: of three lines with no word of it the first wakes at once ($got)" [ "$got" = "one edit first" ]
+    sleep $((window * 2 + 5))
+    got=$(ids tok-$who)
+    check "$3: and the last one when the window ends, and no more ($got)" [ "$got" = "one edit first third" ]
+    out=$(apushd_log | grep -F 'msg="demo push envelope"' | grep -F "token=$(fp tok-$who) " | sed -n 's/.*apushEncrypted="\{0,1\}\([^ "]*\).*/\1/p' | awk '{print length($0)}' | sort -u | xargs)
+    check "$3: all are of one length, signed or not ($out)" [ "$out" = 1448 ]
+    out=$(kinds tok-$who)
+    check "$3: apushd took each for a wake-up ($out)" [ "$out" = "message=0 wake=4 call=0 read=0 callend=0" ]
+}
+for u in rhea sam; do c room $u@$DOMAIN secret-$u $room $u >/dev/null; done
+enable rhea offline "${apush_fields[@]}" apushSealed=1 "apushMentionsOnly=$room rhea" >/dev/null
+enable sam offline "${apush_fields[@]}" "apushMentionsOnly=$room sam" >/dev/null
+sealed_row rhea $room "a member of the MUX room, signed out"
+check "the phone that did not ask gets none of them ($(kinds tok-sam))" [ "$(kinds tok-sam)" = "message=0 wake=0 call=0 read=0 callend=0" ]
+if [ $MODE = side ]; then
+    out=$(enable hugo hibernate "join=own@conference.$DOMAIN/hugo" "${apush_fields[@]}" apushSealed=1 "apushMentionsOnly=own@conference.$DOMAIN hugo")
+    check "a phone held in Prosody's own room enables push" matches "^push: result"
+    sealed_row hugo own@conference.$DOMAIN "a held session in Prosody's own room"
+fi
 
 # --- MUX away and back
 compose stop mux >/dev/null 2>&1

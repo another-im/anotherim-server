@@ -17,6 +17,11 @@ takes this line.
 
 - **Two accounts of one server on one phone, on Prosody:** a message in a room both are in rang for one of them only, and a
   message from a contact both have could come up to 20 seconds late for the second. Each is told now.
+- **A mention in an encrypted room rings a closed app** (Prosody). With the room on "mentions only" the phone heard nothing,
+  since the server cannot read who is mentioned. Now it wakes the phone without a sound, and the app rings if the person is
+  named. It needs an app that asks for it. When the sender's app says that somebody is mentioned the phone is woken at once,
+  else at most once a minute. `mod_apush`'s new option `apush_sealed_window` (60 seconds; 0 turns it off). See
+  [docs/push.md](docs/push.md).
 
 ## 20261225.2 — 2026-12-25
 

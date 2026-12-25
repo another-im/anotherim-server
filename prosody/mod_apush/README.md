@@ -15,6 +15,9 @@ With this module beside mod_cloud_notify, an another.im registration gets:
   rooms (MUX) send it: in a MUC/Sub wrapper, or, when it mentions the
   member, as a XEP-0452 notification (`urn:xmpp:mmn:0`), which is a mention
   for a room on the lists or in the bookmarks;
+- for an app that asks for it (`apushSealed`), a silent wake for encrypted
+  messages in a room on "mentions only", whose mentions the server cannot
+  read (below);
 - the summary sealed to the device's key (X25519, HKDF-SHA256, AES-256-GCM,
   "apush-v2"): the chat, the sender's name from the roster, the XEP-0172 nick
   or the room's bookmark, the room nick, how many messages since the user
@@ -83,6 +86,7 @@ Options, with their defaults:
 ```lua
 apush_grace_period = 120     -- s: no push for a chat the user is in on another device; 0 off
 apush_push_window = 20       -- s: per chat, one push now and one at the end; 0 off
+apush_sealed_window = 60     -- s: at most one sealed wake for messages that say nothing of a mention; 0 turns the sealed wake off
 apush_deferred_max = 120     -- s: a held push older than this is dropped
 apush_unacked_message = 5    -- s: push a message the session has not acknowledged; 0 off
 apush_unacked_call = 2       -- s: the same for a call
@@ -91,9 +95,46 @@ apush_read_push = true       -- read pushes on a read elsewhere
 
 mod_cloud_notify's own options keep their meaning for other apps.
 
+## The sealed wake
+
+As the [ejabberd module's](../../ejabberd/modules/mod_apush/README.md), with
+the same rules and the same names. The app sends `apushSealed` `1` with its
+key and has the room on `apushMentionsOnly`; the account's disco#info names
+`https://ns.another.im/push/sealed/0`.
+
+| the encrypted message (OMEMO 0.3 with a payload, OMEMO 2 or Megolm with a body) | the phone |
+|---|---|
+| its sender says somebody is mentioned: `<mention xmlns='https://ns.another.im/hints/0' any='1'/>`, also on a correction or a caption | woken at once |
+| nobody: `any='0'` | not woken |
+| no word of it | woken at once, then once per `apush_sealed_window` for all such rooms together; after ten wakes in a row once in ten minutes, until a window ends empty or the app is in use |
+
+A phone gets ten such wakes, of both kinds together, and one more every six
+minutes; those with no word of a mention leave the last five to the others.
+At an App Server that is not this server's own `push.<domain>` it is five, one
+more every twelve minutes, and the last three. What is over it is held and
+goes later as one wake: apushd would drop it without a word.
+
+What is held is dropped when the room was read, the phone has connected or its
+session is active; for a user who is in the room on another device it waits.
+A session that goes to sleep with several messages queued gets one wake at
+most, and none beside a push the user hears of. A sealed wake does not start
+the end of a held session, as another push does.
+
+The publish says `apushKind` `wake` and `apushSealed` `any` or `1`; the sealed
+summary `{"v":2,"kind":"sealed","account":...,"any":true,"id":...,"t":...}`,
+with `chat` and `name` for a signed message alone. Spaces after the JSON make
+every one 1024 bytes long inside the seal, or its length would tell the push
+service that somebody was mentioned; a long `name` is cut to fit. A plain
+wake-up is as it was. An apushd that does not know `apushSealed` (0.5.3) takes
+it for one: one per 15 seconds and phone, and none for UnifiedPush.
+
+Anyone in the room can write `any='1'`. No phone rings for it, but it can use
+up the wakes, and a real mention then waits up to six minutes (twelve at
+another App Server).
+
 ## What it keeps
 
-In memory, per host: counts, read times, windows, calls of the last two
+In memory, per host: counts, read times, windows, the sealed wakes' rows (ten thousand at most), calls of the last two
 minutes, which messages were decided already; a restart, and a reload of
 the module, starts them over: a push held by the window, the grace period or for
 its push service then is lost, and a message still queued may be pushed again. In storage:

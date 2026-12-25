@@ -43,7 +43,11 @@ local seal_lib = setmetatable({}, { __index = function (_, k)
 end });
 
 local module = { host = HOST, _log = function () end };
-local function option(_, _, default) return default end
+local options = {};
+local function option(_, name, default)
+	if options[name] ~= nil then return options[name] end
+	return default;
+end
 module.get_option_number, module.get_option_boolean = option, option;
 function module:get_option_inherited_set() return require "prosody.util.set".new { "smacks" } end
 function module:depends() end
@@ -71,7 +75,8 @@ local sessions = {};
 local prosody = { hosts = { [HOST] = { sessions = { ann = { sessions = sessions } }, modules = {} } } };
 
 local env = setmetatable({ module = module, prosody = prosody }, { __index = _G });
-assert(loadfile(dir .. "/mod_apush.lua", "t", env))();
+local function load_module() assert(loadfile(dir .. "/mod_apush.lua", "t", env))() end
+load_module();
 
 -- the clock on by s, what is due run
 local function pass(s)
@@ -134,7 +139,8 @@ local function push(info, stanza, username)
 	local fields = {};
 	for f in form:childtags("field") do fields[f.attr.var] = f:get_child_text("value") end
 	local sealed = fields.apushEncrypted;
-	return sealed and json.decode((real_seal.open(DEV, base64.decode(sealed)))) or {}, nil, fields;
+	local plain = sealed and real_seal.open(DEV, base64.decode(sealed));
+	return plain and json.decode(plain) or {}, nil, fields, plain;
 end
 hooks["cloud-notify-ping"] = { function (event)
 	for _, info in pairs(event.push_services) do local s = push(info, nil); if s then table.insert(pings, s) end end
@@ -556,6 +562,430 @@ do
 	eq("nor does one's window hold the other's chat with the same contact",
 		(push(eves, msg("carl@x.test/r", nil, { to = "eve@home.test" }), "eve") or {}).account, "eve@home.test");
 	stores.cloud_notify.ann = {};
+end
+
+---------------------------------------------------------------------------
+-- The sealed wake (round-notes' case list, which the servers' modules share):
+-- an encrypted message in a mentions-only room, to a registration that asked
+---------------------------------------------------------------------------
+do
+	local ROOM, ROOM2 = "team@muc.test", "other@muc.test";
+	local OURS, ANOTHERS = "push." .. HOST, "push.test";   -- the App Server: this server's own, or another
+	local NOTHING = { ["unknown"] = "none", ["signed"] = "none" };
+	local ping, sent = hooks["cloud-notify-ping"], {};
+	hooks["cloud-notify-ping"] = { function (event)
+		for _, i in pairs(event.push_services) do
+			local s, _, fields, plain = push(i, nil, event.user);
+			if s then table.insert(sent, { s = s, fields = fields, plain = plain }) end
+		end
+	end };
+	local fired = fire;
+	local function enable(resource, fields, user, service)   -- as a client's enable; its push_info
+		local session = session_at(resource);
+		if user then session.username, session.full_jid = user, user .. "@" .. HOST .. "/" .. resource end
+		local form = st.stanza("x", { xmlns = "jabber:x:data", type = "submit" });
+		for var, v in pairs(fields) do
+			local f = form:tag("field", { var = var });
+			for _, x in ipairs(type(v) == "table" and v or { v }) do f:text_tag("value", x) end
+			form:up();
+		end
+		local i = { jid = service or OURS, node = "tok-" .. resource };
+		fire("cloud_notify/registration", { origin = session, push_info = i,
+			stanza = st.iq({ type = "set", id = "e", from = session.full_jid }):tag("enable", { xmlns = "urn:xmpp:push:0" }):add_child(form):reset() });
+		session.push_identifier, session.push_settings = i.jid .. "<" .. i.node, i;
+		stores.cloud_notify[session.username] = stores.cloud_notify[session.username] or {};
+		stores.cloud_notify[session.username][session.push_identifier] = i;
+		return i, session;
+	end
+	local function fields(more)
+		local f = { apushEncryptionPublicKey = PUB, apushSealed = "1", apushCalls = "also",
+			apushMentionsOnly = { ROOM .. " ann", ROOM2 .. " ann" } };
+		for k, v in pairs(more or {}) do f[k] = v or nil end
+		return f;
+	end
+	local OMEMO2 = "<encrypted xmlns='urn:xmpp:omemo:2'><header sid='1'/><payload>eA==</payload></encrypted>";
+	local OLD = "<encrypted xmlns='eu.siacs.conversations.axolotl'><header sid='1'/>%s</encrypted>";
+	local OMEMO, KEYS = OLD:format("<payload>eA==</payload>"), OLD:format("");
+	local MEGOLM = "<event xmlns='https://ns.another.im/megolm/0' type='m.room.encrypted'>{}</event>";
+	local BODY = "<body>[encrypted]</body>";
+	local function any(v) return "<mention xmlns='https://ns.another.im/hints/0' any='" .. v .. "'/>" end
+	local function room(inner, a)
+		a = a or {};
+		return msg((a.room or ROOM) .. "/" .. (a.nick or "carol"), inner, { type = a.type or "groupchat", id = a.id, to = a.to });
+	end
+	local function wrapped(inner, extra)
+		return msg(ROOM, "<event xmlns='http://jabber.org/protocol/pubsub#event'><items node='urn:xmpp:mucsub:nodes:messages'><item id='1'>"
+			.. "<message xmlns='jabber:client' type='groupchat' from='" .. ROOM .. "/carol' id='w" .. publishes .. "'>" .. inner
+			.. "</message></item></items></event>" .. (extra or ""), { type = "normal" });
+	end
+	local function noticed(inner)
+		return msg(ROOM, "<mentions xmlns='urn:xmpp:mmn:0'><forwarded xmlns='urn:xmpp:forward:0'>"
+			.. "<message xmlns='jabber:client' type='groupchat' from='" .. ROOM .. "/carol' id='n" .. publishes .. "'>" .. inner
+			.. "</message></forwarded></mentions>", { type = "normal" });
+	end
+	-- the module afresh: its memory gone, the registrations left
+	local function fresh()
+		for name in pairs(hooks) do
+			if name ~= "cloud-notify-ping" and name ~= "iq-set/self/urn:xmpp:push:0:disable" then hooks[name] = nil end
+		end
+		timers, sent = {}, {};
+		load_module();
+	end
+	local function kind(s) return s.kind == "sealed" and (s.any and "signed" or "unknown") or s.kind == "message" and "loud" or s.kind end
+	local function got(i, stanza)
+		fresh();
+		local s = push(i, stanza);
+		return s and kind(s) or sent[1] and kind(sent[1].s) or "none";
+	end
+	sessions.phone, sessions.iphone, sessions.desktop = nil, nil, nil;
+	stores.cloud_notify.ann = {};
+
+	local NAMES_US = "<reference xmlns='urn:xmpp:reference:0' type='mention' uri='xmpp:" .. ME .. "'/>";
+	local CORRECTS = "<replace xmlns='urn:xmpp:message-correct:0' id='X'/>";
+	local NO_PUSH = "<no-push xmlns='https://ns.another.im/hints/0' kind='%s'/>";
+	local CAPTION = "<attach-to xmlns='urn:xmpp:message-attaching:1' id='A'/><fallback xmlns='urn:xmpp:fallback:0' for='urn:xmpp:sfs:0'/>";
+	local rows = {
+		-- the encryption
+		{ "unknown", "OMEMO 2", room(BODY .. OMEMO2) },
+		{ "none", "OMEMO 2 without a body, a sealed signal", room(OMEMO2) },
+		{ "none", "and signed", room(OMEMO2 .. any "1") },
+		{ "unknown", "OMEMO 0.3 with a payload", room(BODY .. OMEMO) },
+		{ "unknown", "and without a body", room(OMEMO) },
+		{ "none", "OMEMO 0.3 without a payload, keys alone", room(KEYS) },
+		{ "none", "and with a body", room(BODY .. KEYS) },
+		{ "none", "and signed", room(BODY .. KEYS .. any "1") },
+		{ "unknown", "both OMEMOs", room(BODY .. OMEMO2 .. OMEMO) },
+		{ "unknown", "Megolm", room(BODY .. MEGOLM) },
+		{ "none", "Megolm without a body", room(MEGOLM) },
+		{ "none", "another event of Megolm's namespace", room(BODY .. MEGOLM:gsub("m.room.encrypted", "m.call.invite")) },
+		{ "none", "OpenPGP", room(BODY .. "<openpgp xmlns='urn:xmpp:openpgp:0'/>") },
+		{ "none", "OpenPGP, signed", room(BODY .. "<openpgp xmlns='urn:xmpp:openpgp:0'/>" .. any "1") },
+		{ "none", "in the clear", room() },
+		{ "none", "in the clear, signed", room("<body>hi</body>" .. any "1") },
+		-- the sign
+		{ "signed", "OMEMO 2, signed", room(BODY .. OMEMO2 .. any "1") },
+		{ "signed", "OMEMO 0.3, signed", room(OMEMO .. any "1") },
+		{ "signed", "Megolm, signed", room(BODY .. MEGOLM .. any "1") },
+		{ "none", "OMEMO 2, nobody mentioned", room(BODY .. OMEMO2 .. any "0") },
+		{ "none", "Megolm, nobody mentioned", room(BODY .. MEGOLM .. any "0") },
+		{ "unknown", "another value of the sign", room(BODY .. OMEMO2 .. any "2") },
+		{ "unknown", "true is another value", room(BODY .. OMEMO2 .. any "true") },
+		{ "unknown", "an empty one", room(BODY .. OMEMO2 .. any "") },
+		{ "unknown", "none in it", room(BODY .. OMEMO2 .. "<mention xmlns='https://ns.another.im/hints/0'/>") },
+		{ "unknown", "a mention of another namespace", room(BODY .. OMEMO2 .. "<mention xmlns='urn:x' any='1'/>") },
+		-- what is no push otherwise
+		{ "none", "a correction", room(BODY .. OMEMO2 .. CORRECTS) },
+		{ "signed", "a correction, signed", room(BODY .. OMEMO2 .. CORRECTS .. any "1") },
+		{ "none", "a correction, nobody mentioned", room(BODY .. OMEMO2 .. CORRECTS .. any "0") },
+		{ "none", "with a reaction", room(BODY .. OMEMO2 .. "<reactions xmlns='urn:xmpp:reactions:0' id='X'/>") },
+		{ "signed", "with a reaction, signed", room(BODY .. OMEMO2 .. "<reactions xmlns='urn:xmpp:reactions:0' id='X'/>" .. any "1") },
+		{ "none", "with a retraction", room(BODY .. OMEMO2 .. "<retract xmlns='urn:xmpp:message-retract:1' id='X'/>") },
+		{ "none", "with no-push", room(BODY .. OMEMO2 .. NO_PUSH:format "vote") },
+		{ "signed", "with no-push, signed", room(BODY .. OMEMO2 .. NO_PUSH:format "caption" .. any "1") },
+		{ "none", "a caption", room(BODY .. OMEMO2 .. CAPTION) },
+		{ "signed", "a caption, signed", room(BODY .. OMEMO2 .. CAPTION .. any "1") },
+		{ "none", "a receipt in the clear", room("<received xmlns='urn:xmpp:receipts' id='X'/>") },
+		{ "none", "an error", room(BODY .. OMEMO2 .. any "1", { type = "error" }) },
+		-- our own, from another device
+		{ "none", "our own", room(BODY .. OMEMO2, { nick = "ann" }) },
+		{ "none", "our own, signed", room(BODY .. OMEMO2 .. any "1", { nick = "ann" }) },
+		-- a mention the server can read
+		{ "loud", "with a mention of us in the clear", room(BODY .. OMEMO2 .. NAMES_US) },
+		{ "loud", "and signed with nobody", room(BODY .. OMEMO2 .. NAMES_US .. any "0") },
+		{ "loud", "and signed", room(BODY .. OMEMO2 .. NAMES_US .. any "1") },
+		{ "loud", "in the clear, naming us", room("<body>ann!</body>" .. NAMES_US) },
+		-- wrappers
+		{ "unknown", "in a MUC/Sub wrapper", wrapped(BODY .. OMEMO2) },
+		{ "signed", "in one, signed", wrapped(BODY .. MEGOLM .. any "1") },
+		{ "none", "the sender's own copy", wrapped(BODY .. OMEMO2 .. any "1", NO_PUSH:format "own") },
+		{ "loud", "a XEP-0452 notification", noticed(BODY .. OMEMO2) },
+		-- other chats: as ever
+		{ "loud", "a room on every message", room(BODY .. OMEMO2 .. any "1", { room = "all@muc.test" }) },
+		{ "loud", "there, nobody mentioned", room(BODY .. OMEMO2 .. any "0", { room = "all@muc.test" }) },
+		{ "none", "there, a correction, signed", room(BODY .. OMEMO2 .. CORRECTS .. any "1", { room = "all@muc.test" }) },
+		{ "loud", "a contact's", msg("bob@x.test/r", BODY .. OMEMO2) },
+		{ "loud", "a room's private message", msg(ROOM .. "/carol", BODY .. OMEMO2 .. "<x xmlns='http://jabber.org/protocol/muc#user'/>") },
+	};
+	local wakes = enable("wakes", fields());
+	for _, r in ipairs(rows) do eq("sealed: " .. r[2], got(wakes, r[3]), r[1]) end
+	-- the others, over the whole list
+	local function wrong(i, want)
+		local out = {};
+		for _, r in ipairs(rows) do
+			local g, w = got(i, r[3]), want(r[1]);
+			if g ~= w then out[#out + 1] = r[2] .. ": " .. g end
+		end
+		return table.concat(out, ", ");
+	end
+	local function as_before(want) return NOTHING[want] or want end
+	eq("not asked: as before, the whole list", wrong(enable("plain", fields { apushSealed = false }), as_before), "");
+	eq("asked with 0: as before", wrong(enable("zero", fields { apushSealed = "0" }), as_before), "");
+	eq("asked with true: as with 1", got(enable("true", fields { apushSealed = "true" }), rows[1][3]), "unknown");
+	eq("calls alone: nothing of it", wrong(enable("voip", fields { apushCalls = "only" }), function () return "none" end), "");
+	eq("a muted room: none", got(enable("muted", fields { apushMuted = ROOM }), room(BODY .. OMEMO2 .. any "1")), "none");
+	do
+		fresh();
+		local nokey = enable("nokey", fields { apushEncryptionPublicKey = false });
+		eq("no key: none", select(2, push(nokey, room(BODY .. OMEMO2 .. any "1"))), "apush: a mentions-only room, and no mention");
+		eq("and nothing sent", #sent, 0);
+	end
+	-- our own by our occupant id, in a room of this server
+	local hmac = require "prosody.util.hashes".hmac_sha256;
+	prosody.hosts["muc.test"] = { type = "component", modules = { muc = { get_room_from_jid = function () return { get_salt = function () return "salt" end } end } } };
+	local function by(id) return room(BODY .. OMEMO2 .. any "1" .. "<occupant-id xmlns='urn:xmpp:occupant-id:0' id='" .. id .. "'/>", { nick = "other" }) end
+	eq("our own under another nick, by our occupant id: none", got(wakes, by(base64.encode(hmac(ME, "salt")))), "none");
+	eq("another's id is another's", got(wakes, by("x")), "signed");
+	prosody.hosts["muc.test"] = nil;
+
+	-- what goes out
+	local function out(n) return sent[n or #sent] end
+	local function form(o)
+		local t = {};
+		for k, v in pairs(o.fields) do if k ~= "apushEncrypted" then t[#t + 1] = k .. "=" .. v end end
+		table.sort(t);
+		return table.concat(t, " ");
+	end
+	local function said(o)
+		local t = {};
+		for k, v in pairs(o.s) do if k ~= "t" then t[#t + 1] = k .. "=" .. tostring(v) end end
+		table.sort(t);
+		return table.concat(t, " ") .. (math.type(o.s.t) and "" or " and no t");
+	end
+	fresh();
+	push(wakes, room(BODY .. OMEMO2 .. any "1", { id = "s1" }));
+	eq("signed: the publish", form(out()), "FORM_TYPE=urn:xmpp:push:summary apushKind=wake apushSealed=any");
+	eq("signed: the summary", said(out()), "account=" .. ME .. " any=true chat=" .. ROOM .. " id=s1 kind=sealed v=2");
+	push(wakes, room(BODY .. OMEMO2, { id = "u1" }));
+	eq("unknown: the publish", form(out()), "FORM_TYPE=urn:xmpp:push:summary apushKind=wake apushSealed=1");
+	eq("unknown: the summary", said(out()), "account=" .. ME .. " any=false id=u1 kind=sealed v=2");
+	prosody.hosts[HOST].modules.pep = { get_pep_service = function ()
+		return { get_items = function (_, _, _, id)
+			return true, { [id] = st.stanza("item", { id = id }):tag("conference", { xmlns = "urn:xmpp:bookmarks:1", name = "Team" }):reset() };
+		end };
+	end };
+	push(wakes, room(BODY .. OMEMO2 .. any "1", { id = ("i"):rep(129) }));
+	eq("signed, in a bookmarked room, with a long id", said(out()), "account=" .. ME .. " any=true chat=" .. ROOM .. " kind=sealed name=Team v=2");
+	-- one length, inside the seal: the push service sees how long a box is
+	local function sizes() local t = {}; for _, o in ipairs(sent) do t[#t + 1] = #base64.decode(o.fields.apushEncrypted) end return table.concat(t, " ") end
+	local FOX = ("🦊"):rep(200);
+	prosody.hosts[HOST].modules.pep = { get_pep_service = function ()
+		return { get_items = function (_, _, _, id)
+			return true, { [id] = st.stanza("item", { id = id }):tag("conference", { xmlns = "urn:xmpp:bookmarks:1", name = FOX }):reset() };
+		end };
+	end };
+	push(wakes, room(BODY .. OMEMO2 .. any "1", { id = QUOTE:rep(128) }));
+	eq("sealed: signed or not, named or not: one length", sizes(), "1085 1085 1085 1085");
+	eq("the longest: its id, its room", out().s.id .. " " .. out().s.chat, QUOTE:rep(128) .. " " .. ROOM);
+	eq("its name the beginning of the room's, whole characters",
+		FOX:sub(1, #out().s.name) == out().s.name and utf8.len(out().s.name) ~= nil and #out().s.name > 0 and #out().s.name <= 512, true);
+	eq("the JSON first, then spaces", #out().plain == 1024 and out().plain:match("^{.*} *$") ~= nil, true);
+	local far = ("r"):rep(700) .. "@" .. ("x"):rep(60) .. ".test";
+	local farther = ("r"):rep(1000) .. "@" .. (("x"):rep(60) .. "."):rep(2) .. "test";
+	local distant = enable("distant", fields { apushMentionsOnly = { far .. " ann", farther .. " ann" } });
+	push(distant, room(BODY .. OMEMO2 .. any "1", { room = far, id = "far" }));
+	eq("a long address: the name cut to what is left", tostring(out().s.chat == far) .. " " .. tostring(#(out().s.name or "") > 0) .. " " .. #out().plain, "true true 1024");
+	push(distant, room(BODY .. OMEMO2 .. any "1", { room = farther, id = "farther" }));
+	eq("one too long: neither the room nor its name", said(out()), "account=" .. ME .. " any=true id=farther kind=sealed v=2");
+	prosody.hosts[HOST].modules.pep = nil;
+	do
+		local n, long = #sent, ("e"):rep(1015);
+		local i = enable("long", fields(), long);
+		push(i, room(BODY .. OMEMO2 .. any "1", { to = long .. "@" .. HOST }), long);
+		eq("an account too long for it: no push", #sent - n, 0);
+	end
+	local s, _, f, plain = push(wakes, nil);
+	eq("a plain wake is as long as it is", #base64.decode(f.apushEncrypted) - 61 == #plain and plain:sub(-1), "}");
+	eq("the keepalive's wake as before", form { fields = f } .. " | " .. said { s = s } , "FORM_TYPE=urn:xmpp:push:summary apushKind=wake | account=" .. ME .. " kind=wake v=2 and no t");
+	eq("the App Server is not told what the device asked", wakes.options and tostring(st.deserialize(wakes.options)):find("apushSealed", 1, true), nil);
+
+	-- the window
+	local function line(id, a) a = a or {}; return room(BODY .. OMEMO2 .. (a.sign and any(a.sign) or ""), { room = a.room, id = id, to = a.to }) end
+	local function ids() local t = {}; for _, o in ipairs(sent) do t[#t + 1] = tostring(o.s.id) end sent = {}; return table.concat(t, " ") end
+	local function whole(s) for _ = 1, s do pass(1) end end
+	local wakes_too, session;
+	local function start() fresh(); wakes_too, session = enable("wakes", fields()); sent = {} end
+	start();
+	push(wakes, line "1");
+	eq("the first line wakes at once", ids(), "1");
+	push(wakes, line "2"); push(wakes, line("3", { room = ROOM2 }));
+	eq("what comes in the window is held, whichever room's", ids(), "");
+	push(wakes, line("s", { sign = "1" }));
+	eq("a signed one does not wait for it", ids(), "s");
+	whole(59);
+	eq("nothing before the minute is over", ids(), "");
+	whole(2);
+	eq("one wake at its end, the newest line's", ids(), "3");
+	whole(30); push(wakes, line "4");
+	eq("a new window follows it", ids(), "");
+	whole(31);
+	eq("and ends so", ids(), "4");
+	whole(61); push(wakes, line "5");
+	eq("after one that ended empty the next line wakes at once", ids(), "5");
+
+	-- a room that talks on and on: a minute apart, then the brake, and after ten wakes in a row ten minutes
+	start();
+	local wants, times = { 0, 60, 120, 180, 240, 365, 730, 1095, 1460, 1825, 2425, 3025 }, {};
+	for t = 0, 3100 do
+		if t % 10 == 0 then push(wakes, line("t" .. t)) end
+		if sent[1] then times[#times + 1] = t; eq("a wake at a time, " .. t, #sent, 1); sent = {} end
+		pass(1);
+	end
+	local off = #times == #wants and 0 or 1000;
+	for i, t in ipairs(wants) do off = math.max(off, math.abs((times[i] or 0) - t)) end
+	eq("a minute apart five times, then as the brake lets them, after ten in ten minutes (" .. table.concat(times, " ") .. ")", off <= 5, true);
+	whole(1300); ids(); push(wakes, line "e");
+	eq("a window that ended empty: at once again", ids(), "e"); push(wakes, line "e2"); whole(61);
+	eq("and a minute again", ids(), "e2");
+
+	-- what is held, and what ends it
+	local function hold(room2) start(); push(wakes, line "a"); push(wakes, line "held"); if room2 then clock = clock + 1; push(wakes, line("held2", { room = ROOM2 })) end sent = {} end
+	hold(); clock = clock + 1; reads("desktop", ROOM); whole(61);
+	eq("the room read elsewhere: nothing", ids(), "");
+	hold(true); clock = clock + 1; reads("desktop", ROOM2); whole(61);
+	eq("another room's line still wakes", ids(), "held");
+	hold(); wakes = enable("wakes", fields()); sent = {}; push(wakes, line "later"); eq("the phone enabled push anew: the window goes on", ids(), "");
+	whole(61); eq("with what came since", ids(), "later");
+	hold(); wakes = enable("wakes", fields()); whole(61); eq("and without: nothing", ids(), "");
+	hold(); fire("smacks-hibernation-end", { origin = {}, resumed = session }); whole(61);
+	eq("the phone resumed: nothing", ids(), "");
+	hold(); fire("smacks-hibernation-end", { origin = {}, resumed = session_at("desktop") }); whole(61);
+	eq("another device resumed: it changes nothing", ids(), "held");
+	hold(); sessions.wakes = session; whole(61); sessions.wakes = nil;
+	eq("the phone's session active at the end: nothing", ids(), "");
+	hold(); fire("csi-client-active", { origin = session }); push(wakes, line "after");
+	eq("the app in use: the window is over", ids(), "after");
+	hold(); stores.cloud_notify.ann = {}; whole(61);
+	eq("the registration gone: nothing", ids(), "");
+	hold(); enable("wakes", fields { apushMuted = ROOM }); push(wakes, line "x"); whole(61);
+	eq("the room muted meanwhile: nothing", ids(), "");
+	hold(); enable("wakes", fields { apushMentionsOnly = ROOM2 .. " ann" }); push(wakes, line "x"); whole(61);
+	eq("the room off the list: nothing", ids(), "");
+	wakes = enable("wakes", fields());
+
+	-- the brake: one store for signed and unsigned ones, so that apushd, which drops without a word, never has to
+	local function signed(id, i) push(i or wakes, line(id, { sign = "1" })) end
+	start();
+	for i = 1, 12 do signed("s" .. i) end
+	eq("ten signed ones at once, at our own App Server", ids(), "s1 s2 s3 s4 s5 s6 s7 s8 s9 s10");
+	whole(359);
+	eq("the eleventh and later are held", ids(), "");
+	whole(10);
+	eq("one wake when one is free, the newest one's", ids(), "s12");
+	signed "s13";
+	eq("and held again", ids(), "");
+	whole(370);
+	eq("six minutes each", ids(), "s13");
+	start();
+	for i = 1, 5 do signed("a" .. i) end ids();
+	push(wakes, line "u1");
+	eq("an unsigned one leaves the last five alone", ids(), "");
+	signed "a6";
+	eq("which a signed one may take", ids(), "a6");
+	push(wakes, line "u2");
+	whole(700);
+	eq("it is not lost: the newest goes when there are more", ids(), "");
+	whole(40);
+	eq("and that is after two came back", ids(), "u2");
+	start();
+	for i = 1, 5 do signed("b" .. i) end push(wakes, line "b6"); ids(); clock = clock + 1; reads("desktop", ROOM); whole(400);
+	eq("held by the brake, its room read meanwhile: nothing", ids(), "");
+	start();
+	local far_away = enable("elsewhere", fields(), nil, ANOTHERS);
+	sent = {};
+	for i = 1, 6 do signed("c" .. i, far_away) end
+	eq("at another App Server five at once", ids(), "c1 c2 c3 c4 c5");
+	whole(719);
+	eq("the sixth is held", ids(), "");
+	whole(10);
+	eq("for twelve minutes", ids(), "c6");
+	start();
+	far_away = enable("elsewhere", fields(), nil, ANOTHERS);
+	sent = {};
+	push(far_away, line "d1"); whole(30); push(far_away, line "d2"); whole(31); push(far_away, line "d3"); whole(120);
+	eq("two unsigned ones there", ids(), "d1 d2");
+	signed("d4", far_away);
+	eq("and a signed one after them", ids(), "d4");
+	stores.cloud_notify.ann["push.test<tok-elsewhere"] = nil;
+
+	-- the grace period
+	local function there()
+		sessions.desktop = sessions.desktop or session_at("desktop");
+		fire("pre-message/bare", { origin = sessions.desktop, stanza = msg(nil, "<composing xmlns='http://jabber.org/protocol/chatstates'/>", { to = ROOM }) });
+	end
+	start(); there();
+	push(wakes, line "g1"); push(wakes, line("g2", { sign = "1" }));
+	eq("in the room on another device: nothing at once, signed or not", ids(), "");
+	whole(60); there(); whole(100);
+	eq("nor while they are still there", ids(), "");
+	whole(25);
+	local both = ids();
+	eq("both when they are not and have not read it", both == "g1 g2" or both == "g2 g1" or both, true);
+	start(); there(); push(wakes, line("g3", { sign = "1" })); clock = clock + 1;
+	fire("pre-message/bare", { origin = sessions.desktop, stanza = msg(nil, "<displayed xmlns='urn:xmpp:chat-markers:0' id='x'/>", { to = ROOM }) });
+	whole(130);
+	eq("read there: nothing", ids(), "");
+	sessions.desktop = nil;
+
+	-- the App Server away
+	local component = { connected = false };
+	prosody.hosts[OURS] = { type = "component", modules = { component = component } };
+	start();
+	push(wakes, line "w1"); clock = clock + 1; push(wakes, line "w2"); push(wakes, line("w3", { sign = "1" }));
+	whole(200);
+	eq("apushd away: nothing", ids(), "");
+	component.connected = true;
+	whole(5);
+	both = ids();
+	eq("back: one wake for each kind, the newest", both == "w2 w3" or both == "w3 w2" or both, true);
+	prosody.hosts[OURS] = nil;
+
+	-- a sleeping session's queue
+	local function sleeps(list)
+		start(); session.hibernating = true; sessions.wakes = session; sent = {};
+		-- as mod_cloud_notify: it asks about the queue first, then this module's own hook
+		local function own() for _, m in ipairs(list) do push(wakes, m) end end
+		local handlers = function (_, event) own(); return fire("smacks-hibernation-start", event) end
+		local event = { origin = session, queue = list };
+		if wrappers["smacks-hibernation-start"] then wrappers["smacks-hibernation-start"](handlers, "smacks-hibernation-start", event) else handlers(nil, event) end
+		local direct = ids();
+		sessions.wakes = nil;
+		return direct;
+	end
+	eq("a queue of a signed and two unsigned lines: one wake, the signed", sleeps { line "q1", line("q2", { sign = "1" }), line "q3" }, "q2");
+	eq("unsigned ones alone: the newest", sleeps { line "q4", line "q5" }, "q5");
+	eq("nobody mentioned: none", sleeps { line("q6", { sign = "0" }) }, "");
+	eq("beside a message the user hears of: none", sleeps { line("q7", { sign = "1" }), msg("dora@x.test/r") }, "");
+	start(); session.hibernating = true; sessions.wakes = session; sent = {};
+	fire("smacks-hibernation-stanza-queued", { origin = session, stanza = line("q8", { sign = "1" }) });
+	eq("one queued while it sleeps", ids(), "q8");
+	eq("a sealed wake does not shorten the session's hold", session.first_hibernated_push, nil);
+	sessions.wakes = nil;
+
+	-- two accounts on the phone
+	start();
+	local eves = enable("wakes", fields(), "eve");
+	sent = {};
+	push(wakes, line "both"); push(eves, line("both", { to = "eve@home.test" }), "eve");
+	eq("two accounts have two windows", ids(), "both both");
+
+	-- turned off
+	local function features()
+		local reply = st.stanza("query");
+		fire("account-disco-info", { reply = reply });
+		local t = {};
+		for f in reply:childtags("feature") do t[f.attr.var] = true end
+		return tostring(t["https://ns.another.im/push/apush/0"]) .. " " .. tostring(t["https://ns.another.im/push/sealed/0"]);
+	end
+	fresh();
+	eq("the account's disco#info names it", features(), "true true");
+	options.apush_sealed_window = 0;
+	fresh();
+	eq("apush_sealed_window 0: not named", features(), "true nil");
+	eq("and as before, the whole list", wrong(wakes, as_before), "");
+	options.apush_sealed_window = nil;
+	fresh();
+	stores.cloud_notify.ann = {};
+	hooks["cloud-notify-ping"] = ping;
 end
 
 ---------------------------------------------------------------------------
