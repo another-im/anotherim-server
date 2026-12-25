@@ -201,7 +201,7 @@ service is connected again (looked for every second), decided again then
 than `deferred_max`. The held messages go some 200 a second (apushd takes
 512 at once), calls without that wait. A call (XEP-0353) is held up to a
 minute, and not sent if it was answered, declined or given up meanwhile. A
-Matrix call, a read push, a call-end push and a subscription request's push
+read push, a call-end push and a subscription request's push
 are dropped, and so is any push of a registration that is not apush's. A
 remote service, over s2s, is left alone.
 
@@ -397,7 +397,7 @@ killed was rung by a call push, and nothing told it the call was over
 when the user answered on the desktop or the caller gave up -- the
 desktop's `<proceed/>` carbon and the caller's `<retract/>` are no push
 -- so it rang to its own deadline (r14). So each XEP-0353 call pushed to
-a registration (a `<propose/>`; not a Matrix invite) is remembered for
+a registration (a `<propose/>`) is remembered for
 120 seconds, in memory on this node: the account and the call's id, the
 caller, and each registration pushed (App Server, node,
 `apushResource`). Then, once per call, the first of
@@ -605,11 +605,10 @@ The namespaces of ours named here are `https://ns.another.im/...`
 (libtacky 1.3 on), and only these: their first names, `urn:tacky:...`
 (libtacky 1.2.x), deprecated since 2026-11-21, are no longer read,
 advertised or answered in, as the repository's docs/components.md says
-("Namespaces"). Two of the `https://ns.another.im/` names are dropped as well
+("Namespaces"). One of the `https://ns.another.im/` names is dropped as well
 (2026-12-12): libtacky's own `poll/0` (`<vote/>`, a close by correction;
 polls are `urn:fluux:poll:0` since libtacky 1.2.0, votes XEP-0444
-reactions) and the Matrix gateway's `matrix-e2e/0` (its call invite
-`<event/>` is `https://ns.another.im/megolm/0`'s since).
+reactions).
 
 The notification hints are one namespace, `https://ns.another.im/hints/0`
 (`<silent/>`, `<no-push/>`, the disco feature `#sealed-signals`). Their
