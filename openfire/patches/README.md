@@ -21,6 +21,7 @@ each one changes.
 | `12-no-such-user` | answers a component's or another server's request to a name nobody has with an error (RFC 6121 8.5.1) | there was silence and an exception in the log: a gateway waited, and could not tell nobody from slow. An account's answers are as they were | no ticket found | the same |
 | `13-member-affiliation` | knows XEP-0060's affiliation `member` and refuses one it does not know | it took both for `outcast`: what a person shared with one contact by a node's list, he alone could not read. Who was named before is an outcast in the database and stays one until named again | no ticket found | the same |
 | `14-disabled-avatar` | takes the picture out of the vCard when its owner takes his avatar away | a published avatar is copied there, a withdrawn one stayed for all who look at the vCard | no ticket found | the same |
+| `20-loginlimit-exempt-host` | neither counts nor refuses sign-ins from one host, named in `xmpp.auth.loginlimit.exemptHost` | the mail server of `DELTAGRAM=1` asks about everybody's password from its one address; without it a stranger who guesses over IMAP shuts others out of their mail | no ticket; not looked for | the first release with a way to exempt an address |
 
 A request to an account's bare address, a ping for one, is answered with a result, to a stranger from another server too, and
 one to a name nobody has with an error, so he can learn whether a name is taken. Before `12` he could as well, by an answer or none.
