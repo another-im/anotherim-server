@@ -100,8 +100,15 @@ class Component:
             except (EOFError, ConnectionError):
                 if not self.again:
                     raise
-                self.__init__(self.name, self.again, True)
-                return None
+                # (at once it may meet its own old session still being closed: tried again, as components do)
+                for n in range(10):
+                    try:
+                        self.__init__(self.name, self.again, True)
+                        return None
+                    except (EOFError, ConnectionError):
+                        if n == 9:
+                            raise
+                        time.sleep(1)
 
     def ask(self, to, type_, payload, from_=None):
         self.n += 1
