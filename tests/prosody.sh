@@ -153,6 +153,13 @@ check "the token's session may not change the password, a password session may" 
     has "password change from the token's session: error not-allowed" "password change from a password session: result"
 check "a password change ends the old password and the old token" \
     eval 'matches "^the old password: refused" && has "the new password: accepted" && matches "^the token after the change: refused"'
+tok=$(c token carol@$DOMAIN secret-carol2 phone | sed -n 's/^token //p')
+enable() { compose exec -T prosody prosodyctl shell user "$1" "carol@$DOMAIN" >/dev/null 2>&1 || true; }
+enable disable
+check "a disabled account's login token ends with it, as its password does" \
+    eval '[ -n "$tok" ] && grep -q "^token login: refused" <<<"$(c tokenlogin carol@$DOMAIN "$tok" phone)" && grep -q "^sasl2 SCRAM-SHA-256: refused" <<<"$(c mechs carol@$DOMAIN secret-carol2 SCRAM-SHA-256)"'
+enable enable
+check "enabled again she signs in with her password" eval 'grep -q "^sasl2 SCRAM-SHA-256: accepted" <<<"$(c mechs carol@$DOMAIN secret-carol2 SCRAM-SHA-256)"'
 out=$(c pclients ann@$DOMAIN secret-ann)
 sed 's/^/      /' <<<"$out"
 check "XEP-0494: her clients listed, one revoked: its session and its token gone" \

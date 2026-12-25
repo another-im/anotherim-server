@@ -53,6 +53,7 @@ until you turn it on. Back up, then update as the [README](README.md#daily-work)
 
 ### Mended
 
+- Prosody: a disabled account's login tokens end with it
 - ejabberd: a push service that failed once silenced a phone until its app was opened. Now a registration goes only when the
   service says that the device is gone or not accepted. For every client's push service, not only ours
 - Openfire: what is sent to a gateway that is not connected is answered with an error at once; it was lost, or the error came
