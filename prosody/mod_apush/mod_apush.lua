@@ -897,6 +897,7 @@ local function unhold(hkey)
 end
 
 local release; -- below
+local is_polling = false; -- look_away's one timer runs
 
 local function look_away()
 	local now, due = now_ms(), {};
@@ -915,9 +916,12 @@ local function look_away()
 	for i = 1, math.min(#due, AWAY_BATCH) do
 		local h = held_away[due[i]];
 		unhold(due[i]);
-		release(h);
+		-- an error here would end the timer, and with it all that is held
+		local ok, err = pcall(release, h);
+		if not ok then module:log("error", "apush: a held push to %s failed: %s", h.identifier, tostring(err)) end
 	end
-	if held_away_n > 0 then return AWAY_POLL end
+	is_polling = held_away_n > 0;
+	return is_polling and AWAY_POLL or nil;
 end
 
 -- nil and why, as decide says it.
@@ -928,7 +932,8 @@ local function hold_away(hkey, h)
 			return nil, "the push service is not connected: lost, too many are held";
 		end
 		held_away_n = held_away_n + 1;
-		if held_away_n == 1 then
+		if not is_polling then
+			is_polling = true;
 			module:log("info", "apush: %s is not connected: pushes are held", h.service);
 			module:add_timer(AWAY_POLL, look_away);
 		end
@@ -980,18 +985,19 @@ function decide(username, push_info, msg, opts)
 	end
 	local verdict, why = filter(reg, msg);
 	if not verdict then return nil, why end
+	local wkey = ck(identifier, chat);
+	unhold(wkey); -- an older one: this stands for it
 	local held = held_ms(username, account, chat, reg.resource);
 	if held > 0 then
 		bump(account, chat, mkey);
 		defer(username, push_info, msg, chat, held, at);
 		return nil, "the chat's grace period: deferred";
 	end
-	local wkey = ck(identifier, chat);
 	local w = windows[wkey];
-	unhold(wkey); -- an older one: this stands for it
 	if is_away_service(push_info.jid) then
 		bump(account, chat, mkey);
 		if w then w.held = nil end
+		deferred[wkey] = nil; -- as an older one waiting elsewhere
 		return hold_away(wkey, { username = username, identifier = identifier, service = push_info.jid, msg = msg, at = at });
 	end
 	if w and not opts.trailing and verdict ~= "mention" then

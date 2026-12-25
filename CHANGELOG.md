@@ -15,10 +15,10 @@ takes this line.
 
 ## Unreleased
 
-- `prosody/mod_apush`: a member of a group room (MUX) who has no session in it is rung when a message mentions them. MUX sends
-  such a message as a XEP-0452 notification (`urn:xmpp:mmn:0`), at the member's level `mentions` and at `all`, and Prosody's
-  module did not know it: somebody signed out who had asked for mentions alone was never rung. Opened and judged as ejabberd's
-  module does.
+- `prosody/mod_apush`: a member of a group room (MUX) who is signed out is rung when a message mentions them. MUX sends such a
+  message as a XEP-0452 notification (`urn:xmpp:mmn:0`), at the member's level `mentions` and at `all`, and Prosody's module
+  did not know it: it rang nobody. Opened and judged as ejabberd's module does. Still silent, with MUX up to 0.3.4: a phone
+  whose session has ended while another device of the person is online outside the room.
 - `prosody/mod_apush`: pushes made while apushd is not connected are held, not lost, as ejabberd's module does: the latest
   message of each chat for two minutes, a call for one, a thousand at most. Before, a message in the first ten seconds or so
   after a start of the whole deployment could ring no phone.

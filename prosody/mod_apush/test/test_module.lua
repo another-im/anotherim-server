@@ -651,7 +651,74 @@ do
 	away();
 	eq("a wake-up is not held", why_not(info, nil), "pushed wake");
 
+	-- a chat with a grace period: the user types on the desktop, and does not read
+	local function types(chat)
+		sessions.desktop = sessions.desktop or session_at("desktop");
+		fire("pre-message/bare", { origin = sessions.desktop,
+			stanza = msg(nil, "<composing xmlns='http://jabber.org/protocol/chatstates'/>", { to = chat }) });
+	end
+	away();
+	push(info, msg("g1@x.test/r", nil, { id = "A" }));
+	whole(5);
+	types("g1@x.test");
+	whole(10);
+	push(info, msg("g1@x.test/r", nil, { id = "B" }));
+	whole(5);
+	back();
+	whole(125);
+	eq("a newer message put off by the grace period is not lost behind an older held one", got(), "message g1@x.test B count 2");
+	component.connected = true;
+	whole(125);
+	types("g2@x.test");
+	whole(10);
+	push(info, msg("g2@x.test/r", nil, { id = "A" }));   -- put off
+	away();
+	whole(90);
+	sessions.desktop = nil;   -- gone: no grace period any more
+	push(info, msg("g2@x.test/r", nil, { id = "B" }));
+	whole(25);
+	back();
+	whole(5);
+	eq("nor does an older one put off take a newer held one's place", got(), "message g2@x.test B count 2");
+
+	-- one chat held, many messages: one timer
+	local function waiting() local k = 0; for _, t in ipairs(timers) do if t.at <= clock + 0.5 then k = k + 1 end end return k end
+	whole(130);
+	away();
+	local before = waiting();
+	for _ = 1, 50 do push(info, msg("t1@x.test/r")) end
+	eq("fifty messages of the one held chat start one timer", waiting() - before, 1);
+	for i = 2, 40 do push(info, msg("t" .. i .. "@x.test/r")) end
+	component.connected = true;
+	pass(0.5);
+	eq("so when it is back five go at a time", #pings, 5);
+	whole(30);
+	eq("and all in the end", #pings, 40);
+	away();
+	push(info, msg("t50@x.test/r"));
+	eq("held again later: a timer again", waiting() - before, 1);
+	back();
+	eq("which sends it", #pings, 1);
+
+	-- an error in one push stops none of the others
+	away();
+	push(info, msg("u1@x.test/r"));
+	clock = clock + 1;
+	push(info, msg("u2@x.test/r"));
+	local broken = true;
+	local regs = stores.cloud_notify.ann;
+	stores.cloud_notify.ann = nil;
+	setmetatable(stores.cloud_notify, { __index = function (_, user)
+		if broken then broken = false; error("the store fails") end
+		return user == "ann" and regs or nil;
+	end });
+	component.connected = true;
+	local fine = pcall(whole, 3);
+	eq("one whose push fails holds nobody else up", tostring(fine) .. " " .. got(), "true message u2@x.test " .. tostring((got():match("u2@x.test (%S+)"))) .. " count 1");
+	setmetatable(stores.cloud_notify, nil).ann = regs;
+
 	-- many: bounded, and not all at once
+	away();
 	for i = 1, 1005 do push(info, msg("many" .. i .. "@x.test/r")) end
 	local last = why_not(info, msg("many1006@x.test/r"));
 	eq("past a thousand held a push is lost", last, "apush: the push service is not connected: lost, too many are held");
@@ -660,7 +727,7 @@ do
 	pings = {};
 	component.connected = true;
 	pass(1);
-	eq("back, they go a few at a time", #pings > 0 and #pings <= 20, true);
+	eq("back, they go a few at a time", #pings, 5);
 	whole(130);
 	eq("until those that are still fresh are sent", #pings >= 500 and #pings <= 1000, true);
 
