@@ -17,5 +17,6 @@ each one changes.
 | `08-open-new-rooms` | a setting that leaves a new room open to others before its owner has sent its settings (`room.lockUntilConfigured`, false in our image) | Dino never sends them: nobody else got into a room made there | no ticket found | the same |
 | `09-offline-race` | delivers a message that comes at the very moment its receiver signs in, and deletes only the stored messages it has read | such a message came at the next login only | no ticket found; main has the old order | the same |
 | `10-room-archiving-field` | names the archive in a room's form `muc#roomconfig_enablearchiving`, as Prosody does | Gajim turns "public logging" off and archiving on; it found only the first in the form, and its rooms kept no history | no ticket found | the same |
+| `11-send-last-item` | knows XEP-0060's `pubsub#send_last_published_item` | a client that keeps its bookmarks by XEP-0402's own options could keep one, the second was refused | no ticket found | the same |
 
 `90-sm-unacked-accessor.patch.proposed` is not applied (`../plugin/README.md`, push).

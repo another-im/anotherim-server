@@ -291,8 +291,8 @@ out=$(c pepput bob@$DOMAIN secret-bob urn:test:bookmarks 10 one two three
 check "personal nodes take items" eval '[ "$(grep -c ": result$" <<<"$out")" = 6 ]'
 out=$(c bookmark bob@$DOMAIN secret-bob one@example.org two@example.org)
 show
-xfail "Openfire has no pubsub#send_last_published_item, and takes it for a precondition that is not met" \
-    "bookmarks with XEP-0402's own publish-options" has "bookmark one@example.org: result" "bookmark two@example.org: result"
+patched 11-send-last-item "bookmarks with XEP-0402's own publish-options" \
+    has "bookmark one@example.org: result" "bookmark two@example.org: result"
 out=$(client upload1 localhost 5223 ann@$DOMAIN secret-ann httpfileupload.$DOMAIN http://localhost:5445 2>&1 || true)
 show
 check "an upload's URLs are under UPLOAD_URL" matches "^get https://upload.$DOMAIN:443/httpfileupload/"

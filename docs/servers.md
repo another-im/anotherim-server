@@ -32,7 +32,7 @@ what people have instead.
 | reserved names | yes | community module, look-alikes too | our plugin |
 | **Messages** | | | |
 | archive, offline messages, carbons, blocking | yes | yes | yes; the archive by the Monitoring plugin, patched |
-| bookmarks | yes | yes | our app's work; a client that knows only XEP-0402's own options keeps one, not a second |
+| bookmarks | yes | yes | yes, with our patch |
 | resuming a session (XEP-0198) for five minutes; 24 hours with push | yes | yes | yes, held by our plugin |
 | rooms with an archive | yes | yes | yes |
 | moderation in rooms (XEP-0425) | yes | community module | our plugin |
