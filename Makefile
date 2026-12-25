@@ -347,6 +347,16 @@ test-compat:
 test-mux:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) tests/mux.sh
 
+# The UnifiedPush server's deployment, dry (tests/ntfy.sh). No image.
+.PHONY: test-ntfy
+test-ntfy:
+	COMPOSE="$(COMPOSE)" tests/ntfy.sh
+
+# Pushes through it, live, to a phone that hangs on it (tests/push-ntfy.sh)
+.PHONY: test-push-ntfy
+test-push-ntfy:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/push-ntfy.sh $(SERVER)
+
 # Megolm channels with real clients (tests/megolm.sh): MUX beside the
 # server and libtacky's device in MUX channels in Megolm mode
 # (a text channel, a voice channel's chat); the server names no claim

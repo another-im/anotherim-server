@@ -69,6 +69,7 @@ their source; their `.jar` as released is for an image without patches alone
 | what | from | pin | licence | where the pin is |
 |---|---|---|---|---|
 | [PostgreSQL](https://hub.docker.com/_/postgres) 17.12, unchanged | `docker.io/library/postgres` | `sha256:97fb53376be3` | PostgreSQL License | [Makefile](../Makefile) `POSTGRES_IMAGE` |
+| [ntfy](https://github.com/binwiederhier/ntfy) 2.39.0, the UnifiedPush server of `NTFY=1`, unchanged | `docker.io/binwiederhier/ntfy` | `sha256:0d9454429e6a` | Apache-2.0 or GPL-2.0 | [components/ntfy/component](../components/ntfy/component) `image_default` |
 | [eturnal](https://github.com/processone/eturnal) 1.12.3, the TURN server with Prosody and Openfire, unchanged (ejabberd has its own) | `ghcr.io/processone/eturnal` | `sha256:88258657ba5e` | Apache-2.0 | [Makefile](../Makefile) `TURN_IMAGE` |
 | [fpush](https://github.com/monal-im/fpush), Monal's push service, for `PUSH_SERVICE=fpush` alone: built from its source, unchanged, by `make fpush-image`; the crates it uses are its own `Cargo.lock`'s | `https://github.com/monal-im/fpush` | `9c69814d60d22eb4c7fe6ce97f409b40ae1e61fc` | MIT | [components/fpush/Dockerfile](../components/fpush/Dockerfile) `FPUSH_COMMIT` |
 | [Rust](https://hub.docker.com/_/rust) image, which builds it and is not in it | `docker.io/library/rust` | `sha256:618466f4caae` | MIT or Apache-2.0 | [components/fpush/Dockerfile](../components/fpush/Dockerfile) `rust@` |

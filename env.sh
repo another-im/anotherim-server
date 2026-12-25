@@ -261,8 +261,8 @@ for c in $(components); do
             die "$sw is not available yet: $w. With an image of your own: $img=..."
         eval "[ -n \"\${$img:-}\" ]" || {
             # (as the rooms' service another default, where its description has one)
-            d=$( { [ "$rooms" = "$c" ] && cget "$c" image_rooms; } || cget "$c" image_default) && [ -n "${REGISTRY:-}" ] || die "$sw needs its image: $img="
-            eval "$img=\$REGISTRY/\$d"
+            d=$(part_image "$c") || die "$sw needs its image: $img="
+            eval "$img=\$d"
         }
     fi
 done
@@ -399,7 +399,8 @@ else
     [ -z "${PARTS_HERE:-}" ] || die "PARTS_HERE is for MODE=cluster: one server alone runs its parts itself"
 fi
 # elsewhere PART: it runs once, and on another host of the cluster
-elsewhere() { [ "$parts_here" = 0 ] && cget "$1" secret >/dev/null; }
+elsewhere() { [ "$parts_here" = 0 ] && runs_once "$1"; }
+runs_once() { cget "$1" secret >/dev/null || cget "$1" once >/dev/null; }
 
 # registration, the uploads' and the ACME directory's addresses: the servers' common settings
 anon_pow=$(pick settings.env ANONYMOUS_POW auto)
@@ -619,6 +620,11 @@ if [ -n "${FCM_KEY:-}" ]; then
 fi
 [ -f "$dir/vapid.pem" ] ||
     (umask 077; openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out "$dir/vapid.pem")
+# a push endpoint is on a public address, or apushd does not go there; the
+# deployment's own ntfy (NTFY=1) may be on a private one: that name alone,
+# https on 443 (from apushd 0.6-rc3 on; an older one does not read the line)
+push_private=
+! is_on ntfy || push_private=", \"privateHost\": \"ntfy.$DOMAIN\""
 apple() {   # apple NAME TOPIC PUSHTYPE ENVIRONMENT
     printf ',\n    "%s": {"type": "apple", "apns": {"auth": {"type": "token", "keyFilePath": "/etc/apushd/apns.p8", "keyId": "%s", "teamId": "%s"}, "topic": "%s", "pushType": "%s", "environment": "%s"}}' \
         "$1" "$APNS_KEY_ID" "$APNS_TEAM_ID" "$2" "$3" "$4"
@@ -627,7 +633,7 @@ apple() {   # apple NAME TOPIC PUSHTYPE ENVIRONMENT
     printf '{\n  "component": {"componentHostname": "push.%s", "componentKey": "%s",\n' "$DOMAIN" "$secret"
     printf '                "serverHostname": "%s", "serverPort": 5347},\n' "$SERVER"
     printf '  "pushModules": {\n'
-    printf '    "anotherimWeb": {"type": "webpush", "webpush": {"vapidPrivateKeyPath": "/etc/apushd/vapid.pem", "subject": "mailto:admin@%s"}}' "$DOMAIN"
+    printf '    "anotherimWeb": {"type": "webpush", "webpush": {"vapidPrivateKeyPath": "/etc/apushd/vapid.pem", "subject": "mailto:admin@%s"%s}}' "$DOMAIN" "$push_private"
     if [ -f "$dir/apns.p8" ]; then
         apple anotherimIOSprod "$IOS_BUNDLE" alert production
         apple anotherimIOSdev "$IOS_BUNDLE" alert sandbox
@@ -673,7 +679,7 @@ case $kind in
     *) echo "make env: federation: with $(echo $federation | sed 's/ /, /g') and their subdomains alone, both ways" >&2 ;;
 esac
 if [ "$mode" = cluster ]; then
-    once=$(for c in $(components); do ! is_on "$c" || ! cget "$c" secret >/dev/null || cget "$c" switch; done | paste -sd, - | sed 's/,/, /g')
+    once=$(for c in $(components); do ! is_on "$c" || ! runs_once "$c" || cget "$c" switch; done | paste -sd, - | sed 's/,/, /g')
     if [ -n "$once" ] && [ "$parts_here" = 1 ]; then echo "make env: $once: run on this host ($node), and on no other of the cluster (PARTS_HERE=0 there, which SEED= gives); they connect to one of $cluster$([ "$cluster" != "$node" ] || echo ", this node alone: CLUSTER=\"$node ...\" names the others too")" >&2
     elif [ -n "$once" ]; then echo "make env: $once: not run on this host, which has their settings alone; they run on one host of the cluster (PARTS_HERE=1 moves them here, once that one has PARTS_HERE=0)" >&2; fi
 fi

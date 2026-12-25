@@ -2,7 +2,7 @@
 # No container of a deployment hangs on another: any one that dies comes
 # back by its restart policy alone, and the parts are connected again,
 # with nobody touching anything. With the group rooms and the Telegram
-# gateway (on its fake Telegram), live, on ejabberd, Prosody or Openfire.
+# gateway (on its fake Telegram) and the UnifiedPush server (ntfy), live, on ejabberd, Prosody or Openfire.
 #
 #   tests/alone.sh [ejabberd|prosody|openfire]     IMAGE, APUSHD_IMAGE, MUX_IMAGE, TACKYGRAM_IMAGE
 #
@@ -72,7 +72,7 @@ if [ -n "${FPUSH_IMAGE:-}" ]; then  # with a key of nobody's: it connects to the
     settings+=(PUSH_SERVICE=fpush FPUSH_KEYS="$fk" FPUSH_IMAGE="$FPUSH_IMAGE")
 fi
 mk env IP=$IP "${settings[@]}" IMAGE="${IMAGE:?}" APUSHD_IMAGE="${APUSHD_IMAGE:?}" MUX=1 MUX_IMAGE="$MUX_IMAGE" \
-    TACKYGRAM=1 TG_API_ID=1 TG_API_HASH=x TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" 2>&1 | sed 's/^/      /'
+    TACKYGRAM=1 TG_API_ID=1 TG_API_HASH=x TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" NTFY=1 2>&1 | sed 's/^/      /'
 [ -z "${fk:-}" ] || rm -r "$fk"
 mk certs-selfsigned >/dev/null
 [ $SERVER != ejabberd ] || printf '%s\n' 'services:' '  ejabberd: {ports: !reset []}' '  tackygram:' \
@@ -90,12 +90,15 @@ s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(3)
 s.sendto(bytes.fromhex("000100002112a442") + b"anotherim-02", (sys.argv[1], 3478))
 sys.exit(s.recv(500)[:2] != b"\x01\x01")' "$turn" 2>/dev/null
 }
+# ntfy has nothing of the server's: it answers by itself, in a network of its own
+ntfy() { compose exec -T ntfy wget -q -O - http://127.0.0.1:8080/v1/health 2>/dev/null | grep '"healthy":true' >/dev/null; }
 whole() {   # whole WHAT: within a minute the parts are connected, ann logs in, TURN answers
     local t=$SECONDS
     if wait_for 60 connected; then t=$((SECONDS - t)); check "$1: the three parts are connected again ($t s)" true
     else check "$1: the three parts are connected again" false; compose ps -a --format '{{.Service}} {{.State}}' | xargs; fi
     check "$1: ann logs in" wait_for 30 login
     check "$1: the TURN server answers" wait_for 30 stun
+    check "$1: ntfy answers" wait_for 30 ntfy
 }
 
 wait_for 240 connected || { echo "FAIL  the parts did not connect at first"; compose ps -a; for s in $SERVER $([ -n "${FPUSH_IMAGE:-}" ] && echo fpush || echo apushd) mux tackygram; do compose logs --tail 8 $s 2>&1 | cut -c1-200; done; exit 1; }
@@ -108,6 +111,8 @@ check "no container is in another's network${shares:+ ($shares)}" [ -z "$shares"
 try() { beside 'import socket, sys; socket.create_connection((sys.argv[1], int(sys.argv[2])), 3)' "$SERVER" "$1" >/dev/null 2>&1; }
 check "from a part's place the component port answers" try 5347
 [ -z "$admin" ] || check "and the server's admin API ($admin) does not" eval '! try $admin'
+
+check "ntfy is not in the server's network" eval '! beside "import socket; socket.create_connection((\"ntfy\", 8080), 3)" >/dev/null 2>&1'
 
 others=$(compose ps -a --format '{{.Service}}' | sort -u | grep -vx "$SERVER" | xargs)
 for s in $SERVER $others; do

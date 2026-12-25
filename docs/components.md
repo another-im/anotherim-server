@@ -34,7 +34,8 @@ the descriptions say; run it after adding one.
 | `uses` | what it uses when the server has it and does without otherwise | `anonymous` |
 | `servers`, `servers_why` | for a part that is inside one server: that server's name, and the reason in a line | `ejabberd` |
 | `image` | the variable that names its image; written into `compose.env` | `MUX_IMAGE` |
-| `image_default` | the image under `REGISTRY` when none is given and the deployment names none | `mux:0.4.0-rc2` |
+| `image_default` | the image under `REGISTRY` when none is given and the deployment names none. A name with its registry is somebody else's image, taken as it is, by digest | `mux:0.4.0-rc2` |
+| `once` | `1`: it has no `secret` and still runs once in a cluster, on the host with `PARTS_HERE=1` | `1` (ntfy) |
 | `image_rooms`, `image_rooms_note` | that default when the part is the rooms' service (`ROOMS=<name>`), and a few words `make env` says of it | `mux:0.4.0-rc2`, `a pre-release of MUX` |
 | `secret` | `MACRO LETTER NAME`: a component secret made once in `secrets.env` as ejabberd's hosts map `MACRO` for `NAME.<domain>`, beginning with `LETTER`; the hooks get it as `$secret_NAME` | `MUX_COMPONENT m mux` |
 | `component_port` | the port of its own listener on the server (a server with one port for all says so itself) | `5348` |

@@ -16,6 +16,8 @@ Switched on by name:
 - `MUX=1`: group rooms with channels, voice and invite links ([MUX](https://dev.another.im/another-im/mux))
 - `TACKYGRAM=1`: a Telegram gateway ([tackygram](https://dev.another.im/another-im/tackygram))
 - `WEB=1`: a web client at `https://web.<domain>` ([docs/web.md](docs/web.md))
+- `NTFY=1`: [ntfy](https://ntfy.sh), a UnifiedPush server of your own for
+  Android phones without Google ([docs/ntfy.md](docs/ntfy.md))
 - `PUSH_SERVICE=fpush`: Monal's push service in place of ours, for an app of your own;
   empty: none ([docs/push.md](docs/push.md#which-push-service))
 - `MODE=cluster`: several ejabberd hosts for one domain
@@ -25,8 +27,8 @@ Switched on by name:
 - **SIP**: telephone calls to and from ordinary numbers, by FreeSWITCH
 - **Matrix**: chats, rooms and calls with people on Matrix servers
 - **Delta Chat**: chats with Delta Chat users, and a mail server for your domain
-- also Nextcloud, one sign-in for all of it (SSO), ntfy for push, and
-  moving accounts from another server
+- also Nextcloud, one sign-in for all of it (SSO), and moving accounts from
+  another server
 
 More: [docs/not-yet.md](docs/not-yet.md). Leave their switches alone until then.
 
@@ -125,7 +127,7 @@ cannot be changed after the first `make up`: they decide where data lies.
 | `CERTS` | `files`: your certificate; `acme`: Let's Encrypt | `files` |
 | `FEDERATION` | `on`, `off`, or the domains to talk to | `on` |
 | `ROOMS` | `muc`: the server's rooms; `mux`: MUX in their place (*fixed*) | `muc` |
-| `MUX`, `TACKYGRAM`, `WEB` | 1 or 0, at any time | 0 |
+| `MUX`, `TACKYGRAM`, `WEB`, `NTFY` | 1 or 0, at any time | 0 |
 | `PUSH_SERVICE` | `apushd`, `fpush` or empty, at any time | `apushd` |
 | `SIP`, `MATRIGRAM`, `DELTAGRAM` | not available yet: the next release | - |
 | `MORE_DOMAINS` | more domains on one ejabberd | none |

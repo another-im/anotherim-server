@@ -5,7 +5,7 @@
 # STATE/noports.yaml, whose name is printed. After every make env.
 set -eu
 files=:$(sed -n 's/^COMPOSE_FILE=//p' "$1/compose.env"):
-parts=$(for p in mux tackygram deltagram matrigram web; do
+parts=$(for p in mux tackygram deltagram matrigram web ntfy; do
     case $files in *[:.-]$p.yaml:*) echo "  $p: {ports: !reset []}" ;; esac
 done)
 if [ -n "$parts" ]; then printf 'services:\n%s\n' "$parts"; else echo 'services: {}'; fi > "$1/noports.yaml"

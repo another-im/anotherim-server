@@ -47,6 +47,8 @@ until you turn it on. Back up, then update as the [README](README.md#daily-work)
 - Openfire: the items of a personal node are listed by service discovery
 - push: `PUSH_SERVICE=fpush`, Monal's push service in place of ours, for an app you publish yourself
   ([docs/push.md](docs/push.md))
+- push: `NTFY=1`, a UnifiedPush server of your own ([ntfy](https://ntfy.sh)) for Android phones without Google, on all three
+  servers, behind your TLS proxy. Off by default; only people you give an account receive ([docs/ntfy.md](docs/ntfy.md))
 - ejabberd: from ProcessOne's package to the image and back, on the same data
   ([docs/move-from-package.md](docs/move-from-package.md))
 - compose: `state/<domain>/compose.local.yaml`, your own additions; `make env` keeps it and puts it last
