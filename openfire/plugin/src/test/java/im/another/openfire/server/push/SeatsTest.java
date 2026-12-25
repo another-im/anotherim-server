@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.xmpp.packet.JID;
 import org.xmpp.packet.Message;
 
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -23,6 +24,7 @@ import static im.another.openfire.server.push.Fakes.body;
 import static im.another.openfire.server.push.Fakes.event;
 import static im.another.openfire.server.push.Fakes.stanza;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Openfire's own rooms and a phone whose session is gone. */
@@ -34,6 +36,7 @@ class SeatsTest {
     private final List<Set<Seat>> given = new ArrayList<>();
     private final Set<String> registered = new HashSet<>(List.of("ann/phone"));
     private Seats seats;
+    private boolean down;
     private Fakes ann;
 
     private final Seats.Table table = new Seats.Table() {
@@ -53,6 +56,14 @@ class SeatsTest {
         }
 
         @Override
+        public void remove(String username, String room) throws SQLException {
+            if (down) {
+                throw new SQLException("away", "08006");
+            }
+            rows.removeIf(r -> r.startsWith(username + "/") && r.endsWith(" " + room));
+        }
+
+        @Override
         public void remove(String room) {
             rows.removeIf(r -> r.endsWith(" " + room));
         }
@@ -61,11 +72,10 @@ class SeatsTest {
     @BeforeEach
     void start() throws Exception {
         seats = new Seats(table, u -> registered.stream().anyMatch(r -> r.startsWith(u + "/")),
-            (u, r) -> registered.contains(u + "/" + r), (u, task) -> task.run(), (of, m) -> given.add(of));
+            (u, r) -> registered.contains(u + "/" + r), (u, task) -> task.run(), (of, m) -> given.add(Set.copyOf(of)));
         seats.open();
         ann = new Fakes();
         ann.enable("phone", "tok");
-        ann.sits.add(ROOM);
     }
 
     private void comesIn(String resource) {
@@ -126,8 +136,9 @@ class SeatsTest {
     }
 
     @Test
-    void oneThatIsConnectedOrHeldIsNot() {
-        for (Device d : List.of(Device.ACTIVE, Device.HELD, Device.AWAY)) { // the room itself writes to it
+    void oneTheRoomWritesToIsNot() {
+        ann.present.put(ROOM, Set.of("ann/phone"));
+        for (Device d : List.of(Device.ACTIVE, Device.HELD, Device.AWAY)) {
             ann.devices.put("phone", d);
             inRoom("bob", "d" + d, body("hi"));
         }
@@ -135,13 +146,196 @@ class SeatsTest {
     }
 
     @Test
-    void notForARoomTheUserIsNoLongerOf() {
+    void oneWhoseSessionSleepsAndIsNotInTheRoomIs() {
+        ann.present.put(ROOM, Set.of("ann/laptop"));
+        for (Device d : List.of(Device.HELD, Device.AWAY)) {
+            ann.devices.put("phone", d);
+            inRoom("bob", "d" + d, body("hi") + "<mention xmlns='urn:xmpp:mentions:0' occupantid='occupant-ann'/>");
+            assertEquals(1, ann.pushed().size());
+            ann.pass(30_000);
+        }
+        ann.enable("phone", "tok", "apushMentionsOnly=" + ROOM + " ann", "apushSealed=1");
+        inRoom("bob", "s1", body("x") + "<encrypted xmlns='urn:xmpp:omemo:2'/><mention xmlns='https://ns.another.im/hints/0' any='1'/>");
+        assertEquals("sealed", ann.only().getString("kind"));
+        ann.devices.put("phone", Device.ACTIVE); // the app is up, and comes in
+        inRoom("bob", "s2", body("hi") + "<mention xmlns='urn:xmpp:mentions:0' occupantid='occupant-ann'/>");
+        assertEquals(List.of(), ann.pushed());
+    }
+
+    @Test
+    void notForARoomTheUserLeftForGood() {
+        for (Server.Bookmark b : List.of(Server.Bookmark.NONE, Server.Bookmark.KEPT)) {
+            ann.marks.put(ROOM, Server.Bookmark.ENTERED);
+            ann.decider.bookmarked("ann");
+            inRoom("bob", "r1" + b, body("hi"));
+            assertEquals(1, ann.pushed().size());
+            ann.marks.put(ROOM, b);
+            ann.decider.bookmarked("ann"); // else within a minute
+            ann.pass(30_000);
+            inRoom("bob", "r2" + b, body("hi"));
+            assertEquals(List.of(), ann.pushed());
+            assertEquals(List.of("ann " + ROOM), ann.unseated);
+            ann.unseated.clear();
+        }
+    }
+
+    @Test
+    void notForARoomTheUserIsShutOutOf() {
         inRoom("bob", "r1", body("hi"));
         assertEquals(1, ann.pushed().size());
-        ann.sits.clear();
-        ann.pass(Decider.SEATED_FOR + 1_000);
-        inRoom("bob", "r2", body("hi"));
+        inRoom("bob", "r2", body("hi")); // waits for the chat's window
+        ann.shut.add(ROOM);
+        ann.pass(30_000);
+        inRoom("bob", "r3", body("hi"));
         assertEquals(List.of(), ann.pushed());
+        assertEquals(List.of("ann " + ROOM), ann.unseated);
+    }
+
+    @Test
+    void bookmarksThatCannotBeReadTakeNoSeat() {
+        ann.marks.put(ROOM, Server.Bookmark.UNKNOWN);
+        inRoom("bob", "r1", body("hi"));
+        assertEquals(List.of(), ann.pushed());
+        assertEquals(List.of(), ann.unseated);
+        ann.marks.clear();
+        ann.pass(6_000);
+        inRoom("bob", "r2", body("hi"));
+        assertEquals(1, ann.pushed().size());
+    }
+
+    @Test
+    void theSeatGoesWhenTheUserIsNoLongerOfTheRoomUnlessTheDatabaseIsAway() {
+        comesIn("phone");
+        down = true;
+        seats.leave("ann", ROOM);
+        spoken();
+        assertEquals(List.of(Set.of(PHONE)), given);
+        down = false;
+        seats.leave("ann", ROOM);
+        assertEquals(Set.of(), rows);
+        given.clear();
+        spoken();
+        assertEquals(List.of(), given);
+        comesIn("phone");
+        assertEquals(1, rows.size());
+    }
+
+    @Test
+    void anotherClientsRegistrationIsNotPushedForIt() {
+        ann = new Fakes();
+        assertNull(ann.decider.enable("ann", "phone", "other.example.com", "n", null));
+        inRoom("bob", "r1", body("hi"));
+        assertEquals(List.of(), ann.pushed());
+    }
+
+    @Test
+    void noDatabaseIsAskedForWhatSaysNothingToTheDevice() {
+        ann.enable("phone", "tok", "apushMentionsOnly=" + ROOM + " ann", "apushSealed=1", "apushMuted=quiet@conference.example.com");
+        String encrypted = body("x") + "<encrypted xmlns='urn:xmpp:omemo:2'/>";
+        inRoom("bob", "r1", body("hi"));
+        inRoom("bob", "r2", encrypted + "<mention xmlns='https://ns.another.im/hints/0' any='0'/>");
+        ann.decider.inRoom("ann", Set.of("phone"),
+            event(stanza("quiet@conference.example.com/bob", null, "groupchat", "r3", body("hi")), ann.now));
+        assertEquals(List.of(), ann.queries);
+        for (int i = 0; i < 5; i++) {
+            inRoom("bob", "s" + i, encrypted + "<mention xmlns='https://ns.another.im/hints/0' any='1'/>");
+        }
+        assertEquals(5, ann.pushed().size());
+        assertEquals(List.of("bookmark", "blocks"), ann.queries);
+    }
+
+    // ---- the desktop is in the room (CASES.md, 8) ----------------------------------
+
+    private void stands(String room, String id, String nick, String inner) {
+        ann.decider.stands("ann", event(stanza(room + "/" + nick, ANN + "/laptop", "groupchat", id, inner), ann.now()));
+    }
+
+    private static final String SEALED = body("x") + "<encrypted xmlns='urn:xmpp:omemo:2'/>";
+    private static final String NAMES = "<mention xmlns='urn:xmpp:mentions:0' occupantid='occupant-ann'/>";
+    private static final String ANY = "<mention xmlns='https://ns.another.im/hints/0' any='%s'/>";
+
+    /** What a line comes to at a fresh phone, both ways it is seen: by the room, and at the desktop that stands there. */
+    private String comesTo(String inner, String... fields) {
+        ann = new Fakes();
+        ann.enable("phone", "tok", fields);
+        ann.devices.put("laptop", Device.ACTIVE);
+        ann.present.put(ROOM, Set.of("ann/laptop"));
+        stands(ROOM, "l1", "bob", inner);
+        inRoom("bob", "l1", inner);
+        stands(ROOM, "l1", "bob", inner);
+        ann.pass(100_000);
+        return ann.pushes.isEmpty() ? "none" : ann.pushes.stream().map(p -> p.kind() + (p.summary().optBoolean("mention") ? " mention" : "")
+            + (p.summary().has("any") ? " " + p.summary().getBoolean("any") : "")).collect(java.util.stream.Collectors.joining(", "));
+    }
+
+    @Test
+    void aDesktopThatStandsInTheRoomSilencesNothing() {
+        String[] all = {"apushSealed=1"};
+        String[] mentions = {"apushSealed=1", "apushMentionsOnly=" + ROOM + " ann"};
+        String[] none = {"apushSealed=1", "apushMuted=" + ROOM};
+        for (String[] c : new String[][] {
+            {body("hi"), "message", "none", "none"},
+            {body("hi") + NAMES, "message mention", "message mention", "none"},
+            {SEALED + ANY.formatted(1), "message", "sealed true", "none"},
+            {SEALED + ANY.formatted(0), "message", "none", "none"},
+            {SEALED, "message", "sealed false", "none"}}) {
+            assertEquals(List.of(c[1], c[2], c[3]), List.of(comesTo(c[0], all), comesTo(c[0], mentions), comesTo(c[0], none)), c[0]);
+        }
+    }
+
+    @Test
+    void oneThatIsUsedDoes() {
+        ann.devices.put("laptop", Device.ACTIVE);
+        ann.sends("laptop", ROOM, "<composing xmlns='http://jabber.org/protocol/chatstates'/>");
+        stands(ROOM, "l1", "bob", body("hi"));
+        ann.pass(119_000);
+        assertEquals(List.of(), ann.pushed());
+        ann.pass(2_000);
+        assertEquals(List.of("tok message " + ROOM + " 1"), ann.pushed());
+        ann.sends("laptop", ROOM, "<composing xmlns='http://jabber.org/protocol/chatstates'/>");
+        ann.pass(1_000);
+        stands(ROOM, "l2", "bob", body("hi"));
+        ann.pass(1_000);
+        ann.reads("laptop", ROOM);
+        ann.pass(200_000);
+        assertEquals(List.of(), ann.pushed());
+        stands(ROOM, "l3", "bob", body("hi"));
+        assertEquals(1, ann.pushed().size());
+        ann.pass(30_000);
+        ann.sends("laptop", ROOM, "<composing xmlns='http://jabber.org/protocol/chatstates'/>");
+        ann.devices.put("laptop", Device.HELD); // its connection is gone
+        stands(ROOM, "l4", "bob", body("hi"));
+        assertEquals(1, ann.pushed().size());
+    }
+
+    @Test
+    void ourOwnLineAndOldOnesRingNothing() {
+        ann.devices.put("laptop", Device.ACTIVE);
+        Activity a = Activity.of(stanza(null, ROOM, "groupchat", "mine", body("mine")), ANN);
+        ann.decider.active("ann", "laptop", a);
+        ann.pass(300_000);
+        stands(ROOM, "mine", "whoever", body("mine"));
+        stands(ROOM, "l1", "other", body("mine") + "<occupant-id xmlns='urn:xmpp:occupant-id:0' id='occupant-ann'/>");
+        stands(ROOM, "l2", "bob", body("old") + "<delay xmlns='urn:xmpp:delay' from='" + ROOM + "' stamp='2023-11-14T21:13:20Z'/>");
+        ann.enable("phone", "tok", "apushQuiet=" + ROOM + " annie");
+        stands(ROOM, "l3", "annie", body("mine"));
+        assertEquals(List.of(), ann.pushed());
+    }
+
+    @Test
+    void aRoomTheAppDoesNotKnowDoesNotStartToRing() {
+        String large = "large@conference.elsewhere.example";
+        ann.marks.put(large, Server.Bookmark.NONE);
+        stands(large, "l1", "bob", body("hi"));
+        assertEquals(List.of(), ann.pushed());
+        ann.enable("phone", "tok", "apushQuiet=" + large + " ann");
+        stands(large, "l2", "bob", body("hi"));
+        assertEquals(1, ann.pushed().size());
+        ann.enable("phone", "tok");
+        ann.marks.put(large, Server.Bookmark.KEPT);
+        ann.pass(30_000);
+        stands(large, "l3", "bob", body("hi"));
+        assertEquals(1, ann.pushed().size());
     }
 
     @Test
@@ -154,6 +348,7 @@ class SeatsTest {
         inRoom("bob", "r3", body("x") + "<encrypted xmlns='urn:xmpp:omemo:2'/><mention xmlns='https://ns.another.im/hints/0' any='1'/>");
         assertEquals("sealed", ann.only().getString("kind"));
         ann.blocked.add(ROOM);
+        ann.pass(Decider.MARKED_FOR);
         inRoom("bob", "r4", body("hi") + "<mention xmlns='urn:xmpp:mentions:0' occupantid='occupant-ann'/>");
         assertTrue(ann.pushed().isEmpty());
     }

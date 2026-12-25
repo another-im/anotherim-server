@@ -65,6 +65,9 @@ final class Taps implements PacketInterceptor {
                 if (client != null && store.knows(client.getAddress().getNode())) {
                     request(iq, client);
                 }
+            } else if (processed && client != null && packet instanceof IQ iq && iq.getType() == IQ.Type.set
+                && store.knows(client.getAddress().getNode())) {
+                changed(iq, client.getAddress().getNode());
             } else if (!processed && packet instanceof Presence p) {
                 presence(p, client);
             }
@@ -94,7 +97,7 @@ final class Taps implements PacketInterceptor {
 
     private Event event(Message m, String username) {
         return Event.of(m.getElement(), username + "@" + server.domain(), server.domain(), notRooms, server.stamps(),
-            server.now());
+            server.now(), server.wall());
     }
 
     /** A message was routed, whoever took it: the caller's word, and the devices with no session. */
@@ -112,7 +115,8 @@ final class Taps implements PacketInterceptor {
         }
         Event e = event(m, user);
         if (e != null) {
-            lanes.submit(user, d -> d.arrived(user, e));
+            // to a session in the room, or to the account
+            lanes.submit(user, m.getType() == Message.Type.groupchat ? d -> d.stands(user, e) : d -> d.arrived(user, e));
         }
     }
 
@@ -193,6 +197,14 @@ final class Taps implements PacketInterceptor {
         if (roster != null) {
             roster.elements("item").stream().limit(10).filter(i -> "remove".equals(i.attributeValue("subscription")))
                 .forEach(i -> answered(client, Jids.key(i.attributeValue("jid"))));
+        }
+    }
+
+    /** The user's bookmarks changed: a room left for good is asked about anew. */
+    private void changed(IQ iq, String user) {
+        Element pubsub = Xml.child(iq.getElement(), "pubsub", Xml.PUBSUB);
+        if (pubsub != null && pubsub.elements().stream().anyMatch(e -> Xml.BOOKMARKS.equals(e.attributeValue("node")))) {
+            lanes.submit(user, d -> d.bookmarked(user));
         }
     }
 

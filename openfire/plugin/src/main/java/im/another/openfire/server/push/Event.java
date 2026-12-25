@@ -64,10 +64,12 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
      * @param account  the account's key
      * @param domain   this server's
      * @param notRooms the domains whose JIDs are no rooms: this server's own and its pubsub service's
+     * @param now      when it came, by the clock the decisions compare by
+     * @param wall     the same by the computer's
      * @param stamped  whether this server gives one-to-one messages the account's archive id and takes off a forged one
      */
     static Event of(Element stanza, String account, String domain, Predicate<String> notRooms, boolean stamped,
-                    long now) {
+                    long now, long wall) {
         if ("error".equals(stanza.attributeValue("type"))) {
             return null;
         }
@@ -112,11 +114,11 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
         if (from == null || Jids.key(from).equals(account)) {
             return null;
         }
-        return read(msg, from, account, domain, msg == stanza, forwarded, stamped, now);
+        return read(msg, from, account, domain, msg == stanza, forwarded, stamped, now, wall);
     }
 
     private static Event read(Element msg, JID from, String account, String domain, boolean direct,
-                              boolean forwarded, boolean stamped, long now) {
+                              boolean forwarded, boolean stamped, long now, long wall) {
         String type = msg.attributeValue("type", "normal");
         boolean group = type.equals("groupchat");
         boolean priv = !group && from.getResource() != null && Xml.has(msg, "x", Xml.MUC_USER);
@@ -142,7 +144,7 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
         Element delay = Xml.child(msg, "delay", Xml.DELAY);
         // a session that ended unresumed has its messages routed again, marked by this server
         long at = delay == null || !domain.equals(Jids.key(delay.attributeValue("from"))) ? now
-            : Math.min(now, stamp(delay.attributeValue("stamp"), now));
+            : Math.min(now, stamp(delay.attributeValue("stamp"), wall) + now - wall);
         Element occupant = Xml.child(msg, "occupant-id", Xml.OCCUPANT_ID);
         Element encrypted = msg.elements().stream().filter(e -> e.getName().equals("encrypted")).findFirst().orElse(null);
         String key = group && archiveId != null ? Bounded.key("s", bare, archiveId)
@@ -157,7 +159,7 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
             group || priv ? from.getResource() : null, group, priv, shortId(id), archiveId, key,
             nick == null ? null : capped(nick.getText(), NAME_MAX),
             Xml.hasAny(msg, "silent", Xml.SILENT) || Xml.has(msg, "no-notify", Xml.XEP0334), noPush, isCaption(msg),
-            forwarded, group && delay != null && direct && !domain.equals(Jids.key(delay.attributeValue("from"))), occupant == null ? null : shortId(Xml.attr(occupant, "id")),
+            forwarded, group && direct && isHistory(msg, bare), occupant == null ? null : shortId(Xml.attr(occupant, "id")),
             group ? mentions(msg) : List.of(), replyTo == null || replyTo.length() > 3071 ? null : replyTo, !text.isEmpty(),
             group && encrypted == null && !isUnreadable(msg) ? text.substring(0, Math.min(text.length(), TEXT_MAX)) : "",
             propose == null ? null : shortId(Xml.attr(propose, "id")), media,
@@ -228,6 +230,18 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
     private static boolean isChatter(Element e) {
         return e.getNamespaceURI().equals(Xml.CHATSTATES) || e.getNamespaceURI().equals(Xml.XEP0334)
             || e.getName().equals("thread");
+    }
+
+    /**
+     * A line a room sends at a join. The room's own delay says so, a gateway's says nothing. A room of Openfire's, on this
+     * server or another, names in it the author's full JID where everybody may see that.
+     */
+    private static boolean isHistory(Element msg, String room) {
+        return msg.elements("delay").stream().filter(d -> d.getNamespaceURI().equals(Xml.DELAY)).anyMatch(d -> {
+            JID by = Jids.parse(d.attributeValue("from"));
+            return by != null && (Jids.key(by).equals(room)
+                || by.getNode() != null && by.getResource() != null);
+        });
     }
 
     private static boolean isUnreadable(Element msg) {

@@ -6,6 +6,8 @@ package im.another.openfire.server.push;
 
 import im.another.openfire.server.push.Server.Device;
 import org.json.JSONObject;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -17,63 +19,82 @@ import java.util.Map;
  * so whom it mentions, the server cannot read. A registration that asks for
  * it (apushSealed, and a key) is woken for such lines, connects, decrypts and
  * rings if it is named. A line whose sender says that somebody is mentioned
- * (hints/0's mention, any='1') wakes at once; those with no sign one at once
- * and then one per window, for all rooms together. Of one lane, as its Decider.
+ * (hints/0's mention, any='1') is signed and wakes at once; those with no sign
+ * one at once and then one per window, for all rooms together. Of one lane, as
+ * its Decider.
+ *
+ * All that waits at a registration is in one place, the newest line of each
+ * room and kind, and is looked at as a whole: a line that comes joins it, and
+ * what may go then goes as one wake.
  */
 final class SealedWakes {
+    private static final Logger Log = LoggerFactory.getLogger(SealedWakes.class);
     /** After so many wakes in a row the windows are long. */
     static final int ROW = 10;
     static final long LONG_WINDOW = 600_000;
     /** How long a registration's wakes are remembered: longer than all of them take to be back. */
     private static final long BRAKE_LIFE = 7_200_000;
+    /** How long a line waits for an App Server that is away. */
+    private static final long AWAY_MAX = 3_600_000;
     private static final int ROOMS_MAX = 100;
-    /** What one account may take of the table. */
-    static final int ACCOUNT_MAX = 20;
 
-    /** What waits at a registration, the newest line of each room; for lines with no sign the window too. */
-    private static final class Slot {
-        final Registration r;
+    /** What waits at a registration, by room, and its window. */
+    private static final class Wait {
+        /** As it was when last looked up. */
+        Registration r;
         final String account;
-        final boolean any;
-        /** One room's, held for the grace period. */
-        final boolean grace;
-        final Map<String, Event> held = new LinkedHashMap<>();
-        /** The wakes in a row. */
+        final Map<String, Event> signed = new LinkedHashMap<>();
+        final Map<String, Event> unsigned = new LinkedHashMap<>();
+        /** The end of the window that a wake for an unsigned line opened; 0 for none. */
+        long ends;
+        /** The unsigned lines' wakes in a row. */
         int row;
+        /** The App Server was away when this was last looked at. */
+        boolean away;
+        /** When to look again. */
         long due;
 
-        Slot(Registration r, String account, boolean any, boolean grace, int row, long due) {
+        Wait(Registration r, String account) {
             this.r = r;
             this.account = account;
-            this.any = any;
-            this.grace = grace;
-            this.row = row;
-            this.due = due;
         }
 
-        void hold(Event e) {
-            held.remove(e.bare());
-            held.put(e.bare(), e.slim());
-            if (held.size() > ROOMS_MAX) {
-                held.remove(held.keySet().iterator().next());
-            }
+        Map<String, Event> of(boolean any) {
+            return any ? signed : unsigned;
         }
+
+        void clear() {
+            signed.clear();
+            unsigned.clear();
+        }
+
+        void dropRoom(String room) {
+            signed.remove(room);
+            unsigned.remove(room);
+        }
+
+        boolean isEmpty() {
+            return signed.isEmpty() && unsigned.isEmpty();
+        }
+    }
+
+    /** A registration's last wake, and its last for a signed line, which an unsigned one's does not stand for. */
+    private record Woken(long any, long signed) {
     }
 
     private final Decider decider;
     private final Server server;
-    private final Store store;
-    private final Map<String, Slot> slots = new LinkedHashMap<>();
+    private final Map<String, Wait> waits = new LinkedHashMap<>();
     /** When all of a registration's wakes are back. */
     private final Bounded<Long> brakes = new Bounded<>(Decider.STATES, BRAKE_LIFE);
-    /** The wakes in a row before a window that ended with no wake while what it held still waits. */
-    private final Bounded<Integer> rows = new Bounded<>(Decider.STATES, BRAKE_LIFE);
-    private final Bounded<Long> woken = new Bounded<>(Decider.STATES, BRAKE_LIFE);
+    private final Bounded<Woken> woken = new Bounded<>(Decider.STATES, BRAKE_LIFE);
+    private final Lost lost = new Lost(Log, "Too many phones wait to be woken for a mention: {} messages were passed over");
+    /** How many wakes an App Server that came back gets yet in this tick. */
+    private int pace;
 
-    SealedWakes(Decider decider, Server server, Store store) {
+    SealedWakes(Decider decider, Server server) {
         this.decider = decider;
         this.server = server;
-        this.store = store;
     }
 
     /**
@@ -83,69 +104,108 @@ final class SealedWakes {
      */
     void line(Registration r, String account, Event e, boolean any) {
         long now = server.now();
-        Long last = woken.get(r.id, now);
-        if (last != null && last > e.at() && now - e.at() >= 1000) {
+        Woken last = woken.get(r.id, now);
+        if (last != null && (any ? last.signed : last.any) > e.at() && now - e.at() >= 1000) {
             return; // it waited in a session's queue, and the wake that went since fetches it
         }
-        go(r, account, e, any, now);
-    }
-
-    private void go(Registration r, String account, Event e, boolean any, long now) {
         if (decider.isReadSince(account, e.bare(), e.at())) {
             return;
         }
-        if (isHeldByGrace(r, account, e, any, now)) {
-            return;
+        Wait w = waits.get(r.id);
+        boolean room = w != null || waits.size() < Decider.PARKED_MAX;
+        if (w == null) {
+            w = new Wait(r, account);
         }
-        String key = key(r, any, "");
-        Slot slot = slots.get(key);
-        if (slot != null) {
-            slot.hold(e);
-            return;
+        Map<String, Event> held = w.of(any);
+        held.remove(e.bare()); // the newest is the last
+        held.put(e.bare(), e.slim());
+        if (held.size() > ROOMS_MAX) {
+            held.remove(held.keySet().iterator().next());
+            lost.one();
         }
-        long wait = server.isAway(r.serviceDomain()) ? Decider.LOOK_EVERY : brakeMs(r, any, now);
-        if (wait > 0) {
-            Slot held = open(key, new Slot(r, account, any, false, 0, now + wait));
-            if (held != null) {
-                held.hold(e);
-            }
-            return;
+        look(w, room, now);
+        if (w.ends == 0 && w.isEmpty()) {
+            waits.remove(r.id);
+        } else if (room) {
+            waits.put(r.id, w);
+        } else {
+            lost.one();
         }
-        if (!any) {
-            Integer before = rows.get(r.id, now);
-            int row = before == null ? 1 : before + 1;
-            if (open(key, new Slot(r, account, false, false, row, now + length(row))) == null) {
-                return; // no window, no wake: a room's every line must not make one
-            }
-            rows.remove(r.id, now);
-        }
-        wake(r, account, e, any, now);
     }
 
-    /** While the user is in the room on another device its line waits, that room's alone. */
-    private boolean isHeldByGrace(Registration r, String account, Event e, boolean any, long now) {
-        long busy = decider.busyMs(r.username, account, e.bare(), r.resource);
-        if (busy == 0) {
-            return false;
+    /**
+     * Sends what may go of what waits: a wake for the newest signed line, and one for the newest unsigned if no window is
+     * open. A line of a room the user is in on another device waits by itself, as does all while the App Server is away
+     * or the brake is on; none is let go before a wake has gone that tells of it.
+     *
+     * @param room whether there is room for another window
+     */
+    private void look(Wait w, boolean room, long now) {
+        Registration r = w.r;
+        if (server.device(r.username, r.resource) == Device.ACTIVE) {
+            w.clear(); // it is back, and fetches it
         }
-        String key = key(r, any, e.bare());
-        Slot slot = slots.get(key);
-        if (slot == null) {
-            slot = open(key, new Slot(r, account, any, true, 0, now + busy));
+        w.due = w.ends > now ? w.ends : Long.MAX_VALUE;
+        boolean away = server.isAway(r.serviceDomain());
+        if (away) {
+            w.away = true;
+            w.signed.values().removeIf(e -> now - e.at() > AWAY_MAX);
+            w.unsigned.values().removeIf(e -> now - e.at() > AWAY_MAX);
+        } else if (w.away && (w.isEmpty() || pace > 0)) {
+            w.away = false;
+            pace -= w.isEmpty() ? 0 : 1;
         }
-        if (slot != null) {
-            slot.hold(e);
+        if (!w.away) {
+            Event signed = next(w, true, now);
+            if (signed != null) {
+                wake(w, signed, true, now);
+            }
+            Event unsigned = w.ends > now || !room ? null : next(w, false, now);
+            if (unsigned != null && signed == null) { // else that wake tells of it too
+                w.row++;
+                w.ends = now + length(w.row);
+                w.due = Math.min(w.due, w.ends);
+                wake(w, unsigned, false, now);
+            }
         }
-        return true;
+        if (w.ends <= now) { // a window that ended with no wake: the row goes on while something still waits
+            w.ends = 0;
+            w.row = w.unsigned.isEmpty() ? 0 : w.row;
+        }
     }
 
-    private Slot open(String key, Slot slot) {
-        if (slots.size() >= Decider.PARKED_MAX
-            || slots.values().stream().filter(s -> s.account.equals(slot.account)).count() >= ACCOUNT_MAX) {
+    /** The newest of the lines that may go now, all of them taken out; null for none. */
+    private Event next(Wait w, boolean any, long now) {
+        List<Event> free = new ArrayList<>();
+        w.of(any).values().removeIf(e -> decider.isReadSince(w.account, e.bare(), e.at()));
+        for (Event e : w.of(any).values()) {
+            long busy = decider.busyMs(w.r.username, w.account, e.bare(), w.r.resource);
+            if (busy == 0) {
+                free.add(e);
+            } else {
+                w.due = Math.min(w.due, now + busy);
+            }
+        }
+        long brake = free.isEmpty() ? 0 : brakeMs(w.r, any, now);
+        if (brake > 0) {
+            w.due = Math.min(w.due, now + brake);
             return null;
         }
-        slots.put(key, slot);
-        return slot;
+        Registration r = free.isEmpty() ? null : decider.now(w.r); // as it is now: its lists, or gone
+        if (r == null) {
+            free.forEach(e -> w.of(any).remove(e.bare()));
+            return null;
+        }
+        w.r = r;
+        Event newest = null;
+        for (Event e : free) {
+            w.of(any).remove(e.bare());
+            if (Boolean.valueOf(any).equals(Rules.sealed(r, e, w.account, server, decider.settings(), server.wall() / 1000))
+                && decider.isStillOf(r, e)) {
+                newest = e;
+            }
+        }
+        return newest;
     }
 
     private long length(int row) {
@@ -153,12 +213,14 @@ final class SealedWakes {
         return row >= ROW ? Math.max(LONG_WINDOW, window) : window;
     }
 
-    private void wake(Registration r, String account, Event e, boolean any, long now) {
+    private void wake(Wait w, Event e, boolean any, long now) {
+        Registration r = w.r;
         take(r, now);
-        woken.put(r.id, now, now);
-        // an older line of the room is told with this one
-        slots.values().stream().filter(s -> s.r.id.equals(r.id)).forEach(s -> s.held.remove(e.bare()));
-        JSONObject s = Summary.of("sealed", account).put("any", any).put("t", now).putOpt("id", e.id());
+        Woken last = woken.get(r.id, now);
+        woken.put(r.id, new Woken(now, any ? now : last == null ? 0 : last.signed), now);
+        // an older line of the room is told with this one; a signed one by a signed one's alone
+        w.unsigned.remove(e.bare());
+        JSONObject s = Summary.of("sealed", w.account).put("any", any).put("t", server.wall()).putOpt("id", e.id());
         if (any) {
             s.put("chat", e.bare());
             s.putOpt("name", Event.capped(server.bookmarkName(r.username, e.bare()), Event.NAME_MAX));
@@ -195,14 +257,9 @@ final class SealedWakes {
         return Math.max(0, back(r, now) - now - ((any ? burst : burst / 2) - 1) * every(r));
     }
 
-    /** When all wakes are back: not before now, nor later than for all of them, should the clock have been set back. */
+    /** When all wakes are back: not before now. */
     private long back(Registration r, long now) {
         Long back = brakes.get(r.id, now);
-        long most = now + burst(r) * every(r);
-        if (back != null && back > most) {
-            back = most;
-            brakes.put(r.id, back, now);
-        }
         return back == null ? now : Math.max(now, back);
     }
 
@@ -210,90 +267,42 @@ final class SealedWakes {
 
     /** The user read or wrote in the room. */
     void read(String account, String room) {
-        slots.values().stream().filter(s -> s.account.equals(account)).forEach(s -> s.held.remove(room));
+        waits.values().stream().filter(w -> w.account.equals(account)).forEach(w -> w.dropRoom(room));
     }
 
     /** The device is connected and fetches what it was to be woken for. */
     void connected(String username, String resource) {
-        slots.values().stream().filter(s -> s.r.username.equals(username) && s.r.resource.equals(resource))
-            .forEach(s -> s.held.clear());
+        waits.values().stream().filter(w -> w.r.username.equals(username) && w.r.resource.equals(resource)).forEach(Wait::clear);
     }
 
     /** The app came to the front there: no row of wakes any more. */
     void inUse(String username, String resource) {
-        slots.values().removeIf(s -> s.r.username.equals(username) && s.r.resource.equals(resource));
-        store.of(username).stream().filter(r -> r.resource.equals(resource)).forEach(r -> rows.remove(r.id, server.now()));
+        waits.values().removeIf(w -> w.r.username.equals(username) && w.r.resource.equals(resource));
     }
 
     void drop(Registration r) {
-        slots.values().removeIf(s -> s.r.id.equals(r.id));
+        waits.remove(r.id);
     }
 
-    /** Every LOOK_EVERY: what waits for a device that is back is not needed. */
-    void look() {
-        slots.values().stream().filter(s -> !s.held.isEmpty() && server.device(s.r.username, s.r.resource) == Device.ACTIVE)
-            .forEach(s -> s.held.clear());
-    }
-
-    void tick(long now) {
-        List<String> due = new ArrayList<>();
-        slots.forEach((key, s) -> {
-            if (s.due <= now) {
-                due.add(key);
+    /**
+     * What is due.
+     *
+     * @param all  everything is looked at, as once a second: is the App Server back, a device, or the desktop gone
+     * @param most how many wakes an App Server that came back may get
+     */
+    void tick(long now, boolean all, int most) {
+        pace = most;
+        waits.values().removeIf(w -> {
+            if (all || w.due <= now || w.away && pace > 0) {
+                look(w, true, now);
             }
+            return w.ends == 0 && w.isEmpty();
         });
-        for (String key : due) {
-            Slot s = slots.get(key);
-            if (s != null && !close(s, now)) {
-                slots.remove(key, s);
-                if (s.grace) {
-                    s.held.values().forEach(e -> go(s.r, s.account, e, s.any, now));
-                }
-            }
-        }
+        pace = 0;
     }
 
-    /** A window's end: one wake, the newest line's that still wants one. False when the slot is done with. */
-    private boolean close(Slot s, long now) {
-        Registration r = decider.now(s.r); // as it is now: its lists, or gone
-        if (r == null || server.device(r.username, r.resource) == Device.ACTIVE) {
-            s.held.clear();
-            return false;
-        }
-        s.held.values().removeIf(e -> decider.isReadSince(s.account, e.bare(), e.at())
-            || !Boolean.valueOf(s.any).equals(Rules.sealed(r, e, s.account, server, decider.settings(), now / 1000)));
-        if (s.grace || s.held.isEmpty()) {
-            return false;
-        }
-        long wait = server.isAway(r.serviceDomain()) ? Decider.LOOK_EVERY : brakeMs(r, s.any, now);
-        if (wait > 0) {
-            s.due = now + wait;
-            return true;
-        }
-        s.held.values().removeIf(e -> isHeldByGrace(r, s.account, e, s.any, now));
-        if (s.held.isEmpty()) {
-            if (!s.any) {
-                rows.put(r.id, s.row, now);
-            }
-            return false;
-        }
-        Event newest = null;
-        for (Event e : s.held.values()) {
-            newest = e;
-        }
-        s.held.clear();
-        s.row++;
-        s.due = now + length(s.row);
-        wake(r, s.account, newest, s.any, now);
-        return !s.any;
-    }
-
-    private static String key(Registration r, boolean any, String room) {
-        return Bounded.key(r.id, any ? "any" : "none", room);
-    }
-
-    /** How many wait. */
+    /** At how many registrations something waits or a window is open. */
     int size() {
-        return slots.size();
+        return waits.size();
     }
 }
