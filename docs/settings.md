@@ -116,7 +116,7 @@ message is too large"), and nobody else gets it. 0 is no limit.
 | default | 262144 | 4096 | 64 | |
 | ejabberd | `max_size` | `max_elements` | `max_depth` | `mod_message_bounds` in `ejabberd/ejabberd.yml` |
 | Prosody | `message_max_size` | `message_max_elements` | `message_max_depth` | `prosody/prosody.cfg.lua` |
-| Openfire | `bounds.size` | `bounds.elements` | `bounds.depth` | properties, with `plugin.anotherim.` before the name; on the released 5.1.2 off until `bounds.on` is true, and not tried there |
+| Openfire | `bounds.size` | `bounds.elements` | `bounds.depth` | properties, with `plugin.anotherim.` before the name |
 
 - Another server and a component (MUX, a gateway) may send a little more: 4096
   bytes, 64 elements, 8 levels.

@@ -3,11 +3,10 @@
 # learns from ejabberd by asking a bare JID, and what the asking leaves
 # behind or wakes: an offline message, an archived one, a push.
 #
-#   tests/probe.sh [ours|noapush|stock]     IMAGE and APUSHD_IMAGE are the images to run
+#   tests/probe.sh [ours|noapush]     IMAGE and APUSHD_IMAGE are the images to run
 #
 #   ours      our image as shipped: mod_push with mod_apush
 #   noapush   our image, mod_apush cut out of its ejabberd.yml: mod_push alone
-#   stock     STOCK_IMAGE, ProcessOne's, on tests/probe-stock.yml
 #
 # First the answers: each stanza of the list below to an account that is
 # online, one that logged in and out, one that never did, a deleted one and
@@ -27,10 +26,9 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 mode=${1:-ours}
-case $mode in ours|noapush|stock) ;; *) echo "usage: $0 [ours|noapush|stock]" >&2; exit 2 ;; esac
+case $mode in ours|noapush) ;; *) echo "usage: $0 [ours|noapush]" >&2; exit 2 ;; esac
 IMAGE=${IMAGE:?IMAGE=<the image of the server>}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
-STOCK_IMAGE=${STOCK_IMAGE:-ghcr.io/processone/ejabberd:26.12}
 DOMAIN=probe.test IP=127.0.0.1
 NAME=${NAME:-anotherim-probe-$$}
 state=$root/state/$DOMAIN
@@ -46,11 +44,10 @@ on_exit cleanup
 make_env IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" 2>/dev/null
 certs
 conf=()
-case $mode in
-    noapush) conf_without mod_apush >"$work/noapush.yml"
-        conf=(-v "$work/noapush.yml:/opt/ejabberd/conf/ejabberd.yml:ro,z") ;;
-    stock) IMAGE=$STOCK_IMAGE; conf=(-v "$here/probe-stock.yml:/opt/ejabberd/conf/ejabberd.yml:ro,z") ;;
-esac
+if [ "$mode" = noapush ]; then
+    conf_without mod_apush >"$work/noapush.yml"
+    conf=(-v "$work/noapush.yml:/opt/ejabberd/conf/ejabberd.yml:ro,z")
+fi
 chmod 755 "$work"
 start_server --cpus "${CPUS:-1.5}" --memory 2g ${conf[@]+"${conf[@]}"}
 echo "      $mode: $IMAGE, ejabberd $(ctl status | sed -n 's/^ejabberd \([^ ]*\) is running.*/\1/p')"

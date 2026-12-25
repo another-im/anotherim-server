@@ -241,7 +241,6 @@ fault of the test; the part they belong to is mended and ran again, 4/0.
 | tackygram 0.7.0-rc2 (2) | **2238/0** | **2342/0** | **2418/0** |
 | MUX 0.3.4, which older deployments keep (1) | **171/0** | **163/0** | 51/0 |
 | tackygram 0.6.6, the same (1) | **2200/0** | 0.6.5: 2162/0 | start and stop |
-| our modules on a server of your own (1) | push alone 60/0 | **96/0** | 16/0 |
 
 Never run: Docker, a cluster on separate machines, calls between different
 networks, pushes of other people's clients to a real phone, the web client in

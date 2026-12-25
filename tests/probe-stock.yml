@@ -1,4 +1,4 @@
-### tests/probe.sh stock: ProcessOne's ejabberd image with nothing of ours,
+### tests/push-ways.sh stock: ProcessOne's ejabberd image with nothing of ours,
 ### the stock mod_push, mod_mam and mod_offline with their defaults (the
 ### archive always on), on the test's own PostgreSQL. The two components
 ### have the deployment's ports and secrets, no privilege (XEP-0356).

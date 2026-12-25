@@ -7,8 +7,6 @@ package im.another.openfire.server;
 import im.another.openfire.server.access.AccessModule;
 import im.another.openfire.server.access.PushRegistrations;
 import im.another.openfire.server.bounds.BoundsModule;
-import im.another.openfire.server.common.Base;
-import im.another.openfire.server.common.Settings;
 import im.another.openfire.server.guests.GuestsModule;
 import im.another.openfire.server.moderation.ModerationModule;
 import im.another.openfire.server.push.PushModule;
@@ -23,7 +21,6 @@ import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 
@@ -33,38 +30,19 @@ public class AnotherImPlugin implements Plugin {
 
     private final Deque<Module> started = new ArrayDeque<>();
 
-    /**
-     * On the released Openfire 5.1.2 the modules written for SASL2 stay off, and those not tried there yet until a
-     * property turns them on.
-     */
     private static List<Module> modules() {
         PushModule push = new PushModule();
-        if (Base.hasSasl2()) {
-            return List.of(
-                new BoundsModule(), // a message's size and structure
-                new TombstonesModule(), // accounts
-                new RegisterModule(), // accounts
-                new GuestsModule(), // accounts
-                push, // push
-                new AccessModule(PushRegistrations.of(push)), // accounts
-                new ModerationModule(), // archive
-                new QuotaModule(), // accounts
-                new UploadsModule() // accounts
-            );
-        }
-        for (String off : List.of("register", "guests", "access")) {
-            Log.info("The module {} is off: it needs an Openfire with SASL2 (after 5.1.2)", off);
-        }
-        List<Module> on = new ArrayList<>();
-        for (Module module : List.of(new TombstonesModule(), push, new ModerationModule(), new QuotaModule(), new UploadsModule(), new BoundsModule())) {
-            boolean tried = module == push || module instanceof QuotaModule; // the quota is off until its limit is set
-            if (tried || Settings.on(module.name() + ".on", false)) {
-                on.add(module);
-            } else {
-                Log.info("The module {0} is off: it has not been tried on this Openfire. plugin.anotherim.{0}.on = true turns it on".replace("{0}", module.name()));
-            }
-        }
-        return on;
+        return List.of(
+            new BoundsModule(), // a message's size and structure
+            new TombstonesModule(), // accounts
+            new RegisterModule(), // accounts
+            new GuestsModule(), // accounts
+            push, // push
+            new AccessModule(PushRegistrations.of(push)), // accounts
+            new ModerationModule(), // archive
+            new QuotaModule(), // accounts
+            new UploadsModule() // accounts
+        );
     }
 
     @Override

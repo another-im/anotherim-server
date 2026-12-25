@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** The table, on HSQLDB with the plugin's own script. */
+/** The table, on HSQLDB. */
 class RegistrationStoreTest {
     private static final String URL = "jdbc:hsqldb:mem:push";
     private Connection keeper;
@@ -30,7 +30,7 @@ class RegistrationStoreTest {
         keeper = DriverManager.getConnection(URL, "sa", "");
         try (Statement s = keeper.createStatement()) {
             s.execute("CREATE TABLE ofVersion (name VARCHAR(50), version INTEGER)");
-            String script = Files.readAllLines(Path.of("src/main/database/anotherim_hsqldb.sql")).stream()
+            String script = Files.readAllLines(Path.of("src/test/resources/anotherim_hsqldb.sql")).stream()
                 .filter(l -> !l.startsWith("--")).reduce("", (a, b) -> a + "\n" + b);
             for (String statement : script.split(";")) {
                 if (!statement.isBlank()) {

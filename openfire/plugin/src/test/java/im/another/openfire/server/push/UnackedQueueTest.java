@@ -4,46 +4,59 @@
  */
 package im.another.openfire.server.push;
 
+import org.jivesoftware.openfire.streammanagement.StreamManager;
 import org.junit.jupiter.api.Test;
 import org.xmpp.packet.IQ;
 import org.xmpp.packet.Message;
 import org.xmpp.packet.Packet;
 import org.xmpp.packet.Presence;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
-import java.util.Deque;
-import java.util.LinkedList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.function.IntSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.RETURNS_DEFAULTS;
+import static org.mockito.Mockito.mock;
 
-/** The queue as the released Openfire 5.1.2 keeps it: a private deque of its own entries, guarded by the manager. */
+/** Openfire's own queue of the version the image is built from, behind a stream manager. */
 class UnackedQueueTest {
-    static class Released {
-        public static class UnackedPacket {
-            public final long x;
-            public final Packet packet;
+    private static class Manager {
+        private final Object queue;
+        final StreamManager itself;
+        private long acknowledged;
 
-            UnackedPacket(long x, Packet packet) {
-                this.x = x;
-                this.packet = packet;
-            }
+        Manager() throws ReflectiveOperationException {
+            Constructor<?> made = Class.forName("org.jivesoftware.openfire.streammanagement.UnacknowledgedStanzaQueue")
+                .getDeclaredConstructor(IntSupplier.class);
+            made.setAccessible(true);
+            queue = made.newInstance((IntSupplier) () -> 1000);
+            itself = mock(StreamManager.class, call -> "getUnacknowledgedEntries".equals(call.getMethod().getName())
+                ? call("getEntries") : RETURNS_DEFAULTS.answer(call));
         }
 
-        private final Deque<UnackedPacket> unacknowledgedServerStanzas = new LinkedList<>();
+        private Object call(String name, Object... args) throws ReflectiveOperationException {
+            Class<?>[] types = Arrays.stream(args).map(a -> a instanceof Packet ? Packet.class : long.class).toArray(Class<?>[]::new);
+            Method method = queue.getClass().getDeclaredMethod(name, types);
+            method.setAccessible(true);
+            return method.invoke(queue, args);
+        }
 
-        synchronized Packet sent(Packet p) {
+        Packet sent(Packet p) throws ReflectiveOperationException {
             Packet copy = p.createCopy();
-            unacknowledgedServerStanzas.addLast(new UnackedPacket(unacknowledgedServerStanzas.size() + 1, copy));
+            call("add", copy);
             return copy;
         }
 
-        synchronized void acknowledged() {
-            unacknowledgedServerStanzas.removeFirst();
+        void acknowledged() throws ReflectiveOperationException {
+            call("acknowledge", ++acknowledged);
         }
     }
 
@@ -55,26 +68,26 @@ class UnackedQueueTest {
     }
 
     @Test
-    void theReleasedOnesQueueIsRead() throws Exception {
-        UnackedQueue queue = UnackedQueue.open(Released.class);
-        Released manager = new Released();
-        assertNull(queue.copyOf(manager, message("a")));
+    void theQueueIsRead() throws Exception {
+        UnackedQueue queue = UnackedQueue.open();
+        Manager manager = new Manager();
+        assertNull(queue.copyOf(manager.itself, message("a")));
         Packet a = manager.sent(message("a"));
         manager.sent(new Presence());
         Packet b = manager.sent(message("b"));
-        assertSame(a, queue.copyOf(manager, message("a")));
-        assertSame(b, queue.copyOf(manager, message("b")));
-        assertNull(queue.copyOf(manager, message("c")));
-        assertTrue(queue.holds(manager, a));
+        assertSame(a, queue.copyOf(manager.itself, message("a")));
+        assertSame(b, queue.copyOf(manager.itself, message("b")));
+        assertNull(queue.copyOf(manager.itself, message("c")));
+        assertTrue(queue.holds(manager.itself, a));
         manager.acknowledged();
-        assertFalse(queue.holds(manager, a));
-        assertTrue(queue.holds(manager, b));
+        assertFalse(queue.holds(manager.itself, a));
+        assertTrue(queue.holds(manager.itself, b));
     }
 
     @Test
     void whatIsNoMessageInTheQueueIsPassedOver() throws Exception {
-        UnackedQueue queue = UnackedQueue.open(Released.class);
-        Released manager = new Released();
+        UnackedQueue queue = UnackedQueue.open();
+        Manager manager = new Manager();
         List<Packet> others = new ArrayList<>();
         List<Packet> messages = new ArrayList<>();
         for (String id : List.of("a", "b")) { // before, between and after
@@ -85,15 +98,15 @@ class UnackedQueueTest {
         others.add(manager.sent(other(new Presence(), "b")));
         others.add(manager.sent(other(new IQ(), "b")));
         others.add(manager.sent(new Presence()));
-        assertSame(messages.get(0), queue.copyOf(manager, message("a")));
-        assertSame(messages.get(1), queue.copyOf(manager, message("b")));
-        assertNull(queue.copyOf(manager, message("c")));
+        assertSame(messages.get(0), queue.copyOf(manager.itself, message("a")));
+        assertSame(messages.get(1), queue.copyOf(manager.itself, message("b")));
+        assertNull(queue.copyOf(manager.itself, message("c")));
         for (Packet p : others) {
-            assertTrue(queue.holds(manager, p));
+            assertTrue(queue.holds(manager.itself, p));
         }
         manager.acknowledged();
-        assertFalse(queue.holds(manager, others.get(0)));
-        assertTrue(queue.holds(manager, messages.get(0)));
+        assertFalse(queue.holds(manager.itself, others.get(0)));
+        assertTrue(queue.holds(manager.itself, messages.get(0)));
     }
 
     private static Packet other(Packet p, String id) {

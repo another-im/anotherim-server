@@ -22,7 +22,7 @@ what people have instead.
 |---|---|---|---|
 | **Accounts** | | | |
 | password login, over TLS alone | SCRAM-SHA-1, -256, -512 | SCRAM-SHA-256; PLAIN | SCRAM-SHA-1, -256, -512 |
-| SASL2, Bind 2, FAST tokens | yes | community modules | yes; the released 5.1.2 has none |
+| SASL2, Bind 2, FAST tokens | yes | community modules | yes |
 | password change from a session on a device's token | refused | refused, our module | refused, our plugin |
 | open registration behind a proof of work | yes | no: by invitation only | our plugin |
 | invitations, an `xmpp:` link without a web page | any account, ten each | the admins; any account with `USER_INVITES=1` | our plugin: any account, ten each |

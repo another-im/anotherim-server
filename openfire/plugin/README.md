@@ -2,8 +2,8 @@
 
 What anotherim-server adds to Openfire, one plugin of several modules
 (`im.another.openfire.server.*`), loaded as `plugins/anotherim.jar` on
-Openfire main at the commit the image pins, or on the released 5.1.2 ("On a
-server our image did not set up" below); it needs no patched Openfire.
+Openfire main at the commit the image pins, on PostgreSQL; it needs no patched
+Openfire.
 MIT (`LICENSE`); nothing is bundled.
 
 `M2=<a Maven repository with that Openfire's artifacts> ./build.sh [OUT]`
@@ -98,10 +98,7 @@ acknowledged is off while it is not, and the log says so at start.
 - One node only. Counts, windows and what is held are in memory; a restart
   starts them over.
 - Openfire shows no plugin the stanzas a client has not acknowledged:
-  `UnackedQueue` reads them by reflection, or through
-  `getUnacknowledgedStanzas()` where Openfire has it
-  (`../patches/90-sm-unacked-accessor.patch.proposed`, not applied). Where
-  neither works the check is off, the log says so at start, and a frozen
+  `UnackedQueue` reads them by reflection. Where that does not work the check is off, the log says so at start, and a frozen
   device is pushed once its connection ends.
 - Openfire's own rooms write to those who sit in them alone, and Openfire ends
   the session of a phone that has fallen silent after `xmpp.client.idle` (six
@@ -154,65 +151,26 @@ acknowledged is off while it is not, and the log says so at start.
   second; calls 20, then one in 5 s), and an App Server under this server's
   domain must be `push.<domain>` or a connected component.
 
-## On a server our image did not set up
+## What push needs of Openfire's settings
 
-One jar for Openfire main and the released 5.1.2, built against main for
-Java 17. The plugin changes none of Openfire's settings. For push to work as
-above:
+Our image sets them (`openfire/openfire.properties`). What is not so is said at the
+start, a line in the log each, with the value found.
 
-1. Take the `pushnotification` plugin out if it is there: beside it push stays
-   off.
-2. Allow your App Server as an external component, `push.<domain>`, with a
-   secret of its own (Server Settings, External Components). An App Server
-   elsewhere needs nothing here.
-3. `xmpp.component.idle` = -1. Openfire disconnects a component that says
-   nothing for six minutes, and an App Server with nothing to push says
-   nothing.
-4. `stream.management.requestFrequency` = 1. Else a frozen phone is pushed only
-   once its connection ends.
-5. `route.all-resources` = true. Else a message reaches one of a person's
-   sessions, not all.
-
-What is not so is said at the start, a line in the log each, with the value
-found and what does not work for it.
-
-The other modules:
-
-| module | Openfire main | 5.1.2, which has no SASL2, Bind 2 or FAST |
-|---|---|---|
-| tombstones, moderation | on (tombstones with PostgreSQL) | off (below): `plugin.anotherim.tombstones.on`, `plugin.anotherim.moderation.on` = true turn them on |
-| quota | off until `quota.limit` is set: it deletes history | the same, and not tried there |
-| bounds | on | off, not tried there: `plugin.anotherim.bounds.on` = true turns it on |
-| register, guests, access | on | off: Openfire's own registration and anonymous logins stay as they are |
-
-What is off is said in the log too. Run on a released 5.1.2 with its embedded
-database (2026-12-24): a message and a call pushed to a phone that is away,
-one held for resumption and one frozen; a plain registration at another App
-Server gets its push. A room's message and a mention are not
-shown there yet. Moderation was tried there and left no
-tombstone in the archive, so leave it off; tombstones and quota, which need
-PostgreSQL, were not tried.
-
-The table `ofAnotherimPush` is made when the plugin is first loaded, on
-PostgreSQL or the embedded database; `anotherim_tombstones` with two triggers
-on `ofUser`, and `anotherim_archive_floor` (quota), by their modules, on
-PostgreSQL.
+- The `pushnotification` plugin is not there: beside it push stays off.
+- `xmpp.component.idle` = -1. Openfire disconnects a component that says
+  nothing for six minutes, and an App Server with nothing to push says nothing.
+- `stream.management.requestFrequency` = 1. Else a frozen phone is pushed only
+  once its connection ends.
+- `route.all-resources` = true. Else a message reaches one of a person's
+  sessions, not all.
 
 ## tombstones, register, guests, access
 
 The accounts, as the ejabberd modules of these names have them. Properties
 are `plugin.anotherim.*`. The tables (`anotherim_tombstones`,
 `anotherim_invites`, `anotherim_clients`) and two triggers on `ofUser` are
-made at the start. On another database than PostgreSQL (Openfire's embedded
-one) the plugin loads, and what needs them is off, with one line each in the
-log: tombstones, register (Openfire's own handler stays) and access. The
-guests' module needs none.
-
-Take the embedded database for a trial and no more. A released Openfire keeps
-100 KB of waiting messages a person (`xmpp.offline.quota`) and returns what is
-over it to its sender: of 1,520 messages written while their receiver signed
-in 719 were in the archive alone, and none with the limit at 10 MB
-(2026-12-25).
+made at the start. On another database than PostgreSQL what needs them is off,
+with one line each in the log.
 
 - **tombstones**: a deleted account's name is refused on every path. The
   administrator lists them with `openfirectl tombstones` and frees one with
@@ -301,8 +259,7 @@ it can be used (five minutes) and while its file is being written. Gateways'
 files are written down and have no limit. Who uploaded a file may delete it by
 its URL, from any client, as proposed for XEP-0363 (xsf/xeps 1584, open), where
 `quota.uploads.delete` is on: only files written down here. It needs PostgreSQL and
-`plugin.httpfileupload.fileRepo`. On the released 5.1.2 the module `uploads` is
-off until `plugin.anotherim.uploads.on` is `true`: not tried there.
+`plugin.httpfileupload.fileRepo`.
 
 ## bounds
 
@@ -323,8 +280,6 @@ adds: one within some 150 bytes of the limit may be refused then.
 | `bounds.size` | 262144 | bytes of the message as XML; 0 none |
 | `bounds.elements` | 4096 | elements, the `<message/>` too, and as many attributes; 0 none |
 | `bounds.depth` | 64 | levels; 0 none |
-
-On 5.1.2 it is off and was not tried; `bounds.on` = true turns it on.
 
 ## moderation
 

@@ -280,10 +280,6 @@ def sasl2(host, port, jid, mechanism, initial, respond, inline, user_agent, devi
 
 def sasl2_password(host, port, jid, password, user_agent, want_token=False, device=None, inline="", bind_extra="",
                    name_user=True):
-    if os.environ.get("LEGACY_LOGIN"):  # a server without SASL2 (Openfire 5.1.2): SASL PLAIN, a resource bound
-        s = legacy_login(host, port, jid, password)
-        s.bound = jid
-        return s, None
     scram = Scram(jid.split("@", 1)[0], password)
     inline += "<request-token xmlns='%s' mechanism='HT-SHA-256-NONE'/>" % NS_FAST if want_token else ""
     return sasl2(host, port, jid, "SCRAM-SHA-256", scram.first, scram.final, inline, user_agent, device, bind_extra,
