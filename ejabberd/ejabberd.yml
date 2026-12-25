@@ -63,17 +63,18 @@
 ###   solves it) -- plus invitations (mod_invites: XEP-0401 and XEP-0445, a
 ###   friend's link that skips the proof). No web form, no CAPTCHA image, no
 ###   mail.
-### * Login: the modern stack and nothing older. SASL2 (XEP-0388) with Bind 2
-###   and FAST (XEP-0484, mod_auth_fast: HT-SHA-256 tokens per device) are the
-###   release's; SCRAM-SHA-256 and SCRAM-SHA-512 with channel binding are the
-###   only password mechanisms offered (disable_sasl_mechanisms drops PLAIN,
-###   DIGEST-MD5 and SCRAM-SHA-1), passwords are stored as those two hashes
+### * Login: any standard client's. SASL2 (XEP-0388) with Bind 2 and FAST
+###   (XEP-0484, mod_auth_fast: HT-SHA-256 tokens per device) are the
+###   release's; SCRAM-SHA-1 (RFC 6120's mandatory one, all that Dino 0.5
+###   knows beside PLAIN), SCRAM-SHA-256 and SCRAM-SHA-512, each with channel
+###   binding, are the password mechanisms offered (disable_sasl_mechanisms
+###   drops PLAIN and DIGEST-MD5), passwords are stored as those three hashes
 ###   only, and mod_scram_upgrade (XEP-0480) moves an older hash up. A
 ###   client's first credential is the random secret it made at registration;
 ###   every session after that is a FAST token. A session that logged in
 ###   with a token cannot change the password (mod_register refuses it), so
 ###   a device's token is never enough to take the account. RFC 6120 SASL1
-###   cannot be turned off in ejabberd, so a legacy client sees the same two
+###   cannot be turned off in ejabberd, so a legacy client sees the same
 ###   mechanisms and no PLAIN.
 ### * Storage: PostgreSQL for everything that lasts, mnesia for what is
 ###   in RAM and rebuilt (sessions, routes, the online rooms), one node or
@@ -213,18 +214,20 @@ cache_life_time: 2h
 auth_method: AUTH_METHOD
 anonymous_protocol: sasl_anon
 auth_password_format: scram
+## A hash is made when a password is set: an account whose password was set
+## while scram_sha1 was not here has the two others alone, and a client that
+## knows SCRAM-SHA-1 only cannot log in to it until its password is set again.
 auth_stored_password_types:
+  - scram_sha1
   - scram_sha256
   - scram_sha512
-## What a client may authenticate with: the two SCRAM hashes above (and
+## What a client may authenticate with: the three SCRAM hashes above (and
 ## their -PLUS forms over TLS), FAST's HT-* mechanisms (mod_auth_fast adds
 ## them) and X-OAUTH2 for ejabberd's own API tokens. Nothing that carries or
 ## derives from a plaintext password over the wire.
 disable_sasl_mechanisms:
   - "PLAIN"
   - "DIGEST-MD5"
-  - "SCRAM-SHA-1"
-  - "SCRAM-SHA-1-PLUS"
 
 ## In-band registration behind the hashcash (mod_register below). The
 ## difficulty is hex digits, four bits each: 6 is some 16 million digests, a
@@ -890,7 +893,8 @@ modules:
   ## UPLOAD: end
   mod_s2s_bidi: {}
   ## XEP-0480: a client that still holds an older hash's credential is moved
-  ## to the two stored hashes on login.
+  ## to the two stronger ones on login (the release offers no upgrade to
+  ## SHA-1).
   mod_scram_upgrade:
     offered_upgrades:
       - sha256

@@ -13,6 +13,13 @@ does nothing stays on `IMAGE=...:0.1` and goes on working. It can be moved by ha
 tokens and unused invitations do not come along: everybody signs in once more with their password. A new installation
 takes this line.
 
+## Unreleased
+
+- **Dino could not log in.** ejabberd offers SCRAM-SHA-1 beside SCRAM-SHA-256 and -512, and keeps its hash: it is the
+  mechanism every XMPP client must know (RFC 6120), and the only one Dino 0.5 knows beside PLAIN, which stays off.
+  Clients that know a stronger one take it as before. An account made with 20261225.0, or moved from 0.1.x, has no
+  SHA-1 form: such a client logs in to it once its password has been set again (it may be the same one).
+
 ## 20261225.0 — 2026-12-25
 
 **In short, for whoever comes from 0.1.1.**

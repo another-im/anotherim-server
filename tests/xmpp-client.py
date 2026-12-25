@@ -73,6 +73,7 @@ call each check the `<what>: <outcome>` lines it prints):
   features HOST PORT JID PASSWORD TO
   stubcomp HOST,HOST... PORT NAME SECRET SECONDS
   offer HOST PORT DOMAIN [PLAINPORT]
+  mechs HOST PORT JID PASSWORD MECHANISM...
   turn HOST PORT JID PASSWORD
   cinvite HOST PORT JID PASSWORD
   mammuc HOST PORT JID PASSWORD ROOM NICK
@@ -194,10 +195,12 @@ class Stream:
 
 
 class Scram:
-    """SCRAM-SHA-256 without channel binding, the client's side."""
+    """SCRAM without channel binding, the client's side: SCRAM-SHA-256, or
+    HASH's (sha1, sha512)."""
 
-    def __init__(self, user, password):
+    def __init__(self, user, password, hash_="sha256"):
         self.password = password
+        self.hash = hash_
         self.nonce = base64.b64encode(os.urandom(18)).decode()
         self.bare = "n=%s,r=%s" % (user.replace("=", "=3D").replace(",", "=2C"), self.nonce)
         self.first = "n,," + self.bare
@@ -206,12 +209,13 @@ class Scram:
         attrs = dict(kv.split("=", 1) for kv in server_first.split(","))
         if not attrs["r"].startswith(self.nonce):
             raise RuntimeError("SCRAM: the server's nonce does not extend ours")
-        salted = hashlib.pbkdf2_hmac("sha256", self.password.encode(), base64.b64decode(attrs["s"]), int(attrs["i"]))
-        client_key = hmac.new(salted, b"Client Key", hashlib.sha256).digest()
-        stored_key = hashlib.sha256(client_key).digest()
+        self.server_first = attrs
+        salted = hashlib.pbkdf2_hmac(self.hash, self.password.encode(), base64.b64decode(attrs["s"]), int(attrs["i"]))
+        client_key = hmac.new(salted, b"Client Key", self.hash).digest()
+        stored_key = hashlib.new(self.hash, client_key).digest()
         without_proof = "c=%s,r=%s" % (base64.b64encode(b"n,,").decode(), attrs["r"])
         auth_message = ",".join([self.bare, server_first, without_proof]).encode()
-        signature = hmac.new(stored_key, auth_message, hashlib.sha256).digest()
+        signature = hmac.new(stored_key, auth_message, self.hash).digest()
         proof = bytes(a ^ b for a, b in zip(client_key, signature))
         return without_proof + ",p=" + base64.b64encode(proof).decode()
 
@@ -3874,6 +3878,56 @@ def cert(port, domain, *hosts):
         s.close()
 
 
+HASHES = {"SCRAM-SHA-1": "sha1", "SCRAM-SHA-256": "sha256", "SCRAM-SHA-512": "sha512"}
+
+
+def mechs(host, port, jid, password, *wanted):
+    """A login with each mechanism of WANTED (SCRAM-SHA-1, -256, -512, PLAIN),
+    as a client that knows it alone, whether it is offered or not: over SASL
+    (RFC 6120), then over SASL2. A line each: `sasl MECH: accepted` or
+    `sasl MECH: refused CONDITION`, `(not offered)` behind it when it is
+    not; `sasl2 MECH: ...` the same. After an accepted SCRAM whose first
+    server message has XEP-0474's h=: `  h: the list as sent`, or `  h:
+    ANOTHER list` when it is not the hash of this stream's own mechanisms
+    and channel bindings."""
+    user, domain = jid.split("@", 1)
+    for ns, what in ((NS_SASL, "sasl"), (NS_SASL2, "sasl2")):
+        for mech in wanted:
+            s = Stream(host, port, domain, jid if ns == NS_SASL2 else None)
+            feats = s.expect(q(NS_STREAMS, "features"))
+            offered = [m.text for m in feats.iter(q(ns, "mechanism"))]
+            cbs = [c.get("type") for c in feats.iter("{urn:xmpp:sasl-cb:0}channel-binding")]
+            scram = Scram(user, password, HASHES[mech]) if mech in HASHES else None
+            first = scram.first if scram else "\0%s\0%s" % (user, password)
+            if ns == NS_SASL:
+                s.write("<auth xmlns='%s' mechanism='%s'>%s</auth>" % (ns, mech, b64(first)))
+            else:
+                s.write("<authenticate xmlns='%s' mechanism='%s'><initial-response>%s</initial-response>"
+                        "<user-agent id='%s'><software>xmpp-client.py</software></user-agent></authenticate>"
+                        % (ns, mech, b64(first), uuid.uuid4()))
+            try:
+                el = s.read()
+                if el is not None and scram and el.tag == q(ns, "challenge"):
+                    s.write("<response xmlns='%s'>%s</response>"
+                            % (ns, b64(scram.final(base64.b64decode(el.text or "").decode()))))
+                    el = s.read()
+            except (OSError, EOFError):
+                el = None
+            if el is not None and el.tag == q(ns, "success"):
+                end = "accepted"
+            elif el is None:
+                end = "refused stream closed"
+            else:
+                end = "refused " + " ".join(c.tag.split("}")[1] for c in el if not c.tag.endswith("}text"))
+            print("%s %s: %s%s" % (what, mech, end, "" if mech in offered else " (not offered)"), flush=True)
+            h = scram.server_first.get("h") if scram and end == "accepted" else None
+            if h:
+                text = "\x1e".join(sorted(offered)) + ("\x1f" + "\x1e".join(sorted(cbs)) if cbs else "")
+                mine = b64(hashlib.new(scram.hash, text.encode()).digest())
+                print("  h: %s" % ("the list as sent" if h == mine else "ANOTHER list"), flush=True)
+            s.close()
+
+
 def classic(host, port, jid, password, seconds):
     """A client of the older kind: SASL (RFC 6120) with SCRAM-SHA-256, a
     stream restart, resource binding, a presence; no SASL2, no Bind 2, no
@@ -3979,7 +4033,9 @@ def wrongs(host, port, jid, password, count):
 
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
-    if cmd == "offer" and len(args) in (3, 4):
+    if cmd == "mechs" and len(args) >= 5:
+        mechs(args[0], int(args[1]), *args[2:])
+    elif cmd == "offer" and len(args) in (3, 4):
         offer(args[0], int(args[1]), args[2], *map(int, args[3:]))
     elif cmd in ("cinvite", "pclients", "mammuc") and len(args) == (6 if cmd == "mammuc" else 4):
         globals()[cmd](args[0], int(args[1]), *args[2:])
