@@ -14,8 +14,8 @@
 # shown; every address the pages ask for is the deployment's, and there is no
 # internet for any of it (the networks are `internal`); without the block for
 # https://<domain> the page does not get in, as docs/web.md says; killed, the
-# web client comes back by itself; turned off, the server's container is the
-# same. KEEP=1 leaves the project, SHOTS=DIR
+# web client comes back by itself; turned off and on, the server's container
+# is the same. KEEP=1 leaves the project, SHOTS=DIR
 # takes screenshots. ~4 min.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -134,11 +134,15 @@ was=$(pid); kill -9 "$was"
 again() { [ "$(pid)" != "$was" ] && compose exec -T web wget -qO- http://127.0.0.1:8080/healthz >/dev/null 2>&1; }
 check "the web client's process killed: it is there again by itself" wait_for 30 again
 
-# off: the server is not touched
+# off and on again on the running deployment: the server is not touched
 before=$(id) since=$("$ENGINE" inspect -f '{{.State.StartedAt}}' "$(id)")
 out=$(menv WEB=0); rig 0
 mk up >"$state/up.log" 2>&1 || tail -5 "$state/up.log"
 check "WEB=0 and make up: the web client is gone, the server runs on untouched" \
     eval '[ -z "$("$ENGINE" ps -aq --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" --filter label=com.docker.compose.service=web)" ] &&
           [ "$(id)" = "$before" ] && [ "$("$ENGINE" inspect -f "{{.State.StartedAt}}" "$before")" = "$since" ]'
+out=$(menv WEB=1); rig 1
+mk up >"$state/up.log" 2>&1 || tail -5 "$state/up.log"
+check "WEB=1 and make up: it is there, and the server runs on untouched" \
+    eval 'wait_for 60 there && [ "$(id)" = "$before" ] && [ "$("$ENGINE" inspect -f "{{.State.StartedAt}}" "$before")" = "$since" ]'
 exit $fail

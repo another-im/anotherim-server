@@ -83,6 +83,7 @@ needs the second server block under its own name.
   an account are not touched by this.
 - The page for a new account proposes another.im as the server. Tell your
   people to choose their own, or to type the whole address.
+- It was tried in Chromium alone, not in Firefox, Safari or a phone's browser.
 - Notices with the tab closed go through the browser maker's push service
   (Google's, Mozilla's), if the person turns them on. With the tab open they
   need nobody.
