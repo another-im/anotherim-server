@@ -29,6 +29,11 @@ record Settings(long graceMs, long deferredMaxMs, long windowMs, long sealedWind
         return JiveGlobals.getBooleanProperty(PREFIX + "plain", false);
     }
 
+    /** Whether push.<domain> is closed to other servers in the plain mode: another App Server stands there. */
+    static boolean fence() {
+        return JiveGlobals.getBooleanProperty(PREFIX + "fence", false);
+    }
+
     /** Whether Openfire asks for an acknowledgement of each stanza; else a healthy client may be silent for long. */
     static boolean asksEachTime() {
         return JiveGlobals.getLongProperty("stream.management.requestFrequency", 5) == 1;

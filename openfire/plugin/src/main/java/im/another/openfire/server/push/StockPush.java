@@ -33,8 +33,9 @@ import java.util.function.Consumer;
  * defaults, for the registrations our module keeps. Every message with a text, or encrypted, that goes to a device of the account
  * or into the offline store is pushed to each of its App Servers, saying "New Message" and no more: once in five minutes, and not more than
  * six in a second. (An encrypted one without a text is not pushed by that plugin; the stock modules of ejabberd and Prosody do.)
- * Nothing is decided, sealed or counted, and no registration is lost by it. What another server sends to push.<domain> is refused:
- * the App Server that has the name in place of ours may have no list of its own of who it works for.
+ * Nothing is decided, sealed or counted, and no registration is lost by it. With the fence
+ * (plugin.anotherim.push.fence) what another server sends to push.<domain> is refused: the App Server that has the name in place of
+ * ours may have no list of its own of who it works for.
  */
 final class StockPush implements PacketInterceptor, OfflineMessageListener {
     private static final Logger Log = LoggerFactory.getLogger(StockPush.class);
@@ -46,6 +47,7 @@ final class StockPush implements PacketInterceptor, OfflineMessageListener {
     private final Store store;
     private final BiConsumer<String, Runnable> later;
     private final Consumer<IQ> refuse;
+    private final boolean fence;
     /** By account, the messages pushed for and when, the oldest first. */
     private final Map<String, LinkedHashMap<String, Long>> recent = new HashMap<>();
     private long sweepAt;
@@ -53,17 +55,19 @@ final class StockPush implements PacketInterceptor, OfflineMessageListener {
     /**
      * @param later runs a task of an account in its order, on a thread that may ask the database
      * @param refuse sends an answer to another server
+     * @param fence whether push.<domain> is closed to other servers
      */
-    StockPush(Server server, Store store, BiConsumer<String, Runnable> later, Consumer<IQ> refuse) {
+    StockPush(Server server, Store store, BiConsumer<String, Runnable> later, Consumer<IQ> refuse, boolean fence) {
         this.server = server;
         this.store = store;
         this.later = later;
         this.refuse = refuse;
+        this.fence = fence;
     }
 
     @Override
     public void interceptPacket(Packet packet, Session session, boolean incoming, boolean processed) throws PacketRejectedException {
-        if (incoming && !processed && isForeign(packet.getFrom(), packet.getTo(), server.domain())) {
+        if (fence && incoming && !processed && isForeign(packet.getFrom(), packet.getTo(), server.domain())) {
             if (packet instanceof IQ iq && iq.isRequest()) {
                 IQ answer = IQ.createResultIQ(iq);
                 answer.setError(PacketError.Condition.service_unavailable);
