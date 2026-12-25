@@ -577,13 +577,14 @@ either. Other clients' sessions are as before.
 
 The price is memory: what wakes nobody waits in the session's queue for up
 to a day instead of five minutes. 1,000 OMEMO lines of a room with 30
-devices took 20 to 28 MB of a session's process, 1,000 Megolm lines 3 MB. A
-phone takes its queue whenever it connects, but a line that says it mentions
-nobody makes no phone connect. So a phone that asked for sealed wakes is
-woken once per 1,000 stanzas queued, which the brake counts like a wake with
-no sign; its envelope names no line. A phone that is off goes on collecting:
-at 5,000 (`mod_stream_mgmt`'s `max_ack_queue`) ejabberd ends the session,
-and the phone is out of the rooms it only joined until it connects again.
+devices took 20 to 28 MB of a session's process, 1,000 Megolm lines 3 MB.
+And a phone that resumes gets the whole queue before anything new, a call
+too. So the day has a bound: from 1,200 stanzas or 32 MB on the next message
+with a body gives the session its five minutes again, for every phone. One
+that asked for sealed wakes is woken before, at 1,000 stanzas or at the 32
+MB (the brake counts it like a wake with no sign; its envelope names no
+line): it connects and takes its queue. One that does not come, or is off,
+is out of the rooms it only joined until it connects again.
 
 **What this costs.** Anyone in the room can write `any='1'`. It makes no
 phone ring, since the app decides after decrypting, but one person can use up

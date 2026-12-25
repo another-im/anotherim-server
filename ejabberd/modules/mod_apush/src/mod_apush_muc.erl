@@ -87,13 +87,17 @@ occupant_id(false, RoomJID, Salt, User) ->
     misc:term_to_base64(crypto:hash(sha256, <<Salt/binary, ":", RoomJID/binary, ":", User/binary>>)).
 
 %% The nicks of the room's present occupants, from the room's process;
-%% `error` for a room this server does not have, or when asked in the
-%% room's own process (it cannot ask itself, and stores no occupants).
+%% `error` for a room this server does not have, when asked in the room's own
+%% process (it cannot ask itself, and stores no occupants), or for a room on
+%% another node, which may be waiting for this one (room_salt/1).
 -spec present_nicks(binary()) -> {ok, [binary()]} | error.
 present_nicks(Room) ->
+    present_nicks(Room, node()).
+
+present_nicks(Room, Here) ->
     #jid{luser = Name, lserver = Service} = jid:decode(Room),
     case mod_muc_admin:get_room_pid(Name, Service) of
-	Self when Self == self() ->
+	Pid when Pid == self(); node(Pid) /= Here ->
 	    error;
 	Pid ->
 	    case mod_muc_room:get_state(Pid) of

@@ -1337,6 +1337,7 @@ present_nicks() ->
     %% the room's own process, another room, another service, no JID: none known
     Pid = mod_muc_admin:get_room_pid(<<"names">>, <<"conference.example.com">>),
     ?assertEqual(error, in_room(Pid, fun() -> mod_apush_muc:present_nicks(Room) end)),
+    ?assertEqual(error, mod_apush_muc:present_nicks(Room, 'another@node')),
     ?assertEqual(error, mod_apush_muc:present_nicks(<<"nope@conference.example.com">>)),
     ?assertEqual(error, mod_apush:present_nicks(<<"nope@conference.example.com">>)),
     ?assertEqual(error, mod_apush:present_nicks(?MUX_ROOM)),
@@ -3075,6 +3076,26 @@ session_kept() ->
 	?assertEqual({Day, Timer(St0)}, {Held(St1), Timer(St1)}),
 	%% a message the user hears of: five minutes, as ever
 	?assertEqual(300000, Held(Gets(St1, Loud))),
+	%% ... with a presence mod_client_state kept back sent just before it
+	fresh(),
+	{Loud1, St2} = ejabberd_hooks:run_fold(user_receive_packet, ?THROTTLE, {Loud, St1}, []),
+	St3 = ejabberd_hooks:run_fold(c2s_handle_send, ?THROTTLE, St2, [#presence{from = j(<<"bob@throttle.example/x">>), to = j(?T_PHONE)}, ok]),
+	?assertEqual(Day, Held(St3)),
+	?assertEqual(300000, Held(ejabberd_hooks:run_fold(c2s_handle_send, ?THROTTLE, St3, [Loud1, ok]))),
+	collect(100),
+	%% (review G, second look, A) grown big it has five minutes, whoever's app: by its length
+	Long = fun(N) -> lists:foldl(fun(I, A) -> p1_queue:in({I, erlang:timestamp(), Nobody}, A) end, p1_queue:new(), lists:seq(1, N)) end,
+	?assertEqual(Day, Held(Gets(St0#{mgmt_queue => Long(1199)}, Nobody))),
+	?assertEqual(300000, Held(Gets(St0#{mgmt_queue => Long(1200)}, Nobody))),
+	?assertEqual([], collect(100)),
+	?assertEqual(300000, Held(Asleep(Base, [Nobody || _ <- lists:seq(1, 1200)]))),
+	%% ... or its memory, and then the phone is woken
+	Big = lists:seq(1, 3000000),
+	?assertEqual(300000, Held(Gets(St0, Nobody))),
+	?assertEqual([#{<<"kind">> => <<"sealed">>, <<"account">> => <<"ann@throttle.example">>, <<"any">> => false}],
+		     [maps:without([<<"t">>, <<"v">>], summary(IQ, Priv)) || IQ <- collect(100)]),
+	?assertEqual(3000000, length(Big)),
+	garbage_collect(),
 	%% asleep with such a line in its queue
 	fresh(),
 	?assertEqual(Day, Held(Asleep(Base, [Nobody]))),

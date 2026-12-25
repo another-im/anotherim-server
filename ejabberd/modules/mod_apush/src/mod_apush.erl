@@ -532,6 +532,9 @@ slow_for_test(Ms) -> timer:sleep(Ms), slept.
 -define(SEALED_AGAIN, timer:minutes(1)).
 %% A sleeping session is woken each time its queue has grown by this many.
 -define(QUEUE_WAKE, 1000).
+%% And has its day only while it is no bigger than this: stanzas queued, bytes.
+-define(KEEP_QUEUE, 1200).
+-define(KEEP_MEMORY, 32 * 1024 * 1024).
 %% How long a sealed wake is held for apushd to come back.
 -define(SEALED_AWAY, timer:hours(1)).
 %% The most windows of sealed wakes an account has open at once.
@@ -2011,19 +2014,34 @@ c2s_session_pending_done(State) ->
 %% day as mod_push_keepalive would with nothing in it.
 hold_session(#{push_enabled := true, apush_session := true, push_resume_timeout := T, mgmt_queue := Queue} = State)
   when T /= undefined, not is_map_key(push_resume_timeout_orig, State) ->
-    (mod_push_keepalive:c2s_session_pending(State#{mgmt_queue => p1_queue:new()}))#{mgmt_queue => Queue};
+    case is_big(State) of
+	true -> State;
+	false -> (mod_push_keepalive:c2s_session_pending(State#{mgmt_queue => p1_queue:new()}))#{mgmt_queue => Queue}
+    end;
 hold_session(State) ->
     State.
 
 %% And a stanza to a pending session: what mod_push_keepalive would give it
-%% five minutes by is out of its sight while it looks at the stanza.
-keep_session(#{push_enabled := true, apush_session := true, mgmt_state := pending, push_resume_timeout_orig := T} = State, _Pkt, _Result) ->
-    case erase(?WENT) of
-	loud -> State;
+%% five minutes by is out of its sight while it looks at the stanza. It
+%% looks at messages with a body alone, so only at one is it asked what went
+%% (mod_client_state sends what it kept back just before one). A session
+%% grown big has the five minutes again: its queue is memory, and stands in
+%% front of a call when the phone resumes. Its phone is woken then, if its
+%% queue's length has not done it already.
+keep_session(#{push_enabled := true, apush_session := true, mgmt_state := pending, push_resume_timeout_orig := T,
+	       mgmt_queue := Queue} = State, Pkt, _Result) ->
+    case mod_push:is_incoming_chat_msg(Pkt) andalso {erase(?WENT), is_big(State)} of
+	false -> State;
+	{loud, _} -> State;
+	{_, true} -> p1_queue:len(Queue) >= ?QUEUE_WAKE orelse queue_wake(State), State;
 	_ -> maps:remove(push_resume_timeout_orig, State#{apush_kept => T})
     end;
 keep_session(State, _Pkt, _Result) ->
     State.
+
+is_big(#{mgmt_queue := Queue}) ->
+    {memory, Bytes} = process_info(self(), memory),
+    p1_queue:len(Queue) >= ?KEEP_QUEUE orelse Bytes > ?KEEP_MEMORY.
 
 kept_session(#{apush_kept := T} = State, _Pkt, _Result) ->
     maps:remove(apush_kept, State#{push_resume_timeout_orig => T});
@@ -3620,9 +3638,11 @@ trailing_send(LServer, {Account, _Chat, PushLJID, Node}, Pkt, Kind) ->
 %% No wake: the process is told (Ref its window).
 sealed_trailing(LServer, {Account, {sealed, Any}, PushLJID, _} = Key, Resource, Ref, Held) ->
     LUser = user(Account),
-    try {(gen_mod:db_mod(LServer, mod_push)):lookup_sessions(LUser, LServer, PushLJID), siblings(LUser, LServer)} of
-	{{ok, Sessions}, Siblings} ->
-	    sealed_trailing(LServer, Key, Ref, Held, Any, Sessions, Siblings)
+    try
+	{ok, Found} = (gen_mod:db_mod(LServer, mod_push)):lookup_sessions(LUser, LServer, PushLJID),
+	{Found, siblings(LUser, LServer)}
+    of
+	{Sessions, Siblings} -> sealed_trailing(LServer, Key, Ref, Held, Any, Sessions, Siblings)
     catch Class:Reason ->
 	    %% the database did not answer: later again
 	    ?WARNING_MSG("No sealed wake for ~ts yet: ~p:~p", [Account, Class, Reason]),

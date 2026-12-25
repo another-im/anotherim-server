@@ -76,10 +76,10 @@ few years is better dropped by month than kept as hundreds of partitions.
 
 ## Sleeping phones
 
-On ejabberd the session of an app of ours is held for a day while the phone
-sleeps, and what comes meanwhile without a loud push waits in memory: 20 to
-28 MB for 1,000 OMEMO messages of a room with 30 devices, 3 MB for 1,000
-Megolm messages (measured without a server around it). A phone is woken to
-take them once per 1,000. One that is switched off keeps up to 5,000, then
-its session ends. With many phones in busy OMEMO rooms, give the server the
-memory, or lower `resume_timeout` of `mod_push_keepalive` in `ejabberd.yml`.
+On ejabberd the session of an app of ours is held for up to a day while the
+phone sleeps, and what comes meanwhile without a loud push waits in memory: 20
+to 28 MB for 1,000 OMEMO messages of a room with 30 devices, 3 MB for 1,000
+Megolm messages (measured without a server around it). At 1,200 waiting stanzas
+or 32 MB the session gets five minutes more and ends, so reckon with some 32 MB
+at most for each sleeping phone in a busy OMEMO room. If that is too much, lower
+`resume_timeout` of `mod_push_keepalive` in `ejabberd.yml`.
