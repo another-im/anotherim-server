@@ -183,6 +183,11 @@ check "an image that is on this machine alone and called :latest: make up starts
 check "the server runs it, its container started anew" eval '[ "$(started)" != "$before" ] && [ "$(image)" = "$own" ]'
 day "on the image of this machine alone"
 if [ -n "$work" ]; then
+    # (docs/update-backup.md, "Openfire can also go back": a word the older image cannot read)
+    if [ $SERVER = openfire ]; then
+        compose stop openfire >/dev/null 2>&1
+        compose exec -T postgres psql -q -U openfire -d openfire -c "UPDATE ofPubsubAffiliation SET affiliation='none' WHERE affiliation='member'" >/dev/null
+    fi
     place "$OLD_TREE"
     check "and back: that tree ($OLD_TREE) and its image, make env, make up: the server answers" apply "$OLD_IMAGE"
     day "back on the older tree"

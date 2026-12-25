@@ -28,6 +28,8 @@
 #    said which containers it took away; every volume is still there; its
 #    address answers an error at once (no hang); the day.
 # 5. all on again: each answers, its _still, the day.
+# 6. the push service off (PUSH_SERVICE=) and on again: its container goes
+#    and comes, its key stays, the parts are connected each time, the day.
 # At every make up it is said whether the server's container was started
 # anew (a restart a part should not need is for the notes, not a failure),
 # and the table at the end lists them.
@@ -149,6 +151,7 @@ started() { "$ENGINE" inspect -f '{{.State.StartedAt}}' "$(compose ps -q "$SERVE
 command -v ready >/dev/null || ready() { client offer localhost 5223 "$DOMAIN" 2>/dev/null | grep -q '^sasl'; }
 command -v makeroom >/dev/null || makeroom() { c groupchat ann@$DOMAIN secret-ann "$1" ann "$2" >/dev/null; }
 services() { compose ps -a --format '{{.Service}}' 2>/dev/null | sort -u | xargs; }
+has_word_in() { case " $2 " in *" $1 "*) return 0 ;; esac; return 1; }
 volumes() { "$ENGINE" volume ls --format '{{.Name}}' | grep "^${COMPOSE_PROJECT_NAME}_" | sort | xargs; }
 apply() {   # apply LABEL SETTING...: make env with them, make up; notes a restart
     local label=$1 before; shift
@@ -240,6 +243,20 @@ for p in "${parts[@]}"; do
     ! command -v "${p}_still" >/dev/null || "${p}_still" "$(addr "$p")"
 done
 day "all on again"
+
+# --- 6. the push service off and on (PUSH_SERVICE, on unless it is given empty)
+linked() { [ "$(links "$(compose ps -q "$SERVER")")" = "$1" ]; }
+n=$((${#parts[@]} + 1))
+check "with the push service: all parts and it are connected ($n)" wait_for 90 linked $n
+kept=$(volumes) keys=$(cd "$state/apushd" && sha256sum vapid.pem)
+apply "no push service" PUSH_SERVICE= || true
+check "no push service: its container is gone, the parts are connected again ($((n - 1)))" \
+    eval '! has_word_in apushd "$(services)" && wait_for 90 linked $((n - 1))'
+day "no push service"
+apply "the push service again" PUSH_SERVICE=apushd || true
+check "the push service again: connected, with the key it had ($n)" \
+    eval 'has_word_in apushd "$(services)" && wait_for 90 linked $n && [ "$(cd "$state/apushd" && sha256sum vapid.pem)" = "$keys" ] && [ "$(volumes)" = "$kept" ]'
+day "the push service again"
 
 echo "      the server's container at each make up:"
 printf '        %s\n' "${restarts[@]}"
