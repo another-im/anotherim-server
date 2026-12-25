@@ -56,7 +56,7 @@ RUN set -eux; \
     printf '%s\n' \
         '# ejabberdctl.cfg: the release defaults, except the mnesia directory,' \
         '# which is the mounted volume itself, the node, its limits and the' \
-        '# distribution, from the environment (README.md "Modes and cluster"): NODE names' \
+        '# distribution, from the environment (docs/cluster.md): NODE names' \
         '# a cluster node, ejabberd@<NODE>, which listens for the other nodes on' \
         '# ERL_DIST_PORT alone (no epmd), on every address of the container (since' \
         '# 26.12 the default is 127.0.0.1); else ejabberd@localhost. +zhft: the' \

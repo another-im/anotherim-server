@@ -4,8 +4,8 @@ A deployment is built from **core servers**, each keeping accounts or data
 of its own, and **components**, each of which joins two of them or adds
 something to one. This page says which goes with which. It is the plan the
 parts are built to, not a list of what has run: how far each server has
-run with each part is in the README, "Tested: servers and components",
-and nowhere else.
+run with each part is in the README, "Tested", and nowhere
+else.
 
 For adding a part or a server to the frame, see
 [components.md](components.md).
@@ -97,8 +97,8 @@ apps is listed, client by client, in the
 
 | pair | shared |
 |---|---|
-| XMPP server + any gateway | a component name and secret; for some features the privileges named in that gateway's section of the README |
-| XMPP server + mail core | the mail core reaches the XMPP client port to check a password. A server that locks an address out after failed sign-ins would have to exempt the mail core's: this repository's ejabberd loads no such module, so nothing is needed there; Prosody and Openfire are not settled |
+| XMPP server + any gateway | a component name and secret; for some features privileges, which that gateway's page in this directory names |
+| XMPP server + mail core | the mail core reaches the XMPP client port to check a password. A server that locks an address out after failed sign-ins would have to exempt the mail core's: this repository's ejabberd does so (`mod_fail2ban`: twenty in a row, but never a private address, which the mail core has); Prosody and Openfire are not settled |
 | mail core + deltagram 0.2 | one pod: two unix sockets (the mail filter, the delivery of the copy) and the loopback; nothing else joins that pod |
 | XMPP server + homeserver | nothing: they meet only through a gateway |
 | mail core + homeserver | nothing |

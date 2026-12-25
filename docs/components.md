@@ -111,7 +111,11 @@ public port:
 show` lists it; `make check` tries port 5555. The server must also accept
 the component: for ejabberd a listener and its hosts map macro in
 `ejabberd/ejabberd.yml`, for Prosody a `Component` in `prosody.cfg.lua`.
-That part is the server's configuration and is not generated.
+That part is the server's configuration and is not generated. ejabberd's and
+Prosody's component ports are 5347 apushd, 5348 MUX, 5350 tackygram, 5351
+deltagram, 5352 matrigram, each with its own secret. On ejabberd give a part a
+listener of its own: a listener lets a component send from any name in its map.
+Openfire has one port for all, 5347.
 
 A compose file's paths are relative to the repository's root, where
 `compose.yaml` is, wherever the file itself lies. The parts that exist keep
@@ -131,7 +135,7 @@ list a planned part among the features.
 ### Fixed and free
 
 A choice that decides where data lies or who an address is, is fixed once
-the deployment has started (README.md, "What you choose"). The frame's own
+the deployment has started (docs/settings.md). The frame's own
 are in the file `choices` at the root; a part or a server names its own in
 its description, one line each:
 
@@ -201,3 +205,9 @@ exists today.
 Add a case to `tests/compat.sh` for a new server (one `run` line with the
 commit it came in), and a dry test like `tests/mux.sh` for a new part
 (`make env`, `make dns`, `compose config`).
+
+## Namespaces
+
+another.im's own XMPP namespaces are `https://ns.another.im/<name>/<n>`, and
+only these: every module and apushd read, advertise, answer and send them
+alone.

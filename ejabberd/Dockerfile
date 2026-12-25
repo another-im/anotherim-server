@@ -4,7 +4,7 @@
 # own Erlang/OTP 28 runtime on Debian trixie, with the organisation's modules
 # compiled against that release with its own erl, which is the only pairing
 # BEAM files are safe in. The modules are ejabberd/modules/*; where each patch
-# stands upstream: ejabberd/patches/series and README.md, "Patched ejabberd".
+# stands upstream: ejabberd/patches/series and docs/ejabberd.md.
 # The same patches and modules for ProcessOne's package of the same release:
 # ejabberd/deb.Dockerfile.
 #
@@ -109,7 +109,7 @@ RUN set -eux; \
     printf '%s\n' \
         '# ejabberdctl.cfg: the release defaults, except the mnesia directory,' \
         '# which is the mounted volume itself, the node, its limits and the' \
-        '# distribution, from the environment (README.md "Modes and cluster"): NODE names' \
+        '# distribution, from the environment (docs/cluster.md): NODE names' \
         '# a cluster node, ejabberd@<NODE>, which listens for the other nodes on' \
         '# ERL_DIST_PORT alone (no epmd), on every address of the container (since' \
         '# 26.12 the default is 127.0.0.1); else ejabberd@localhost. +zhft: the' \

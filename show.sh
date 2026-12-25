@@ -1,6 +1,6 @@
 #!/bin/sh
 # make show: what there is to choose, or with DOMAIN what the deployment in
-# state/<domain>/ is (README.md "What you choose"). It reads the
+# state/<domain>/ is (docs/settings.md). It reads the
 # descriptions and compose.env; it writes and starts nothing.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -52,7 +52,7 @@ if [ -z "$DOMAIN" ]; then
     echo "MODE        single (default) or cluster"
     echo "SQL_HOST    your PostgreSQL; not given: the bundled one"
     echo
-    echo "make show DOMAIN=<domain>: what a deployment is. Every setting: README.md and env.sh."
+    echo "make show DOMAIN=<domain>: what a deployment is. Every setting: docs/settings.md and env.sh."
     exit 0
 fi
 
@@ -132,7 +132,7 @@ runs=$(saved compose.env IMAGE || :)
 # (PostgreSQL) are two: a deployment of the first stays on :0.1, and one
 # of the second names no 0.x tag.
 if grep -q '^EJABBERD_MACRO_AUTH_METHOD=.*mnesia' "$state/settings.env" 2>/dev/null; then
-    row "" "this deployment is of the 0.1 line (its accounts are in mnesia). Its image is <name>:0.1, which that line's fixes move: make sure IMAGE= says :0.1 (:latest is that line's too for now, and may move in a later release). It goes on working on :0.1; moving it to the newer line is by hand (README.md, \"Moving a 0.1.x deployment\")"
+    row "" "this deployment is of the 0.1 line (its accounts are in mnesia). Its image is <name>:0.1, which that line's fixes move: make sure IMAGE= says :0.1 (:latest is that line's too for now, and may move in a later release). It goes on working on :0.1; moving it to the newer line is by hand (docs/move-from-0.1.md)"
 elif sed -n 's/^IMAGE=//p' "$state/compose.env" | grep -q ':0\.[0-9]'; then
     row "" "IMAGE names a tag of the 0.1 line, which does not start on this deployment's settings (PostgreSQL): make env ... IMAGE=<the same name>:<a release's date tag>, then make up"
 fi

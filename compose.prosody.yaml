@@ -20,7 +20,7 @@ services:
       - "49160-49199:49160-49199/udp" # the TURN relay
       - "7777:7777"                   # the SOCKS5 bytestreams proxy (file transfers)
       # XEP-0363 uploads, plain HTTP for the host's TLS proxy alone, which is
-      # https://upload.<domain>/ (UPLOAD_URL; README "Uploads")
+      # https://upload.<domain>/ (UPLOAD_URL; docs/uploads.md)
       - "127.0.0.1:${UPLOAD_PORT:-5445}:5445"
     volumes:
       - prosody:/var/lib/prosody      # the uploaded files

@@ -597,7 +597,7 @@ below 99 % of the module's lines covered.
 The namespaces of ours named here are `https://ns.another.im/...`
 (libtacky 1.3 on), and only these: their first names, `urn:tacky:...`
 (libtacky 1.2.x), deprecated since 2026-11-21, are no longer read,
-advertised or answered in, as the repository's README says
+advertised or answered in, as the repository's docs/components.md says
 ("Namespaces"). Two of the `https://ns.another.im/` names are dropped as well
 (2026-12-12): libtacky's own `poll/0` (`<vote/>`, a close by correction;
 polls are `urn:fluux:poll:0` since libtacky 1.2.0, votes XEP-0444

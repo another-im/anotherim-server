@@ -230,7 +230,7 @@ if [ -n "$u" ]; then
     case $u in http://*) p=80 ;; *) p=443 ;; esac
     case $h in *]) ;; *:*) p=${h##*:} h=${h%:*} ;; esac      # ([2001:db8::1] is an address without a port)
     if probe "$h" "$p" tcp "$h" >/dev/null; then say ok "$u" "the uploads' address answers"
-    else say WRONG "$u" "nothing answers there, so nobody can send a file or a picture; needed: your TLS proxy to 127.0.0.1:$(saved compose.env UPLOAD_PORT || echo 5445) (README.md \"Uploads\")"; fi
+    else say WRONG "$u" "nothing answers there, so nobody can send a file or a picture; needed: your TLS proxy to 127.0.0.1:$(saved compose.env UPLOAD_PORT || echo 5445) (docs/uploads.md)"; fi
 fi
 
 # --- the certificate

@@ -1,7 +1,9 @@
+# A large archive
+
 ## Archive migration
 
-A server whose `archive` is a plain table (prod: ProcessOne's 26.09 debs,
-4.7 GB) partitions it in place with the files in `ejabberd/sql/migrate/`.
+For ejabberd. A server whose `archive` is one plain table (one from
+ProcessOne's packages, for instance) partitions it in place with the files in `ejabberd/sql/migrate/`.
 Nothing is copied: the old table becomes the history partition
 `archive_old` (every row before the cut), new rows go into monthly
 partitions from the cut on. The files take whatever columns the table has
@@ -42,9 +44,9 @@ indexes, postgres:17 capped at 2 CPUs / 2 GB on a shared host, pgbench
 inserting 100 rows/s with prepared statements as ejabberd does): step 1
 15 s (the CHECK's scan and one index built), step 2 0.2 s with the 24
 monthly partitions, the 25 inserts begun during it waited at most 14 ms,
-none failed, all landed; rollback 0.26 s. Prod's 4.7 GB (estimate): step 1 about a
-minute (I/O bound), step 2 the same fraction of a second — the swap
-touches no row. **Recommended: ejabberd running** (no restart window);
+none failed, all landed; rollback 0.26 s. For 4.7 GB expect about a
+minute for step 1 (an estimate) and the same fraction of a second for step 2:
+the swap touches no row. **Recommended: ejabberd running** (no restart window);
 a quiet hour keeps a long MAM query from holding the swap's lock past
 its 5 s.
 
@@ -63,7 +65,7 @@ probed: mod_mam's COUNT(*) per query, is_empty, the origin_id lookup of a
 retraction, remove_user, and mod_account_quota's sums. mod_account_quota
 reads `octet_length(xml)` from the heap (no covering index), so its sums
 cost the same rows read as on the plain table (3 s cold for a 115 000-row
-account here); cleanup stays off. Upstream master's (the image's, not
+account here). Upstream master's (the image's, not
 26.09's) id check `SELECT COUNT(*) FROM archive WHERE timestamp IN (...)`
 has no server_host: a full scan of the `(server_host, timestamp)` index
 (78 ms here, growing with the table), on a plain table the same.

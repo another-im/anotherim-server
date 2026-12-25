@@ -11,7 +11,7 @@
 #
 # What lasts is in the volume `matrigram`: its store and its signing key.
 # The key is the server's identity to the Matrix federation: lose it and
-# the domain is a new server to every other one (README.md, "Matrix").
+# the domain is a new server to every other one (docs/not-yet.md).
 
 matrigram_write() {
     dir=$state/matrigram

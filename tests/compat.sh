@@ -125,6 +125,8 @@ step() {
     copy "$tmp/keep" "$(st "$old" "$d")"
 }
 
+unread() { sed -E '/^;/s/ \((README, "[^"]*"|docs\/[a-z-]+\.md)\)$//' "$1"; }   # a zone without its comments' pointers
+
 # run OLDTREE NAME FIRST... [-- AGAIN...]: one case. FIRST are the settings
 # the deployment is made with; AGAIN those that must be given at every make
 # env (a cluster node's UPLOAD_DIR is checked each time; APNS_* while
@@ -145,7 +147,8 @@ run() {
     for t in "$old" new; do
         mk "$t" dns "$d" IP6=$IP6 ${first[@]+"${first[@]}"} || { cat "$tmp/out"; check "$name: make dns in $t" false; }
     done
-    check "$name, dns: the same zone" diff "$(st "$old" "$d")/dns.zone" "$(st new "$d")/dns.zone"
+    # (a comment that names where to read on is the one thing apart: the README's section then, a file of docs/ now)
+    check "$name, dns: the same zone" diff <(unread "$(st "$old" "$d")/dns.zone") <(unread "$(st new "$d")/dns.zone")
     # fresh: what is there by hand (apns.p8) stays, the rest is made anew
     mkdir -p "$tmp/hand/apushd" && mv "$(st new "$d")/apushd/apns.p8" "$tmp/hand/apushd/" 2>/dev/null || :
     copy "$tmp/hand" "$(st new "$d")"
@@ -199,8 +202,8 @@ copy "$(st old-01 $d)" "$(st new $d)"
 before=$(masked "$(st new $d)" | cksum)
 if mk new env $d; then r=taken; else r=refused; fi
 sed 's/^/      /' "$tmp/out" | cut -c1-330 | head -2
-check "line01: this tree's make env refuses a state directory of the 0.1 line, naming :0.1 and the README" \
-    eval '[ $r = refused ] && grep -q "deployment of the 0.1 line" "$tmp/out" && grep -q ":0.1" "$tmp/out" && grep -q "README.md" "$tmp/out"'
+check "line01: this tree's make env refuses a state directory of the 0.1 line, naming :0.1 and the page of the move" \
+    eval '[ $r = refused ] && grep -q "deployment of the 0.1 line" "$tmp/out" && grep -q ":0.1" "$tmp/out" && grep -q "docs/move-from-0.1.md" "$tmp/out"'
 check "line01: and leaves it as it was" [ "$(masked "$(st new $d)" | cksum)" = "$before" ]
 check "line01: with MOVED_FROM_01=1 it is taken, PostgreSQL's settings written, the secrets kept" \
     eval 'mk new env $d MOVED_FROM_01=1 && grep -q "^EJABBERD_MACRO_AUTH_METHOD=\[sql, anonymous\]" "$(st new $d)/settings.env" &&

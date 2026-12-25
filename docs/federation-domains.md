@@ -1,0 +1,60 @@
+# Federation and more domains
+
+## Which servers yours talks to
+
+```sh
+make env DOMAIN=<domain> IP=<address> FEDERATION="friend.example.org other.example.net"
+make up  DOMAIN=<domain>
+```
+
+| `FEDERATION` | the server talks to | ejabberd | Prosody | Openfire |
+|---|---|---|---|---|
+| `on` (default) | every server | yes | yes | yes |
+| `off` | none | yes | yes | no |
+| a list, by spaces or commas | those domains and their subdomains, both ways | yes | no | no |
+
+- `make env` refuses what a server cannot do.
+- The deployment's own names (`conference.`, `push.`, `mux.`) always work among
+  its users.
+- `PUBLIC_PUSH=1` needs `FEDERATION=on`. So does the Matrix gateway to come,
+  unless `MATRIX_FEDERATION=on` says that it may federate all the same.
+- Port 5269 stays published with `off`. ejabberd answers there and refuses;
+  Prosody does not listen.
+- Prosody needs a valid certificate of the other server. ejabberd also takes
+  dialback.
+- An older image does not know the setting and would talk to everybody. `make
+  up` asks the image first and does not start such a one.
+
+## More domains on one server (ejabberd alone)
+
+```sh
+make env DOMAIN=a.example.org IP=<address> MORE_DOMAINS="b.example.org c.example.net"
+make dns DOMAIN=a.example.org IP=<address>     # a zone for each: state/a.example.org/dns.<other>.zone
+make up  DOMAIN=a.example.org
+```
+
+The certificate must name each domain and its `conference.`. With `CERTS=acme`
+enter every domain's records first: one name that fails, fails the order.
+
+| each domain has its own | the first domain's, for all |
+|---|---|
+| accounts and registration | the state directory, the database |
+| rooms, `conference.<each>` | the administrator: `admin@<first>` alone |
+| upload directory, at `https://upload.<first>/files/<that domain>/` | `upload.<first>`, one name and one proxy |
+| | push, `push.<first>` |
+| | guests, `FEDERATION` |
+| | the Telegram gateway: only the first domain's users can use it |
+| | MUX: the others' accounts are to it users of another server |
+
+`admin@` of another domain is an ordinary account that no client can register.
+
+You may add a domain at any time. Taking one out is fixed once started: its
+accounts would stay in the database, out of reach. `MORE_DOMAINS=` with
+`CONVERTED=1` does it all the same.
+
+**With `ROOMS=mux`** each domain gets a MUX of its own at `conference.<domain>`,
+with its own volume `mux-<domain, dots as dashes>`. Back those up too. Voice and
+guests are at the first domain's alone. `ROOMS_DOMAINS="a.example.org
+b.example.org"` names the domains that have rooms; the first always has. People
+of a domain left out make their rooms at the first domain's MUX. This was run
+with two domains, not in a cluster; there it is refused.

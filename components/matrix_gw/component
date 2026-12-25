@@ -7,7 +7,7 @@ switch=MATRIX_GW
 # it on goes on without it at its next make env, its signing key and its
 # rows kept. The gateway's own rigs (tests/matrix.sh, matrix-cluster.sh)
 # set MATRIX_GW_TEST=1.
-withdrawn=the Matrix gateway mod_matrix_gw is switched off, and what replaces it (matrigram) is not available yet (README.md, "Matrix")
+withdrawn=the Matrix gateway mod_matrix_gw is switched off, and what replaces it (matrigram) is not available yet (docs/not-yet.md)
 unless=MATRIX_GW_TEST
 order=40
 between=xmpp matrix

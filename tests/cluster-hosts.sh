@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A cluster of three "hosts" on one machine, made as an operator makes one
-# (README.md "Modes and cluster"): each host a copy of the repository with
+# (docs/cluster.md): each host a copy of the repository with
 # its own state/<domain>/ and compose project, made by the real make env
 # MODE=cluster NODE=... [SEED=...] SQL_HOST=... UPLOAD_DIR=...; each other
 # host's state directory the first's copied. Each project on its own
@@ -20,7 +20,7 @@
 # the node on the private network at NODE instead; make pg-schema's psql
 # runs with --network host, which reaches no container network of a
 # rootless engine, so its ENGINE is a shim that runs it on the private
-# network (README.md, "Modes and cluster", lists what stays untested).
+# network (docs/cluster.md, lists what stays untested).
 #
 # Checked: make env writes the cluster's files (no bundled PostgreSQL);
 # make pg-schema prepares the operator's PostgreSQL; the second and third

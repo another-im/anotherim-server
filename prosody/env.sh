@@ -16,7 +16,7 @@
 #                  secrets.env, where they are kept)
 #   turn.env       0600: the TURN server's settings and secret
 
-no() { die "SERVER=prosody has no $1: $2 (README.md \"Three servers\"); SERVER=ejabberd does"; }
+no() { die "SERVER=prosody has no $1: $2 (docs/servers.md); SERVER=ejabberd does"; }
 
 prosody_check() {
     [ "${MODE:-single}" = single ] || no "MODE=$MODE" "Prosody is one process on one host"

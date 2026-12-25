@@ -1,7 +1,7 @@
 # The names no client registers, in band or through an invitation: those of
 # a role, of the server's own voice and of its services (the administrator's
 # among them). The default list of all three servers; the operator makes
-# these accounts where they are wanted (README.md, "The admin").
+# these accounts where they are wanted (docs/accounts.md).
 #
 # A deployment's own list: a copy of this file as state/<domain>/reserved-names,
 # changed, then make env and make up. One name a line, in small letters.

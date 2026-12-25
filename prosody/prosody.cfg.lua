@@ -29,7 +29,7 @@
 --                         FEDERATION is not on); else with every server
 --
 -- Beside ejabberd/ejabberd.yml, which this follows wherever Prosody can;
--- where it cannot, README.md "Three servers" says so.
+-- where it cannot, docs/servers.md says so.
 
 local domain = ENV_XMPP_DOMAIN
 
@@ -39,7 +39,7 @@ local upload_host = upload_origin:match("^https?://([^:]+)")
 
 -- No admin by name: a name could be registered by whoever holds an
 -- invitation. `prosodyctl shell invite create_account --admin ann@<domain>`
--- (README.md, "Accounts and invitations") makes one by role.
+-- (docs/prosody.md) makes one by role.
 admins = { }
 
 -- The names no invitation registers (mod_block_registrations, a community
@@ -261,7 +261,7 @@ Component ("upload."..domain) "http_file_share"
 Component ("proxy."..domain) "proxy65"
 	proxy65_address = ENV_PUBLIC_IP
 
--- the sticker catalogue (README.md "Sticker packs"): nodes made by the admins
+-- the sticker catalogue (docs/uploads.md): nodes made by the admins
 Component ("pubsub."..domain) "pubsub"
 	name = "Publish-subscribe"
 	pubsub_max_items = 10000

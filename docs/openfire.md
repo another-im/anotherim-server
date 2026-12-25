@@ -1,0 +1,52 @@
+# Openfire (experimental)
+
+```sh
+make env   SERVER=openfire DOMAIN=chat.example.org IP=203.0.113.7 CERTS=acme
+make dns   DOMAIN=chat.example.org IP=203.0.113.7       # enter the records
+make up    DOMAIN=chat.example.org
+make check DOMAIN=chat.example.org
+```
+
+The account `admin` is there from the first start; its password is
+`ADMIN_PASSWORD` in `state/<domain>/openfire.env`. `HEAP=1g` at `make env`
+bounds the Java heap (512m unless given).
+
+**It is experimental.** It is built from Openfire's main branch (5.2.0 to be),
+with patches and our plugin, and has the gaps listed in
+[servers.md](servers.md). Before you start, give the uploads a disk of their
+own; mind that its uploads' path is `/httpfileupload/`: [uploads.md](uploads.md).
+Keep `openfire.env` and `secrets.env`: the key of what is encrypted in the
+database is in them, and is lost with them.
+
+Commands in the container (`docker compose --env-file
+state/<domain>/compose.env exec openfire openfirectl ...`):
+
+| command | what it does |
+|---|---|
+| `status`, `users` | is it up; the accounts |
+| `register NAME`, `password NAME`, `unregister NAME` | make, give a new password, remove. The password is read from the standard input |
+| `tombstones`, `free NAME` | deleted names; let one be registered again |
+| `quota NAME`, `quota-cleanup [NAME]` | what an account keeps; trim now |
+| `api METHOD PATH [JSON]` | any call of the admin API |
+
+## Its own rooms with other clients
+
+- A room made in Dino is locked for others until its owner changes a setting in
+  the room's details.
+- A room made in Gajim keeps no history, since Gajim asks for that. Gajim then
+  shows "Fetching messages..." for ever.
+
+## Our plugins on an Openfire of your own
+
+Both can be added to a released Openfire 5.1.2 too. What to set, and what is
+off there, is in their READMEs:
+[openfire/plugin](../openfire/plugin/README.md) (push, registration,
+moderation, quota, guests) and
+[openfire/privilege-plugin](../openfire/privilege-plugin/README.md) (XEP-0356
+for gateways). On 5.1.2 there is no moderation. A chat message to a bare
+address reaches one of a person's devices, not all, unless the property
+`route.all-resources` is `true`.
+
+`make image SERVER=openfire PATCHES=0 PLUGIN=0` builds Openfire without our
+patches and plugin, to compare. The patches and what each mends:
+[openfire/patches](../openfire/patches/README.md).

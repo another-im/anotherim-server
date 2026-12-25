@@ -5,8 +5,7 @@ The 0.1 line keeps the accounts in mnesia and the archive (mod_mam) in
 SQLite, in the file ejabberd.sqlite of the `database` volume; ejabberd's own
 export (ejd2sql) reads mnesia alone. This prints the archive's rows, and
 each account's archiving preferences, as INSERTs for the tables of the same
-names and columns that this line has in PostgreSQL (README, "Moving a 0.1.x
-deployment").
+names and columns that this line has in PostgreSQL (docs/move-from-0.1.md).
 
     archive.py /path/to/ejabberd.sqlite > archive.sql
 

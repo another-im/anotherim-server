@@ -105,7 +105,7 @@ sql() { compose exec -T postgres sh -c 'psql -qAt -U "$POSTGRES_USER" -d "$POSTG
 # --- the people of tests/cluster-loss.py
 people_log=$work/people.log
 # sum KIND COLUMN: over the phases but `vanish`, a host gone without a word,
-# whose losses are ejabberd's design (README, "Modes and cluster"): its row says them
+# whose losses are ejabberd's design (docs/cluster.md): its row says them
 sum() {
     awk -v kind="$1" -v col="$2" '$1 == "phase" { for (i = 1; i <= NF; i++) if ($i == col) c = i }
         c && $2 == kind && $1 != "vanish" && $1 != "total" && NF >= 14 { n += $c } END { print n + 0 }' "$people_log"
