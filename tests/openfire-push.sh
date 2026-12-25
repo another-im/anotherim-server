@@ -253,6 +253,10 @@ if ours; then
     pushed "frank's desktop signs in" c fread frank@$DOMAIN secret-frank bob@$DOMAIN marker
     check "a desktop that signs in gets the line, and the phone is not rung again" eval '[ "$got" = 0 ] && [ "$(offline frank)" = 0 ]'
 fi
+# a hook that throws is logged and the server goes on: no row above sees it
+out=$(compose logs --no-log-prefix openfire 2>&1 | tests/openfire-faults.sh) || true
+show
+check "no exception of our plugins or of a class our patches change in the whole log" [ -z "$out" ]
 out=$(compose logs --no-log-prefix openfire 2>&1 | grep -E '^[0-9: -]* (ERROR|WARN)' | sed 's/^[0-9. :-]*//' | cut -c1-160 | sort | uniq -c | sort -rn | head -12 || true)
 echo "      the server's warnings and errors, by kind:"; show
 exit $fail
