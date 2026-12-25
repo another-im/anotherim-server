@@ -208,10 +208,11 @@ one) the plugin loads, and what needs them is off, with one line each in the
 log: tombstones, register (Openfire's own handler stays) and access. The
 guests' module needs none.
 
-Take the embedded database for a trial and no more: with it 719 of 1,520
-messages written while their receiver signed in were in the archive alone
-(2026-12-25). We think it is Openfire's own limit of 100 KB of waiting
-messages, and have not shown it yet.
+Take the embedded database for a trial and no more. A released Openfire keeps
+100 KB of waiting messages a person (`xmpp.offline.quota`) and returns what is
+over it to its sender: of 1,520 messages written while their receiver signed
+in 719 were in the archive alone, and none with the limit at 10 MB
+(2026-12-25).
 
 - **tombstones**: a deleted account's name is refused on every path. The
   administrator lists them with `openfirectl tombstones` and frees one with
