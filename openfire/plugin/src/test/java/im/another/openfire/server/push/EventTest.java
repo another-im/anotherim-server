@@ -226,6 +226,12 @@ class EventTest {
     }
 
     @Test
+    void aNickInWhatStandsBesideAnEncryptedEventIsNoMention() {
+        assertEquals("", group("carol", "<event xmlns='https://ns.another.im/megolm/0' type='m.room.encrypted'/>" + body("ann: hi")).text());
+        assertEquals("ann: hi", group("carol", body("ann: hi")).text());
+    }
+
+    @Test
     void anArchiveIdIsTheRoomsOrOnceItIsStampedTheAccounts() {
         String sid = "<stanza-id xmlns='urn:xmpp:sid:0' by='%s' id='A1'/>";
         assertEquals("A1", group("carol", body("x") + sid.formatted(ROOM)).archiveId());

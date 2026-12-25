@@ -231,7 +231,7 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
     }
 
     private static boolean isUnreadable(Element msg) {
-        return Xml.has(msg, "openpgp", "urn:xmpp:openpgp:0") || Xml.has(msg, "x", "jabber:x:encrypted");
+        return Xml.has(msg, "event", Xml.MEGOLM) || Xml.has(msg, "openpgp", "urn:xmpp:openpgp:0") || Xml.has(msg, "x", "jabber:x:encrypted");
     }
 
     private static String archiveId(Element msg, String archive) {
