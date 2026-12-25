@@ -113,6 +113,11 @@ call each check the `<what>: <outcome>` lines it prints):
   wrongs HOST PORT JID PASSWORD COUNT
   iqto HOST PORT JID PASSWORD TO get|set XML
   xguest PORT DOMAIN GUESTHOST ROOM MEMBER PASSWORD MEMBERHOST HOLD
+  pepnodes HOST PORT NAME SECRET JID PASSWORD
+      the component NAME (PORT its listener on HOST) asks pubsub things as JID (XEP-0356), whose own
+      session made its OMEMO device lists and bookmarks: a line each, `allowed` (the server ran it),
+      `refused` (an error) or `no answer`; the same of NAME's own plain gets, not in JID's name; and
+      whether the device lists are as JID left them
   xroster PORT NAME SECRET COMPONENTPORT COMPONENTHOST JID PASSWORD HOST ITEM
   cert PORT DOMAIN HOST...
 """
@@ -4062,6 +4067,101 @@ def xroster(port, name, secret, component_port, component_host, jid, password, h
     c.s.close()
 
 
+def pepnodes(host, port, name, secret, jid, password):
+    """What the component NAME may ask of JID's PEP by its privilege (XEP-0356), a line each."""
+    keys, fpr = "urn:xmpp:openpgp:0:public-keys", "0123456789ABCDEF0123456789ABCDEF01234567"
+    lists = ("eu.siacs.conversations.axolotl.devicelist", "urn:xmpp:omemo:2:devices")
+    item = "<item id='current'><x xmlns='urn:test:%s'/></item>"
+    options = ("<publish-options><x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE' type='hidden'>"
+               "<value>http://jabber.org/protocol/pubsub#publish-options</value></field>"
+               "<field var='pubsub#access_model'><value>%s</value></field></x></publish-options>")
+    c = Session(host, 5223, jid, password)
+    for node in lists:
+        print("%s makes %s: %s" % (jid, node, outcome(c.ask(
+            "<pubsub xmlns='%s'><publish node='%s'>%s</publish></pubsub>" % (NS_PUBSUB, node, item % "own"), "set", jid))), flush=True)
+
+    def publish(node, more=""):
+        return "set", "<publish node='%s'>%s</publish>%s" % (node, item % "gateway", more)
+    bookmark_ = ("<publish node='urn:xmpp:bookmarks:1'><item id='room@rooms.test'><conference xmlns='urn:xmpp:bookmarks:1'/></item></publish>")
+    asks = [("bookmarks publish with options", "set", bookmark_ + options % "whitelist"),
+            ("bookmarks items", "get", "<items node='urn:xmpp:bookmarks:1'/>"),
+            ("bookmarks one item", "get", "<items node='urn:xmpp:bookmarks:1'><item id='room@rooms.test'/></items>"),
+            ("bookmarks retract", "set", "<retract node='urn:xmpp:bookmarks:1' notify='true'><item id='room@rooms.test'/></retract>"),
+            ("bookmarks subscribe", "set", "<subscribe node='urn:xmpp:bookmarks:1' jid='%s'/>" % jid),
+            ("openpgp key",) + publish("%s:%s" % (keys, fpr), options % "open"),
+            ("openpgp list",) + publish(keys, options % "open"),
+            ("openpgp list items", "get", "<items node='%s'/>" % keys),
+            ("openpgp secret key",) + publish("urn:xmpp:openpgp:0:secret-key"),
+            ("avatar",) + publish("urn:xmpp:avatar:metadata"),
+            ("create", "set", "<create node='urn:test:node'/>"),
+            ("no node", "get", "<items/>"),
+            ("bookmarks and device list", "set", bookmark_ + publish(lists[1])[1])]
+    for node in lists:
+        asks += [("%s items" % node, "get", "<items node='%s'/>" % node), ("%s publish" % node,) + publish(node),
+                 ("%s retract" % node, "set", "<retract node='%s'><item id='current'/></retract>" % node)]
+    asks = [(label, type_, "<pubsub xmlns='%s'>%s</pubsub>" % (NS_PUBSUB, els), jid) for label, type_, els in asks]
+    asks += [("bookmarks delete", "set", "<pubsub xmlns='%s#owner'><delete node='urn:xmpp:bookmarks:1'/></pubsub>" % NS_PUBSUB, jid),
+             ("device list delete", "set", "<pubsub xmlns='%s#owner'><delete node='%s'/></pubsub>" % (NS_PUBSUB, lists[0]), jid),
+             ("another's bookmarks", "get", "<pubsub xmlns='%s'><items node='urn:xmpp:bookmarks:1'/></pubsub>" % NS_PUBSUB,
+              "bob@" + jid.split("@", 1)[1])]
+
+    sock = socket.create_connection((host, port), timeout=30)
+    parser = ET.XMLPullParser(events=("start", "end"))
+    st, answers, told = {"depth": 0, "sid": None}, {}, []
+
+    def until(pred, seconds=30):
+        end = time.time() + seconds
+        while not pred() and time.time() < end:
+            sock.settimeout(max(0.1, end - time.time()))
+            try:
+                data = sock.recv(65536)
+            except (socket.timeout, TimeoutError):
+                return
+            if not data:
+                raise EOFError("closed")
+            parser.feed(data)
+            for event, el in parser.read_events():
+                st["depth"] += 1 if event == "start" else -1
+                if event == "start" and st["depth"] == 1:
+                    st["sid"] = el.get("id")
+                elif event == "end" and st["depth"] == 1:
+                    if el.get("id"):
+                        answers[el.get("id")] = el
+                    if any(x.tag.endswith("}privilege") for x in el) and el.tag.endswith("}message"):
+                        told.append(el)
+    sock.sendall(("<stream:stream xmlns='jabber:component:accept' xmlns:stream='http://etherx.jabber.org/streams' to=%s>"
+                  % quoteattr(name)).encode())
+    until(lambda: st["sid"] is not None)
+    sock.sendall(("<handshake>%s</handshake>" % hashlib.sha1((st["sid"] + secret).encode()).hexdigest()).encode())
+    until(lambda: told)
+    for i, (label, type_, payload, to) in enumerate(asks):
+        sock.sendall(("<iq type='%s' id='p%d' from=%s to=%s><privileged_iq xmlns='urn:xmpp:privilege:2'>"
+                      "<iq xmlns='jabber:client' type='%s' id='in%d' from=%s to=%s>%s</iq></privileged_iq></iq>"
+                      % (type_, i, quoteattr(name), quoteattr(jid), type_, i, quoteattr(jid), quoteattr(to), payload)).encode())
+        # one after the other, as a gateway does; ejabberd does not answer what it refuses
+        until(lambda: "p%d" % i in answers, 2)
+    for i, (label, _, _, _) in enumerate(asks):
+        el = answers.get("p%d" % i)
+        ran = el is not None and any(x.tag.endswith("}forwarded") for x in el.iter())
+        inner = next((x for x in el.iter() if x.tag == q(NS_CLIENT, "iq")), None) if ran else None
+        print("%s: %s" % (label, "allowed" + ("" if inner is None or inner.get("type") == "result" else " (error)") if ran
+                         else "no answer" if el is None else "refused"), flush=True)
+    # NAME's own requests, not in JID's name: whatever the service says, they reach it
+    for i, (node, to) in enumerate((("http://jabber.org/protocol/nick", jid), ("urn:xmpp:avatar:metadata", jid), ("urn:xmpp:avatar:data", jid),
+                                    ("urn:xmpp:stickers:0", "pubsub." + jid.split("@", 1)[1]))):
+        sock.sendall(("<iq type='get' id='own%d' from=%s to=%s><pubsub xmlns='%s'><items node='%s'/></pubsub></iq>"
+                      % (i, quoteattr(name), quoteattr(to), NS_PUBSUB, node)).encode())
+        until(lambda: "own%d" % i in answers, 5)
+        el = answers.get("own%d" % i)
+        # an error that names no refusal by the privilege: item-not-found where there is no such node
+        print("its own get of %s: %s" % (node, "no answer" if el is None else "answered, " + outcome(el)), flush=True)
+    sock.close()
+    for node in lists:
+        el = c.ask("<pubsub xmlns='%s'><items node='%s'/></pubsub>" % (NS_PUBSUB, node), "get", jid)
+        print("%s is as %s left it: %s" % (node, jid, yes([x.tag for x in el.iter(q(NS_PUBSUB, "item")) for x in x] == ["{urn:test:own}x"])), flush=True)
+    c.s.close()
+
+
 def cert(port, domain, *hosts):
     """The SHA-256 of the certificate each of HOSTS serves for DOMAIN."""
     for host in hosts:
@@ -4413,6 +4513,8 @@ if __name__ == "__main__":
         xguest(int(args[0]), *args[1:])
     elif cmd == "xroster" and len(args) == 9:
         xroster(int(args[0]), args[1], args[2], int(args[3]), *args[4:])
+    elif cmd == "pepnodes" and len(args) == 6:
+        pepnodes(args[0], int(args[1]), *args[2:])
     elif cmd == "cert" and len(args) >= 3:
         cert(int(args[0]), *args[1:])
     elif cmd == "iqset" and len(args) == 6:

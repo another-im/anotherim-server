@@ -422,6 +422,8 @@ case " ${parts[*]:-} " in *" TACKYGRAM=1 "*)
     check "its name is granted the roster, messages, the blocklist and pubsub (XEP-0356), and nothing more" \
         [ "$out" = "$(printf '%s\n' 'handshake: ok' 'privilege iq http://jabber.org/protocol/pubsub: both' \
             'privilege iq urn:xmpp:blocking: both' 'privilege message: outgoing' 'privilege roster: both')" ]
+    out=$(client pepnodes localhost 5350 telegram.$DOMAIN "$(secret TELEGRAM_SECRET)" ann@$DOMAIN secret-ann 2>&1 || true)
+    check "of pubsub it reaches ann's bookmarks alone, and no OMEMO device list" pep_nodes "$out" telegram
     [ -z "${mux:-}" ] ||
         check "MUX's name is granted nothing" [ "$(client component localhost 5348 mux.$DOMAIN "$(secret MUX_SECRET)" | xargs)" = "handshake: ok privilege: none" ] ;;
 esac
@@ -436,7 +438,9 @@ case " ${parts[*]:-} " in *" DELTAGRAM=1 "*)
     out=$(client component localhost 5351 delta.$DOMAIN "$(secret DELTA_SECRET)" | sort)
     check "its name is granted the roster, messages and pubsub, and nothing more" \
         [ "$out" = "$(printf '%s\n' 'handshake: ok' 'privilege iq http://jabber.org/protocol/pubsub: both' \
-            'privilege message: outgoing' 'privilege roster: both')" ] ;;
+            'privilege message: outgoing' 'privilege roster: both')" ]
+    out=$(client pepnodes localhost 5351 delta.$DOMAIN "$(secret DELTA_SECRET)" ann@$DOMAIN secret-ann 2>&1 || true)
+    check "of pubsub it reaches ann's bookmarks and OpenPGP public keys alone" pep_nodes "$out" delta ;;
 esac
 [ "$fail" = 0 ] || compose logs --tail 60 2>&1 | tail -150
 exit $fail

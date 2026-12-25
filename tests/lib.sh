@@ -149,6 +149,25 @@ start_server() {
     server_up
 }
 
+# pep_nodes OUT GATEWAY: the answers of xmpp-client.py's pepnodes for telegram
+# or delta: each has its nodes of pubsub, and nothing else of it.
+pep_nodes() {
+    local line label own='openpgp key|openpgp list'
+    [ "$2" = delta ] || own='-'
+    while IFS= read -r line; do
+        label=${line%: *}
+        case $line in
+            *": result" | *": yes" | "its own get of "*": answered, "*) ;;
+            "bookmarks publish with options: allowed" | "bookmarks items: allowed" | "bookmarks one item: allowed" | "bookmarks retract: allowed") ;;
+            *": allowed") [[ $label =~ ^($own)$ ]] || { echo "      not to be allowed: $line"; return 1; } ;;
+            *": refused") ! [[ $label =~ ^($own|bookmarks publish with options|bookmarks items|bookmarks one item|bookmarks retract)$ ]] ||
+                { echo "      not to be refused: $line"; return 1; } ;;
+            *) echo "      $line"; return 1 ;;
+        esac
+    done <<<"$1"
+    [ "$(wc -l <<<"$1")" = 30 ] || { echo "      $(wc -l <<<"$1") answers, not 30"; return 1; }
+}
+
 # compose_up: a compose deployment (the script's compose, its ctl the
 # ejabberd service's) up, until ejabberdctl answers (a minute); else
 # ejabberd's log's end, and the run ends.
