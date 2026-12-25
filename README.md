@@ -204,7 +204,7 @@ with Openfire. Keep `state/<domain>/` safe: it holds every secret and key.
   ([CHANGELOG.md](CHANGELOG.md), "For an operator").
 - Turning MUX on or off disconnects everybody for about half a minute.
 - MUX 0.4.0-rc2, tackygram 0.7.0-rc2, apushd 0.6.0-rc2 and the web client
-  0.11.0-rc2 are pre-releases. A deployment keeps the ones it names; `make env`
+  0.11-rc2 are pre-releases. A deployment keeps the ones it names; `make env`
   says how to take these.
 - Nothing converts rooms between the server and MUX.
 - Guests' links to rooms do not work in the web client yet.
@@ -230,7 +230,7 @@ and an earlier build of our Openfire.
 | guests | **61/0** | in the first row | in the first row |
 | the limit on files, deleting them | **64/0**, two nodes **15/0** | **58/0** | **58/0** |
 | the limit on a message's size | **74/0** | **72/0** | **66/0** |
-| the web client 0.11.0-rc2 in Chromium | **NN/0** | **NN/0** | **NN/0** |
+| the web client 0.11-rc2 in Chromium | **NN/0** | **NN/0** | **NN/0** |
 | each container killed, every part comes back | **35/0** | **37/0** | **38/0** |
 | update from the release before, and back | **33/0** | **35/0** | **33/0** |
 | parts turned on and off on a running server | **52/0** | **52/0** | **52/0** |

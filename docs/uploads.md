@@ -68,7 +68,7 @@ With Openfire the address ends in `/httpfileupload/` here too.
   and from nobody else. The room is free at once. `make env UPLOAD_DELETE=0`
   turns it off. It is as proposed for XEP-0363 (xsf/xeps 1584, not adopted yet:
   it may change with that text). anotherim-js
-  does it from 0.11.0-rc2 on, for a file taken out of a draft. On Openfire it
+  does it from 0.11-rc2 on, for a file taken out of a draft. On Openfire it
   works for files since this quota came.
 - A link to a deleted file is dead for everybody who got it. Copies they
   downloaded stay.

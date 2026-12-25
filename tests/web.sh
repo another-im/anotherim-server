@@ -24,7 +24,7 @@ SERVER=${1:-${SERVER:-ejabberd}}
 COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 IMAGE=${IMAGE:?IMAGE=<the $SERVER image>}
-WEB_IMAGE=${WEB_IMAGE:-dev.another.im/another-im/anotherim-js-web:0.11.0-rc2}
+WEB_IMAGE=${WEB_IMAGE:-dev.another.im/another-im/anotherim-js-web:0.11-rc2}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:0.6.0-rc2}
 BROWSER_IMAGE=${BROWSER_IMAGE:?BROWSER_IMAGE=<an image with node and chromium>}
 project anotherim-web-test-$SERVER
