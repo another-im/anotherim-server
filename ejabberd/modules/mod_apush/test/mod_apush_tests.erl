@@ -1915,7 +1915,9 @@ bookmark_memory() ->
     {result, _} = mod_pubsub:publish_item(PEP(<<"bob">>), ?HOST, <<"urn:x:other">>, j(?BOB), Room, [el(<<"x">>, <<"urn:x">>, [], [])]),
     ?assertEqual([<<"bob@example.com">>], Kept()),
     ok = mod_apush:bookmark_gone(?HOST, Node, none, j(?BOB), Room),
-    ?assertEqual([], Kept()).
+    ?assertEqual([], Kept()),
+    %% mod_account_quota's suite counts what bob keeps, in the same storage
+    [{result, _} = mod_pubsub:delete_node(PEP(<<"bob">>), N, j(?BOB)) || N <- [Node, <<"urn:x:other">>]].
 
 %% The pick follows the session's own mute lists: a muted chat's message,
 %% or a mentions-only room's without a mention, does not stand for the
