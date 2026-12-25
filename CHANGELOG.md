@@ -76,6 +76,7 @@ takes this line.
   text). Nobody else can, whoever has the link. `make env UPLOAD_DELETE=0` turns it off; in our packages for somebody
   else's server it is off until turned on.
 - **Openfire: files sent before this release count for nobody.** Openfire did not write down whose they were.
+- **Prosody: a file under 10 MiB that takes more than ten minutes to send arrives.** Before, it was refused at its end.
 - Prosody's limit of 1 GiB a day is gone. It held a gateway's files too; now nothing does, on any server.
 - ejabberd: an upload begins within 10 minutes of being asked for, not 5 hours; it may take as long as it takes. A new
   option of `mod_http_upload`, `slot_timeout` (`ejabberd/patches/ejabberd-http-upload-slot-timeout.patch`).

@@ -2512,13 +2512,19 @@ def put_slowly(url, base, headers, size, seconds):
     sent, begun = 0, time.monotonic()
     while sent < size:
         due = size if not seconds else min(size, int(size * (time.monotonic() - begun) / seconds) + 1)
-        while sent < due:
-            n = min(due - sent, 65536)
-            c.sock.sendall(bytes(n))
-            sent += n
+        try:
+            while sent < due:
+                n = min(due - sent, 65536)
+                c.sock.sendall(bytes(n))
+                sent += n
+        except OSError:   # refused before all of it was sent
+            break
         if sent < size:
             time.sleep(1)
-    status = c.getresponse().status
+    try:
+        status = c.getresponse().status
+    except (OSError, http.client.HTTPException):
+        status = 0
     c.close()
     return status
 
@@ -2594,6 +2600,10 @@ def delfile(host, port, jid, password, other, other_password, service, base, siz
     print("a slot again: %s" % ("yes" if ask(t, request, "u2", "get", service).get("type") == "result" else "no"), flush=True)
     print("get after: %s" % ("gone" if status() in (404, 410) else "there"), flush=True)
     print("once more: %s" % delete(t), flush=True)
+    # the same PUT again: a server whose slot is a token must not take it for a file that is nobody's
+    again = put_slowly(sl.find("{%s}put" % NS_UPLOAD).get("url"), base, headers, int(size), 0)
+    print("the same upload again: %s" % ("TAKEN" if again == 201 else "refused"), flush=True)
+    print("get then: %s" % ("gone" if status() in (404, 410) else "there"), flush=True)
     for x in (s, o, t):
         x.close()
 

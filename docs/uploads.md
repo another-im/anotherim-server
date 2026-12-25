@@ -83,6 +83,9 @@ With Openfire the address ends in `/httpfileupload/` here too.
   somebody the gateway sent files for sends another.
 - ejabberd deletes an account's files with the account. On Prosody and Openfire
   they stay; `files ann 1 --delete` works there for an account that is gone.
+  Do it before you give the name free: whoever takes it takes the files too.
+- An account may have 200 uploads announced and not sent; more are refused for
+  some minutes.
 - Only the server's own users may upload, and the gateways for the files they
   bring. Guests may not.
 - Whoever has a file's URL can read the file. The URL cannot be guessed, and

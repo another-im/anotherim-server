@@ -203,6 +203,9 @@ check "another account may not, and the file stays" has "put: 201" "by another: 
 check "its uploader may, from another client; there is room again at once; the link is dead" \
     has "by its uploader: result" "a slot again: yes" "get after: gone"
 check "once more: there is no such file" has "once more: error item-not-found cancel"
+check "and the same upload cannot be sent again: it would be nobody's" has "the same upload again: refused" "get then: gone"
+quota get frank
+check "... nor counted" uploads 3145728 false 0
 
 # --- messages
 archive
@@ -275,6 +278,24 @@ sleep 1
 quota list
 check "a removed account's limit is gone" eval '! matches "eve@"'
 
+if [ $SERVER = ejabberd ]; then
+    # a second domain: hal's one limit, 3 MiB, at both upload services
+    mk env IP=$IP MORE_DOMAINS=two.$DOMAIN >/dev/null 2>&1; export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$(overlay)
+    out=$(mk up 2>&1) || show
+    check "a second domain: the server answers" wait_for 240 ready
+    account hal
+    slots hal $((2 * M))
+    service=upload.two.$DOMAIN slots hal $((M + 1)) $M
+    check "her files at the other domain's service count with those at her own's" has "1048577: $(full "3 MiB")" "1048576: put 201"
+    slots hal 1
+    check "... and the other way" has "1: $(full "3 MiB")"
+    quota get hal
+    check "... in one sum" uploads 3145728 false 3145728
+    quota list two.$DOMAIN
+    check "... and she is no gateway there" matches '"gateways":\[\]'
+    remove hal
+    check "... and all of it goes with her" [ -z "$(inside find /opt/ejabberd/upload -path "*$(printf %s "hal@$DOMAIN" | sha1sum | cut -d' ' -f1)*" -type f)" ]
+fi
 if [ -n "${MANY:-}" ]; then
     account many
     t() { local a; a=$(date +%s%N); "$@" >/dev/null; echo $((($(date +%s%N) - a) / 1000000)); }
