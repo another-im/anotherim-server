@@ -57,6 +57,7 @@ every check holds.
 | `test-push`, `test-push-dead` | a push end to end; phones gone quiet, apushd away |
 | `test-push-ways`, `test-push-mux` | every kind of registration; MUX's rooms |
 | `test-push-public`, `test-prosody-apush` | other servers' accounts; our module on their Prosody |
+| `test-push-fpush [SERVER=] [WAY=instead\|beside]` | Monal's push server, fpush, in apushd's place and beside it; on each server |
 | `test-ejabberd-apush DEBS=DIR` | our package on ProcessOne's server |
 
 ## A cluster, and packages

@@ -82,6 +82,43 @@ that use your `push.<domain>` ring only while they are open.
 With apushd running, a client that names a push service elsewhere is pushed
 there too, as on any server.
 
+### fpush, Monal's push service, as `push.<domain>`
+
+Monal's own users need none of this: their client names Monal's push service, and
+it is reached over federation, beside apushd or without it.
+
+[fpush](https://github.com/monal-im/fpush) (MIT) takes apushd's place for an app
+you publish yourself. It speaks to Apple with a certificate (a `.p12` file, not
+the `.p8` key apushd takes) and to Google with the same `fcm.json`.
+
+1. `make env ... APUSHD=0` and `make up`, as above.
+2. Write fpush's `settings.json`. The secret is the word after `password:` in the
+   line `EJABBERD_MACRO_PUSH_COMPONENT` of `state/<domain>/secrets.env`:
+
+   ```json
+   {
+     "component": {"componentHostname": "push.<domain>", "componentKey": "<secret>",
+                   "serverHostname": "ejabberd", "serverPort": 5347},
+     "pushModules": {
+       "myApp": {"type": "apple", "is_default_module": true,
+                 "apns": {"certFilePath": "/etc/fpush/app.p12", "certPassword": "<password>", "topic": "<bundle id>"}}
+     }
+   }
+   ```
+
+3. Run fpush in a container on the deployment's network,
+   `anotherim-<domain, its dots as dashes>_default`: the component port is
+   published nowhere. After a restart of the server it connects again by itself.
+
+The app enables push at `push.<domain>` with its token as the node and
+`pushModule` as the first field of the publish-options, at most five in all.
+
+- The phone shows "New Message", with no sender and no count. A receipt and a
+  call look the same: fpush cannot tell them from a message.
+- One push in 20 seconds for a phone, one more waits, the rest are dropped.
+- On ejabberd a short failure at Apple or Google costs a phone its registration:
+  one push fails, and the phone stays silent until its app enables push again.
+
 ## Pushes for other servers
 
 `PUBLIC_PUSH=1` lets accounts on any XMPP server use your `push.<domain>`, as

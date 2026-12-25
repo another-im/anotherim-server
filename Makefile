@@ -24,6 +24,8 @@
 #                                      bounded load smoke: logins/s, msgs/s, latency, RAM per session (tests/load.sh)
 #   make test-push-public              live: push.<domain> as the App Server of a stock ejabberd's and a
 #                                      Prosody's accounts over federation (tests/push-public.sh; also a rig)
+#   make test-push-fpush [SERVER=...] [WAY=instead|beside]
+#                                      live: Monal's fpush in apushd's place and beside it (tests/push-fpush.sh)
 #   make test-prosody-apush            live: prosody/mod_apush beside Prosody 13's mod_cloud_notify on that rig (tests/prosody-apush.sh)
 #   make test-ejabberd [SETTINGS="MUX=1 ..."]  live: a deployment made by make env on ejabberd, with those settings (tests/ejabberd.sh)
 #   make test-prosody                  live: a deployment made by make env SERVER=prosody (tests/prosody.sh)
@@ -208,6 +210,14 @@ test-push: image
 # as a rig for libtacky's and apushd's own tests and prints where it is. ~10 min.
 test-push-public: image
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/push-public.sh
+
+# Monal's push App Server, fpush, in apushd's place and beside it, on any of
+# the three servers (SERVER=), against stand-ins for Apple and Google
+# (tests/push-fpush.sh). IMAGE is the server's. fpush is built from source the
+# first time, ~10 min; then ~6 min for each of the two ways.
+.PHONY: test-push-fpush
+test-push-fpush:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/push-fpush.sh $(server) $(WAY)
 
 # prosody/mod_apush (Prosody 13, beside mod_cloud_notify) on the push-public
 # rig: one traffic mix to an apush registration and to a plain one, each
