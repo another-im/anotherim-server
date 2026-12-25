@@ -356,8 +356,8 @@ show
 compose start apushd >/dev/null 2>&1
 out=$(c recv ann@$DOMAIN secret-ann 3)
 check "a component's messages from its own domain arrive" eval 'matches "from its name" && matches "from its user"'
-kept=("what a component asks to have kept is in the archive, the rest is not" eval 'matches "^archived x@.*to be kept" && ! matches "^archived.*from its"')
-if [ -n "$patches" ]; then check "${kept[@]}"; else xfail "the Monitoring plugin has no 06-store-hint" "${kept[@]}"; fi
+kept=("what a component's user writes is in the archive once, what the component itself says is not" eval 'matches "^archived x@.*to be kept" && [ "$(grep -c "^archived x@.*from its user" <<<"$out")" = 1 ] && ! matches "^archived.*from its name"')
+if [ -n "$patches" ]; then check "${kept[@]}"; else xfail "the Monitoring plugin has no 07-component-chat" "${kept[@]}"; fi
 patched sender-check "and no others (the sender check)" eval '! matches "another sender"'
 out=$(c turn ann@$DOMAIN secret-ann)
 show

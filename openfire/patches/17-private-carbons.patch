@@ -1,0 +1,344 @@
+Carbons: do not copy a message that the sender marked as private
+
+A message with a 'private' element (XEP-0280, section 6) was copied to the
+other resources of its sender and of its recipient: the element is removed
+when the message is routed, while the check for it was made after that.
+Whether a message can be copied is now evaluated before the element is
+removed. The 'no-copy' hint of XEP-0334 is honored on a message to a full JID.
+
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/MessageRouter.java b/xmppserver/src/main/java/org/jivesoftware/openfire/MessageRouter.java
+index 8b9d85e..6b8b437 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/MessageRouter.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/MessageRouter.java
+@@ -124,6 +124,9 @@ public class MessageRouter extends BasicModule {
+                     }
+                 }
+                 if (isAcceptable) {
++                    // Evaluate this before routing, which removes the element with which the sender can exclude the message.
++                    final boolean isEligibleForCarbonsDelivery = Forwarded.isEligibleForCarbonsDelivery(packet);
++
+                     try {
+                         // Deliver stanza to requested route
+                         routingTable.routePacket(recipientJID, packet);
+@@ -133,7 +136,7 @@ public class MessageRouter extends BasicModule {
+                     }
+ 
+                     // Sent carbon copies to other resources of the sender:
+-                    if (session != null && Forwarded.isEligibleForCarbonsDelivery(packet)) {
++                    if (session != null && isEligibleForCarbonsDelivery) {
+                         List<JID> routes = routingTable.getRoutes(packet.getFrom().asBareJID(), null);
+                         for (JID route : routes) {
+                             // The sending server SHOULD NOT send a forwarded copy to the sending full JID if it is a Carbons-enabled resource.
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/forward/Forwarded.java b/xmppserver/src/main/java/org/jivesoftware/openfire/forward/Forwarded.java
+index adb43ea..265a4eb 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/forward/Forwarded.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/forward/Forwarded.java
+@@ -134,6 +134,12 @@ public class Forwarded extends PacketExtension {
+             return false;
+         }
+ 
++        // XEP-0334: a message to a full JID that has the 'no-copy' hint should not be copied to any other address.
++        if (stanza.getTo() != null && stanza.getTo().getResource() != null && stanza.getChildElement("no-copy", "urn:xmpp:hints") != null)
++        {
++            return false;
++        }
++
+         // and if at least one of the following is true:
+ 
+         // ... it is of type "chat".
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/spi/RoutingTableImpl.java b/xmppserver/src/main/java/org/jivesoftware/openfire/spi/RoutingTableImpl.java
+index e27813d..0ac1937 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/spi/RoutingTableImpl.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/spi/RoutingTableImpl.java
+@@ -361,6 +361,8 @@ public class RoutingTableImpl extends BasicModule implements RoutingTable, Clust
+     {
+         boolean routed = false;
+         // The receiving server and SHOULD remove the <private/> element before delivering to the recipient.
++        // It excludes the message from carbons delivery, which therefore is to be evaluated first.
++        final boolean isEligibleForCarbonsDelivery = packet instanceof Message && Forwarded.isEligibleForCarbonsDelivery((Message) packet);
+         final Element packetEl = packet.getElement();
+         packetEl.elements(QName.get("private", Received.NAMESPACE)).forEach(packetEl::remove);
+ 
+@@ -368,7 +370,7 @@ public class RoutingTableImpl extends BasicModule implements RoutingTable, Clust
+             // RFC 6121: 8.5.2. localpart@domainpart (Packet sent to a bare JID of a user)
+             if (packet instanceof Message) {
+                 // Find best route of local user
+-                routed = routeToBareJID(jid, (Message) packet);
++                routed = routeToBareJID(jid, (Message) packet, isEligibleForCarbonsDelivery);
+             }
+             else {
+                 throw new PacketException("Cannot route packet of type IQ or Presence to bare JID: " + packet.toXML());
+@@ -380,7 +382,7 @@ public class RoutingTableImpl extends BasicModule implements RoutingTable, Clust
+             if (clientRoute != null) {
+                 // RFC-6121 section 8.5.3.1. Resource Matches
+                 if (localClientRoutingTable.isLocalRoute(jid)) {
+-                    if (packet instanceof Message) {
++                    if (isEligibleForCarbonsDelivery) {
+                         ccMessage(jid, (Message) packet);
+                     }
+ 
+@@ -409,10 +411,6 @@ public class RoutingTableImpl extends BasicModule implements RoutingTable, Clust
+     }
+ 
+     private void ccMessage(JID originalRecipient, Message message) {
+-        if (!Forwarded.isEligibleForCarbonsDelivery(message)) {
+-            return;
+-        }
+-
+         List<JID> routes = getRoutes(originalRecipient.asBareJID(), null);
+         for (JID ccJid : routes) {
+             // The receiving server MUST NOT send a forwarded copy to the full JID the original <message/> stanza was addressed to, as that recipient receives the original <message/> stanza.
+@@ -642,7 +640,7 @@ public class RoutingTableImpl extends BasicModule implements RoutingTable, Clust
+      * @param packet the message to send.
+      * @return true if at least one target session was found
+      */
+-    private boolean routeToBareJID(JID recipientJID, Message packet) {
++    private boolean routeToBareJID(JID recipientJID, Message packet, boolean isEligibleForCarbonsDelivery) {
+         List<ClientSession> sessions = new ArrayList<>();
+         // Get existing AVAILABLE sessions of this user or AVAILABLE to the sender of the packet
+         for (JID address : getRoutes(recipientJID, packet.getFrom())) {
+@@ -679,7 +677,7 @@ public class RoutingTableImpl extends BasicModule implements RoutingTable, Clust
+                 // Headline messages are broadcast.
+                 session.process(packet);
+             // Deliver to each session, if is message carbons enabled.
+-            } else if (shouldCarbonCopyToResource(session, packet)) {
++            } else if ((isEligibleForCarbonsDelivery && session.isMessageCarbonsEnabled())) {
+                 session.process(packet);
+             // Deliver to each session if property route.really-all-resources is true
+             // (in case client does not support carbons)
+@@ -701,7 +699,7 @@ public class RoutingTableImpl extends BasicModule implements RoutingTable, Clust
+ 
+         if (highestPrioritySessions.size() == 1) {
+             // Found only one session so deliver message (if it hasn't already been processed because it has message carbons enabled)
+-            if (!shouldCarbonCopyToResource(highestPrioritySessions.get(0), packet)) {
++            if (!(isEligibleForCarbonsDelivery && highestPrioritySessions.get(0).isMessageCarbonsEnabled())) {
+                 highestPrioritySessions.get(0).process(packet);
+             }
+         }
+@@ -757,7 +755,7 @@ public class RoutingTableImpl extends BasicModule implements RoutingTable, Clust
+ 
+                 // Make sure, we don't send the packet again, if it has already been sent by message carbons.
+                 ClientSession session = targets.get(0);
+-                if (!shouldCarbonCopyToResource(session, packet)) {
++                if (!(isEligibleForCarbonsDelivery && session.isMessageCarbonsEnabled())) {
+                     // Deliver stanza to session with highest priority, highest show value and most recent activity
+                     session.process(packet);
+                 }
+@@ -765,7 +763,7 @@ public class RoutingTableImpl extends BasicModule implements RoutingTable, Clust
+             else {
+                 for (ClientSession session : highestPrioritySessions) {
+                     // Make sure, we don't send the packet again, if it has already been sent by message carbons.
+-                    if (!shouldCarbonCopyToResource(session, packet)) {
++                    if (!(isEligibleForCarbonsDelivery && session.isMessageCarbonsEnabled())) {
+                         session.process(packet);
+                     }
+                 }
+@@ -774,10 +772,6 @@ public class RoutingTableImpl extends BasicModule implements RoutingTable, Clust
+         return true;
+     }
+ 
+-    private boolean shouldCarbonCopyToResource(ClientSession session, Message message) {
+-        return session.isMessageCarbonsEnabled() && Forwarded.isEligibleForCarbonsDelivery(message );
+-    }
+-
+     /**
+      * Returns the sessions that had the highest presence priority that is non-negative.
+      *
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/carbons/MessageCarbonsPrivateTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/carbons/MessageCarbonsPrivateTest.java
+new file mode 100644
+index 0000000..023494b
+--- /dev/null
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/carbons/MessageCarbonsPrivateTest.java
+@@ -0,0 +1,192 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.jivesoftware.openfire.carbons;
++
++import org.jivesoftware.Fixtures;
++import org.jivesoftware.openfire.MessageRouter;
++import org.jivesoftware.openfire.SessionManager;
++import org.jivesoftware.openfire.XMPPServer;
++import org.jivesoftware.openfire.auth.AuthToken;
++import org.jivesoftware.openfire.cluster.NodeID;
++import org.jivesoftware.openfire.session.LocalClientSession;
++import org.jivesoftware.openfire.spi.RoutingTableImpl;
++import org.jivesoftware.util.JiveGlobals;
++import org.junit.jupiter.api.BeforeAll;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++import org.mockito.ArgumentCaptor;
++import org.xmpp.packet.JID;
++import org.xmpp.packet.Message;
++import org.xmpp.packet.Packet;
++import org.xmpp.packet.Presence;
++
++import java.nio.charset.StandardCharsets;
++import java.util.List;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.Mockito.*;
++
++/**
++ * Verifies that a message of which the sender does not want copies to be made (XEP-0280, section 6; XEP-0334) is not
++ * delivered to other resources of the sender, nor to other resources of the recipient.
++ */
++public class MessageCarbonsPrivateTest
++{
++    private static final JID SENDER = new JID("john", Fixtures.XMPP_DOMAIN, "phone");
++    private static final JID SENDER_OTHER = new JID("john", Fixtures.XMPP_DOMAIN, "desktop");
++    private static final JID RECIPIENT = new JID("jane", Fixtures.XMPP_DOMAIN, "phone");
++    private static final JID RECIPIENT_OTHER = new JID("jane", Fixtures.XMPP_DOMAIN, "desktop");
++
++    private RoutingTableImpl routingTable;
++    private MessageRouter messageRouter;
++    private SessionManager sessionManager;
++    private LocalClientSession senderOther;
++    private LocalClientSession recipient;
++    private LocalClientSession recipientOther;
++
++    @BeforeAll
++    public static void setUpClass() throws Exception
++    {
++        Fixtures.reconfigureOpenfireHome();
++        Fixtures.disableDatabasePersistence();
++    }
++
++    @BeforeEach
++    public void setUp()
++    {
++        Fixtures.clearExistingProperties();
++        JiveGlobals.setProperty("xmpp.domain", Fixtures.XMPP_DOMAIN);
++
++        final XMPPServer server = Fixtures.mockXMPPServer();
++        sessionManager = mock(SessionManager.class, withSettings().lenient());
++        doReturn(sessionManager).when(server).getSessionManager();
++        doReturn(NodeID.getInstance("this-node".getBytes(StandardCharsets.UTF_8))).when(server).getNodeID();
++        //noinspection deprecation
++        XMPPServer.setInstance(server);
++        routingTable = new RoutingTableImpl();
++        doReturn(routingTable).when(server).getRoutingTable();
++        routingTable.initialize(server);
++        messageRouter = new MessageRouter();
++        messageRouter.initialize(server);
++
++        signIn(SENDER, 1);
++        senderOther = signIn(SENDER_OTHER, 0);
++        recipient = signIn(RECIPIENT, 1);
++        recipientOther = signIn(RECIPIENT_OTHER, 0);
++    }
++
++    /**
++     * Asserts that a regular message is copied to all other resources (to verify that the other tests test something).
++     */
++    @Test
++    public void testRegularMessageIsCopied()
++    {
++        send(RECIPIENT, null, null);
++        assertEquals(1, received(recipient).size());
++        assertEquals(1, received(recipientOther).size());
++        assertEquals(1, received(senderOther).size());
++    }
++
++    /**
++     * Asserts that a private message to a full JID is delivered to that resource only, without the element.
++     */
++    @Test
++    public void testPrivateMessageToFullJid()
++    {
++        send(RECIPIENT, "private", "urn:xmpp:carbons:2");
++        assertDeliveredToRecipientOnly();
++    }
++
++    /**
++     * Asserts that a private message to a bare JID is delivered to the resource with the highest priority only.
++     */
++    @Test
++    public void testPrivateMessageToBareJid()
++    {
++        send(RECIPIENT.asBareJID(), "private", "urn:xmpp:carbons:2");
++        assertDeliveredToRecipientOnly();
++    }
++
++    /**
++     * Asserts that a message to a full JID is not copied when it has the 'no-copy' hint.
++     */
++    @Test
++    public void testNoCopyHintToFullJid()
++    {
++        send(RECIPIENT, "no-copy", "urn:xmpp:hints");
++        assertDeliveredToRecipientOnly();
++    }
++
++    /**
++     * Asserts that the 'no-copy' hint is ignored on a message to a bare JID, as XEP-0334 requires.
++     */
++    @Test
++    public void testNoCopyHintToBareJid()
++    {
++        send(RECIPIENT.asBareJID(), "no-copy", "urn:xmpp:hints");
++        assertEquals(1, received(recipient).size());
++        assertEquals(1, received(recipientOther).size());
++        assertEquals(1, received(senderOther).size());
++    }
++
++    private void assertDeliveredToRecipientOnly()
++    {
++        final List<Packet> delivered = received(recipient);
++        assertEquals(1, delivered.size());
++        assertEquals("Hello", ((Message) delivered.get(0)).getBody());
++        assertNull(((Message) delivered.get(0)).getChildElement("private", "urn:xmpp:carbons:2"));
++        assertEquals(0, received(recipientOther).size(), "The other resource of the recipient should not have received the message.");
++        assertEquals(0, received(senderOther).size(), "The other resource of the sender should not have received the message.");
++    }
++
++    private void send(final JID to, final String name, final String namespace)
++    {
++        final Message message = new Message();
++        message.setType(Message.Type.chat);
++        message.setFrom(SENDER);
++        message.setTo(to);
++        message.setBody("Hello");
++        if (name != null) {
++            message.addChildElement(name, namespace);
++        }
++        messageRouter.route(message);
++    }
++
++    private static List<Packet> received(final LocalClientSession session)
++    {
++        final ArgumentCaptor<Packet> captor = ArgumentCaptor.forClass(Packet.class);
++        verify(session, atLeast(0)).process(captor.capture());
++        return captor.getAllValues();
++    }
++
++    private LocalClientSession signIn(final JID address, final int priority)
++    {
++        final Presence presence = new Presence();
++        presence.setPriority(priority);
++        final LocalClientSession session = mock(LocalClientSession.class, withSettings().lenient());
++        doReturn(address).when(session).getAddress();
++        doReturn(presence).when(session).getPresence();
++        doReturn(true).when(session).isAuthenticated();
++        doReturn(true).when(session).isInitialized();
++        doReturn(true).when(session).isMessageCarbonsEnabled();
++        doReturn(true).when(session).canDeliver(any());
++        doReturn(mock(AuthToken.class)).when(session).getAuthToken();
++        doReturn(session).when(sessionManager).getSession(address);
++        routingTable.addClientRoute(address, session);
++        return session;
++    }
++}
