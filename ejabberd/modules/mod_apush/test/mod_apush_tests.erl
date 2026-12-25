@@ -8,6 +8,7 @@
 -include_lib("xmpp/include/xmpp.hrl").
 -include("mod_roster.hrl").
 -include("mod_muc_room.hrl").
+-export([log/2]).    % the logger calls it (whole/1)
 
 -define(CRASHES, apush_tests_crashes).
 -define(HOST, <<"example.com">>).
