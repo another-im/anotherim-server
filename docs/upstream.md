@@ -172,7 +172,6 @@ Applied in the order of their numbers.
 | [`20-loginlimit-exempt-hosts`](../openfire/patches/20-loginlimit-exempt-hosts.patch) | neither counts nor refuses sign-ins from the hosts named in `xmpp.auth.loginlimit.exemptHosts` | a part that asks about everybody's password from its one address, such as the mail server of `DELTAGRAM=1`; without it a stranger who guesses there shuts others out | not offered yet; no ticket; not looked for |
 | [`21-closed-connection`](../openfire/patches/21-closed-connection.patch) | a message for a session whose connection has just closed has one keeper: stream management, or else the store | it had both, so it came twice: seen with 300 messages handed to a phone that dropped its line | not offered yet; upstream knows it for a queue that is full (OF-3434), not for the usual one |
 | [`22-lost-connection`](../openfire/patches/22-lost-connection.patch) | a client whose line is reset keeps its session for the five minutes promised, as one whose line ends cleanly does | a reset was taken for an error of the stream and ended the session at once: a phone that changed networks while something came for it was out of its rooms. 0 of 5 resumes before | not offered yet; no ticket found |
-| [`90-sm-unacked-accessor`](../openfire/patches/90-sm-unacked-accessor.patch.proposed) | **not applied**: would let a plugin see what a client has not acknowledged yet | a proposal for our push module | not offered yet |
 
 ### Openfire's plugins: 11 patches
 

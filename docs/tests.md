@@ -29,8 +29,7 @@ every check holds.
 
 | `make` | tests |
 |---|---|
-| `test-ejabberd [SETTINGS=]`, `test-prosody`, `test-openfire` | one person's day on each server; about 6 minutes |
-| `test-parts` | the Telegram gateway and MUX together |
+| `test-ejabberd [SETTINGS=]`, `test-prosody`, `test-openfire` | one person's day on each server; about 6 minutes. `SETTINGS="MUX=1 TACKYGRAM=1"`: with those parts |
 | `test-switch [SERVER=]` | parts turned on and off, with data in it |
 | `test-web [SERVER=] BROWSER_IMAGE=` | the web client in a real browser, two people, no internet |
 | `test-alone [SERVER=]` | each container killed, all restarted in any order: everything is back by itself |

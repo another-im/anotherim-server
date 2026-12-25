@@ -14,8 +14,8 @@ cd "$(dirname "$0")/.." || exit 1
 page=docs/upstream.md fail=0
 check() { if [ -z "$2" ]; then echo "ok    $1"; else echo "FAIL  $1:"; sed 's/^/        /' <<<"$2"; fail=1; fi; }
 
-files=$(find ejabberd prosody openfire -name '*.patch' -o -name '*.patch.proposed' | sort)
-rows=$(sed -n 's/^| \[`[^`]*`\](\.\.\/\([^)]*\.patch[a-z.]*\)) |.*/\1/p' "$page" | sort)
+files=$(find ejabberd prosody openfire -name '*.patch' | sort)
+rows=$(sed -n 's/^| \[`[^`]*`\](\.\.\/\([^)]*\.patch\)) |.*/\1/p' "$page" | sort)
 [ -n "$files" ] && [ -n "$rows" ] || { echo "FAIL  no patches or no rows found"; exit 1; }
 check "every patch has a row ($(wc -l <<<"$files"))" "$(comm -23 <(echo "$files") <(sort -u <<<"$rows"))"
 check "every row has its patch" "$(comm -13 <(echo "$files") <(sort -u <<<"$rows"))"
@@ -48,7 +48,7 @@ check "every pin on the page is the build's ($(wc -l <<<"$pins"))" "$(
     done <<<"$pins")"
 
 # the build's: sums and digests (64 digits), commits (40)
-used=$(git ls-files -- Makefile 'compose*.yaml' components ejabberd prosody openfire ':!*/test/*' ':!*.patch' ':!*.proposed' ':!*/src/*' ':!*.lua' |
+used=$(git ls-files -- Makefile 'compose*.yaml' components ejabberd prosody openfire ':!*/test/*' ':!*.patch' ':!*/src/*' ':!*.lua' |
     xargs grep -HoE '\b([0-9a-f]{64}|[0-9a-f]{40})\b' | sort -u)
 check "every sum, digest and commit of the build is on the page" "$(
     while IFS=: read -r file sum; do

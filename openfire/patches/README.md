@@ -33,5 +33,3 @@ each one changes.
 A request to an account's bare address, a ping for one, is answered with a result, to a stranger from another server too, and
 one to a name nobody has with an error, so he can learn whether a name is taken. Before `12` he could as well, by an answer or none.
 The other two servers tell him the same by a message without text: `service-unavailable` for nobody, silence for an account.
-
-`90-sm-unacked-accessor.patch.proposed` is not applied (`../plugin/README.md`, push).

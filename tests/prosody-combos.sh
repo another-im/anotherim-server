@@ -31,7 +31,7 @@
 # chat read on another device. The account probe of the gateways (a chat
 # message without a body, with no-store, from a component): what it leaves
 # in the offline store and the archive and pushes, to a hibernating phone and
-# to one that is offline (measured here; tests/prosody-probe.sh has the rest).
+# to one that is offline (measured here).
 # apushd stopped while a message comes and started again: the registration
 # is still there for the next message. make down, make up: the same. A
 # stream a half-dead phone left behind (socket open, nothing read): the
@@ -241,7 +241,6 @@ else
         eval "probe_$1=\$line"
     }
     # measured, not judged: Prosody's mod_offline stores it whatever the hint
-    # (tests/prosody-probe.sh asks every kind of account, and the other signs)
     probe nostore "<no-store xmlns='urn:xmpp:hints'/>"
 
     # --- apushd away while a message comes

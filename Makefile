@@ -64,7 +64,6 @@
 #   make test-federation [SERVER=prosody]  live: FEDERATION on, a list, off, beside two other servers (tests/federation.sh)
 #   make test-web [SERVER=] BROWSER_IMAGE=  live: the web client in a real browser, with no way out to the
 #                                      internet (tests/web.sh)
-#   make test-parts                    live: ejabberd with TACKYGRAM=1 and MUX=1 together, both connected (tests/parts.sh)
 #   make test-domains [LIVE=1]         MORE_DOMAINS: what make env writes and refuses (tests/domains.sh)
 #   make test-rooms [SERVER=prosody] [LIVE=1]  ROOMS=mux: what make env writes and refuses (tests/rooms.sh)
 #   make test-component                a part added as a directory and nothing else (tests/component.sh; no image needed)
@@ -203,8 +202,7 @@ test-prosody:
 # client meets them: beside Prosody's own rooms (ROOMS_AS=side, MUX=1) or in
 # their place (ROOMS_AS=rooms, ROOMS=mux) (tests/prosody-mux.sh). And
 # Prosody by combination: which push modules, which of ours, one run each
-# (tests/prosody-combos.sh; tests/prosody-probe.sh measures the account
-# probe on a deployment it left up, and is no gate).
+# (tests/prosody-combos.sh).
 .PHONY: test-prosody-mux test-prosody-combos
 test-prosody-mux:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) tests/prosody-mux.sh $(ROOMS_AS)
@@ -259,7 +257,7 @@ test-openfire:
 	    IMAGE=$(if $(filter command line environment,$(origin IMAGE)),$(IMAGE),$(REGISTRY)/anotherim-server-openfire:$(or $(VERSION),dev)) tests/openfire.sh
 
 # What a component learns by asking whether an account exists, and what the
-# asking stores or wakes; tests/probe.sh stock runs ProcessOne's image. ~5 min.
+# asking stores or wakes (tests/probe.sh). ~5 min.
 test-probe: image
 	ENGINE=$(ENGINE) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/probe.sh
 
@@ -424,12 +422,6 @@ test-federation:
 .PHONY: test-message-bounds
 test-message-bounds:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/message-bounds.sh $(server)
-
-# ejabberd with the Telegram gateway and the group rooms together, up for
-# real: both connect (tests/parts.sh). ~2 min.
-.PHONY: test-parts
-test-parts: image
-	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) TACKYGRAM_IMAGE=$(TACKYGRAM_IMAGE) tests/parts.sh
 
 # MORE_DOMAINS: what make env writes and refuses, a zone a domain, the
 # quota's exempt file (tests/domains.sh; dry, no image). LIVE=1 with IMAGE
