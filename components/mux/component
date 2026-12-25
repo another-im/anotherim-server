@@ -22,8 +22,8 @@ image=MUX_IMAGE
 # line beside the server's own rooms; as the rooms (ROOMS=mux) the 0.4
 # line, whose rooms an ordinary client can make, a pre-release for now.
 # When 0.4.0 is out the two become one and the note goes.
-image_default=mux:0.3
-image_rooms=mux:0.4.0-rc1
+image_default=mux:0.4.0-rc2
+image_rooms=mux:0.4.0-rc2
 image_rooms_note=a pre-release of MUX
 secret=MUX_COMPONENT m mux
 component_port=5348

@@ -58,7 +58,7 @@ wipe
 tmpserver=$root/norooms
 mkdir -p "$tmpserver" && : > "$tmpserver/env.sh"
 
-menv MUX=1 >/dev/null
+menv MUX=1 MUX_IMAGE=registry.example.org/im/mux:0.3 >/dev/null     # (an older line: it is kept below)
 check "without ROOMS: nothing of it in compose.env or settings.env" eval '! grep -q ROOMS "$state/compose.env" "$state/settings.env"'
 check "and MUX is mux.<domain>" line "$state/mux/env" "MUX_DOMAIN=mux.$D"
 check "MUX beside the server's own rooms is told nothing of it" eval '! grep -q CREATE_BY_PRESENCE "$state/mux/env"'
@@ -96,12 +96,12 @@ check "the operator turns it on by hand, and it stays: MUX's env says 1, its com
 [ "$live" = 1 ] || {
     # MUX's image: the deployment keeps the one it names; as the rooms the default is the 0.4 line
     check "a deployment that had MUX beside its rooms keeps that image as the rooms, and is told what a newer one gives" \
-        eval 'line "$state/compose.env" MUX_IMAGE=registry.example.org/im/mux:0.3 && grep -q "the deployment runs registry.example.org/im/mux:0.3, this tree would take registry.example.org/im/mux:0.4.0-rc1: make env DOMAIN=$D IP=... MUX_IMAGE=registry.example.org/im/mux:0.4.0-rc1 and make up" <<<"$out" && grep -q "an ordinary client makes a room by joining only from MUX 0.4.0 on" <<<"$out"'
+        eval 'line "$state/compose.env" MUX_IMAGE=registry.example.org/im/mux:0.3 && grep -q "the deployment runs registry.example.org/im/mux:0.3, this tree would take registry.example.org/im/mux:0.4.0-rc2: make env DOMAIN=$D IP=... MUX_IMAGE=registry.example.org/im/mux:0.4.0-rc2 and make up" <<<"$out" && grep -q "an ordinary client makes a room by joining only from MUX 0.4.0 on" <<<"$out"'
     out=$(mk env DOMAIN=new.$D IP=$IP SERVER=$SERVER ROOMS=mux)
     check "a deployment made new with ROOMS=mux has the 0.4 line by default, and make env says that it is a pre-release" \
-        eval 'line "$root/state/new.$D/compose.env" MUX_IMAGE=registry.example.org/im/mux:0.4.0-rc1 && grep -q "these rooms run on a pre-release of MUX (registry.example.org/im/mux:0.4.0-rc1)" <<<"$out"'
+        eval 'line "$root/state/new.$D/compose.env" MUX_IMAGE=registry.example.org/im/mux:0.4.0-rc2 && grep -q "these rooms run on a pre-release of MUX (registry.example.org/im/mux:0.4.0-rc2)" <<<"$out"'
     mk env DOMAIN=side.$D IP=$IP SERVER=$SERVER MUX=1 >/dev/null
-    check "MUX=1 beside the server's own rooms keeps the 0.3 line" line "$root/state/side.$D/compose.env" MUX_IMAGE=registry.example.org/im/mux:0.3
+    check "MUX=1 beside the server's own rooms has the same default" line "$root/state/side.$D/compose.env" MUX_IMAGE=registry.example.org/im/mux:0.4.0-rc2
     check "a deployment made new with ROOMS=mux: on from the start" \
         eval 'line "$root/state/new.$D/compose.env" ROOMS_BY_JOIN=1 && line "$root/state/new.$D/mux/env" MUX_POLICY_CREATE_BY_PRESENCE=1 && grep -q "a client makes a room by entering an address nobody uses" <<<"$out"'
 }
