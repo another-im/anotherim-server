@@ -91,6 +91,8 @@ alone. Later, change them inside it first (`ALTER USER`).
 
 | setting | what it does | default | |
 |---|---|---|---|
+| `WEB` | 1: the web client at `https://web.<domain>` ([web.md](web.md)) | 0 | free |
+| `WEB_PORT` | its port on the host's loopback, for your proxy | 5446 | free |
 | `MUX` | 1: the group rooms ([rooms.md](rooms.md)) | 0 | free |
 | `MUX_WEB` | the web app that takes the rooms' guests; empty for none | `https://web.<domain>/` | free |
 | `TACKYGRAM` | 1: the Telegram gateway ([telegram.md](telegram.md)) | 0 | free |

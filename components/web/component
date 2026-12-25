@@ -1,0 +1,19 @@
+# The web client of another.im (https://dev.another.im/another-im/anotherim-js):
+# https://web.<domain>/, static files behind the operator's TLS proxy
+# (docs/web.md). docs/components.md describes the keys.
+title=the web client
+switch=WEB
+order=5
+image=WEB_IMAGE
+image_default=anotherim-js-web:0.10.6
+# the same file with every server and on every host of a cluster: it asks nothing of the server
+compose_ejabberd=compose.web.yaml
+compose_ejabberd_cluster=compose.web.yaml
+compose_prosody=compose.web.yaml
+compose_openfire=compose.web.yaml
+name=web host the web client: your TLS proxy to 127.0.0.1:WEB_PORT, 5446 by default (docs/web.md)
+domains=all
+# where the server's WebSocket is on 5443 (env.sh here writes it into host-meta)
+websocket_ejabberd=websocket
+websocket_prosody=websocket
+websocket_openfire=ws/

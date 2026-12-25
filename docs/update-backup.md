@@ -185,6 +185,7 @@ update` stops at it. Build it anew, then `make up`.
 | apushd | `APUSHD_IMAGE` | `apushd:0.6.0-rc2` |
 | tackygram | `TACKYGRAM_IMAGE` | `tackygram:0.7.0-rc2` |
 | MUX | `MUX_IMAGE` | `mux:0.4.0-rc2` |
+| the web client | `WEB_IMAGE` | `anotherim-js-web:0.10.6` |
 | deltagram, matrigram | `DELTAGRAM_IMAGE`, `MATRIGRAM_IMAGE` | none yet ([not-yet.md](not-yet.md)) |
 | PostgreSQL 17 | `POSTGRES_IMAGE` | Docker's own, 17.12 by digest |
 | the TURN server of Prosody and Openfire | `TURN_IMAGE` | ProcessOne's eturnal 1.12.3 by digest |
