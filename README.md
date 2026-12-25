@@ -223,7 +223,7 @@ part of it. Rows with (1) ran on 20261225.0 or .1; what changed since is in
 | | ejabberd 26.12 | Prosody 13 | Openfire (experimental) <!-- OPENFIRE-STATE --> |
 |---|---|---|---|
 | one person's day | **NN/0** | **90/0** | **133/0** |
-| MUX and Telegram at once | **NN/0** | in the first row | in the first row |
+| MUX and Telegram at once | **44/0** | in the first row | in the first row |
 | pushes | **NN/0** | in the first row | in the first row |
 | guests | **61/0** | in the first row | in the first row |
 | the limit on files, deleting them | **64/0**, two nodes **15/0** | **58/0** | **58/0** |
