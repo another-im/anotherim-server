@@ -183,6 +183,10 @@ for m in SCRAM-SHA-1 SCRAM-SHA-256 SCRAM-SHA-512; do
 done
 check "PLAIN is refused, over both" eval 'matches "^sasl PLAIN: refused" && matches "^sasl2 PLAIN: refused"'
 check "XEP-0474's hash, where the server gives one, is the list's" eval '! matches "ANOTHER list"'
+out=$(c openlist bob@$DOMAIN secret-bob carol@$DOMAIN secret-carol)
+show
+patched 07-pubsub-empty-collection "a device list opened as Dino does it, by the server's own form sent back: a stranger can read it" \
+    has "form back: result" "a stranger reads it: result"
 if ours; then
     out=$(c noproof $DOMAIN mallory secret-mallory)
     show

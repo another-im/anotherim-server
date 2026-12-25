@@ -74,6 +74,7 @@ call each check the `<what>: <outcome>` lines it prints):
   stubcomp HOST,HOST... PORT NAME SECRET SECONDS
   offer HOST PORT DOMAIN [PLAINPORT]
   mechs HOST PORT JID PASSWORD MECHANISM...
+  openlist HOST PORT JID PASSWORD READER READERPASSWORD
   turn HOST PORT JID PASSWORD
   cinvite HOST PORT JID PASSWORD
   mammuc HOST PORT JID PASSWORD ROOM NICK
@@ -3928,6 +3929,28 @@ def mechs(host, port, jid, password, *wanted):
             s.close()
 
 
+def openlist(host, port, jid, password, reader, reader_password):
+    """An OMEMO device list opened to everybody as Dino does it: published,
+    the node's configuration form asked for and the whole of it sent back
+    with the access model `open`: `form back: <outcome>`. Then READER, who
+    is no contact, asks for the list: `a stranger reads it: <outcome>`."""
+    node, owner = "eu.siacs.conversations.axolotl.devicelist", "http://jabber.org/protocol/pubsub#owner"
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    print("publish: %s" % outcome(ask(s, "<pubsub xmlns='http://jabber.org/protocol/pubsub'><publish node='%s'><item id='current'>"
+                                      "<list xmlns='eu.siacs.conversations.axolotl'><device id='1'/></list></item></publish></pubsub>" % node, "l1", "set")), flush=True)
+    form = ask(s, "<pubsub xmlns='%s'><configure node='%s'/></pubsub>" % (owner, node), "l2")
+    x = next(form.iter("{jabber:x:data}x"))
+    fields = "".join("<field var=%s>%s</field>" % (quoteattr(f.get("var")), "".join("<value>%s</value>" % escape(v) for v in
+                     (["open"] if f.get("var") == "pubsub#access_model" else [v.text or "" for v in f.findall("{jabber:x:data}value")])))
+                     for f in x.findall("{jabber:x:data}field"))
+    print("form back: %s" % outcome(ask(s, "<pubsub xmlns='%s'><configure node='%s'><x xmlns='jabber:x:data' type='submit'>%s</x></configure></pubsub>"
+                                        % (owner, node, fields), "l3", "set")), flush=True)
+    s.close()
+    s, _ = sasl2_password(host, port, reader, reader_password, str(uuid.uuid4()))
+    print("a stranger reads it: %s" % outcome(ask(s, "<pubsub xmlns='http://jabber.org/protocol/pubsub'><items node='%s'/></pubsub>" % node, "l4", to=jid)), flush=True)
+    s.close()
+
+
 def classic(host, port, jid, password, seconds):
     """A client of the older kind: SASL (RFC 6120) with SCRAM-SHA-256, a
     stream restart, resource binding, a presence; no SASL2, no Bind 2, no
@@ -4035,6 +4058,8 @@ if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "mechs" and len(args) >= 5:
         mechs(args[0], int(args[1]), *args[2:])
+    elif cmd == "openlist" and len(args) == 6:
+        openlist(args[0], int(args[1]), *args[2:])
     elif cmd == "offer" and len(args) in (3, 4):
         offer(args[0], int(args[1]), args[2], *map(int, args[3:]))
     elif cmd in ("cinvite", "pclients", "mammuc") and len(args) == (6 if cmd == "mammuc" else 4):

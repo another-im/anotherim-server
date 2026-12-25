@@ -13,5 +13,6 @@ each one changes.
 | `04-stream-feature-providers` | lets a plugin add an element to the stream features of clients (TCP, WebSocket, BOSH), not before TLS | the guests' proof of work and the invitations' `<register/>` are announced there | no ticket found | the same |
 | `05-blocking-open-sessions` | applies an account's first block to its sessions that are open already | without it a session goes on getting everything from the blocked address until it is made anew | no ticket found | the same |
 | `06-instant-room` | saves a room made with the default configuration (XEP-0045's instant room) when rooms are persistent by default | our clients make rooms so; without it such a room, with its owner, is gone after a restart | no ticket found | the same |
+| `07-pubsub-empty-collection` | takes a node's configuration form back as the server gave it out, with no collection named | Dino opens its OMEMO device list so; it was refused, and nobody who was not a contact yet could be written to encrypted | no ticket found; main and 5.1.2 refuse it | the same |
 
 `90-sm-unacked-accessor.patch.proposed` is not applied (`../plugin/README.md`, push).

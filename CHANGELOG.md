@@ -22,6 +22,9 @@ takes this line.
   SHA-1 form: Dino says "Wrong username or password" there though it is right, and logs in once the password has been
   set again (README, "Login"; it may be the same one). Seen with a real Dino 0.5.1 on both.
   Prosody keeps one hash, SHA-256, and is as it was: Dino 0.5 cannot log in there.
+- Openfire: Dino could not send an encrypted message to somebody who was not a contact yet ("This contact does not support
+  OMEMO encryption"). Dino opens its device list to everybody by the form Openfire gives it, and Openfire refused its own
+  form. A patch of its core (`openfire/patches/07-pubsub-empty-collection`), meant for Openfire itself.
 - `make check` asks the uploads' address (`UPLOAD_URL`, by default `https://upload.<domain>/`): WRONG when nothing answers
   there. Without the TLS proxy README's "Uploads" asks for, nobody can send a file or a picture, and nothing said so.
 
