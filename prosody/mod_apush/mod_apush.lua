@@ -788,16 +788,20 @@ end
 -- The summary and the notification
 ---------------------------------------------------------------------------
 
-local seal_cache = cache.new(1000);
+local seal_cache = cache.new(10000);
+
+local function has_box(key_b64)
+	local c = seal_cache:get(key_b64);
+	return c ~= nil and c.expires >= os.time();
+end
 
 -- Sealed to the device's key. The box key is kept 10 minutes per device
 -- key (a fresh nonce per seal): making one is two X25519 in Lua, tens of
 -- milliseconds in which Prosody does nothing else.
 local function seal(key_b64, plain)
-	local now = os.time();
 	local c = seal_cache:get(key_b64);
-	if not c or c.expires < now then
-		c = { box = seal_lib.box_to(base64.decode(key_b64)), expires = now + 600 };
+	if not has_box(key_b64) then
+		c = { box = seal_lib.box_to(base64.decode(key_b64)), expires = os.time() + 600 };
 		seal_cache:set(key_b64, c);
 	end
 	return seal_lib.seal_with(c.box, plain);
@@ -883,7 +887,9 @@ local function message_key(msg)
 		end
 	end
 	if msg.attr.id then return (msg.attr.from or "") .. "\0" .. msg.attr.id end
-	return "x:" .. hashes.sha256(tostring(msg), true);
+	local same = st.clone(msg); -- to whichever device
+	same.attr.to = nil;
+	return "x:" .. hashes.sha256(tostring(same), true);
 end
 
 local function message_summary(username, account, msg, verdict)
@@ -1011,6 +1017,74 @@ local function close_window(wkey)
 	if w and w.held then
 		local h = w.held;
 		decide(h.username, h.push_info, h.msg, { trailing = true, at = h.at });
+	end
+end
+
+-- A line in a room may be for a thousand phones of this server, and a box key
+-- for each stops it for tens of milliseconds (seal): measured, the server
+-- stood still for a minute. So a push that needs a new key goes at once only
+-- when none was made just now; else it waits its turn, one key at a time and
+-- KEY_GAP between them for the server's other work. What was read or
+-- disabled meanwhile is not sent. A call never waits.
+local takes_turn; -- (username, push_info, summary) -> true: it waits
+do
+	local KEY_GAP, WAITING_MAX = 0.05, 10000;
+	local waiting, first, last = {}, 1, 0; -- first..last -> { username, identifier, summary }
+	local of = {};                         -- account\0identifier -> how many wait: its next one goes behind them
+	local is_running, is_turn = false, false;
+
+	local function give(w)
+		local push_info = registrations(w.username)[w.identifier];
+		local reg, s = push_info and push_info.apush, w.summary;
+		if not reg or is_active(session_of(w.username, w.identifier, push_info)) and s.kind ~= "callend"
+			or s.kind == "message" and read_since(reg.account, s.chat, s.t) then
+			return false;
+		end
+		local is_new = reg.key ~= nil and not has_box(reg.key);
+		send_summary(w.username, w.identifier, push_info, s);
+		return is_new;
+	end
+
+	local function next_ones()
+		for _ = 1, 50 do
+			if first > last then
+				is_running, first, last = false, 1, 0;
+				return nil;
+			end
+			local w = waiting[first];
+			waiting[first], first = nil, first + 1;
+			of[w.k] = of[w.k] > 1 and of[w.k] - 1 or nil;
+			-- an error here would end the timer, and with it all that waits
+			is_turn = true;
+			local ok, made = pcall(give, w);
+			is_turn = false;
+			if not ok then module:log("error", "apush: a waiting push to %s failed: %s", w.identifier, tostring(made)) end
+			if made then break end
+		end
+		return KEY_GAP;
+	end
+
+	function takes_turn(username, push_info, summary)
+		local reg = push_info.apush;
+		if is_turn or not reg.key or summary.kind == "call" then return false end
+		local identifier = identifier_of(push_info);
+		local k = ck(reg.account, identifier);
+		if not of[k] then
+			if has_box(reg.key) then return false end
+			if not is_running then
+				is_running = true;
+				module:add_timer(KEY_GAP, next_ones);
+				return false;
+			end
+		end
+		if last - first + 1 >= WAITING_MAX then
+			module:log("warn", "apush: a push to %s is lost: %d wait for their keys", identifier, WAITING_MAX);
+			return true;
+		end
+		last = last + 1;
+		waiting[last] = { k = k, username = username, identifier = identifier, summary = summary };
+		of[k] = (of[k] or 0) + 1;
+		return true;
 	end
 end
 
@@ -1320,7 +1394,8 @@ local function defer(username, push_info, msg, chat, ms, at)
 		local cur = deferred[dkey];
 		deferred[dkey] = nil;
 		if not cur then return end
-		if now_ms() - cur.at > deferred_max_ms then
+		-- (a second more: a line just after the typing waits all of the grace period)
+		if now_ms() - cur.at > deferred_max_ms + 1000 then
 			module:log("debug", "apush: a deferred push for %s went stale", identifier);
 			return;
 		end
@@ -1406,11 +1481,29 @@ end
 -- or archive path, a session that does not acknowledge.
 local seen = cache.new(20000); -- registration\0message key -> true
 
+local own_lines = cache.new(10000); -- account\0room\0id -> true: what the account wrote into a room (on_user_message)
+
+-- What a room sends back to its sender, from whichever device: by its id, or
+-- the address the room gave one of the account's sessions (session.apush_rooms).
+local function is_from_us(username, account, msg)
+	local room = key(msg.attr.from);
+	if not room then return false end
+	if msg.attr.id and own_lines:get(ck(account, room, msg.attr.id)) then return true end
+	for _, session in pairs(sessions_of(username)) do
+		local entered = session.apush_rooms and session.apush_rooms[room];
+		if entered and entered.as == msg.attr.from then return true end
+	end
+	return false;
+end
+
 -- at: when the stanza came (unix ms), where the caller knows.
 local function verdict_for(username, push_info, stanza, at)
 	local reg = push_info.apush;
 	local kind, msg = classify(stanza, reg.account, reg.sealed);
 	if kind == "skip" then return nil, "nothing to wake for" end
+	if kind == "message" and msg.attr.type == "groupchat" and is_from_us(username, reg.account, msg) then
+		return nil, "our own line";
+	end
 	local identifier = identifier_of(push_info);
 	if kind == "call" or kind == "message" then
 		local propose = kind == "call" and msg:get_child("propose", NS.jmi);
@@ -1502,6 +1595,10 @@ module:hook("cloud_notify/push", function (event)
 		module:log("debug", "apush: no push to %s: %s", identifier_of(push_info), tostring(why));
 		return true;
 	end
+	if takes_turn(event.username, push_info, summary) then
+		event.reason = "apush: waits for its turn to be sealed";
+		return true;
+	end
 	published:set(event.notification_stanza.attr.id, { username = event.username, push_info = push_info });
 	local payload = event.notification_payload;
 	payload:remove_children("x", xmlns_data);
@@ -1576,8 +1673,6 @@ end, 10);
 -- used holds or drops them as ever (the grace period, a read); one that
 -- merely stands there does not. A sleeping phone's are in its queue.
 
-local own_lines = cache.new(10000); -- account\0room\0id -> true: what the account wrote into a room (on_user_message)
-
 do -- a block of its own: Lua allows a file 200 local names at a time
 
 -- The account's registrations of ours, read again after PHONES_S or a
@@ -1601,7 +1696,7 @@ local function tell_phones(username, msg, wanted)
 	for identifier, push_info in pairs(phones_of(username)) do
 		local session = session_of(username, identifier, push_info);
 		if not (session and (session.push_identifier == identifier or is_active(session))) and (not wanted or wanted(push_info)) then
-			local summary, why = verdict_for(username, push_info, msg);
+			local summary, why = verdict_for(username, push_info, msg, now_ms());
 			if summary then
 				send_summary(username, identifier, push_info, summary);
 			else
@@ -1619,34 +1714,42 @@ module:hook("message/bare", function (event)
 	if username and host_sessions[username] and room_event(msg) then tell_phones(username, msg) end
 end, -0.7);
 
--- What a room sends back to its sender, from whichever device: by its id, or
--- the address one of the account's sessions entered under.
-local function is_from_us(username, account, msg, room)
-	if msg.attr.id and own_lines:get(ck(account, room, msg.attr.id)) then return true end
-	for _, session in pairs(sessions_of(username)) do
-		if session.directed and session.directed[msg.attr.from] then return true end
-	end
-	return false;
-end
-
 -- An old line, sent at a join. A room sends its history and then its
 -- subject (XEP-0045, 7.2.2): until that has come to the session any delay is
 -- history, whoever it names (an Openfire's room names the author). Later
 -- only the room's own: anybody may put another into a line of his.
+-- session.apush_rooms: room -> { entering = its subject has not come, as =
+-- the address the room says is the session's (status 110): what a session
+-- asked for may be refused, and somebody else's.
 module:hook("pre-presence/full", function (event)
 	local origin, room, t = event.origin, key(event.stanza.attr.to), event.stanza.attr.type;
 	if not room or origin.type ~= "c2s" then return end
+	local rooms = origin.apush_rooms or {};
 	if t == "unavailable" then
-		if origin.apush_entering then origin.apush_entering[room] = nil end
+		rooms[room] = nil;
 	elseif t == nil and child(event.stanza, "x", NS.muc) then
-		origin.apush_entering = origin.apush_entering or {};
-		origin.apush_entering[room] = true;
+		rooms[room] = { entering = true, as = rooms[room] and rooms[room].as };
+		origin.apush_rooms = rooms;
 	end
 end, 100);
-local function is_old_line(msg, room, entering)
+module:hook("presence/full", function (event)
+	local p = event.stanza;
+	local username, _, resource = jid_split(p.attr.to);
+	local session = username and sessions_of(username)[resource];
+	local entered = session and session.apush_rooms and session.apush_rooms[key(p.attr.from) or ""];
+	local x = entered and (p.attr.type == nil or p.attr.type == "unavailable") and child(p, "x", NS.muc_user);
+	if not x then return end
+	for status in x:childtags("status") do
+		if status.attr.code == "110" then
+			entered.as = p.attr.type == nil and p.attr.from or nil;
+			return;
+		end
+	end
+end, 10);
+local function is_old_line(msg, room, is_entering)
 	for delay in msg:childtags("delay", NS.delay) do
 		local _, _, resource = jid_split(delay.attr.from);
-		if entering and entering[room] or key(delay.attr.from) == room and not resource then return true end
+		if is_entering or key(delay.attr.from) == room and not resource then return true end
 	end
 	return false;
 end
@@ -1666,16 +1769,15 @@ module:hook("message/full", function (event)
 	local username, _, resource = jid_split(msg.attr.to);
 	if not username or not host_sessions[username] then return end
 	local session, room = sessions_of(username)[resource], key(msg.attr.from);
-	local entering = session and session.apush_entering;
-	if entering and entering[room] and msg:get_child("subject") and not msg:get_child("body") then entering[room] = nil end
+	local entered = room and session and session.apush_rooms and session.apush_rooms[room];
+	if entered and entered.entering and msg:get_child("subject") and not msg:get_child("body") then entered.entering = nil end
 	if next(phones_of(username)) == nil then return end
-	if not room or not select(3, jid_split(msg.attr.from)) or is_old_line(msg, room, entering) then return end
+	if not room or not select(3, jid_split(msg.attr.from)) or is_old_line(msg, room, entered and entered.entering) then return end
 	local kind;
 	tell_phones(username, msg, function (push_info)
 		local reg = push_info.apush;
 		kind = classify(msg, reg.account, reg.sealed);
-		return kind == "message" and filter(reg, msg) ~= nil and not is_from_us(username, reg.account, msg, room)
-			and is_known_room(username, reg, room);
+		return kind == "message" and filter(reg, msg) ~= nil and is_known_room(username, reg, room);
 	end);
 end, -0.7);
 

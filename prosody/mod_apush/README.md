@@ -114,7 +114,8 @@ stays loaded because the registrations are kept:
 - a registration of our apps at this server's own `push.<domain>` is pushed
   nothing there, since another App Server would not know it; at any other App
   Server it is pushed as every client's;
-- its `apush*` fields are stored and never sent to the App Server, on or off;
+- its `apush*` fields are stored and not sent to the App Server, on or off, but
+  for `apushTag`, which an apushd elsewhere needs;
 - a push for a component that is not connected is not sent.
 
 Switched on again, the module finds them all.
@@ -201,8 +202,18 @@ module's.
   room's occupants (`ann` in `Ann Bee`); it stops at `.` and `-`.
 - Replacing the same install's old token: mod_cloud_notify's
   `push_max_devices` (5) drops the oldest instead.
-- Prosody's own rooms for a phone whose session has ended: a room writes
-  to its occupants alone, and the module never sees such a message.
+- Prosody's own rooms for a phone whose session has ended, unless another
+  device of the account is in the room: a room writes to its occupants alone,
+  and the module never sees such a message.
+- In a room on "mentions only", with a desktop in it: a mention of a role or a
+  hat ("@moderators") rings no phone whose session is over. MUX tells of it
+  outside the room alone; the module sees names, addresses and "everybody".
+
+A push sealed to a key not used for ten minutes costs Prosody 25 to 60
+milliseconds of standstill. Many at once, a line in a large room, go one after
+the other, with 50 milliseconds for its other work between them:
+for 1,000 phones the last rings one to two minutes later. The next lines
+within ten minutes go at once. A call never waits.
 
 ## Tests
 
