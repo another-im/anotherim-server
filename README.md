@@ -214,7 +214,6 @@ with Openfire. Keep `state/<domain>/` safe: it holds every secret and key.
 
 ## Tested
 
-<!-- FINAL NUMBERS: every NN before the tag -->
 Checks passed / failed, with Podman. Bold: the whole suite of that part; plain: a
 part of it. Rows with (1) ran on 20261225.0 or .1; what changed since is in
 [CHANGELOG.md](CHANGELOG.md). (2): its own suite, on ejabberd 26.09, Prosody 13.0
@@ -228,7 +227,7 @@ and an earlier build of our Openfire.
 | guests | **61/0** | in the first row | in the first row |
 | the limit on files, deleting them | **64/0**, two nodes **15/0** | **58/0** | **58/0** |
 | the limit on a message's size | **68/0** | **73/0** | **66/0** |
-| the web client 0.11-rc2 in Chromium | **NN/0** | **NN/0** | **NN/0** |
+| the web client 0.11-rc2 in Chromium | **15/0** | **15/0** | **15/0** |
 | each container killed, every part comes back | **35/0** | **37/0** | **38/0** |
 | update from 20261225.1, and back | **33/0** | **35/0** | **33/0** |
 | parts turned on and off on a running server | **52/0** | **52/0** | **52/0** |
