@@ -41,8 +41,6 @@ esac
 #     files in a directory of that name under the first's. ejabberd names an
 #     upload service by its address and path, so each is one of its own on
 #     the one HTTP name, and an account's files go with the account;
-#   - state/<domain>/quota-exempt.yml when make env mounted it, its acl alone
-#     (the accounts the quota is not for; without it, everybody).
 conf=/opt/ejabberd/conf/ejabberd.yml
 main=${EJABBERD_CONFIG_PATH:-$conf} first= cut=
 case "${ROOMS:-}" in
@@ -73,12 +71,10 @@ if [ -n "$cut" ]; then
     case ${ROOMS:-} in mux) ! grep -q '^  mod_muc' "$main" ||
         { echo "ejabberd-entrypoint: ROOMS=mux: ejabberd.yml has no lines marked ROOMS=muc to leave out" >&2; exit 1; } ;; esac
 fi
-exempt=; [ ! -s /opt/ejabberd/conf/quota-exempt.yml ] || exempt=/opt/ejabberd/conf/quota-exempt.yml
-if [ "$main" != "$conf" ] || [ -n "$first$exempt" ]; then
+if [ "$main" != "$conf" ] || [ -n "$first" ]; then
     { echo 'include_config_file:'
       echo "  \"$main\": {}"
       [ -z "$first" ] || echo "  \"$first\": {}"
-      [ -z "$exempt" ] || printf '%s\n' "  \"$exempt\":" '    allow_only: [acl]'
     } > /tmp/ejabberd-top.yml
     export EJABBERD_CONFIG_PATH=/tmp/ejabberd-top.yml
 fi

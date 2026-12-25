@@ -21,8 +21,7 @@
 # secret, an env and a store of its own and no voice, the first domain's
 # keeping the voice, the guests and its secret, and taking the accounts of
 # a domain without rooms as its own for making rooms; the names and zones
-# follow; a quota-exempt.yml in the state
-# directory adds its compose file, and none without it.
+# follow; a quota-exempt.yml of 202612.1 in the state directory is refused.
 #
 # LIVE=1 (this tree's ejabberd.yml and entry point mounted over the
 # image's): ejabberd starts with both hosts; an account of each, by
@@ -35,8 +34,7 @@
 # account is deleted while the first's stays;
 # admin@<first>
 # is the administrator and admin@<second> is not, nor can a client register
-# it; with a quota-exempt.yml the server starts and the named account is
-# outside the quota's access rule. With MUX_IMAGE too: ROOMS=mux for the two
+# it. With MUX_IMAGE too: ROOMS=mux for the two
 # domains, each one's own MUX connected as conference.<its domain>, the
 # second without voice.
 set -euo pipefail
@@ -102,7 +100,7 @@ done
 T=three.domains.test
 key() { sed -n 's/^COMPONENT_SECRET=//p' "$1"; }
 first=$(key "$state/mux/env")
-out=$(menv ROOMS=mux ROOMS_CONVERTED=1 ROOMS_DOMAINS="$D $B")
+out=$(menv ROOMS=mux CONVERTED=1 ROOMS_DOMAINS="$D $B")
 sed 's/^/      /' <<<"$out" | grep 'rooms' | cut -c1-260
 check "ROOMS=mux beside it: a MUX of its own for the second domain, its env and a secret of its own" \
     eval 'e=$state/mux-$B/env; line $e "MUX_DOMAIN=conference.$B" && line $e "MUX_SERVER=$B" && [ -n "$(key $e)" ] && [ "$(key $e)" != "$first" ]'
@@ -136,7 +134,7 @@ check "and one that names a domain that is not the deployment's" grep -q 'elsewh
 menv ROOMS_DOMAINS= >/dev/null
 check "ROOMS_DOMAINS= : every domain has its MUX, and nobody's accounts are added to the first's policy" \
     eval '[ -f "$state/mux-$T/env" ] && ! grep -q policy-local $r && grep -q "^  mux-three-domains-test:" $r && [ "$(key "$state/mux-$B/env")" = "$second" ]'
-menv ROOMS=muc ROOMS_CONVERTED=1 >/dev/null
+menv ROOMS=muc CONVERTED=1 >/dev/null
 check "back to the server's own rooms: no compose.rooms.yaml, the map names mux.<first> alone with its secret" \
     eval '[ ! -e $r ] && ! grep -q compose.rooms "$state/compose.env" && line "$state/secrets.env" "EJABBERD_MACRO_MUX_COMPONENT={mux.$D: {password: $first}}"'
 out=$(menv ROOMS_DOMAINS="$D" || true)
@@ -149,17 +147,14 @@ for s in prosody openfire; do
     check "SERVER=$s refuses it with its reason, and nothing is written" \
         eval 'grep -q "SERVER=$s has one domain: .*SERVER=ejabberd can have more" <<<"$out" && [ ! -e "$root/state/${s:0:1}.$D" ]'
 done
-check "no quota-exempt.yml: no compose file for it" eval '! grep -q quota-exempt "$state/compose.env"'
 printf 'acl:\n  quota_exempt:\n    user:\n      - "big@%s"\n' "$D" > "$state/quota-exempt.yml"
-menv >/dev/null
-check "with state/<domain>/quota-exempt.yml: its compose file, last" grep -q '^COMPOSE_FILE=.*:compose.quota-exempt.yaml$' "$state/compose.env"
+check "with a quota-exempt.yml of 202612.1 make env stops and names quota.sh" grep -q "quota-exempt.yml is not read any more. .*quota.sh $D set <name> messages unlimited" <<<"$(menv || true)"
+rm "$state/quota-exempt.yml"
 
 if [ "$live" = 1 ]; then
     echo "--- live: $D and $B on one ejabberd"
     wipe
     menv MORE_DOMAINS=$B POW_DIFFICULTY=1 REGISTRATION_TIMEOUT=infinity | sed 's/^/      /' | cut -c1-200
-    printf 'acl:\n  quota_exempt:\n    user:\n      - "big@%s"\n' "$D" > "$state/quota-exempt.yml"
-    menv >/dev/null
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3 -subj "/CN=$D" \
         -addext "subjectAltName=$(DOMAIN=$D "$root/dns.sh" certnames | sed 's/^/DNS:/; s/ /,DNS:/g')" \
         -keyout "$state/certs/k" -out "$state/certs/c" 2>/dev/null
@@ -168,7 +163,7 @@ if [ "$live" = 1 ]; then
     ctl() { compose exec -T ejabberd ejabberdctl "$@"; }
     ready() { ctl status >/dev/null 2>&1; }
     wait_for 180 ready || { echo "ejabberd did not start"; compose logs --tail 40 ejabberd; exit 1; }
-    check "ejabberd runs with both hosts, the quota's exempt file included" eval '[ "$(ctl registered_vhosts | sort | xargs)" = "$(printf "%s\n%s\n" $D $B | sort | xargs)" ]'
+    check "ejabberd runs with both hosts" eval '[ "$(ctl registered_vhosts | sort | xargs)" = "$(printf "%s\n%s\n" $D $B | sort | xargs)" ]'
     net="container:$(compose ps -q ejabberd)"
     py() { "$ENGINE" run --rm --network "$net" -v "$here/xmpp-client.py:/c.py:ro,Z" "$PYTHON_IMAGE" python3 "$@"; }
     ctl register ann $D secret-ann >/dev/null

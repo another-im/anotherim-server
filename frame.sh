@@ -53,7 +53,6 @@ fixed_was() {   # fixed_was NAME FILE DEFAULT: what the deployment has
 }
 # fixed_check [NAME]: a fixed choice (NAME alone) given another value on a started deployment
 # is refused, before anything is written; CONVERTED=1 says the data was moved
-# (ROOMS_CONVERTED=1, the older word, for the rooms alone)
 # (a cluster's other host, made from the first one's copied state: NODE is
 # another, and its database is the first's, by address and not `postgres`)
 # Only that: the state keeps the bundled database and the first host's NODE,
@@ -69,7 +68,6 @@ fixed_check() {
     fixed_lines | while read -r _name _file _how _def _text; do
         [ "$_file" != - ] || continue
         [ -z "${1:-}" ] || [ "$_name" = "$1" ] || continue
-        [ "$_name" != ROOMS ] || [ "${ROOMS_CONVERTED:-}" != 1 ] || continue
         [ "$_name" != SQL_HOST ] || ! other_node || continue
         _was=$(fixed_was "$_name" "$_file" "$_def")
         _what=${_text%% | *} _proc=${_text#* | }

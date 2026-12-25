@@ -182,8 +182,7 @@ Its hooks in `<server>/env.sh`: `<server>_check` (refuse the settings it
 has none of; nothing written yet), `<server>_settings` (write
 `settings.env` and its other files; the secrets exist by then; read
 `$federation`: `on`, `off` or domains separated by spaces) and, optional,
-`<server>_compose` (lines for `compose.env`) and `<server>_more_files` (compose
-files beside the description's, a name a line). The image is built from
+`<server>_compose` (lines for `compose.env`). The image is built from
 `<server>/Dockerfile` by `make image SERVER=<server>`.
 
 A list for `FEDERATION` means: both directions, each domain and its

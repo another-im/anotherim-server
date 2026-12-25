@@ -47,7 +47,7 @@
 #            [PUSH_SERVICE=apushd-public PUBLIC_PUSH_DENY=...] [MUX=1]
 #            [SQL_HOST=db.example SQL_PASSWORD=... [SQL_PORT=5432] [SQL_DATABASE=ejabberd] [SQL_USER=ejabberd] [SQL_SSL=1]]
 #            [SERVER=prosody [USER_INVITES=1]] [SERVER=openfire [HEAP=512m]]
-#            [PROTOCOLS="xmpp imap"] [FEDERATION=off|"friend.example other.example"] [ROOMS=mux [ROOMS_CONVERTED=1]] [MORE_DOMAINS="b.example c.example"]
+#            [PROTOCOLS="xmpp imap"] [FEDERATION=off|"friend.example other.example"] [ROOMS=mux] [MORE_DOMAINS="b.example c.example"]
 #            [SQL_POOL=10] [MODE=cluster NODE=10.0.0.2 [SEED=10.0.0.1] UPLOAD_DIR=/srv/uploads [ERL_DIST_PORT=4370]]
 #                                      state/<domain>/, by env.sh, which lists every setting
 #   make dns DOMAIN=chat.example IP=203.0.113.7 [IP6=2001:db8::7] [DELTAGRAM=1] [NODES="ip1 ip2 ..."]

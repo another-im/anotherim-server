@@ -205,9 +205,6 @@ What the messages take by part, and trimming them now:
 | Prosody | `prosodyctl shell quota usage <name>@<domain>` | `prosodyctl shell quota trim <domain>` |
 | Openfire | `openfirectl quota <name>` | `openfirectl quota-cleanup [<name>]` |
 
-On ejabberd `quota-exempt.yml` takes accounts out of the `messages` limit:
-[settings.md](settings.md).
-
 ## Who sees the devices
 
 Each user sees their sessions, tokens and push registrations in the app, and

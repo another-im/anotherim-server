@@ -1,8 +1,0 @@
-# The accounts the quota is not for (state/<domain>/quota-exempt.yml, an
-# ejabberd configuration file with the ACL quota_exempt alone): make env
-# adds this file when that one is there, and the image's entry point then
-# includes it. Without it the quota is for every account.
-services:
-  ejabberd:
-    volumes:
-      - ./state/${DOMAIN:?}/quota-exempt.yml:/opt/ejabberd/conf/quota-exempt.yml:ro,z

@@ -51,8 +51,7 @@
 #               first domain's MUX's alone. Kept in compose.env when not muc. A change on a
 #               deployment there is leaves its rooms behind and is refused
 #               once it has started (the file `choices`: what is fixed then,
-#               and CONVERTED=1, the operator's word that the data was moved;
-#               ROOMS_CONVERTED=1 is the older word, for the rooms alone).
+#               and CONVERTED=1, the operator's word that the data was moved).
 #               ROOMS_BY_JOIN (the part's own, components/mux/env.sh): 1
 #               or 0, whether a client makes a room by entering an unused
 #               address; 1 for a deployment made new, 0 after a conversion.
@@ -568,7 +567,6 @@ else
         for f in $(hook "${c}_files"); do files=$files:$f; done
     done
     [ -z "$nodes_for" ] || files=$files:state/$DOMAIN/compose.nodes.yaml
-    for f in $(hook "${SERVER}_more_files"); do files=$files:$f; done
 fi
 {
     echo "# make env: compose's variables for this deployment (rewritten by every make env)"

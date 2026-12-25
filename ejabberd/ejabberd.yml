@@ -507,13 +507,6 @@ access_rules:
   ## (the ACL guest_names): digits alone, 16 or more. Nor the name of a
   ## role (the ACL role_names: admin and the like). mod_register's access (below) names this rule, and an
   ## invitation's registration goes through it too.
-  ## Whom the account quota is for (mod_account_quota's access): everybody
-  ## but the accounts of the ACL quota_exempt. This file has no such ACL, so
-  ## the name matches nobody; one comes with state/<domain>/quota-exempt.yml
-  ## when that file is there (the entry point includes it, its acl alone).
-  quota:
-    - deny: quota_exempt
-    - allow: all
   never_banned:
     - allow: private_addresses
   register:
@@ -825,7 +818,6 @@ modules:
   mod_account_quota:
     limit: MESSAGE_QUOTA
     uploads_limit: UPLOAD_QUOTA
-    access: quota
   ## A limit on the size and structure of a message
   ## (ejabberd/modules/mod_message_bounds): one from a client, another
   ## server or a component that is larger, has more elements or is nested

@@ -447,9 +447,7 @@ fenv SQL_HOST=db1.example.org SERVER=ejabberd ROOMS=muc MODE=single MORE_DOMAINS
 check "a fixed choice given as it is, is no change" eval '! grep -q "is fixed" <<<"$(fenv SQL_HOST=db1.example.org SERVER=ejabberd ROOMS=muc MODE=single)"'
 out=$(fenv SQL_HOST=db2.example.org CONVERTED=1)
 check "CONVERTED=1, the one word for all: the operator moved the data, the choice is taken" line "$fx/settings.env" EJABBERD_MACRO_SQL_HOST=db2.example.org
-out=$(fenv ROOMS=mux ROOMS_CONVERTED=1)
-check "ROOMS_CONVERTED=1 still does it for the rooms" line "$fx/compose.env" ROOMS=mux
-check "  and for nothing else" grep -q 'SQL_HOST is fixed' <<<"$(fenv SQL_HOST=db3.example.org ROOMS_CONVERTED=1)"
+fenv ROOMS=mux CONVERTED=1 >/dev/null
 fenv FEDERATION=off PUSH_SERVICE=apushd >/dev/null; fenv FEDERATION= >/dev/null
 check "FEDERATION= given empty is not given: a closed server stays closed" line "$fx/compose.env" FEDERATION=off
 fenv FEDERATION=on >/dev/null

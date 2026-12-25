@@ -14,7 +14,7 @@
 # the image and says what it is meant for; MUX=0 beside it is refused, and
 # a name that is no part's; a change on a deployment there is, either way,
 # is refused naming the conversion, the state as it was, and passes with
-# ROOMS_CONVERTED=1, the secret kept and the map named anew; Openfire
+# CONVERTED=1, the secret kept and the map named anew; Openfire
 # refuses it with its reason and the servers that can; make show says it;
 # ejabberd's configuration without the marked lines has no mod_muc.
 #
@@ -71,8 +71,8 @@ out=$(menv ROOMS=mux || true); echo "      $(tail -1 <<<"$out")"
 check "ROOMS=mux on a deployment that has started: refused, naming what is left behind, the conversion and the word" \
     eval 'grep -q "ROOMS is fixed once a deployment has started: this one has ROOMS=muc" <<<"$out" && grep -q "the rooms. conversion is written, not released yet" <<<"$out" && grep -q "CONVERTED=1" <<<"$out"'
 check "and nothing is changed" [ "$(cat "$state/compose.env" "$state/settings.env" "$state/mux/env"; grep MUX_COMPONENT "$state/secrets.env")" = "$before" ]
-out=$(menv ROOMS=mux ROOMS_CONVERTED=1)
-check "with ROOMS_CONVERTED=1 it is taken" line "$state/compose.env" ROOMS=mux
+out=$(menv ROOMS=mux CONVERTED=1)
+check "with CONVERTED=1 it is taken" line "$state/compose.env" ROOMS=mux
 check "MUX is conference.<domain> now, its secret the same" \
     eval 'line "$state/mux/env" "MUX_DOMAIN=conference.$D" && line "$state/mux/env" "COMPONENT_SECRET=$secret"'
 check "the server's component map names conference.<domain> with that secret" \
@@ -115,7 +115,7 @@ out=$(menv MUX=0 || true)
 check "MUX=0 beside it is refused" grep -q 'MUX=0 beside it cannot be' <<<"$out"
 out=$(menv ROOMS=muc || true)
 check "back to muc is refused the same way" grep -q 'ROOMS is fixed once a deployment has started: this one has ROOMS=mux' <<<"$out"
-menv ROOMS=muc ROOMS_CONVERTED=1 >/dev/null
+menv ROOMS=muc CONVERTED=1 >/dev/null
 check "and with the flag taken: mux.<domain> again in MUX's env and the map, the secret kept, no ROOMS line" \
     eval 'line "$state/mux/env" "MUX_DOMAIN=mux.$D" && line "$state/secrets.env" "EJABBERD_MACRO_MUX_COMPONENT={mux.$D: {password: $secret}}" && ! grep -q ROOMS "$state/compose.env" "$state/settings.env"'
 out=$(menv ROOMS=tackygram || true)

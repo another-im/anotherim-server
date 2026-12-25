@@ -34,7 +34,7 @@ deployment holds nothing you keep, start over: [install.md](install.md),
 | `ROOMS_DOMAINS` | with `ROOMS=mux` and `MORE_DOMAINS`: the domains that have rooms | all | taking out is fixed |
 | `PROTOCOLS` | a short way to the parts: `xmpp`, `imap`, `matrix`. Nothing is released behind the last two ([not-yet.md](not-yet.md)) | `xmpp` | free |
 | `NOFILE` | file descriptors of the server's container; with rootless Podman your user's hard limit at most | 524288 | free |
-| `CONVERTED` | 1, once, beside a new value of a fixed choice (`ROOMS_CONVERTED=1`: the older word, for `ROOMS`) | | not kept |
+| `CONVERTED` | 1, once, beside a new value of a fixed choice | | not kept |
 | `MOVED_FROM_01` | 1, once, in [the move from 0.1.x](move-from-0.1.md) | | not kept |
 
 ## Accounts and uploads
@@ -168,21 +168,8 @@ Keep it: it holds every secret.
 | `mux/`, `tackygram/`, `deltagram/`, `matrigram/` | each part's settings and keys |
 | `unstarted` | there until the first `make up` |
 
-You may add two more, then `make env` and `make up`:
-
-- `reserved-names`: your own list of names no client registers
-  ([accounts.md](accounts.md)).
-- `quota-exempt.yml`, ejabberd alone: accounts the quota of messages does not
-  touch, whatever limit they were given. Their files have a limit as
-  everybody's. The server starts with it. That a named account passes the quota was
-  not tried.
-
-  ```yaml
-  acl:
-    quota_exempt:
-      user:
-        - "archive@chat.example.org"
-  ```
+You may add one more, then `make env` and `make up`: `reserved-names`, your own
+list of names no client registers ([accounts.md](accounts.md)).
 
 The server's own configuration is in the image, the same everywhere:
 `ejabberd/ejabberd.yml`, `prosody/prosody.cfg.lua`,
