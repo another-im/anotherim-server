@@ -1916,5 +1916,95 @@ do
 	eq("read or disabled while it waited: not told, and all the others", table.concat(told, ","), table.concat(want, ","));
 end
 
+---------------------------------------------------------------------------
+-- What is no message, or a poor one, on every way into the module: a
+-- session's queue holds presences and iqs beside messages. An error in a
+-- hook here ends the stream or loses the push, and shows in a log alone.
+---------------------------------------------------------------------------
+do
+	for name in pairs(sessions) do sessions[name] = nil end
+	for name in pairs(hooks) do hooks[name] = nil end
+	timers = {};
+	load_module();
+	stores.cloud_notify.ann = {};
+	local told = {};
+	local desktop, asleep = session_at("desktop"), session_at("asleep");
+	sessions.desktop, sessions.asleep = desktop, asleep;
+	local info = register(asleep, "asleep", PUB);
+	asleep.hibernating = true;
+	hooks["cloud-notify-ping"] = { function (event)
+		for _, i in pairs(event.push_services) do
+			local s = push(i, nil, event.user);
+			if s then told[#told + 1] = tostring(s.id) end
+		end
+	end };
+	local MUC = "http://jabber.org/protocol/muc";
+	local function odd()
+		local all = {};
+		for _, from in ipairs { "bob@x.test/a", "room@muc.test/bob", ME, ME .. "/desktop", "x.test", "@@", "" } do
+			from = from ~= "" and from or nil;
+			for _, to in ipairs { ME, ME .. "/asleep", ME .. "/gone", "room@muc.test/me", HOST, "" } do
+				to = to ~= "" and to or nil;
+				for _, t in ipairs { "", "unavailable", "subscribe", "error", "probe" } do
+					local type = t ~= "" and t or nil;
+					all[#all + 1] = st.presence { from = from, to = to, type = type };
+					all[#all + 1] = st.presence({ from = from, to = to, type = type }):tag("x", { xmlns = MUC }):reset();
+					all[#all + 1] = st.presence({ from = from, to = to, type = type }):tag("x", { xmlns = MUC .. "#user" }):tag("status"):up():tag("status", { code = "110" }):reset();
+				end
+				for _, t in ipairs { "get", "set", "result", "error" } do
+					all[#all + 1] = st.stanza("iq", { from = from, to = to, type = t, id = "i" });
+					all[#all + 1] = st.stanza("iq", { from = from, to = to, type = t }):tag("query", { xmlns = "x:y" }):reset();
+				end
+				for _, t in ipairs { "", "chat", "groupchat", "error", "headline" } do
+					local type = t ~= "" and t or nil;
+					all[#all + 1] = st.stanza("message", { from = from, to = to, type = type });
+					all[#all + 1] = st.stanza("message", { from = from, to = to, type = type }):tag("subject"):reset();
+					all[#all + 1] = st.stanza("message", { from = from, to = to, type = type }):tag("delay", { xmlns = "urn:xmpp:delay" }):up():tag("stanza-id", { xmlns = "urn:xmpp:sid:0" }):reset();
+					all[#all + 1] = st.stanza("message", { from = from, to = to, type = type }):tag("event", { xmlns = "http://jabber.org/protocol/pubsub#event" }):tag("items", { node = "urn:xmpp:mucsub:nodes:messages" }):tag("item"):reset();
+					all[#all + 1] = st.stanza("message", { from = from, to = to, type = type }):tag("received", { xmlns = "urn:xmpp:carbons:2" }):reset();
+				end
+			end
+		end
+		all[#all + 1] = st.stanza("r", { xmlns = "urn:xmpp:sm:3" });
+		return all;
+	end
+	local broken = {};
+	local tried = 0;
+	local function try(way, f, ...)
+		tried = tried + 1;
+		local ok, err = pcall(f, ...);
+		if not ok and #broken < 3 then broken[#broken + 1] = way .. ": " .. tostring(err) end
+	end
+	local all = odd();
+	for name, list in pairs(hooks) do
+		local to = name:match("^p?r?e?%-?(%a+)/%a+$");
+		for _, f in ipairs(list) do
+			if to == "message" or to == "presence" or to == "iq" then
+				for _, s in ipairs(all) do
+					if s.name == to then
+						try(name, f, { origin = desktop, stanza = s });
+						try(name, f, { origin = { type = "s2sin", send = function () end }, stanza = s });
+					end
+				end
+			elseif name == "smacks-hibernation-stanza-queued" or name == "smacks-ack-delayed" then
+				for _, s in ipairs(all) do try(name, f, { origin = asleep, stanza = s, queue = { s } }) end
+			elseif name == "cloud_notify/push" then
+				for _, s in ipairs(all) do try(name, f, { username = "ann", push_info = info, original_stanza = s,
+					notification_stanza = st.iq { type = "set", id = "n" }, notification_payload = st.stanza "notification" }) end
+			end
+		end
+	end
+	for _, name in ipairs { "smacks-hibernation-start", "smacks-hibernation-end", "smacks-ack-delayed" } do
+		for _, f in ipairs(hooks[name] or {}) do try(name, f, { origin = asleep, queue = all }) end
+	end
+	local wrapped = wrappers["smacks-hibernation-start"];
+	try("one_wake", wrapped, function (_, e) for _, f in ipairs(hooks["smacks-hibernation-start"]) do f(e) end end, "smacks-hibernation-start", { origin = asleep, queue = all });
+	eq("presences, iqs and poor messages break no hook (" .. (tried > 3000 and "thousands" or tried) .. " tried)", table.concat(broken, "; "), "");
+	pass(200); told = {};
+	fire("smacks-hibernation-stanza-queued", { origin = asleep, stanza = st.presence { from = "bob@x.test/a", to = ME .. "/asleep" } });
+	fire("smacks-hibernation-stanza-queued", { origin = asleep, stanza = msg("dora@x.test/a", nil, { id = "after" }) });
+	eq("and the message behind a presence is told", table.concat(told, ","), "after");
+end
+
 print(string.format("%d of %d", ran - failed, ran));
 os.exit(failed == 0 and 0 or 1);
