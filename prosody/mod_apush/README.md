@@ -15,6 +15,8 @@ With this module beside mod_cloud_notify, an another.im registration gets:
   rooms (MUX) send it: in a MUC/Sub wrapper, or, when it mentions the
   member, as a XEP-0452 notification (`urn:xmpp:mmn:0`), which is a mention
   for a room on the lists or in the bookmarks;
+- the same while another device of the account is online: mod_cloud_notify
+  tells the others of archived messages alone, and those are not;
 - for an app that asks for it (`apushSealed`), a silent wake for encrypted
   messages in a room on "mentions only", whose mentions the server cannot
   read (below);

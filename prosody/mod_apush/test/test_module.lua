@@ -1413,5 +1413,89 @@ do
 	eq("nor a service of another server", why_not(info, msg("h10@x.test/r")), "pushed message");
 end
 
+---------------------------------------------------------------------------
+-- A room's message at the bare address while another device is online: it is
+-- delivered there, and not archived, so mod_cloud_notify never asks about it
+---------------------------------------------------------------------------
+do
+	for name in pairs(sessions) do sessions[name] = nil end
+	stores.cloud_notify.ann, stores.cloud_notify.eve = {}, nil;
+	local LOUNGE = "lounge@mux.test";
+	local n, told = 0, {};
+	local ping = hooks["cloud-notify-ping"];
+	hooks["cloud-notify-ping"] = { function (event)
+		for _, i in pairs(event.push_services) do
+			local s = push(i, nil, event.user);
+			if s then told[#told + 1] = i.node .. " " .. s.kind .. (s.mention and " mention" or "") .. " " .. tostring(s.id) end
+		end
+	end };
+	local function got() local t = table.concat(told, ", "); told = {}; return t end
+	local function wrapper(id, inner, room)
+		n = n + 1; room = room or LOUNGE;
+		return msg(room, "<event xmlns='http://jabber.org/protocol/pubsub#event'><items node='urn:xmpp:mucsub:nodes:messages'><item id='i" .. n .. "'>"
+			.. "<message xmlns='jabber:client' type='groupchat' from='" .. room .. "/bob' id='" .. id .. "'>" .. (inner or "<body>hi all</body>")
+			.. "</message></item></items></event>", { type = "normal" });
+	end
+	local function notice(id, room)
+		room = room or LOUNGE;
+		return msg(room, "<mentions xmlns='urn:xmpp:mmn:0'><forwarded xmlns='urn:xmpp:forward:0'><message xmlns='jabber:client' type='groupchat' from='"
+			.. room .. "/bob' id='" .. id .. "'><body>ann: look</body></message></forwarded></mentions>", { type = "normal" });
+	end
+	local function arrives(stanza) fire("message/bare", { origin = {}, stanza = stanza }); return stanza end
+	local away = session_at("away");
+	local info = register(away, "p14", PUB);   -- the phone, its session over
+	info.apush.mentions = { { chat = "names@mux.test", nick = "ann" } };
+	sessions.desktop = session_at("desktop");
+
+	arrives(wrapper "a1");
+	eq("a room's message, the desktop online outside the room: the phone is told", got(), "p14 message a1");
+	arrives(notice("a2", "names@mux.test"));
+	eq("a mention in a mentions-only room too", got(), "p14 message mention a2");
+	arrives(wrapper("a3", nil, "names@mux.test"));
+	eq("but no message there", got(), "");
+	info.apush.sealed = true;
+	arrives(wrapper("a4", "<body>[encrypted]</body><encrypted xmlns='urn:xmpp:omemo:2'><header sid='1'/><payload>eA==</payload></encrypted>"
+		.. "<mention xmlns='https://ns.another.im/hints/0' any='1'/>", "names@mux.test"));
+	eq("and an encrypted one is a sealed wake", got(), "p14 sealed a4");
+
+	-- once, whichever way comes first
+	local both = arrives(notice("b1", "two@mux.test"));
+	eq("one that is archived as well", got(), "p14 message b1");
+	eq("is not pushed again for the archive", select(2, push(info, both)), "apush: decided already");
+	both = notice("b2", "three@mux.test");
+	push(info, both);
+	arrives(both);
+	eq("nor by this way after the archive's", got(), "");
+
+	-- whom it is not for
+	arrives(msg("carl@x.test/r"));
+	eq("a contact's message is the archive's matter", got(), "");
+	arrives(msg("four@mux.test/bob", nil, { type = "groupchat" }));
+	eq("a room's message to a session in it is that session's", got(), "");
+	sessions.away = away;
+	arrives(wrapper("c1", nil, "five@mux.test"));
+	eq("the phone connected: it has the message itself", got(), "");
+	away.hibernating = true;
+	arrives(wrapper("c2", nil, "six@mux.test"));
+	eq("the phone's session sleeping: its queue's matter", got(), "");
+	sessions.away, away.hibernating = nil, nil;
+	sessions.desktop = nil;
+	prosody.hosts[HOST].sessions.ann = nil;
+	arrives(wrapper("c3", nil, "seven@mux.test"));
+	eq("no session at all: the offline way's matter", got(), "");
+	prosody.hosts[HOST].sessions.ann = { sessions = sessions };
+	sessions.desktop = session_at("desktop");
+
+	-- the desktop in the room, or answering
+	fire("pre-message/bare", { origin = sessions.desktop, stanza = msg(nil, "<composing xmlns='http://jabber.org/protocol/chatstates'/>", { to = "eight@mux.test" }) });
+	arrives(wrapper("d1", nil, "eight@mux.test"));
+	eq("the user busy in that room on the desktop: nothing at once", got(), "");
+	clock = clock + 1;
+	reads("desktop", "eight@mux.test");
+	for _ = 1, 150 do pass(1) end
+	eq("nor later, read there", got(), "");
+	hooks["cloud-notify-ping"] = ping;
+end
+
 print(string.format("%d of %d", ran - failed, ran));
 os.exit(failed == 0 and 0 or 1);

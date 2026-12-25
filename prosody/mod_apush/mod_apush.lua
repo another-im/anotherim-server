@@ -1521,6 +1521,31 @@ module:hook("smacks-ack-delayed", function (event)
 	one_wake(on_queue, event.origin, event.stanza and { event.stanza } or event.queue);
 end, 10);
 
+-- A room's message for a member with no session in the room (room_event),
+-- while the account has one elsewhere, a desktop: it is delivered there, and
+-- mod_cloud_notify tells the other devices of what mod_mam archives alone. It
+-- archives none without a body or a store hint, and these have no body (and
+-- the hint only as XEP-0452 notifications of MUX 0.4). So the phones whose
+-- session is over are told here. With no session at all the message goes the
+-- offline way, a sleeping one's is in its queue; one pushed for the archive
+-- already is `seen`. After mod_blocklist and mod_mam, before the delivery.
+module:hook("message/bare", function (event)
+	local msg = event.stanza;
+	local username = jid_split(msg.attr.to);
+	if not username or not host_sessions[username] or not room_event(msg) then return end
+	for identifier, push_info in pairs(registrations(username)) do
+		local session = push_info.apush and session_of(username, identifier, push_info);
+		if push_info.apush and not (session and (session.push_identifier == identifier or is_active(session))) then
+			local summary, why = verdict_for(username, push_info, msg);
+			if summary then
+				send_summary(username, identifier, push_info, summary);
+			else
+				module:log("debug", "apush: no push to %s for a room's message: %s", identifier, tostring(why));
+			end
+		end
+	end
+end, -0.7);
+
 ---------------------------------------------------------------------------
 -- What the user does: reads, writes, typing, answers to calls
 ---------------------------------------------------------------------------

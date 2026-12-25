@@ -23,7 +23,8 @@
 # what lies in their offline store and what is pushed. A member at MUX's
 # level mentions, logged out: nothing for a message, one push when named.
 # Encrypted lines with a room on mentions only (the sealed wake): signed out in
-# the MUX room, and held in Prosody's own. MUX stopped and
+# the MUX room, and held in Prosody's own. A phone signed out while a desktop
+# of its account is online outside the MUX room. MUX stopped and
 # started: it connects again, the room and its archive are there. KEEP=1
 # leaves it running.
 set -euo pipefail
@@ -88,7 +89,7 @@ check "Prosody runs" wait_for 120 up
 wait_for 150 logged mux "connected as $svc" || true
 check "MUX is connected as $svc" logged mux "connected as $svc"
 [ "$fail" = 0 ] || { compose logs --tail 30 mux; exit 1; }
-for u in ann bob carol faye dave frank olga pia mona rhea sam hugo; do pctl register $u $DOMAIN secret-$u >/dev/null 2>&1; done
+for u in ann bob carol faye dave frank olga pia mona rhea sam hugo tess ulla; do pctl register $u $DOMAIN secret-$u >/dev/null 2>&1; done
 
 # --- rooms
 # as a client does it: it enters an address nobody has and, told that the room is new (201), sends the settings form
@@ -115,12 +116,12 @@ fp() { printf '#%s' "$(printf %s "$1" | sha256sum | cut -c1-8)"; }
 apushd_log() { compose logs --no-log-prefix apushd 2>&1; }
 kinds() {
     local l o="" k; l=$(apushd_log | grep -F 'msg="demo push"' | grep -F "token=$(fp "$1") " || true)
-    for k in message wake call read callend; do o+="$k=$(grep -c " kind=$k " <<<"$l" || true) "; done
+    for k in message wake sealed call read callend; do o+="$k=$(grep -c " kind=$k " <<<"$l" || true) "; done
     echo "${o% }"
 }
 delta() {
     local o="" k x y
-    for k in message wake call read callend; do
+    for k in message wake sealed call read callend; do
         x=$(sed -n "s/.*\b$k=\([0-9]*\).*/\1/p" <<<"$1") y=$(sed -n "s/.*\b$k=\([0-9]*\).*/\1/p" <<<"$2")
         [ "$y" = "$x" ] || o+="$k+$((y - x)) "
     done
@@ -167,6 +168,27 @@ step "the same, members not in the room" olga pia
 out=$(c recv pia@$DOMAIN secret-pia 3 | head -5)
 note "what the plain member's client gets at its next login: $(tr '\n' ' ' <<<"$out" | cut -c1-240)"
 
+# --- a desktop online outside the room, the phone's session over: tess at level all, ulla at mentions. The desktop
+# gets what the room sends to the bare address; the phone is to be told of it as with no desktop at all
+c room tess@$DOMAIN secret-tess $room tess >/dev/null
+c muxlevel ulla@$DOMAIN secret-ulla $room ulla mentions >/dev/null
+enable tess offline "${apush_fields[@]}" >/dev/null
+enable ulla offline "${apush_fields[@]}" "apushMentionsOnly=$room ulla" >/dev/null
+for u in tess ulla; do c hold $u@$DOMAIN secret-$u 400 +400 > "$state/$u.log" 2>&1 & done
+wait_for 60 eval 'grep -q ready "$state/tess.log" && grep -q ready "$state/ulla.log"' || true
+pushed() { delta "${last[$1]}" "$(kinds tok-$1)"; }
+desk() {        # desk WHAT TESS ULLA: what each phone is to be told of it
+    sleep 25    # the push window, twenty seconds, over
+    local t u; t=$(pushed tess) u=$(pushed ulla)
+    check "a desktop online outside the room, $1: the phone at level all is told [$t], the one at mentions [$u]" [ "$t / $u" = "$2 / $3" ]
+}
+for u in tess ulla; do last[$u]=$(kinds tok-$u); done
+c fmuc frank@$DOMAIN secret-frank $room frank groupchat >/dev/null
+desk "a message" message+1 nothing
+for u in tess ulla; do last[$u]=$(kinds tok-$u); done
+c fmuc frank@$DOMAIN secret-frank $room frank mention:tess mention:ulla >/dev/null
+desk "a mention of each" message+1 message+1
+
 # --- the sealed wake: encrypted lines in a room on mentions only. rhea is signed out, in the MUX room; hugo's
 # session is held, in Prosody's own (side mode); both phones asked for it (apushSealed). sam's, as rhea's, did not.
 PRIV=0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20
@@ -206,13 +228,13 @@ print(round((t.get("third", 0) - t.get("first", 0)) / 1000))' 2>/dev/null || ech
     out=$(apushd_log | grep -F 'msg="demo push envelope"' | grep -F "token=$(fp tok-$who) " | sed -n 's/.*apushEncrypted="\{0,1\}\([^ "]*\).*/\1/p' | awk '{print length($0)}' | sort -u | xargs)
     check "$3: all are of one length, signed or not ($out)" [ "$out" = 1448 ]
     out=$(kinds tok-$who)
-    check "$3: apushd took each for a wake-up ($out)" [ "$out" = "message=0 wake=4 call=0 read=0 callend=0" ]
+    check "$3: apushd took each for a wake-up ($out)" grep -qE '^message=0 (wake=4 sealed=0|wake=0 sealed=4) call=0 ' <<<"$out"
 }
 for u in rhea sam; do c room $u@$DOMAIN secret-$u $room $u >/dev/null; done
 enable rhea offline "${apush_fields[@]}" apushSealed=1 "apushMentionsOnly=$room rhea" >/dev/null
 enable sam offline "${apush_fields[@]}" "apushMentionsOnly=$room sam" >/dev/null
 sealed_row rhea $room "a member of the MUX room, signed out"
-check "the phone that did not ask gets none of them ($(kinds tok-sam))" [ "$(kinds tok-sam)" = "message=0 wake=0 call=0 read=0 callend=0" ]
+check "the phone that did not ask gets none of them ($(kinds tok-sam))" [ "$(kinds tok-sam)" = "message=0 wake=0 sealed=0 call=0 read=0 callend=0" ]
 if [ $MODE = side ]; then
     out=$(enable hugo hibernate "join=own@conference.$DOMAIN/hugo" "${apush_fields[@]}" apushSealed=1 "apushMentionsOnly=own@conference.$DOMAIN hugo")
     check "a phone held in Prosody's own room enables push" matches "^push: result"

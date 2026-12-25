@@ -84,9 +84,9 @@ make env DOMAIN=<domain> IP=<address> ROOMS=mux      # before the first make up
 | the server's own rooms on Prosody and Openfire | while the session lives or is held ([servers.md](servers.md)) |
 
 On ejabberd and Prosody, a member who joined MUX its own way and asked for
-mentions only is rung when a message names them, also after signing out. Up to
-MUX 0.3.4 one phone stays silent: one whose session has ended while another
-device of the same person is online outside the room.
+mentions only is rung when a message names them, also after signing out. On
+ejabberd, up to MUX 0.3.4, one phone stays silent: one whose session has ended
+while another device of the same person is online outside the room.
 
 ## Options of MUX
 
