@@ -39,7 +39,7 @@ seconds. While the person is active on another device pushes wait up to two
 minutes. A chat read on one device withdraws its notice on the others. A call
 answered or given up stops ringing everywhere.
 
-**Encrypted rooms on "mentions only"** (Prosody). The server cannot read
+**Encrypted rooms on "mentions only"** (ejabberd and Prosody). The server cannot read
 whom a message mentions, so it wakes the phone without a sound, and the app
 rings if the person is named. This needs an app that asks for it.
 
@@ -50,7 +50,8 @@ rings if the person is named. This needs an app that asks for it.
 - Anyone in the room can say "somebody is mentioned" falsely. No phone rings
   for it. But after ten such wakes a phone gets one in six minutes, so one
   person can make a real mention that much late.
-- `apush_sealed_window = 0` in `prosody.cfg.lua` turns it off.
+- It is turned off by `sealed_window: 0` under `mod_apush` in `ejabberd.yml`, or
+  `apush_sealed_window = 0` in `prosody.cfg.lua`.
 
 Other clients (Conversations, Monal) use their own push services through the
 server's stock XEP-0357 push. **Not tried: a real push to a phone with somebody

@@ -31,6 +31,12 @@ takes this line.
 - **Prosody: a mention in a group room (MUX) rings** a member who asked for mentions alone, also after signing out. Before,
   it never did. Still silent, with MUX up to 0.3.4: a phone whose session has ended while another device of the person is
   online outside the room.
+- **ejabberd: a phone stays in its rooms while it sleeps.** Its session is held for a day until a push the person hears
+  of. Before, any message with a text cut that to five minutes, also one that made no push, and the phone then missed
+  the mentions in rooms it had only joined. Only for our apps. It costs memory for phones that sleep in busy encrypted
+  rooms ([docs/scale.md](docs/scale.md#sleeping-phones)).
+- ejabberd in a cluster: while nodes are updated one after the other, an old node logs errors that name `seen_here` or
+  `disabled_here`. They end with the update.
 - Prosody: if reloading the guests' module fails, the guests who are in are signed out. Before, they stayed without their
   limits.
 - **Turning Telegram on or off disconnects nobody on ejabberd** any more: the server goes on running.
@@ -38,11 +44,11 @@ takes this line.
   can be made.
 - **Two accounts of one server on one phone, on Prosody:** a message in a room both are in rang for one of them only, and a
   message from a contact both have could come up to 20 seconds late for the second. Each is told now.
-- **A mention in an encrypted room rings a closed app** (Prosody). With the room on "mentions only" the phone heard nothing,
-  since the server cannot read who is mentioned. Now it wakes the phone without a sound, and the app rings if the person is
-  named. It needs an app that asks for it. When the sender's app says that somebody is mentioned the phone is woken at once,
-  else at most once a minute. `mod_apush`'s new option `apush_sealed_window` (60 seconds; 0 turns it off). See
-  [docs/push.md](docs/push.md).
+- **A mention in an encrypted room rings a closed app** (ejabberd and Prosody). With the room on "mentions only" the phone
+  heard nothing, since the server cannot read who is mentioned. Now it wakes the phone without a sound, and the app rings
+  if the person is named. It needs an app that asks for it. When the sender's app says that somebody is mentioned the
+  phone is woken at once, else at most once a minute. `mod_apush`'s new option, 60 seconds, 0 turns it off: `sealed_window`
+  on ejabberd, `apush_sealed_window` on Prosody. See [docs/push.md](docs/push.md).
 - **Our push service can be left out:** `APUSHD=0`, at any time. The server's stock push goes on, for whatever push service
   a client names, and another one can take the name `push.<domain>`. Keys and registrations stay for `APUSHD=1`
   ([docs/push.md](docs/push.md#without-our-push-service)). With ejabberd and Openfire.

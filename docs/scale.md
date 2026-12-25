@@ -73,3 +73,13 @@ PostgreSQL settings: the defaults (`enable_partition_pruning` on);
 `enable_partitionwise_aggregate` buys nothing (no query groups by the
 partition key). Keep the months ahead at 24, not more; history beyond a
 few years is better dropped by month than kept as hundreds of partitions.
+
+## Sleeping phones
+
+On ejabberd the session of an app of ours is held for a day while the phone
+sleeps, and what comes meanwhile without a loud push waits in memory: 20 to
+28 MB for 1,000 OMEMO messages of a room with 30 devices, 3 MB for 1,000
+Megolm messages (measured without a server around it). A phone is woken to
+take them once per 1,000. One that is switched off keeps up to 5,000, then
+its session ends. With many phones in busy OMEMO rooms, give the server the
+memory, or lower `resume_timeout` of `mod_push_keepalive` in `ejabberd.yml`.

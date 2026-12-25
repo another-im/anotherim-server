@@ -31,18 +31,31 @@
 %% a room this server does not have, or another server's. A push for an
 %% offline MucSub subscriber is decided in the room's own process, which
 %% cannot ask itself: there the salt is the one stored with the room
-%% (a persistent room's; a temporary room has none).
+%% (a persistent room's; a temporary room has none). So is that of a room on
+%% another node: it may be waiting for this node's decision just now (a
+%% push for its subscriber), and is asked only when it has none stored.
 -spec room_salt(binary()) -> {ok, {binary(), binary()}} | error.
 room_salt(Room) ->
+    room_salt(Room, node()).
+
+room_salt(Room, Here) ->
     #jid{luser = Name, lserver = Service} = jid:decode(Room),
     case mod_muc_admin:get_room_pid(Name, Service) of
 	Self when Self == self() ->
 	    stored_salt(Name, Service);
+	Pid when node(Pid) /= Here ->
+	    case stored_salt(Name, Service) of
+		error -> asked_salt(Pid);
+		Found -> Found
+	    end;
 	Pid ->
-	    case mod_muc_room:get_state(Pid) of
-		{ok, #state{jid = RoomJID, salt = Salt}} -> {ok, {jid:encode(RoomJID), Salt}};
-		{error, _} -> error
-	    end
+	    asked_salt(Pid)
+    end.
+
+asked_salt(Pid) ->
+    case mod_muc_room:get_state(Pid) of
+	{ok, #state{jid = RoomJID, salt = Salt}} -> {ok, {jid:encode(RoomJID), Salt}};
+	{error, _} -> error
     end.
 
 stored_salt(Name, Service) ->

@@ -47,6 +47,10 @@
 # and asked again: none; dave, whom ann blocks, asks: none. Then ann links
 # a gateway (a component, telegram.<domain>) that asks for her presence on
 # behalf of its contacts: no push for any; a stranger after it: one.
+# At the end the sealed wake: ann's phone asks for it (apushSealed), erin's does
+# not, both with the room on mentions-only; bob writes there encrypted, with
+# the sender's sign (https://ns.another.im/hints/0's <mention any=''/>) 1, 0
+# and none.
 # Exit status 0 when every check holds; KEEP=1 leaves the project running;
 # MOUNT_CONFIG=1 runs this tree's ejabberd.yml on the image.
 set -euo pipefail
@@ -122,9 +126,10 @@ done
 # a push window of 15 seconds instead of the configuration's 20, for the throttle's case
 # (5 were over before a loaded machine had counted the first push)
 window=15
+sealed_window=45     # and the sealed wake's, instead of 60
 # MOUNT_CONFIG=1: this tree's ejabberd.yml on the image, taken by the same reload
 [ "${MOUNT_CONFIG:-0}" != 1 ] || compose exec -T ejabberd sh -c 'cat >conf/ejabberd.yml' <ejabberd/ejabberd.yml
-compose exec -T ejabberd sh -c "sed -i 's/^    push_window: 20\$/    push_window: $window/' conf/ejabberd.yml &&
+compose exec -T ejabberd sh -c "sed -i 's/^    push_window: 20\$/    push_window: $window/; s/^    sealed_window: 60\$/    sealed_window: $sealed_window/' conf/ejabberd.yml &&
     grep -qx '    push_window: $window' conf/ejabberd.yml && ejabberdctl reload_config" >/dev/null
 check "mod_apush's push_window set to $window" \
     sh -c "$COMPOSE --env-file '$state/compose.env' exec -T ejabberd grep -qx '    push_window: $window' conf/ejabberd.yml"
@@ -475,13 +480,14 @@ check "her second answer: no push ($(($(envelopes | wc -l) - now)))" [ "$(envelo
 
 # The grace period between ann's devices (tests/cluster.sh has the same
 # across nodes): her laptop writes bob; what he writes meanwhile is held
-# while the laptop is there, and is one push, counting two, when it leaves.
+# while the laptop is there, and is one push, counting two, when it leaves
+# (90 seconds: on a busy machine bob's client took over 30 to start).
 sleep $((window + 1))
 holdlog=$(mktemp)
 out=$(client push localhost 5223 "dave@$DOMAIN" secret-dave "bob@$DOMAIN" Bob "push.$DOMAIN" tok-dave \
     pushModule=demo "apushEncryptionPublicKey=$pub" 2>&1 || true)
 check "dave's phone enabled push" grep -qxF enabled <<<"$out"
-client hold localhost 5223 "dave@$DOMAIN" secret-dave 30 \
+client hold localhost 5223 "dave@$DOMAIN" secret-dave 90 \
     "<message to='bob@$DOMAIN' type='chat' id='h1'><body>on the laptop</body></message>" >"$holdlog" 2>&1 &
 wait_for 30 grep -qxF ready "$holdlog" || true
 before=$(envelopes | wc -l)
@@ -489,7 +495,7 @@ client send localhost 5223 "bob@$DOMAIN" secret-bob "dave@$DOMAIN" "one" "two" >
 sleep 4
 check "dave's laptop is there, bob writes twice: no push ($(($(envelopes | wc -l) - before)))" \
     eval '! grep -qxF closed "$holdlog" && [ "$(envelopes | wc -l)" = "$before" ]'
-wait_for 40 grep -qxF closed "$holdlog" || true
+wait_for 100 grep -qxF closed "$holdlog" || true
 sleep $((window + 5))
 check "the laptop gone: one push ($(($(envelopes | wc -l) - before)))" [ "$(($(envelopes | wc -l) - before))" = 1 ]
 check "counting two" grep -q '"count":2' <<<"$(opened "$(envelopes | tail -1)")"
@@ -504,6 +510,81 @@ wait "${burst[@]}" || true
 sleep $((window + 6))
 check "three sessions' messages at once: two pushes, the second at the window's end ($(($(envelopes | wc -l) - before)))" \
     [ "$(($(envelopes | wc -l) - before))" = 2 ]
+
+# The sealed wake. What an encrypted line in a mentions-only room says the
+# server cannot read: ann's phone, which asked for it, is woken at once when
+# the sender says that somebody is mentioned (a correction too), never when he
+# says nobody, and by a line with no word of it at once and once more at the
+# window's end; erin's phone, which did not ask, is not.
+out=$(client push localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" Bob "push.$DOMAIN" tok-1 \
+    pushModule=demo "apushEncryptionPublicKey=$pub" apushSealed=1 "apushMentionsOnly=$room Ann" 2>&1 || true)
+check "ann enabled push asking for sealed wakes" grep -qxF enabled <<<"$out"
+client room localhost 5223 "erin@$DOMAIN" secret-erin "$room" Erin >/dev/null 2>&1
+client push localhost 5223 "erin@$DOMAIN" secret-erin "bob@$DOMAIN" Bob "push.$DOMAIN" tok-erin \
+    pushModule=demo "apushEncryptionPublicKey=$pub" "apushMentionsOnly=$room Erin" >/dev/null 2>&1
+sealed_line() {     # sealed_line ID CHILDREN: bob's encrypted line in the room
+    echo "<message to='$room' type='groupchat' id='$1'><body>[encrypted]</body><encrypted xmlns='urn:xmpp:omemo:2'><header sid='1'/><payload>eA==</payload></encrypted>$2<store xmlns='urn:xmpp:hints'/></message>"
+}
+sign() { echo "<mention xmlns='https://ns.another.im/hints/0' any='$1'/>"; }
+says() { client roomraw localhost 5223 "bob@$DOMAIN" secret-bob "$room" bob "$@" >/dev/null; }
+is_sealed() {       # is_sealed SUMMARY ID ANY [CHAT]: the summary and nothing else in it
+    python3 -c '
+import json, sys
+s = json.loads(sys.argv[1])
+assert isinstance(s.pop("t"), int)
+want = {"v": 2, "kind": "sealed", "account": "ann@" + sys.argv[2], "id": sys.argv[3], "any": sys.argv[4] == "true"}
+if len(sys.argv) > 5:
+    want["chat"] = sys.argv[5]
+assert s == want, s
+' "$1" "$DOMAIN" "${@:2}"
+}
+sleep $((window + 1))
+before=$(envelopes | wc -l)
+says "$(sealed_line s-one "$(sign 1)")"
+wait_for 10 eval '[ "$(envelopes | wc -l)" -gt "$before" ]' || true
+sleep 2
+check "a line whose sender says somebody is mentioned: one push ($(($(envelopes | wc -l) - before)))" [ "$(($(envelopes | wc -l) - before))" = 1 ]
+sealed=$(opened "$(envelopes | tail -1)")
+echo "      its summary: $sealed"
+check "kind sealed, the line's id, the room" is_sealed "$sealed" s-one true "$room"
+signed_size=$(envelopes | tail -1 | wc -c)
+check "apushd passed it on, as a wake-up or (0.6.0-rc2 on) a sealed one" grep -qE 'msg="demo push".*kind=(wake|sealed) sealed=true' <<<"$(compose logs --no-log-prefix apushd 2>&1 | grep 'msg="demo push"' | tail -1)"
+before=$(envelopes | wc -l)
+says "$(sealed_line s-edit "<replace xmlns='urn:xmpp:message-correct:0' id='s-one'/>$(sign 1)")"
+wait_for 10 eval '[ "$(envelopes | wc -l)" -gt "$before" ]' || true
+check "a correction with the same: one push ($(($(envelopes | wc -l) - before)))" [ "$(($(envelopes | wc -l) - before))" = 1 ]
+before=$(envelopes | wc -l)
+says "$(sealed_line s-nobody "$(sign 0)")"
+sleep 3
+check "a line that mentions nobody: no push ($(($(envelopes | wc -l) - before)))" [ "$(envelopes | wc -l)" = "$before" ]
+says "$(sealed_line s-first "")" "$(sealed_line s-second "")" "$(sealed_line s-third "")"
+wait_for 10 eval '[ "$(envelopes | wc -l)" -gt "$before" ]' || true
+n=$(($(envelopes | wc -l) - before))
+check "three lines with no word of it: one push at once ($n)" [ "$n" = 1 ]
+first=$(envelopes | sed -n "$((before + 1))p")
+check "its envelope as long as the signed one's ($signed_size)" [ "$(wc -c <<<"$first")" = "$signed_size" ]
+check "the first line's, no room named" is_sealed "$(opened "$first")" s-first false
+wait_for $((sealed_window + 10)) eval '[ "$(($(envelopes | wc -l) - before))" -gt 1 ]' || true
+sleep $((sealed_window + 2))
+n=$(($(envelopes | wc -l) - before))
+check "one more at the window's end, and no other ($n)" [ "$n" = 2 ]
+check "the newest line's" is_sealed "$(opened "$(envelopes | sed -n "$((before + 2))p")")" s-third false
+erins=0
+for e in $(envelopes | tail -4); do grep -q "\"account\":\"erin@" <<<"$(opened "$e")" && erins=$((erins + 1)); done
+check "erin's phone, which did not ask: no push ($erins)" [ "$erins" = 0 ]
+# while apushd is away: held, one wake when it is back
+before=$(envelopes | wc -l)
+compose stop -t 2 apushd >/dev/null 2>&1
+says "$(sealed_line s-away-1 "$(sign 1)")" "$(sealed_line s-away-2 "$(sign 1)")"
+sleep 5
+compose start apushd >/dev/null 2>&1
+wait_for 60 eval '[ "$(envelopes | wc -l)" -gt "$before" ]' || true
+sleep 8
+n=$(($(envelopes | wc -l) - before))
+check "two lines signed while apushd was away: one push when it is back ($n)" [ "$n" = 1 ]
+check "the newer one's" is_sealed "$(opened "$(envelopes | tail -1)")" s-away-2 true "$room"
+check "the server's log does not tell a line that mentions somebody from another" \
+    bash -c '! grep -qE "apushSealed|[{]sealed,(true|false)|\"any\"" <<<"$0"' "$(compose logs --tail 400 ejabberd 2>&1)"
 
 if [ "$fail" != 0 ]; then
     echo "--- apushd:"; compose logs --tail 20 apushd 2>&1

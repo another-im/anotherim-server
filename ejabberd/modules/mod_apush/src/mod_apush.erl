@@ -242,6 +242,30 @@
 %%% the user answered (subscribed or unsubscribed, or removed the item)
 %%% meanwhile. In memory on the account's node.
 %%%
+%%% The sealed wake. What an encrypted message says, and so whom it
+%%% mentions, the server cannot read, and a mentions-only room was silent
+%%% for a phone whose app is closed. A registration with apushSealed "1" (and
+%%% a key) is woken for such a room's encrypted messages (OMEMO 0.3 with a
+%%% payload, OMEMO 2, Megolm's https://ns.another.im/megolm/0 <event/>): the
+%%% app connects, decrypts, and rings if it is named. The sender may say in
+%%% the clear that somebody is mentioned, never whom: <mention
+%%% xmlns='https://ns.another.im/hints/0' any='1'/>. Then the wake goes at
+%%% once, also for what is no push otherwise: a
+%%% correction, a caption, a message with <no-push/>. any='0': nothing. No
+%%% sign, or another value: at once, and then one per sealed_window seconds
+%%% for all such rooms together, after ten in a row one per ?SEALED_LONG,
+%%% until a window ends with nothing in it or the app says XEP-0352
+%%% <active/> (not merely connects: each wake makes it). A registration has
+%%% ten wakes, and one more per 6 minutes (at another server's App Server
+%%% five, and one per 12), as apushd lets through; those with no sign leave
+%%% half of them to the signed. What is over it is held, and is one wake
+%%% later. What is held is
+%%% dropped when the user read the room, or the phone connected. Never for
+%%% our own message, a muted room, or a message the server can read. Outside
+%%% it is a wake-up with apushSealed beside it, "any" or "1". The account's
+%%% disco#info names https://ns.another.im/push/sealed/0; sealed_window: 0
+%%% turns it off and withdraws that. A plain wake-up is as it was.
+%%%
 %%% A cluster. A user's devices may sit on different nodes, and a push is
 %%% made where the session is or where the stanza is routed. So what is
 %%% kept in memory of an account lives on one node, the account's (a hash
@@ -265,6 +289,8 @@
 %%%                             pushed flagged quiet (libtacky#57)
 %%%   apushRead                 "1": the device withdraws a chat's notice on
 %%%                             a read push, silently (the read push)
+%%%   apushSealed               "1": woken for a mentions-only room's
+%%%                             encrypted messages (the sealed wake)
 %%%   apushNickMentions         "1": our nick written in a room's body is a
 %%%                             mention too (libtacky's muc_legacy_mentions)
 %%%
@@ -346,6 +372,7 @@
 %%%   apushKind       "voip" for a call, "wake" for a wake-up, "read" for a
 %%%                   read push, "callend" for a call-end push; absent for
 %%%                   a message and a subscription request
+%%%   apushSealed     beside "wake", a sealed wake's: "any" or "1"
 %%%   apushCollapse   a message's only: the chat's tag, so that the
 %%%                   chat's notification replaces the one before it
 %%%                   (APNs' apns-collapse-id): base64url, no padding, of
@@ -361,6 +388,12 @@
 %%%   {"v":2,"kind":"message","account":"ann@example.org",
 %%%    "chat":"bob@example.org","name":"Bob","count":3,"id":"m1",
 %%%    "t":1764979200000}
+%%% and a sealed wake's
+%%%   {"v":2,"kind":"sealed","account":"ann@example.org","id":"m1",
+%%%    "any":false,"t":1764979200000}
+%%% id the newest message's; any true when the sender said any='1', and then
+%%% also chat, the room, and name, its bookmark's. Spaces after it bring every
+%%% one to the same length.
 %%% t the server's time in unix milliseconds when the summary was made
 %%% (a message's, a mention's or a quiet one's; and the read push's, the
 %%% time of the read): a device withdraws a notice on a read push only
@@ -379,11 +412,11 @@
 -behaviour(gen_server).
 
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
--export([user_send_packet/1, user_receive_packet/1, offline_message/1, c2s_handle_send/3, c2s_handle_info/2, c2s_session_pending/1,
+-export([user_send_packet/1, user_receive_packet/1, offline_message/1, c2s_handle_send/3, keep_session/3, kept_session/3, c2s_handle_info/2, c2s_session_pending/1,
 	 c2s_session_pending_done/1, remove_user/2, push_send_notification/2, push_send_notification_off/2, roster_in_subscription/2]).
 -export([sweep/1, disco_features/5, disco_account_features/5, csi_activity/2, c2s_copy_session/2, c2s_filter_send/1, session_closed/3]).
 -export([on_owner_here/3, activity/2, busy_here/4, request_answered_here/2, subscription_request/1,
-	 call_ended_here/6, recheck_here/2, apush_notification/2, reads/2]).
+	 call_ended_here/6, recheck_here/2, seen_here/3, disabled_here/4, apush_notification/2, reads/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -include_lib("xmpp/include/xmpp.hrl").
@@ -404,6 +437,8 @@ slow_for_test(Ms) -> timer:sleep(Ms), slept.
 -define(NS_RTP, <<"urn:xmpp:jingle:apps:rtp:1">>).
 -define(NS_OMEMO_LEGACY, <<"eu.siacs.conversations.axolotl">>).
 -define(NS_APUSH, <<"https://ns.another.im/push/apush/0">>).
+-define(NS_SEALED, <<"https://ns.another.im/push/sealed/0">>).
+-define(NS_MEGOLM_EVENT, <<"https://ns.another.im/megolm/0">>).
 -define(NS_OMEMO2, <<"urn:xmpp:omemo:2">>).
 %% The notification hints (libtacky's docs/protocol/hints-0.md): <silent/>,
 %% <no-push/> and the server's #sealed-signals disco feature.
@@ -450,6 +485,9 @@ slow_for_test(Ms) -> timer:sleep(Ms), slept.
 -define(COUNTS, apush_counts).  % {account, chat} -> {count, last message}
 -define(ROOMS, apush_rooms).    % room -> {its JID as the room encodes it, salt}
 -define(QUEUED, apush_queued).  % process dictionary: the pending queue's pick
+-define(FULL, apush_full).      % process dictionary: a wake because the session's queue grows
+-define(BESIDE, apush_beside).  % process dictionary: the pending queue's other sealed lines, and by whose registration they go
+-define(WENT, apush_went).      % process dictionary: the last push decided here went: loud or sealed
 -define(TRAILING, apush_trailing). % process dictionary: sending a trailing push
 -define(SIBLING, apush_sibling_push). % process dictionary: sending a sibling's push
 -define(NOTICED, apush_noticed). % {account, chat, push LJID, node} -> ok: a message pushed there
@@ -485,6 +523,21 @@ slow_for_test(Ms) -> timer:sleep(Ms), slept.
 %% session's own, by its node), Id the session's.
 -record(apush_sibling, {us, id, primary, node, service, xdata}).
 
+%% The sealed wake: this many in a row, then the long window; and how long a
+%% registration's wakes (brake/1) are remembered.
+-define(SEALED_ROW, 10).
+-define(SEALED_LONG, timer:minutes(10)).
+-define(BRAKE_LIFE, timer:hours(2)).
+%% And when the database did not answer.
+-define(SEALED_AGAIN, timer:minutes(1)).
+%% A sleeping session is woken each time its queue has grown by this many.
+-define(QUEUE_WAKE, 1000).
+%% How long a sealed wake is held for apushd to come back.
+-define(SEALED_AWAY, timer:hours(1)).
+%% The most windows of sealed wakes an account has open at once.
+-define(SEALED_SHARE, 20).
+-define(BRAKE, apush_brake).    % {account, push LJID, node} -> when (ms) all its wakes are back
+
 %% The most windows open at once per host; past it, pushes are not held.
 -define(MAX_WINDOWS, 10000).
 %% The sweep of stale registrations: an hour after the host's process
@@ -513,6 +566,8 @@ start(Host, Opts, true) ->
     {ok, [{hook, user_send_packet, user_send_packet, 50},
 	  {hook, user_receive_packet, user_receive_packet, 50},
 	  {hook, offline_message_hook, offline_message, 50},
+	  {hook, c2s_handle_send, keep_session, 45},                 % before mod_push_keepalive's 50
+	  {hook, c2s_handle_send, kept_session, 55},                 % after it
 	  {hook, c2s_handle_send, c2s_handle_send, 60},              % after mod_stream_mgmt counted it
 	  {hook, c2s_handle_info, c2s_handle_info, 40},
 	  {hook, c2s_session_pending, c2s_session_pending, 40},      % before mod_push's 50
@@ -543,6 +598,8 @@ mod_opt_type(grace_period) ->
     econf:non_neg_int();
 mod_opt_type(push_window) ->
     econf:non_neg_int();
+mod_opt_type(sealed_window) ->
+    econf:non_neg_int();
 mod_opt_type(deferred_max) ->
     econf:non_neg_int();
 mod_opt_type(unacked_message) ->
@@ -557,7 +614,7 @@ mod_opt_type(db_type) ->
     econf:enum([mnesia, sql]).
 
 mod_options(Host) ->
-    [{enabled, true}, {grace_period, 120}, {deferred_max, 120}, {push_window, 20}, {unacked_message, 5}, {unacked_call, 2},
+    [{enabled, true}, {grace_period, 120}, {deferred_max, 120}, {push_window, 20}, {sealed_window, 60}, {unacked_message, 5}, {unacked_call, 2},
      {stale_after, 30}, {read_push, true}, {db_type, ejabberd_option:default_db(Host)}].
 
 mod_doc() ->
@@ -593,6 +650,15 @@ mod_doc() ->
 			  "latest of them is pushed when it ends, unless the user "
 			  "read or wrote there meanwhile. Calls are never held. "
 			  "'0' turns it off. The default is '20'."}},
+	       {sealed_window,
+		#{value => "Seconds",
+		  desc => "A device that asked for it (apushSealed) is woken for "
+			  "encrypted messages in its mentions-only rooms, whose "
+			  "mentions the server cannot read: at once, then once per "
+			  "this long for all these rooms together (after ten in a row "
+			  "once per 10 minutes). A message whose sender says that "
+			  "somebody is mentioned wakes it at once. '0' turns it "
+			  "all off. The default is '60'."}},
 	       {unacked_message,
 		#{value => "Seconds",
 		  desc => "A message sent to a session with stream management that "
@@ -641,6 +707,7 @@ init_tables(Host, Opts) ->
     %% pending session's resume_timeout, a day on this deployment)
     ets_cache:new(?READ_AT, [{max_size, 100000}, {life_time, timer:hours(25)},
 			     {cache_missed, false}]),
+    ets_cache:new(?BRAKE, [{max_size, 100000}, {life_time, ?BRAKE_LIFE}, {cache_missed, false}]),
     ets_cache:new(?CALLS, [{max_size, 10000}, {life_time, ?CALL_LIFE}, {cache_missed, false}]),
     ets_cache:new(?CALLS_ENDED, [{max_size, 10000}, {life_time, ?CALL_LIFE}, {cache_missed, false}]),
     ets_cache:new(?ASKED, [{max_size, 100000}, {life_time, ?ASKED_LIFE}, {cache_missed, false}]),
@@ -654,6 +721,9 @@ deferred_max_ms(Host) ->
 
 window_ms(Host) ->
     try mod_apush_opt(Host, push_window) * 1000 catch _:_ -> 0 end.
+
+sealed_ms(Host) ->
+    try mod_apush_opt(Host, sealed_window) * 1000 catch _:_ -> 0 end.
 
 mod_apush_opt(Host, Opt) ->
     gen_mod:get_module_opt(Host, ?MODULE, Opt).
@@ -672,9 +742,10 @@ user_send_packet({#iq{type = set} = IQ, #{jid := JID} = State} = Acc) ->
 			      [jid:encode(JID), jid:encode(PushJID)]),
 		    refuse(IQ, State, <<"this push service takes apush registrations only">>);
 		{false, false} ->
-		    Acc
+		    {IQ, maps:remove(apush_session, State)}
 	    end;
-	#push_disable{} = Disable ->
+	#push_disable{jid = PushJID, node = Node} = Disable ->
+	    tell_owner(key(JID), disabled_here, [JID#jid.lserver, key(JID), jid:tolower(PushJID), Node]),
 	    case disable_sibling(Disable, JID) of
 		true -> answer(IQ, State);
 		false -> Acc
@@ -726,10 +797,13 @@ is_apush(_) ->
 bind_enable(IQ, #push_enable{jid = PushJID, node = Node} = Enable, JID, State) ->
     case bind(Enable, JID) of
 	{ok, #push_enable{xdata = Bound} = Enable1} ->
+	    seen(JID, connected),
+	    %% (the session's registration is ours: keep_session/3)
+	    State1 = State#{apush_session => true},
 	    replace(JID, PushJID, Node, field(<<"pushModule">>, Bound)),
 	    case enable_sibling(Enable1, JID) of
-		true -> answer(IQ, State);
-		false -> {IQ#iq{sub_els = [Enable1]}, State}
+		true -> answer(IQ, State1);
+		false -> {IQ#iq{sub_els = [Enable1]}, State1}
 	    end;
 	{error, Text} ->
 	    refuse(IQ, State, Text)
@@ -1001,7 +1075,7 @@ disco_account_features(Acc, #jid{luser = U, lserver = S}, #jid{luser = U, lserve
 		   {result, Fs} -> Fs;
 		   empty -> []
 	       end,
-    {result, [?NS_APUSH | Features]};
+    {result, [?NS_APUSH | [?NS_SEALED || sealed_ms(S) > 0]] ++ Features};
 disco_account_features(Acc, _From, _To, _Node, _Lang) ->
     Acc.
 
@@ -1430,6 +1504,7 @@ call_answered(Msg, #jid{lserver = LServer, lresource = R} = JID) ->
 
 %% A stanza reaching one of the account's sessions (a pending one too).
 user_receive_packet({#message{} = Pkt, #{jid := JID}} = Acc) ->
+    erase(?WENT),	% what mod_push makes of it next (keep_session/3)
     call_retracted(Pkt, JID),
     Acc;
 user_receive_packet(Acc) ->
@@ -1689,8 +1764,32 @@ c2s_handle_send(#{mgmt_state := active, mgmt_stanzas_out := N, jid := JID,
 	0 -> State;
 	Ms -> arm(State, N, Ms)
     end;
+c2s_handle_send(#{mgmt_state := pending, push_enabled := true, apush_session := true, mgmt_queue := Queue} = State, _Pkt, _Result) ->
+    case p1_queue:len(Queue) of
+	N when N > 0, N rem ?QUEUE_WAKE == 0 -> queue_wake(State);
+	_ -> ok
+    end,
+    State;
 c2s_handle_send(State, _Pkt, _Result) ->
     State.
+
+%% What makes no loud push leaves a sleeping session its day
+%% (keep_session/3), and is queued for it meanwhile: some 24 MB for 1000
+%% OMEMO lines of a room of 30 devices, and past 5000 stanzas
+%% (max_ack_queue) mod_stream_mgmt ends the session, and the phone is out of
+%% its rooms. A registration that is woken sealed is woken for it, once per
+%% 1000: it connects and takes them. The brake counts it as a wake for a line
+%% with no sign; with the brake on none goes, the phone was woken just before.
+queue_wake(#{jid := #jid{luser = LUser, lserver = LServer}} = State) ->
+    case registrations(State) of
+	{own, [{_, _, _, X} = Client]} ->
+	    put(?FULL, true),
+	    try wants_sealed(X, LServer) andalso mod_push:notify(LUser, LServer, [Client], none, recv)
+	    after erase(?FULL)
+	    end;
+	_ ->
+	    ok
+    end.
 
 %% A session marked away for want of an ack (unacked/2) is active again
 %% once the client has acknowledged all that was pushed.
@@ -1714,7 +1813,8 @@ c2s_handle_info(State, _Info) ->
     State.
 
 %% `call`, `message` or `none`: what a stanza to the session is worth
-%% checking for.
+%% checking for; a `change` counts only for a registration that is woken for
+%% it, which unacked/2 looks at (no database is asked for a stanza sent).
 ack_kind(#message{meta = Meta} = Pkt, JID) ->
     Account = key(JID),
     IsEcho = case Meta of
@@ -1722,7 +1822,7 @@ ack_kind(#message{meta = Meta} = Pkt, JID) ->
 		 _ -> false
 	     end,
     case not IsEcho andalso misc:unwrap_carbon(Pkt) == Pkt andalso event(Pkt, Account) of
-	{Kind, _} when Kind == call; Kind == message -> Kind;
+	{Kind, _} when Kind == call; Kind == message; Kind == change -> Kind;
 	_ -> none
     end;
 %% the queue holds every stanza sent: iq results and presences too
@@ -1731,7 +1831,7 @@ ack_kind(_Pkt, _JID) ->
 
 unacked_ms(_Host, none) -> 0;
 unacked_ms(Host, call) -> opt_ms(Host, unacked_call);
-unacked_ms(Host, message) -> opt_ms(Host, unacked_message).
+unacked_ms(Host, _) -> opt_ms(Host, unacked_message).
 
 opt_ms(Host, Opt) ->
     try mod_apush_opt(Host, Opt) * 1000 catch _:_ -> 0 end.
@@ -1754,25 +1854,33 @@ arm(State, N, Ms) ->
 %% pushed before, in the order sent.
 unacked(#{mgmt_state := active, mgmt_queue := Queue, jid := JID} = State, N) ->
     Done = maps:get(apush_pushed, State, -1),
-    Due = [queued(E) || {Num, _, P} = E <- p1_queue:to_list(Queue), Num =< N, Num > Done,
-			ack_kind(P, JID) /= none],
-    case Due of
+    case [{Kind, queued(E)} || {Num, _, P} = E <- p1_queue:to_list(Queue), Num =< N, Num > Done,
+			       Kind <- [ack_kind(P, JID)], Kind /= none] of
 	[] ->
 	    State;
-	_ ->
+	Late ->
 	    #jid{luser = LUser, lserver = LServer} = JID,
-	    %% marked away first, whether it has a registration or not: what
-	    %% the user did on this session no longer holds the account's
-	    %% other devices (held/3), and these pushes are not held by it
-	    State1 = mark_away(State),
-	    case registrations(State1) of
-		[] ->
-		    ok;
-		Clients ->
-		    ?DEBUG("~B stanza(s) to ~ts not acknowledged: pushed", [length(Due), jid:encode(JID)]),
-		    [mod_push:notify(LUser, LServer, clients(Clients, P), P, recv) || P <- Due]
-	    end,
-	    State1#{apush_pushed => N}
+	    {Whose, Clients} = case registrations(State) of [] -> {own, []}; Found -> Found end,
+	    Pkts = [P || {_, P} <- Late],
+	    Sealed = [{C, sealed_lines(X, JID, Pkts)} || {_, _, _, X} = C <- Clients],
+	    case lists:any(fun({Kind, _}) -> Kind /= change end, Late) orelse lists:any(fun({_, Lines}) -> Lines /= [] end, Sealed) of
+		false ->
+		    State;	% changes only, and nobody here is woken for one
+		true ->
+		    %% marked away first, whether it has a registration or not: what
+		    %% the user did on this session no longer holds the account's
+		    %% other devices (held/3), and these pushes are not held by it
+		    State1 = mark_away(State),
+		    ?DEBUG("~B stanza(s) to ~ts not acknowledged", [length(Pkts), jid:encode(JID)]),
+		    [begin
+			 erase(?WENT),
+			 [mod_push:notify(LUser, LServer, clients({Whose, [C]}, P), P, recv)
+			  || {Kind, P} <- Late, Kind /= change, not lists:keymember(P, 3, Lines)],
+			 %% one wake for all the sealed lines, none beside another push
+			 erase(?WENT) /= undefined orelse one_wake(JID, C, newest(Lines))
+		     end || {C, Lines} <- Sealed],
+		    State1#{apush_pushed => N}
+	    end
     end;
 unacked(State, _N) ->
     State.
@@ -1819,14 +1927,15 @@ clients({free, Cs}, _Pkt) -> Cs.
 %% mentions-only room) goes before one it would drop, so a muted chat's
 %% message neither stands for the queue nor hides a real one behind it.
 c2s_session_pending(#{push_enabled := true, mgmt_queue := Queue, jid := JID} = State) ->
+    erase(?WENT),
     Account = key(JID),
-    Passes = case registrations(State) of
-		 {own, [{_, _, _, Reg} | _]} ->
-		     Now = erlang:system_time(second),
-		     fun(M) -> lists:member(filter(Reg, M, Now), [push, mention, quiet]) end;
-		 _ ->
-		     fun(_) -> true end
-	     end,
+    {Filter, Client} = case registrations(State) of
+			   {own, [{_, _, _, Reg} = Own | _]} ->
+			       Now = erlang:system_time(second),
+			       {fun(M) -> filter(Reg, M, Now) end, Own};
+			   _ ->
+			       {fun(_) -> push end, none}
+		       end,
     Done = maps:get(apush_pushed, State, -1),
     %% nor a message the user read or wrote the chat after (read_since/3)
     Queued = [queued(E) || {Num, _, P} = E <- p1_queue:to_list(Queue), Num > Done,
@@ -1839,36 +1948,111 @@ c2s_session_pending(#{push_enabled := true, mgmt_queue := Queue, jid := JID} = S
 		       false -> none
 		   end
 	   end,
-    Pick = case Find(fun(P) -> element(1, event(P, Account)) == call end) of
-	       none ->
-		   %% a message the registration lets through, else one with
-		   %% the no-push hint (one of a room's that may still mention
-		   %% us) only when there is no other
-		   Message = fun(Wanted) ->
-				     Find(fun(P) -> case event(P, Account) of
-							{message, M} -> Wanted(M);
-							_ -> false
-						    end
-					  end)
-			     end,
-		   case Message(Passes) of
-		       none ->
-			   case Message(fun(M) -> not is_no_push(M) end) of
-			       none -> Message(fun(_) -> true end);
-			       Msg -> Msg
-			   end;
-		       Msg -> Msg
-		   end;
+    Message = fun(Wanted) ->
+		      Find(fun(P) -> case event(P, Account) of
+					 {message, M} -> Wanted(M);
+					 _ -> false
+				     end
+			   end)
+	      end,
+    Loud = case Find(fun(P) -> element(1, event(P, Account)) == call end) of
+	       none -> Message(fun(M) -> lists:member(Filter(M), [push, mention, quiet]) end);
 	       Call -> Call
 	   end,
+    Sealed = case Client of
+		 none -> [];
+		 {_, _, _, X} -> newest(sealed_lines(X, JID, Left))
+	     end,
+    {Pick, Others} = case {Loud, Sealed} of
+			 {none, [One | More]} ->
+			     {One, More};
+			 {none, []} ->
+			     %% one the registration drops; with the no-push hint (a
+			     %% room's that may still mention us) only when there is
+			     %% no other
+			     case Message(fun(M) -> not is_no_push(M) end) of
+				 none -> {Message(fun(_) -> true end), []};
+				 Msg -> {Msg, []}
+			     end;
+			 _ ->
+			     {Loud, Sealed}
+		     end,
+    Client == none orelse put(?BESIDE, {Others, Client}),
     put(?QUEUED, Pick),
     mark_away(State);
 c2s_session_pending(State) ->
     mark_away(State).
 
+%% The pick did not go: the grace period or a window holds it, and it may be
+%% dropped yet, or the brake, or its App Server is away. The sealed lines
+%% beside it are not told by it, so each goes by itself, held in its turn,
+%% until one does go: that wakes the device for all.
 c2s_session_pending_done(State) ->
     erase(?QUEUED),
+    Went = erase(?WENT),
+    case {Went, erase(?BESIDE), State} of
+	{undefined, {Others, Client}, #{jid := JID}} -> one_wake(JID, Client, Others);
+	_ -> ok
+    end,
+    case Went of
+	loud -> State;
+	_ -> hold_session(State)
+    end.
+
+%% mod_push_keepalive holds a session with push for a day (resume_timeout),
+%% and gives it stream management's five minutes again at the first message
+%% with a body, whether that is pushed or not. In a room the phone only
+%% joined it is an occupant for as long as its session is held: one line
+%% that mentions nobody, and the mention an hour later reached no one. So
+%% for a session whose registration is ours only a push the user hears of
+%% ends the day: a sealed wake, a muted chat's message, one a window holds
+%% do not (as Prosody's module does). The day itself is not made longer.
+%% The session going pending with such a message in its queue: held for the
+%% day as mod_push_keepalive would with nothing in it.
+hold_session(#{push_enabled := true, apush_session := true, push_resume_timeout := T, mgmt_queue := Queue} = State)
+  when T /= undefined, not is_map_key(push_resume_timeout_orig, State) ->
+    (mod_push_keepalive:c2s_session_pending(State#{mgmt_queue => p1_queue:new()}))#{mgmt_queue => Queue};
+hold_session(State) ->
     State.
+
+%% And a stanza to a pending session: what mod_push_keepalive would give it
+%% five minutes by is out of its sight while it looks at the stanza.
+keep_session(#{push_enabled := true, apush_session := true, mgmt_state := pending, push_resume_timeout_orig := T} = State, _Pkt, _Result) ->
+    case erase(?WENT) of
+	loud -> State;
+	_ -> maps:remove(push_resume_timeout_orig, State#{apush_kept => T})
+    end;
+keep_session(State, _Pkt, _Result) ->
+    State.
+
+kept_session(#{apush_kept := T} = State, _Pkt, _Result) ->
+    maps:remove(apush_kept, State#{push_resume_timeout_orig => T});
+kept_session(State, _Pkt, _Result) ->
+    State.
+
+%% The registration's device woken for one of Pkts: each goes by itself, held
+%% in its turn, until one does go.
+one_wake(#jid{luser = LUser, lserver = LServer}, Client, Pkts) ->
+    lists:any(fun(Pkt) ->
+		      mod_push:notify(LUser, LServer, [Client], Pkt, recv),
+		      erase(?WENT) /= undefined
+	      end, Pkts).
+
+%% Of the stanzas those that wake the registration sealed, {Any, Chat,
+%% Stanza} each; nothing is looked at for one that did not ask.
+sealed_lines(Reg, #jid{lserver = LServer} = JID, Pkts) ->
+    Account = key(JID),
+    Now = erlang:system_time(second),
+    [{Any, chat(Msg), P} || wants_sealed(Reg, LServer), P <- Pkts,
+			    {Kind, Msg} <- [event(P, Account)], Kind == message orelse Kind == change,
+			    {sealed, Any} <- [filter(Reg, Msg, Now)]].
+
+%% The newest of each chat, the signed ones first, the newest first.
+newest(Lines) ->
+    [P || Any <- [true, false],
+	  {_, P} <- lists:foldl(fun({A, Chat, P}, Seen) when A == Any -> [{Chat, P} | lists:keydelete(Chat, 1, Seen)];
+				   (_, Seen) -> Seen
+				end, [], Lines)].
 
 %%--------------------------------------------------------------------
 %% A push
@@ -1883,7 +2067,9 @@ push_send_notification(#iq{to = #jid{lserver = Service}, sub_els = [#pubsub{publ
     case {is_apush(Reg), is_push_service(Service), is_away(Service)} of
 	{true, _, _} ->
 	    push_siblings(IQ, Pkt),
-	    on_owner(field(<<"apushAccount">>, Reg), apush_notification, [IQ, Pkt]);
+	    Result = on_owner(field(<<"apushAccount">>, Reg), apush_notification, [IQ, Pkt]),
+	    went(Result),
+	    Result;
 	{false, _, true} ->
 	    ?INFO_MSG("No push through ~ts: it is not connected (the registration is kept)", [Service]),
 	    drop;
@@ -1919,7 +2105,8 @@ push_send_notification_off(Acc, _Pkt) ->
 %% service is back (trailing/4), or dropped once older than deferred_max.
 %% A call is parked by its id for ?CALL_HOLD, and remembered with no
 %% registration it was pushed to: its end, seen on any node, marks it
-%% ended (call_ended_here/6) and it is not sent (verdict/4). Only one with
+%% ended (call_ended_here/6) and it is not sent (verdict/4). A sealed
+%% wake's message joins the held ones. Only a call with
 %% an id: the end of another is not known here, and it would ring late. Nor
 %% is any other push held: a read push, a call-end push and a subscription
 %% request's are lost.
@@ -1928,6 +2115,12 @@ hold_away(LServer, IQ, #{kind := message, account := Account, chat := Chat}, Pkt
 hold_away(LServer, IQ, #{kind := call, account := Account, chat := Caller, id := Sid}, Pkt) when Sid /= <<>> ->
     note_ring(Account, Caller, Sid, fun(Rs) -> Rs end),
     park(LServer, IQ, Account, {call, Sid}, stamped(Pkt), away_ms(LServer, {call, Sid}));
+hold_away(LServer, #iq{to = To} = IQ, #{kind := sealed} = Summary, #message{} = Pkt) ->
+    %% for apushd alone: a name of this server's that nothing serves holds nothing
+    case is_push_service(To) of
+	true -> sealed(LServer, IQ, Summary, Pkt, {hold, away_ms(LServer, sealed)}), ok;
+	false -> lost
+    end;
 hold_away(_LServer, _IQ, _Summary, _Pkt) ->
     lost.
 
@@ -1940,6 +2133,16 @@ away_ms(_Host, {call, _}) ->
 away_ms(Host, _Chat) ->
     N = case ets:info(proc(Host), size) of undefined -> 0; Size -> Size end,
     ?AWAY_POLL + rand:uniform(N * ?AWAY_PACE + 1) - 1.
+
+%% The push just decided went, and whether the user hears of it: a sealed
+%% wake says so in its form (notification/2).
+went(#iq{sub_els = [#pubsub{publish = #ps_publish{items = [#ps_item{sub_els = [#push_notification{xdata = X}]}]}}]}) ->
+    put(?WENT, case field(<<"apushKind">>, X) of
+		   <<"wake">> -> sealed;
+		   _ -> loud
+	       end);
+went(drop) ->
+    ok.
 
 %% A service under one of this server's hosts (push.<domain>, a component)
 %% with no route now. A remote one goes over s2s and is left alone.
@@ -2025,7 +2228,7 @@ apush_notification(#iq{from = #jid{lserver = LServer}, to = #jid{lserver = Servi
 			      [maps:get(kind, Summary), Service, case Held of ok -> "held"; _ -> "dropped" end]),
 		    drop;
 		hold ->
-		    ?DEBUG("Push to ~ts (~ts) held: the chat's window is open",
+		    ?DEBUG("Push to ~ts (~ts) held: its window is open",
 			   [Account, field(<<"pushModule">>, Reg)]),
 		    drop;
 		send ->
@@ -2036,6 +2239,9 @@ apush_notification(#iq{from = #jid{lserver = LServer}, to = #jid{lserver = Servi
 		    IQ#iq{sub_els = [PubSub#pubsub{publish = Publish#ps_publish{items = [Item1]},
 						   publish_options = public(Reg)}]}
 	    end;
+	{hold, Summary, Ms} ->
+	    sealed(LServer, IQ, Summary, Pkt, {hold, Ms}),
+	    drop;
 	{defer, Chat, Ms} ->
 	    ?DEBUG("Push to ~ts (~ts) deferred ~B ms: the user is busy on another device",
 		   [Account, field(<<"pushModule">>, Reg), Ms]),
@@ -2079,11 +2285,13 @@ verdict(Account, LServer, Reg, Pkt) ->
 	    end;
 	{_, _} when Calls == <<"only">> ->
 	    {drop, <<"not a call, and the registration takes only calls">>};
-	{wake, _} when FromQueue ->
-	    {drop, <<"the queue holds nothing to wake for">>};
 	{wake, _} ->
-	    {push, #{v => 2, kind => wake, account => Account}};
-	{message, Msg} ->
+	    case get(?FULL) of
+		true -> {push, #{v => 2, kind => sealed, account => Account, any => false, t => erlang:system_time(millisecond)}};
+		undefined when FromQueue -> {drop, <<"the queue holds nothing to wake for">>};
+		undefined -> {push, #{v => 2, kind => wake, account => Account}}
+	    end;
+	{_, Msg} ->	% a message, or a change
 	    case read_since(Account, chat(Msg), arrived(Pkt)) of
 		true ->
 		    %% a push that goes late (not acknowledged, a session
@@ -2109,6 +2317,12 @@ message_verdict(Account, LServer, Reg, Msg) ->
 		    bump(Account, Chat, message_key(Msg)),
 		    {defer, Chat, Ms}
 	    end;
+	{sealed, Any} ->
+	    Summary = sealed_summary(Account, LServer, Msg, Any),
+	    case held_ms(Account, chat(Msg), field(<<"apushResource">>, Reg), LServer) of
+		0 -> {push, Summary};
+		Ms -> {hold, Summary, Ms}
+	    end;
 	Why ->
 	    {drop, Why}
     end.
@@ -2128,7 +2342,7 @@ queued({_Num, _, Pkt}) ->
 %% A message's chat and when it came, for reads/2; none for another stanza.
 read_key(Pkt, Account) ->
     case event(Pkt, Account) of
-	{message, Msg} -> {chat(Msg), arrived(Pkt)};
+	{Kind, Msg} when Kind == message; Kind == change -> {chat(Msg), arrived(Pkt)};
 	_ -> none
     end.
 
@@ -2153,7 +2367,9 @@ read_since(Account, Chat, At) ->
 
 %% What a stanza wakes the device for: an incoming call (a XEP-0353
 %% <propose/>), an incoming message with a body or an OMEMO 0.3 payload
-%% (has_content/1), or nothing (receipts, markers, chat states, key transports, errors, what
+%% (has_content/1), a `change` of a message (is_quiet_kind/1) whose sender
+%% says that somebody is mentioned (only the sealed wake's), or nothing
+%% (receipts, markers, chat states, key transports, errors, what
 %% the account sent itself). `none`, no stanza, is the keepalive's wake.
 event(none, _Account) ->
     {wake, none};
@@ -2167,10 +2383,18 @@ event(#message{} = Pkt, Account) ->
 	    if IsOwn -> {skip, Msg};
 	       IsCall -> {call, Msg};
 	       true ->
-		    case has_content(Msg) andalso not is_quiet_kind(Msg) andalso
-			(not is_no_push(Msg) orelse may_concern(Msg, Account)) of
-			true -> {message, Msg};
-			false -> {skip, Msg}
+		    case {has_content(Msg), is_quiet_kind(Msg)} of
+			{true, false} ->
+			    case not is_no_push(Msg) orelse may_concern(Msg, Account) of
+				true -> {message, Msg};
+				false -> {skip, Msg}
+			    end;
+			{true, true} ->
+			    case is_signed(Msg) of
+				true -> {change, Msg};
+				false -> {skip, Msg}
+			    end;
+			_ -> {skip, Msg}
 		    end
 	    end
     end;
@@ -2358,6 +2582,32 @@ is_caption(#message{sub_els = Els0}) ->
 is_no_push(#message{sub_els = Els}) ->
     lists:any(fun(El) -> is_any_el(El, <<"no-push">>, ?NS_PUSH_HINT) end, top(Els)).
 
+%% What the sender of an encrypted group message says in the clear of its
+%% mentions (https://ns.another.im/hints/0's <mention any=''/>): <<"1">>
+%% somebody is mentioned, <<"0">> nobody; anything else is unknown.
+any_sign(#message{sub_els = Els}) ->
+    case [fxml:get_tag_attr_s(<<"any">>, El) || El <- top(Els), is_el(El, <<"mention">>, ?NS_AIM_HINTS)] of
+	[Any | _] -> Any;
+	[] -> <<>>
+    end.
+
+%% An encrypted group message whose sender says that somebody is mentioned.
+is_signed(Msg) ->
+    Msg#message.type == groupchat andalso any_sign(Msg) == <<"1">> andalso is_encrypted(Msg).
+
+%% Whether a message with something in it (has_content/1) is one an app of
+%% ours decrypts: OMEMO 0.3 with a payload, OMEMO 2, Megolm.
+is_encrypted(#message{sub_els = Els}) ->
+    lists:any(fun(#xmlel{children = Cs} = El) ->
+		      (is_el(El, <<"encrypted">>, ?NS_OMEMO_LEGACY) andalso lists:keymember(<<"payload">>, #xmlel.name, Cs))
+			  orelse is_el(El, <<"encrypted">>, ?NS_OMEMO2) orelse is_megolm(El);
+		 (_) ->
+		      false
+	      end, top(Els)).
+
+is_megolm(El) ->
+    is_el(El, <<"event">>, ?NS_MEGOLM_EVENT) andalso fxml:get_tag_attr_s(<<"type">>, El) == <<"m.room.encrypted">>.
+
 %% Whether a message with the hint may still be for us: a room's (or its
 %% private message), which may mention us or reply to us (the filter,
 %% with the registration's nicks, decides), or a reply to the account.
@@ -2398,6 +2648,10 @@ top(Els) ->
 %% on every message has no nick of ours here, so there only the mentions
 %% that name the account or its occupant id are found. Our nick in the
 %% body counts only for a registration with apushNickMentions (libtacky#55).
+%% {sealed, Any}: a mentions-only room's message the server cannot read, to a
+%% registration that is woken for one, Any whether the sender signed it. What
+%% changes a message there (is_quiet_kind/1) comes this far signed only, and
+%% is that or nothing.
 filter(Reg, #message{from = From, type = Type, to = To} = Msg, Now) ->
     Chat = key(From),
     case not is_muc_private(Msg) andalso is_muted(Chat, values(<<"apushMuted">>, Reg), Now) of
@@ -2408,10 +2662,13 @@ filter(Reg, #message{from = From, type = Type, to = To} = Msg, Now) ->
 	    Quiet = room_nicks(<<"apushQuiet">>, Chat, Reg),
 	    Ours = Nicks ++ Quiet,
 	    Legacy = wants_nick_mentions(Reg),
-	    case {is_forwarded_mention(Msg, Chat, Ours, To) orelse mentions(Msg, Chat, Ours, key(To), Legacy), Nicks} of
+	    Change = is_quiet_kind(Msg),
+	    case {not Change andalso
+		      (is_forwarded_mention(Msg, Chat, Ours, To) orelse mentions(Msg, Chat, Ours, key(To), Legacy)), Nicks} of
 		{true, _} -> mention;
+		{false, []} when Change -> <<"a change of a message already there">>;
 		{false, _} when Nicks == [] -> quietly(is_quiet(Chat, Reg), not_quiet(Msg, Chat, Ours, key(To)));
-		{false, _} -> <<"a mentions-only room, and no mention">>
+		{false, _} -> sealed_filter(Reg, Msg, Chat, Nicks)
 	    end;
 	false ->
 	    {Room, Quiet} = case is_muc_private(Msg) of
@@ -2421,6 +2678,25 @@ filter(Reg, #message{from = From, type = Type, to = To} = Msg, Now) ->
 	    Nicks = room_nicks(<<"apushMentionsOnly">>, Room, Reg),
 	    quietly(Quiet, not_quiet(Msg, Room, Nicks, key(To)))
     end.
+
+%% A mentions-only room's message with no mention the server can see.
+sealed_filter(Reg, #message{from = #jid{lresource = Sender}, to = To} = Msg, Room, Nicks) ->
+    Sign = any_sign(Msg),
+    Signed = Sign == <<"1">>,
+    %% (the room is asked for our occupant id last: a line that wakes nobody
+    %% costs it nothing)
+    case Sign /= <<"0">> andalso wants_sealed(Reg, To#jid.lserver) andalso is_encrypted(Msg)
+	andalso (Signed orelse not (is_no_push(Msg) orelse is_caption(Msg)))
+	andalso not lists:member(Sender, Nicks) andalso not is_own(Msg, Room, key(To)) of
+	true -> {sealed, Signed};
+	false -> <<"a mentions-only room, and no mention">>
+    end.
+
+%% A registration that asked to be woken for them (apushSealed), has a key,
+%% and a server that does it (sealed_window).
+wants_sealed(Reg, Host) ->
+    lists:member(field(<<"apushSealed">>, Reg), [<<"1">>, <<"true">>])
+	andalso field(<<"apushEncryptionPublicKey">>, Reg) /= undefined andalso sealed_ms(Host) > 0.
 
 %% A registration that asked for the legacy rule: our nick written in the
 %% body is a mention too (apushNickMentions "1", libtacky's
@@ -2538,7 +2814,7 @@ is_bookmarked(#jid{luser = LUser, lserver = LServer}, Room) ->
 
 is_unreadable(#message{sub_els = Els}) ->
     lists:any(fun(#xmlel{name = <<"encrypted">>}) -> true;
-		 (El) -> is_el(El, <<"openpgp">>, <<"urn:xmpp:openpgp:0">>) orelse
+		 (El) -> is_megolm(El) orelse is_el(El, <<"openpgp">>, <<"urn:xmpp:openpgp:0">>) orelse
 			     is_el(El, <<"x">>, <<"jabber:x:encrypted">>)
 	      end, Els).
 
@@ -2799,14 +3075,16 @@ csi_activity(#{jid := #jid{lserver = S, lresource = R} = JID} = State, Word)
 	{inactive, active, Chat} when Chat /= none -> busy(S, key(JID), R, Chat);
 	_ -> ok
     end,
+    [seen(JID, active) || Word == active],
     State#{apush_csi => Word};
 csi_activity(State, _) ->
     State.
 
 %% A session resumed (XEP-0198): the CSI word the old one said last, and
-%% its last chat.
+%% its last chat. The phone is connected again (seen/2).
 c2s_copy_session(State, Old) ->
-    maps:merge(State, maps:with([apush_csi, apush_chat], Old)).
+    [seen(JID, connected) || #{jid := JID} <- [Old]],
+    maps:merge(State, maps:with([apush_csi, apush_chat, apush_session], Old)).
 
 %% The account's own XEP-0490 read position (a PEP event of its MDS node,
 %% from its bare JID), to a session that said it is not in use (XEP-0352
@@ -2852,7 +3130,7 @@ now_ms() ->
 %% something is sent and not waited for (tell_owner/3), and a decision is
 %% waited for OWNER_TIMEOUT at most, and not asked again of a node that
 %% did not answer in that time for SILENT_FOR: made here meanwhile.
--define(CONTEXT, [?QUEUED, ?TRAILING, ?SIBLING, ?READ, ?CALLEND, ?SUBSCRIBE, ?SUBSCRIBE_SENT]).
+-define(CONTEXT, [?QUEUED, ?FULL, ?TRAILING, ?SIBLING, ?READ, ?CALLEND, ?SUBSCRIBE, ?SUBSCRIBE_SENT]).
 -define(HERE, apush_here).	% process dictionary: on the account's node already
 -define(OWNER_TIMEOUT, 1000).
 -define(SILENT_FOR, 30000).
@@ -2951,15 +3229,64 @@ throttle(LServer, #iq{to = To, sub_els = [#pubsub{publish = #ps_publish{node = N
 	    catch exit:_ -> send
 	    end
     end;
+throttle(LServer, #iq{to = To, sub_els = [#pubsub{publish = #ps_publish{node = Node}}]},
+	 #{kind := sealed, account := Account}, none) ->
+    %% queue_wake/1: no line to hold, so sent or not, by the brake as one with
+    %% no sign (apushd counts it as one)
+    try gen_server:call(proc(LServer), {queue_wake, {Account, {sealed, false}, jid:tolower(To), Node}})
+    catch exit:_ -> hold
+    end;
+throttle(LServer, IQ, #{kind := sealed} = Summary, Pkt) ->
+    sealed(LServer, IQ, Summary, Pkt, case get(?TRAILING) of true -> trailing; _ -> now end);
 throttle(_LServer, _IQ, _Summary, _Pkt) ->
     send.
 
-%% The user read or wrote the chat: its windows close with nothing sent,
+%% `send` or `hold`: a sealed wake for the message Pkt. The registration has
+%% one window for the messages with no sign and one place for the signed ones
+%% the brake holds, in the table below under {sealed, Any} instead of a chat;
+%% each holds the newest message of each room. What: `now`, `trailing` (what
+%% was held, going at its window's end) or {hold, Ms} (not now, whatever the
+%% window: the grace period, an App Server away). Held when the process does
+%% not answer: a room's every line must not wake the phone.
+sealed(LServer, #iq{to = To, sub_els = [#pubsub{publish = #ps_publish{node = Node}, publish_options = Reg}]},
+       #{account := Account, any := Any}, Pkt, What) ->
+    sealed(LServer, {Account, {sealed, Any}, jid:tolower(To), Node}, field(<<"apushResource">>, Reg), Pkt, What, sealed_ms(LServer)).
+
+sealed(LServer, {Account, _, _, _} = Key, Resource, Pkt, What, Window) ->
+    Line = {chat(unwrap(Pkt, Account)), stamped(Pkt)},
+    try gen_server:call(proc(LServer), {sealed, Key, Resource, Line, What, Window})
+    catch exit:_ -> hold
+    end.
+
+%% The account's device (Resource) is connected: it fetches what its sealed
+%% wakes were held for, so none goes for that; How `active`, the app in use
+%% (XEP-0352), ends the windows too. Asked of the process only when it has one.
+seen(#jid{lserver = LServer, lresource = Resource} = JID, How) ->
+    tell_owner(key(JID), seen_here, [LServer, {key(JID), Resource}, How]).
+
+seen_here(LServer, {Account, Resource}, How) ->
+    Proc = proc(LServer),
+    case catch ets:select_count(Proc, [{sealed_rows(Account, Resource), [], [true]}]) of
+	N when is_integer(N), N > 0 -> gen_server:cast(Proc, {seen, Account, Resource, How});
+	_ -> ok
+    end.
+
+%% The registration (all of the App Server's, with no node) switched off:
+%% nothing is held for it.
+disabled_here(LServer, Account, PushLJID, Node) ->
+    gen_server:cast(proc(LServer), {disabled, Account, PushLJID, case Node of <<>> -> '_'; _ -> Node end}).
+
+sealed_rows(Account, Resource) ->
+    {{Account, {sealed, '_'}, '_', '_'}, '_', '_', {sealed, '_', Resource}}.
+
+%% The user read or wrote the chat: its windows close with nothing sent, a
+%% sealed wake is held no more for it,
 %% and its pushes the grace period deferred go. Asked of the process only
 %% when it has one.
 cancel(LServer, Account, Chat) ->
     Proc = proc(LServer),
-    case catch ets:select_count(Proc, [{{{Account, Chat, '_', '_'}, '_', '_', '_'}, [], [true]}]) of
+    case catch ets:select_count(Proc, [{{{Account, Chat, '_', '_'}, '_', '_', '_'}, [], [true]},
+				       {sealed_rows(Account, '_'), [], [true]}]) of
 	N when is_integer(N), N > 0 -> gen_server:cast(Proc, {read, Account, Chat});
 	_ -> ok
     end.
@@ -2992,7 +3319,8 @@ recheck(LServer, Account) ->
 
 recheck_here(LServer, Account) ->
     Proc = proc(LServer),
-    case catch ets:select_count(Proc, [{{{Account, '_', '_', '_'}, '_', '_', grace}, [], [true]}]) of
+    case catch ets:select_count(Proc, [{{{Account, '_', '_', '_'}, '_', '_', grace}, [], [true]},
+				       {sealed_rows(Account, '_'), [], [true]}]) of
 	N when is_integer(N), N > 0 -> gen_server:cast(Proc, {recheck, Account});
 	_ -> ok
     end.
@@ -3006,7 +3334,10 @@ proc(Host) ->
 %% Kind `window` (the push window) or `grace` (a push the grace period
 %% deferred, or one held for an App Server away: no window, a message push
 %% for the key goes out at once and takes its place). A held call's Chat is
-%% {call, Id}. Nothing is sent while the key's App Server is not connected:
+%% {call, Id}. A sealed wake's window has {sealed, Any} for the Chat, a map of
+%% rooms to their newest messages for Held, and {sealed, Row, Resource} for
+%% the Kind, Row the wakes in a row (sealed/5), 0 or below (that many) when
+%% none opened this window: what is held only waits for its time. Nothing is sent while the key's App Server is not connected:
 %% what comes due waits on.
 init([Host, _Opts]) ->
     Tab = ets:new(proc(Host), [named_table, protected, ordered_set, {read_concurrency, true}]),
@@ -3041,12 +3372,60 @@ handle_call({park, Key, Pkt, Ms}, _From, {_Host, Tab} = State) ->
 		    end
 	    end,
     {reply, Reply, State};
+handle_call({sealed, Key, Resource, {Chat, Pkt}, What, Window}, _From, {_Host, Tab} = State) ->
+    {Account, {sealed, Any}, _, _} = Key,
+    %% past an account's share of windows, or in a table half full (the other
+    %% half is the ordinary pushes'): none, and so no wake that would need one
+    Open = fun(Held, Row, Ms, Replaces) ->
+		   (Replaces orelse ets:select_count(Tab, [{sealed_rows(Account, '_'), [], [true]}]) < ?SEALED_SHARE)
+		       andalso (Replaces orelse ets:info(Tab, size) < ?MAX_WINDOWS div 2)
+		       andalso open(Tab, Key, Held, {sealed, Row, Resource}, Ms, Replaces)
+	   end,
+    %% the line that came later stays: an older one may be put back
+    With = fun(#{Chat := Old} = Held) -> case arrived(Old) > arrived(Pkt) of true -> Held; false -> Held#{Chat => Pkt} end;
+	      (Held) -> Held#{Chat => Pkt}
+	   end,
+    Reply = case {ets:lookup(Tab, Key), What} of
+		{_, trailing} when not Any ->
+		    send;	% its window is open anew already
+		{[{Key, Ref, Held, {sealed, Row, _} = Kind}], now} when Any; Row =< 0 ->
+		    %% what is held there waits for the grace period of its room
+		    %% or for the brake: only the brake holds this one too. An
+		    %% older line of this one's room needs no wake then
+		    Rest = maps:remove(Chat, Held),
+		    case brake(Key) of
+			0 when Any -> ets:insert(Tab, {Key, Ref, Rest, Kind}), send;
+			0 -> Open(Rest, 1 - Row, sealed_length(1 - Row, Window), true), send;
+			_ -> ets:insert(Tab, {Key, Ref, With(Held), Kind}), hold
+		    end;
+		{[{Key, Ref, Held, Kind}], _} ->
+		    ets:insert(Tab, {Key, Ref, With(Held), Kind}),
+		    hold;
+		{[], {hold, Ms}} ->
+		    Open(#{Chat => Pkt}, 0, Ms, false),
+		    hold;
+		{[], _} ->
+		    case brake(Key) of
+			0 when Any -> send;
+			0 -> case Open(#{}, 1, Window, false) of true -> send; false -> hold end;
+			Ms -> Open(#{Chat => Pkt}, 0, Ms, false), hold
+		    end
+	    end,
+    Reply == send andalso brake_take(Key),
+    {reply, Reply, State};
+handle_call({queue_wake, Key}, _From, State) ->
+    case brake(Key) of
+	0 -> brake_take(Key), {reply, send, State};
+	_ -> {reply, hold, State}
+    end;
 handle_call(Request, _From, State) ->
     ?WARNING_MSG("Unexpected call: ~p", [Request]),
     {reply, {error, badarg}, State}.
 
 handle_cast({read, Account, Chat}, {_Host, Tab} = State) ->
     ets:match_delete(Tab, {{Account, Chat, '_', '_'}, '_', '_', '_'}),
+    [ets:insert(Tab, {Key, Ref, maps:remove(Chat, Held), Kind})
+     || {Key, Ref, Held, Kind} <- ets:match_object(Tab, sealed_rows(Account, '_'))],
     {noreply, State};
 handle_cast({unpark, Key}, {_Host, Tab} = State) ->
     ets:match_delete(Tab, {Key, '_', '_', grace}),
@@ -3056,6 +3435,28 @@ handle_cast({recheck, Account}, {Host, Tab} = State) ->
 			  ets:delete(Tab, Key),
 			  spawn(fun() -> trailing(Host, Key, Held, grace) end)
 		  end, ets:match_object(Tab, {{Account, '_', '_', '_'}, '_', '_', grace})),
+    %% the sealed lines that only wait for their time, too
+    [begin
+	 ets:delete(Tab, Key),
+	 Held == #{} orelse sealed_close(Host, Tab, Key, Held, Kind)
+     end || {Key, _, Held, {sealed, Row, _} = Kind} <- ets:match_object(Tab, sealed_rows(Account, '_')), Row =< 0],
+    {noreply, State};
+handle_cast({seen, Account, Resource, How}, {_Host, Tab} = State) ->
+    [case How of
+	 active -> ets:delete(Tab, Key);
+	 connected -> ets:insert(Tab, {Key, Ref, #{}, Kind})
+     end || {Key, Ref, _, Kind} <- ets:match_object(Tab, sealed_rows(Account, Resource))],
+    {noreply, State};
+handle_cast({disabled, Account, PushLJID, Node}, {_Host, Tab} = State) ->
+    ets:match_delete(Tab, {{Account, {sealed, '_'}, PushLJID, Node}, '_', '_', '_'}),
+    {noreply, State};
+handle_cast({unsent, Key, Ref}, {_Host, Tab} = State) ->
+    %% no wake went at the window's end: with nothing held since it is over
+    case ets:lookup(Tab, Key) of
+	[{Key, Ref, Held, _}] when Held == #{} -> ets:delete(Tab, Key);
+	[{Key, Ref, Held, {sealed, Row, Resource}}] -> ets:insert(Tab, {Key, Ref, Held, {sealed, 1 - Row, Resource}});
+	_ -> ok
+    end,
     {noreply, State};
 handle_cast(Msg, State) ->
     ?WARNING_MSG("Unexpected cast: ~p", [Msg]),
@@ -3063,6 +3464,9 @@ handle_cast(Msg, State) ->
 
 handle_info({close, Key, Ref}, {Host, Tab} = State) ->
     case ets:lookup(Tab, Key) of
+	[{Key, Ref, Held, {sealed, _, _} = Kind}] ->
+	    ets:delete(Tab, Key),
+	    Held == #{} orelse sealed_close(Host, Tab, Key, Held, Kind);
 	[{Key, Ref, Held, Kind}] ->
 	    ets:delete(Tab, Key),
 	    {_, Chat, {_, Service, _}, _} = Key,
@@ -3096,6 +3500,58 @@ open(Tab, Key, Held, Kind, Ms, Replaces) ->
 	    true;
 	false ->
 	    false
+    end.
+
+%% A sealed wake's window ends with messages held. Its App Server away, or
+%% the brake on: they wait on. Else one wake for them, decided outside this process; the window
+%% with no sign starts anew before it, so that what comes meanwhile is held.
+sealed_close(Host, Tab, {_, {sealed, Any}, {_, Service, _}, _} = Key, Held, {sealed, Row, Resource} = Kind) ->
+    case {is_away(Service), brake(Key)} of
+	{true, _} ->
+	    Oldest = erlang:system_time(millisecond) - ?SEALED_AWAY,
+	    Young = maps:filter(fun(_, Pkt) -> arrived(Pkt) > Oldest end, Held),
+	    Young == #{} orelse not is_push_service(Service)
+		orelse open(Tab, Key, Young, Kind, away_ms(Host, sealed), true);
+	{false, Ms} when Ms > 0 ->
+	    open(Tab, Key, Held, Kind, Ms, true);
+	_ ->
+	    Next = abs(Row) + 1,
+	    Any orelse open(Tab, Key, #{}, {sealed, Next, Resource}, sealed_length(Next, sealed_ms(Host)), true),
+	    Ref = case ets:lookup(Tab, Key) of [{_, R, _, _}] -> R; [] -> none end,
+	    spawn(fun() -> sealed_trailing(Host, Key, Resource, Ref, Held) end)
+    end.
+
+%% The window after the Row-th wake in a row.
+sealed_length(Row, Window) when Row >= ?SEALED_ROW -> max(?SEALED_LONG, Window);
+sealed_length(_Row, Window) -> Window.
+
+%% The brake: 0, the registration has a wake for a message of Key's kind
+%% (signed or not), or how long until it has. apushd drops without a word
+%% what passes the limits of a device's token, so it is held here: ten, then
+%% one per 6 minutes (its measure for FCM), and at an App Server that is not
+%% this server's own, where all other servers share half of it, five, then
+%% one per 12. A few seconds more each, so that a push that was quicker than
+%% the one before does not come too early. Messages with no sign leave half
+%% of them to the signed. Kept as one time: when all of them are back.
+brake({_, {sealed, Any}, {_, Service, _}, _} = Key) ->
+    {Burst, Every} = brake_measure(Service),
+    Most = case Any of true -> Burst; false -> Burst div 2 end,
+    max(0, brake_back(Key) - now_ms() - (Most - 1) * Every).
+
+brake_take({Account, _, {_, Service, _} = PushLJID, Node} = Key) ->
+    {_, Every} = brake_measure(Service),
+    ets_cache:update(?BRAKE, {Account, PushLJID, Node}, {ok, brake_back(Key) + Every}, fun() -> ok end).
+
+brake_back({Account, _, PushLJID, Node}) ->
+    case ets_cache:lookup(?BRAKE, {Account, PushLJID, Node}) of
+	{ok, When} -> max(When, now_ms());
+	_ -> now_ms()
+    end.
+
+brake_measure(Service) ->
+    case is_push_service(Service) of
+	true -> {10, timer:seconds(365)};
+	false -> {5, timer:seconds(725)}
     end.
 
 code_change(_OldVsn, State, _Extra) ->
@@ -3158,9 +3614,77 @@ trailing_send(LServer, {Account, _Chat, PushLJID, Node}, Pkt, Kind) ->
 	    ?WARNING_MSG("No trailing push to ~ts: ~p", [Account, Err])
     end.
 
+%% One wake for the messages held (Held, by room), for the newest that still
+%% wants one: by the registration as it is stored now, its own session not
+%% active, the room not read since. A room in its grace period is held again.
+%% No wake: the process is told (Ref its window).
+sealed_trailing(LServer, {Account, {sealed, Any}, PushLJID, _} = Key, Resource, Ref, Held) ->
+    LUser = user(Account),
+    try {(gen_mod:db_mod(LServer, mod_push)):lookup_sessions(LUser, LServer, PushLJID), siblings(LUser, LServer)} of
+	{{ok, Sessions}, Siblings} ->
+	    sealed_trailing(LServer, Key, Ref, Held, Any, Sessions, Siblings)
+    catch Class:Reason ->
+	    %% the database did not answer: later again
+	    ?WARNING_MSG("No sealed wake for ~ts yet: ~p:~p", [Account, Class, Reason]),
+	    [sealed(LServer, Key, Resource, Pkt, {hold, ?SEALED_AGAIN}, 0) || Pkt <- maps:values(Held)],
+	    gen_server:cast(proc(LServer), {unsent, Key, Ref})
+    end.
+
+sealed_trailing(LServer, {Account, _, PushLJID, Node} = Key, Ref, Held, Any, Sessions, Siblings) ->
+    LUser = user(Account),
+    Active = active_ids(LUser, LServer),
+    Regs = [{X, fun(Pkt) -> mod_push:notify(LUser, LServer, [S], Pkt, recv) end}
+	    || {ID, _, N, X} = S <- Sessions, N == Node, not lists:member(ID, Active)]
+	++ [{X, fun(Pkt) -> push_sibling(LServer, Sib, Pkt) end}
+	    || #apush_sibling{id = ID, node = N, service = P, xdata = X} = Sib <- Siblings,
+	       N == Node, P == PushLJID, not lists:member(ID, Active)],
+    Newest = lists:sort(fun(A, B) -> arrived(A) >= arrived(B) end, maps:values(Held)),
+    Verdicts = [{verdict(Account, LServer, X, Pkt), Pkt, X, Send} || {X, Send} <- Regs, Pkt <- Newest],
+    case [{Send, Pkt} || {{push, #{kind := sealed, any := A}}, Pkt, _, Send} <- Verdicts, A == Any] of
+	[{Send, Pkt} | _] ->
+	    put(?TRAILING, true),
+	    Send(Pkt);
+	[] ->
+	    [sealed(LServer, Key, field(<<"apushResource">>, X), Pkt, {hold, Ms}, 0) || {{hold, _, Ms}, Pkt, X, _} <- Verdicts],
+	    gen_server:cast(proc(LServer), {unsent, Key, Ref})
+    end.
+
 %%--------------------------------------------------------------------
 %% The summary
 %%--------------------------------------------------------------------
+%% A sealed wake's: the message that made it, and of a signed one the room,
+%% which a phone that cannot decrypt it names.
+sealed_summary(Account, LServer, #message{from = From} = Msg, Any) ->
+    Base = with(id, short_id(Msg#message.id),
+		#{v => 2, kind => sealed, account => Account, any => Any, t => erlang:system_time(millisecond)}),
+    case Any of
+	true -> fitting(with(name, capped(bookmark_name(Account, LServer, jid:remove_resource(From))), Base#{chat => chat(Msg)}));
+	false -> Base
+    end.
+
+%% The length of every sealed wake's summary, signed or not, in bytes: spaces
+%% follow the JSON (plain/1), since the box's own length would tell the push
+%% service that somebody was mentioned.
+-define(SEALED_SIZE, 1024).
+
+%% The room's name is cut to fit it, the room left out if that is not enough.
+fitting(Summary) ->
+    case {iolist_size(json:encode(Summary)) > ?SEALED_SIZE, Summary} of
+	{true, #{name := Name}} ->
+	    fitting(with(name, string:slice(Name, 0, string:length(Name) - 1), maps:remove(name, Summary)));
+	{true, #{chat := _}} ->
+	    maps:remove(chat, Summary);
+	_ ->
+	    Summary
+    end.
+
+%% What is sealed: the summary's JSON.
+plain(#{kind := sealed} = Summary) ->
+    Json = iolist_to_binary(json:encode(Summary)),
+    <<Json/binary, (binary:copy(<<" ">>, ?SEALED_SIZE - byte_size(Json)))/binary>>;
+plain(Summary) ->
+    iolist_to_binary(json:encode(Summary)).
+
 message_summary(Account, LServer, #message{from = From, type = Type} = Msg, Verdict) ->
     Chat = chat(Msg),
     Base0 = #{v => 2, kind => message, account => Account, chat => Chat,
@@ -3214,8 +3738,9 @@ short_id(Id) -> Id.
 %% What passes it still is a sender's address no real one has (a room's
 %% nick of a thousand characters, in its private message's chat): no push,
 %% where apushd would make one with nothing in it.
-sized({push, Summary}) ->
-    case iolist_size(json:encode(Summary)) > ?SUMMARY_MAX of
+sized({push, #{kind := Kind} = Summary}) ->
+    Max = case Kind of sealed -> ?SEALED_SIZE; _ -> ?SUMMARY_MAX end,
+    case iolist_size(json:encode(Summary)) > Max of
 	true -> {drop, <<"the summary is past apushd's limit">>};
 	false -> {push, Summary}
     end;
@@ -3316,11 +3841,13 @@ notification(Reg, #{kind := Kind} = Summary) ->
     Sealed = case field(<<"apushEncryptionPublicKey">>, Reg) of
 		 undefined -> [];
 		 Key -> [text_field(<<"apushEncrypted">>,
-				    base64:encode(seal(base64:decode(Key), iolist_to_binary(json:encode(Summary)))))]
+				    base64:encode(seal(base64:decode(Key), plain(Summary))))]
 	     end,
     Clear = case Kind of
 		call -> [text_field(<<"apushKind">>, <<"voip">>)];
 		wake -> [text_field(<<"apushKind">>, <<"wake">>)];
+		sealed -> [text_field(<<"apushKind">>, <<"wake">>),
+			   text_field(<<"apushSealed">>, case Summary of #{any := true} -> <<"any">>; _ -> <<"1">> end)];
 		read -> [text_field(<<"apushKind">>, <<"read">>)];
 		callend -> [text_field(<<"apushKind">>, <<"callend">>)];
 		subscribe -> [];

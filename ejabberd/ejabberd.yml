@@ -855,7 +855,8 @@ modules:
   ## A session with push enabled whose connection drops (or is closed by
   ## mod_ping above) is held for resumption up to resume_timeout instead
   ## of mod_stream_mgmt's five minutes, and its presence stays meanwhile;
-  ## the first incoming message (a push) brings it back to five minutes.
+  ## the first push the user hears of brings it back to five minutes
+  ## (for other clients the first message with a body).
   ## wake_on_timeout: a wake-up push two minutes before it ends. 24 hours,
   ## not the module's 72: a dead or suspended device shows online for a
   ## day at most, and an idle iPhone gets one background wake a day (our
@@ -880,11 +881,16 @@ modules:
   ## device holds that chat's pushes to the others (deferred to its end);
   ## every other chat is pushed at once. A deferred push whose message is
   ## older than deferred_max seconds by then is dropped, not sent.
+  ## sealed_window: an encrypted room on "mentions only", whose mentions the
+  ## server cannot read, wakes a phone that asked for it (apushSealed) at
+  ## once and then at most once per this many seconds; at once when the
+  ## sender says that somebody is mentioned. 0 turns it off.
   mod_apush:
     enabled: APUSHD_ON
     grace_period: 120
     deferred_max: 120
     push_window: 20
+    sealed_window: 60
     unacked_message: 5
     unacked_call: 2
     stale_after: 30

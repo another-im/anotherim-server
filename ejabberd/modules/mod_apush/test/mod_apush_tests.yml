@@ -1,6 +1,6 @@
 # The ejabberd mod_apush_tests starts: stock mod_push with mod_apush on
 # example.com with no push window, on nograce.example with the grace period
-# and the read push off, and on throttle.example with a window of a second and no sweep of
+# the read push and the sealed wake off, and on throttle.example with windows of a second and no sweep of
 # stale registrations, and on off.example turned off; example.com with mod_privacy and mod_blocking, for a
 # blocked subscription request. example.com keeps the siblings in SQL
 # (SQLite in @DIR@, the test's own directory), the others in Mnesia.
@@ -44,6 +44,7 @@ host_config:
       mod_apush:
         grace_period: 0
         read_push: false
+        sealed_window: 0
   throttle.example:
     modules:
       mod_roster: {}
@@ -52,8 +53,11 @@ host_config:
       mod_pubsub:
         plugins: [flat, pep]
       mod_push: {}
+      mod_push_keepalive:
+        resume_timeout: 86400
       mod_apush:
         push_window: 1
+        sealed_window: 1
         stale_after: 0
   off.example:
     modules:

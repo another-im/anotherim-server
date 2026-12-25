@@ -1016,6 +1016,26 @@ ejabberd_test_() ->
 			       {"a subscription request: one session's second registration", fun subscribe_sibling/0},
 			       {"a subscription request: a transport's user is not pushed", fun subscribe_transport/0},
 			       {"a subscription request: marked pushed only once a push went", fun subscribe_asked/0},
+			       {"the sealed wake: what counts", fun sealed_cases/0},
+			       {"the sealed wake: what goes out, signed or not", fun sealed_form/0},
+			       {"the sealed wake: one window for all rooms", fun sealed_window/0},
+			       {"the sealed wake: read, the phone connected, the app in use", fun sealed_seen/0},
+			       {"the sealed wake: the grace period", fun sealed_grace/0},
+			       {"the sealed wake: ten in a row, then ten minutes", fun sealed_row/0},
+			       {"the sealed wake: ten signed ones, then the brake", fun sealed_brake/0},
+			       {"the sealed wake: a pending queue's pick", fun sealed_pending/0},
+			       {"the sealed wake: the push service away, two accounts, a sibling", fun sealed_away/0},
+			       {"the sealed wake: beside a push that is only deferred", fun sealed_beside/0},
+			       {"the sealed wake: one room does not wait for another's grace period", fun sealed_rooms_apart/0},
+			       {"the sealed wake: a queue's lines, one of a room held", fun sealed_queue/0},
+			       {"the sealed wake: any order of lines, reads and queues", fun sealed_orders/0},
+			       {"the sealed wake: a registration that did not ask, not acknowledged", fun sealed_not_asked/0},
+			       {"the sealed wake: a read takes what is held, by no cache nor clock", fun sealed_read/0},
+			       {"the sealed wake: an account's share, a registration switched off", fun sealed_share/0},
+			       {"the sealed wake: held for apushd an hour, for no name else", fun sealed_away_end/0},
+			       {"the sealed wake: no answer of the database; a line put back", fun sealed_again/0},
+			       {"a sleeping session is not shortened by what makes no loud push", fun session_kept/0},
+			       {"the sealed wake: turned off", fun sealed_off/0},
 			       {"the siblings' store: SQL or Mnesia, swept, copied from Mnesia", fun sibling_store/0},
 			       {"the account's node: one per account, asked over erpc", fun owner_node/0},
 			       {"the collapse tag's secret: the cluster's cookie's", fun collapse_secret/0}]]
@@ -1035,6 +1055,7 @@ fresh() ->
 	 [gen_server:cast(Proc, {read, A, C}) || {{A, C, _, _}, _, _, _} <- ets:tab2list(Proc)],
 	 sys:get_state(Proc)
      end || H <- [?HOST, ?NOGRACE, ?THROTTLE]],
+    ets_cache:clear(apush_brake),
     ets_cache:clear(apush_grace),
     ets_cache:clear(apush_counts),
     ets_cache:clear(apush_rooms),
@@ -1092,11 +1113,11 @@ collect() ->
     end.
 
 lifecycle() ->
-    ?assertMatch(#{desc := _, opts := [{enabled, _}, {grace_period, _}, {deferred_max, _}, {push_window, _}, {unacked_message, _},
+    ?assertMatch(#{desc := _, opts := [{enabled, _}, {grace_period, _}, {deferred_max, _}, {push_window, _}, {sealed_window, _}, {unacked_message, _},
 				       {unacked_call, _}, {stale_after, _}, {read_push, _}, {db_type, _}]},
 		 mod_apush:mod_doc()),
     ?assert(is_function(mod_apush:mod_opt_type(enabled))),
-    ?assertEqual([{enabled, true}, {grace_period, 120}, {deferred_max, 120}, {push_window, 20}, {unacked_message, 5}, {unacked_call, 2},
+    ?assertEqual([{enabled, true}, {grace_period, 120}, {deferred_max, 120}, {push_window, 20}, {sealed_window, 60}, {unacked_message, 5}, {unacked_call, 2},
 		  {stale_after, 30}, {read_push, true}, {db_type, mnesia}],
 		 mod_apush:mod_options(?HOST)),
     ?assert(is_function(mod_apush:mod_opt_type(read_push))),
@@ -1212,6 +1233,13 @@ occupant_mentions() ->
     {ok, {RoomJID, Salt}} = mod_apush_muc:room_salt(Room),
     ?assertEqual(Id, mod_apush_muc:occupant_id(RoomJID, Salt, ?ANN)),
     ?assertEqual(error, mod_apush_muc:room_salt(<<"nope@conference.example.com">>)),
+    %% a room on another node: the stored salt, the room not asked while it
+    %% waits for us; asked when it has none stored (a temporary one)
+    ?assertEqual({ok, {RoomJID, Salt}}, mod_apush_muc:room_salt(Room, 'another@node')),
+    Talk = mod_muc_admin:get_room_pid(<<"talk">>, <<"conference.example.com">>),
+    ok = sys:suspend(Talk),
+    ?assertEqual({ok, {RoomJID, Salt}}, mod_apush_muc:room_salt(Room, 'another@node')),
+    ok = sys:resume(Talk),
     %% inside the room's process: the salt stored with the room
     Pid = mod_muc_admin:get_room_pid(<<"talk">>, <<"conference.example.com">>),
     ?assertEqual({ok, {RoomJID, Salt}}, in_room(Pid, fun() -> mod_apush_muc:room_salt(Room) end)),
@@ -1238,6 +1266,12 @@ occupant_mentions() ->
     ?assertMatch(#{<<"mention">> := true}, summary(Encrypted, Priv)),
     ?assertEqual([], pushes([Laptop], In(?LAPTOP, [omemo(true)]))),
     ?assertEqual([], pushes([Laptop], In(?LAPTOP, [omemo(true), Theirs]))),
+    %% woken for what the server cannot read there, but not for our own
+    %% message, known by our occupant id whatever its nick
+    Wakes = enable(<<"ann@example.com/wakes">>, [key_field(Pub), {<<"apushSealed">>, [<<"1">>]},
+						 {<<"apushMentionsOnly">>, [<<Room/binary, " Ann">>]}]),
+    ?assertEqual([], pushes([Wakes], In(?PHONE, [omemo(true), #occupant_id{id = Id}]))),
+    ?assertEqual(1, length(pushes([Wakes], In(?PHONE, [omemo(true), #occupant_id{id = <<"carol's">>}])))),
     %% a chat's push has no mention field
     [Chat] = pushes([Phone], msg(?BOB, <<"hi">>)),
     ?assertNot(maps:is_key(<<"mention">>, summary(Chat, Priv))),
@@ -1261,6 +1295,10 @@ occupant_mentions() ->
     [ForDan] = [IQ || IQ <- ToRoom([mention([{<<"occupantid">>, DanId}])]), is_for(IQ, DanReg)],
     ejabberd_router:unregister_route(?PUSH),
     ?assertMatch(#{<<"mention">> := true, <<"chat">> := Room, <<"account">> := <<"dan@example.com">>}, summary(ForDan, Priv)),
+    %% nothing stored of the room: a room on another node is asked
+    _ = mod_muc:forget_room(?HOST, <<"conference.example.com">>, <<"talk">>),
+    ?assertEqual(error, mod_apush_muc:stored_salt(<<"talk">>, <<"conference.example.com">>)),
+    ?assertEqual({ok, {RoomJID, Salt}}, mod_apush_muc:room_salt(Room, 'another@node')),
     %% a room this server does not have, or another server's: no id
     ?assertEqual(undefined, mod_apush:occupant_id(<<"nope@conference.example.com">>, #message{to = j(?PHONE)}, ?ANN)),
     ?assertEqual(undefined, mod_apush:occupant_id(<<"x@conference.example.net">>, #message{to = j(?PHONE)}, ?ANN)).
@@ -1637,7 +1675,7 @@ account_feature() ->
     ?assertNot(Named(Ask(?PHONE, <<"node">>))),
     %% never the server's domain: a client lists every push feature of ours there
     ?assertNot(Named(ejabberd_hooks:run_fold(disco_local_features, ?HOST, empty, [j(?PHONE), j(?HOST), <<>>, <<"en">>]))),
-    ?assertEqual({result, [Feature, <<"x">>]},
+    ?assertEqual({result, [Feature, <<"https://ns.another.im/push/sealed/0">>, <<"x">>]},
 		 mod_apush:disco_account_features({result, [<<"x">>]}, j(?PHONE), j(?ANN), <<>>, <<"en">>)),
     Error = {error, xmpp:err_item_not_found()},
     ?assertEqual(Error, mod_apush:disco_account_features(Error, j(?PHONE), j(?ANN), <<>>, <<"en">>)).
@@ -2178,6 +2216,929 @@ keepalive() ->
     ?assertMatch(#{<<"kind">> := <<"wake">>}, summary(Wake, Priv)),
     ?assertMatch(#{<<"apushKind">> := [<<"wake">>]}, notified(Wake)),
     ?assertNot(maps:is_key(<<"apushCollapse">>, notified(Wake))).
+
+%%--------------------------------------------------------------------
+%% The sealed wake
+%%--------------------------------------------------------------------
+-define(T_ROOM, <<"room@conference.throttle.example">>).
+-define(T_ROOM2, <<"other@conference.throttle.example">>).
+
+%% The sender's sign: <mention any=''/> of the hints' namespace.
+any(Value) -> el(<<"mention">>, ?HINTS, [{<<"any">>, Value}], []).
+
+megolm() ->
+    el(<<"event">>, <<"https://ns.another.im/megolm/0">>, [{<<"type">>, <<"m.room.encrypted">>}], [{xmlcdata, <<"{}">>}]).
+
+sealed_fields(Pub) ->
+    [key_field(Pub), {<<"apushSealed">>, [<<"1">>]}, {<<"apushCalls">>, [<<"also">>]},
+     {<<"apushMentionsOnly">>, [<<R/binary, " Ann">> || R <- [?ROOM, ?MUX_ROOM, ?T_ROOM, ?T_ROOM2]]}].
+
+%% A phone on throttle.example (a window of a second), its app gone.
+sealed_phone(Pub) -> sealed_phone(?T_PHONE, Pub).
+sealed_phone(Full, Pub) ->
+    Phone = enable(Full, sealed_fields(Pub)),
+    app_gone(Full),
+    Phone.
+
+app_gone(Full) ->
+    #jid{luser = U, lserver = S, lresource = R} = j(Full),
+    ejabberd_sm:set_user_info(U, S, R, apush_away, true).
+
+%% An encrypted line of carol's in Room, Els beside the envelope.
+line(Room, Els) -> msg(<<Room/binary, "/carol">>, ?T_PHONE, groupchat, <<"[encrypted]">>, [omemo2(true) | Els]).
+
+ids(IQs, Priv) -> [maps:get(<<"id">>, summary(IQ, Priv)) || IQ <- IQs].
+
+windows() -> ets:tab2list(mod_apush:proc(?THROTTLE)).
+
+%% The time of the window of the messages signed (Any) or not has come.
+close_window(Any) ->
+    [{Key, Ref, _, _}] = [W || {{_, {sealed, A}, _, _}, _, _, _} = W <- windows(), A == Any],
+    whereis(mod_apush:proc(?THROTTLE)) ! {close, Key, Ref}.
+
+%% The case list, which the other servers' modules share: unknown, a wake by
+%% the window; signed, at once; loud, a message's push as ever; none.
+sealed_cases() ->
+    {Pub, Priv} = keypair(),
+    Phone = enable(?PHONE, sealed_fields(Pub)),
+    %% (the push is there when notify is back: no wait, there are many)
+    Got = fun(Client, Pkt) ->
+		  fresh(),
+		  mod_push:notify(<<"ann">>, ?HOST, [Client], Pkt, recv),
+		  case collect(0) of
+		      [] -> none;
+		      [IQ] ->
+			  case summary(IQ, Priv) of
+			      #{<<"kind">> := <<"sealed">>, <<"any">> := true} -> signed;
+			      #{<<"kind">> := <<"sealed">>, <<"any">> := false} -> unknown;
+			      #{<<"kind">> := <<"message">>} -> loud
+			  end
+		  end
+	  end,
+    B = <<"[encrypted]">>,
+    Room = fun(Body, Els) -> groupchat(<<"carol">>, Body, Els) end,
+    MentionsMe = reference(<<"xmpp:ann@example.com">>),
+    Others = <<"all@conference.example.com/carol">>,
+    Rows =
+	[%% the encryption
+	 {unknown, Room(B, [omemo2(true)])},
+	 {none, Room(<<>>, [omemo2(true)])},
+	 {none, Room(<<>>, [omemo2(true), any(<<"1">>)])},
+	 {unknown, Room(B, [omemo(true)])},
+	 {unknown, Room(<<>>, [omemo(true)])},
+	 {none, Room(<<>>, [omemo(false)])},
+	 {none, Room(B, [omemo(false)])},
+	 {unknown, Room(B, [omemo2(true), omemo(true)])},
+	 {unknown, Room(B, [megolm()])},
+	 {none, Room(<<>>, [megolm()])},
+	 {none, Room(B, [el(<<"openpgp">>, <<"urn:xmpp:openpgp:0">>, [], [])])},
+	 {none, Room(<<"plain">>, [])},
+	 {none, Room(<<"plain">>, [any(<<"1">>)])},
+	 %% the sign
+	 {signed, Room(B, [omemo2(true), any(<<"1">>), store()])},
+	 {signed, Room(<<>>, [omemo(true), any(<<"1">>)])},
+	 {signed, Room(B, [megolm(), any(<<"1">>)])},
+	 {none, Room(B, [omemo2(true), any(<<"0">>)])},
+	 {unknown, Room(B, [omemo2(true), any(<<"2">>)])},
+	 {unknown, Room(B, [omemo2(true), any(<<>>)])},
+	 {unknown, Room(B, [omemo2(true), el(<<"mention">>, ?HINTS, [], [])])},
+	 {unknown, Room(B, [omemo2(true), el(<<"mention">>, <<"urn:x">>, [{<<"any">>, <<"1">>}], [])])},
+	 %% what is no push otherwise
+	 {none, Room(B, [omemo2(true), replace(<<"X">>)])},
+	 {signed, Room(B, [omemo2(true), replace(<<"X">>), any(<<"1">>)])},
+	 {none, Room(B, [omemo2(true), replace(<<"X">>), any(<<"0">>)])},
+	 {none, Room(B, [omemo2(true), reactions()])},
+	 {none, Room(B, [omemo2(true), retract(<<"urn:xmpp:message-retract:1">>)])},
+	 {none, Room(B, [omemo2(true), no_push(<<"vote">>)])},
+	 {signed, Room(B, [omemo2(true), no_push(<<"caption">>), any(<<"1">>)])},
+	 {none, Room(B, [omemo2(true), attach_to(<<"A">>), sfs_fallback()])},
+	 {none, Room(<<>>, [el(<<"received">>, <<"urn:xmpp:receipts">>, [], [])])},
+	 {none, (Room(B, [omemo2(true)]))#message{type = error}},
+	 %% our own, from another device
+	 {none, groupchat(<<"Ann">>, B, [omemo2(true)])},
+	 {none, groupchat(<<"Ann">>, B, [omemo2(true), any(<<"1">>)])},
+	 %% a mention the server can read
+	 {loud, Room(B, [omemo2(true), MentionsMe])},
+	 {loud, Room(B, [omemo2(true), MentionsMe, any(<<"0">>)])},
+	 {loud, Room(<<"Ann!">>, [MentionsMe])},
+	 %% wrappers
+	 {unknown, mucsub(Room(B, [omemo2(true)]))},
+	 {signed, mucsub(Room(B, [omemo2(true), any(<<"1">>)]))},
+	 {unknown, xml_mucsub(in_room_msg(?MUX_ROOM, <<"carol">>, B, [omemo2(true)]), [])},
+	 {signed, xml_mucsub(in_room_msg(?MUX_ROOM, <<"carol">>, B, [megolm(), any(<<"1">>)]), [])},
+	 {none, xml_mucsub(in_room_msg(?MUX_ROOM, <<"carol">>, B, [omemo2(true), any(<<"1">>)]), [own_copy()])},
+	 {loud, mmn(in_room_msg(?MUX_ROOM, <<"carol">>, B, [omemo2(true)]), [])},
+	 %% other chats: as ever
+	 {loud, msg(Others, ?PHONE, groupchat, B, [omemo2(true), any(<<"1">>)])},
+	 {loud, msg(Others, ?PHONE, groupchat, B, [omemo2(true), any(<<"0">>)])},
+	 {none, msg(Others, ?PHONE, groupchat, B, [omemo2(true), replace(<<"X">>), any(<<"1">>)])},
+	 {loud, omemo2_message(?BOB, ?PHONE)},
+	 {loud, msg(?ROOM_CAROL, ?PHONE, chat, B, [omemo2(true), muc_user()])}],
+    %% the rows that went otherwise: {row, wanted, got}
+    Wrong = fun(Client, Wanted) ->
+		    [T || {N, {Want0, Pkt}} <- lists:enumerate(Rows), Want <- [Wanted(Want0)],
+			  {_, _, G} = T <- [{N, Want, Got(Client, Pkt)}], G /= Want]
+	    end,
+    ok = ejabberd_router:register_route(?PUSH, ?HOST),
+    ?assertEqual([], Wrong(Phone, fun(Want) -> Want end)),
+    %% who did not ask: as before, never the new kind
+    Without = fun(Name) -> [F || {N, _} = F <- sealed_fields(Pub), N /= Name] end,
+    Before = fun(loud) -> loud; (_) -> none end,
+    ?assertEqual([], Wrong(enable(<<"ann@example.com/plain">>, Without(<<"apushSealed">>)), Before)),
+    ?assertEqual([], Wrong(enable(<<"ann@example.com/zero">>, [{<<"apushSealed">>, [<<"0">>]} | Without(<<"apushSealed">>)]), Before)),
+    %% a muted room, no key: nothing
+    Signed = Room(B, [omemo2(true), any(<<"1">>)]),
+    Muted = enable(<<"ann@example.com/muted">>, [{<<"apushMuted">>, [?ROOM]} | sealed_fields(Pub)]),
+    ?assertEqual(none, Got(Muted, Signed)),
+    ejabberd_router:unregister_route(?PUSH),
+    NoKey = enable(<<"ann@example.com/nokey">>, Without(<<"apushEncryptionPublicKey">>)),
+    fresh(),
+    ?assertEqual([], pushes([NoKey], Signed)).
+
+%% What goes out: the wake-up's kind and one field more, and the summary;
+%% the keepalive's wake-up to the same registration as it was.
+sealed_form() ->
+    {Pub, Priv} = keypair(),
+    Phone = enable(?PHONE, sealed_fields(Pub)),
+    B = <<"[encrypted]">>,
+    %% no bookmark, whatever a test before left
+    _ = mod_pubsub:delete_node({<<"ann">>, ?HOST, <<>>}, <<"urn:xmpp:bookmarks:1">>, j(?ANN)),
+    Signed = groupchat(<<"carol">>, B, [omemo2(true), any(<<"1">>)]),
+    [S] = pushes([Phone], Signed),
+    #{<<"t">> := T} = Summary = summary(S, Priv),
+    ?assert(is_integer(T) andalso abs(T - erlang:system_time(millisecond)) < 60000),
+    ?assertEqual(#{<<"v">> => 2, <<"kind">> => <<"sealed">>, <<"account">> => ?ANN, <<"id">> => Signed#message.id,
+		   <<"any">> => true, <<"chat">> => ?ROOM, <<"t">> => T}, Summary),
+    ?assertEqual(#{<<"FORM_TYPE">> => [<<"urn:xmpp:push:summary">>], <<"apushKind">> => [<<"wake">>],
+		   <<"apushSealed">> => [<<"any">>]}, maps:remove(<<"apushEncrypted">>, notified(S))),
+    ?assertNot(lists:member(<<"apushSealed">>, options(S))),
+    %% the room's name in the user's bookmarks
+    Conference = el(<<"conference">>, <<"urn:xmpp:bookmarks:1">>, [{<<"name">>, <<"Team">>}], []),
+    {result, _} = mod_pubsub:publish_item({<<"ann">>, ?HOST, <<>>}, ?HOST, <<"urn:xmpp:bookmarks:1">>,
+					   j(?ANN), ?ROOM, [Conference]),
+    [N] = pushes([Phone], groupchat(<<"carol">>, B, [omemo2(true), any(<<"1">>)])),
+    ?assertMatch(#{<<"name">> := <<"Team">>}, summary(N, Priv)),
+    Unknown = groupchat(<<"carol">>, B, [omemo2(true)]),
+    [U] = pushes([Phone], Unknown),
+    ?assertEqual(#{<<"v">> => 2, <<"kind">> => <<"sealed">>, <<"account">> => ?ANN, <<"id">> => Unknown#message.id,
+		   <<"any">> => false}, maps:remove(<<"t">>, summary(U, Priv))),
+    ?assertEqual(#{<<"FORM_TYPE">> => [<<"urn:xmpp:push:summary">>], <<"apushKind">> => [<<"wake">>],
+		   <<"apushSealed">> => [<<"1">>]}, maps:remove(<<"apushEncrypted">>, notified(U))),
+    %% one length, signed or not, however long the names: 1024 bytes and the
+    %% box's 61
+    Size = fun(IQ) -> #{<<"apushEncrypted">> := [Env]} = notified(IQ), byte_size(base64:decode(Env)) end,
+    Long = fun(Name, Id, To) ->
+		   {result, _} = mod_pubsub:publish_item({<<"ann">>, ?HOST, <<>>}, ?HOST, <<"urn:xmpp:bookmarks:1">>, j(?ANN), ?ROOM,
+							 [el(<<"conference">>, <<"urn:xmpp:bookmarks:1">>, [{<<"name">>, Name}], [])]),
+		   [IQ] = pushes([Phone], (groupchat(<<"carol">>, B, [omemo2(true), any(<<"1">>)]))#message{id = Id, to = To}),
+		   IQ
+	   end,
+    Quotes = binary:copy(<<"\"">>, 128),
+    Emoji = binary:copy(<<"🦊"/utf8>>, 200),
+    Longest = Long(Emoji, Quotes, j(?PHONE)),
+    ?assertEqual([1085, 1085, 1085, 1085], [Size(IQ) || IQ <- [S, N, U, Longest]]),
+    ?assertMatch(#{<<"id">> := Quotes, <<"chat">> := ?ROOM}, summary(Longest, Priv)),
+    #{<<"name">> := Cut} = summary(Longest, Priv),
+    ?assertMatch({0, _}, binary:match(Emoji, Cut)),
+    ?assertEqual(0, byte_size(Cut) rem 4),
+    %% a name cut on a character's boundary; the room left out when it is that
+    Fit = fun(M) -> mod_apush:fitting(maps:merge(#{v => 2, kind => sealed, account => ?ANN}, M)) end,
+    Tight = Fit(#{chat => binary:copy(<<"r">>, 800), name => Emoji}),
+    ?assert(iolist_size(json:encode(Tight)) =< 1024),
+    ?assertEqual(0, byte_size(maps:get(name, Tight)) rem 4),
+    ?assertEqual([account, kind, v], lists:sort(maps:keys(Fit(#{chat => binary:copy(<<"r">>, 1100), name => Emoji})))),
+    ?assertMatch({drop, _}, mod_apush:sized({push, #{kind => sealed, account => binary:copy(<<"a">>, 1100)}})),
+    %% the keepalive's, and any other's, no longer than it is
+    %% (the tests after this one count what ann stores)
+    {result, _} = mod_pubsub:delete_node({<<"ann">>, ?HOST, <<>>}, <<"urn:xmpp:bookmarks:1">>, j(?ANN)),
+    [W] = pushes([Phone], none),
+    ?assertEqual(61 + iolist_size(json:encode(#{v => 2, kind => wake, account => ?ANN})), Size(W)),
+    ?assertEqual(#{<<"v">> => 2, <<"kind">> => <<"wake">>, <<"account">> => ?ANN}, summary(W, Priv)),
+    ?assertEqual(#{<<"FORM_TYPE">> => [<<"urn:xmpp:push:summary">>], <<"apushKind">> => [<<"wake">>]},
+		 maps:remove(<<"apushEncrypted">>, notified(W))).
+
+%% One wake for all rooms, at once; what comes in the window is one more at
+%% its end, naming the newest; a window that ends empty is over.
+sealed_window() ->
+    {Pub, Priv} = keypair(),
+    Phone = sealed_phone(Pub),
+    with_apushd(?THROTTLE, fun() ->
+	First = line(?T_ROOM, []),
+	?assertEqual([First#message.id], ids(push_now([Phone], First), Priv)),
+	?assertEqual([], push_now([Phone], line(?T_ROOM, []))),
+	Newest = line(?T_ROOM2, []),
+	%% a signed one does not wait for the window
+	[Signed] = push_now([Phone], line(?T_ROOM, [any(<<"1">>)])),
+	?assertMatch(#{<<"any">> := true}, summary(Signed, Priv)),
+	mod_push:notify(<<"ann">>, ?THROTTLE, [Phone], Newest, recv),
+	[Trailing] = window_end(),
+	?assertEqual([Newest#message.id], ids([Trailing], Priv)),
+	?assertMatch(#{<<"any">> := false}, summary(Trailing, Priv)),
+	?assertEqual([], window_end()),
+	?assertEqual([], windows()),
+	?assertEqual(1, length(push_now([Phone], line(?T_ROOM, []))))
+    end).
+
+%% What is held goes with the read of its room on any device, with the
+%% phone's connection (an enable, a resumption) and with its session active
+%% at the window's end; the app in use ends the window too.
+sealed_seen() ->
+    {Pub, Priv} = keypair(),
+    Phone = sealed_phone(Pub),
+    Proc = mod_apush:proc(?THROTTLE),
+    Laptop = <<"ann@throttle.example/laptop">>,
+    Line = fun(Room) -> M = line(Room, []), mod_push:notify(<<"ann">>, ?THROTTLE, [Phone], M, recv), M#message.id end,
+    %% a wake just gone, a line of T_ROOM held
+    Again = fun() -> fresh(), First = Line(?T_ROOM), _ = Line(?T_ROOM), ?assertEqual([First], ids(collect(100), Priv)) end,
+    Read = fun() -> mod_apush:user_send_packet({displayed(Laptop, ?T_ROOM), #{jid => j(Laptop)}}) end,
+    with_apushd(?THROTTLE, fun() ->
+	Again(),
+	Read(),
+	?assertEqual([], window_end()),
+	?assertEqual([], windows()),
+	%% another room's line still wakes
+	Again(),
+	Other = Line(?T_ROOM2),
+	timer:sleep(5),
+	Read(),
+	?assertEqual([Other], ids(window_end(), Priv)),
+	%% resumed: held no more, the window as it was
+	Again(),
+	mod_apush:c2s_copy_session(#{}, #{jid => j(?T_PHONE)}),
+	sys:get_state(Proc),
+	?assertMatch([{_, _, H, {sealed, 1, <<"phone">>}}] when H == #{}, windows()),
+	?assertEqual([], window_end()),
+	%% another device's connection changes nothing
+	Again(),
+	mod_apush:c2s_copy_session(#{}, #{jid => j(Laptop)}),
+	?assertEqual(1, length(window_end())),
+	%% the app in use: no window
+	Again(),
+	mod_apush:csi_activity(#{jid => j(?T_PHONE)}, inactive),
+	?assertEqual(1, length(windows())),
+	mod_apush:csi_activity(#{jid => j(?T_PHONE)}, active),
+	sys:get_state(Proc),
+	?assertEqual([], windows()),
+	%% enabled anew, its session active from here on
+	Again(),
+	result = enable_in(?T_PHONE, <<"tok-", ?T_PHONE/binary>>, sealed_fields(Pub)),
+	sys:get_state(Proc),
+	?assertMatch([{_, _, H, _}] when H == #{}, windows()),
+	ejabberd_sm:del_user_info(<<"ann">>, ?THROTTLE, <<"phone">>, apush_away),
+	_ = Line(?T_ROOM),
+	?assertEqual([], window_end()),
+	?assertEqual([], windows()),
+	%% the registration gone meanwhile
+	app_gone(?T_PHONE),
+	Again(),
+	disabled = case disable_in(?T_PHONE, <<"tok-", ?T_PHONE/binary>>) of result -> disabled end,
+	?assertEqual([], window_end())
+    end).
+
+%% The user in the room on another device: nothing at once, signed or not;
+%% held on while they are there, sent when they are not.
+sealed_grace() ->
+    {Pub, Priv} = keypair(),
+    Phone = sealed_phone(Pub),
+    Laptop = <<"ann@throttle.example/laptop">>,
+    session(Laptop),
+    with_apushd(?THROTTLE, fun() ->
+	mod_apush:user_send_packet({msg(Laptop, ?T_ROOM, groupchat, <<>>, [chatstate(<<"composing">>)]), #{jid => j(Laptop)}}),
+	Unknown = line(?T_ROOM, []),
+	?assertEqual([], push_now([Phone], Unknown)),
+	Signed = line(?T_ROOM, [any(<<"1">>)]),
+	?assertEqual([], push_now([Phone], Signed)),
+	Held = fun() -> sys:get_state(mod_apush:proc(?THROTTLE)),
+			lists:sort([{Any, maps:keys(H), Row} || {{_, {sealed, Any}, _, _}, _, H, {sealed, Row, _}} <- windows()]) end,
+	?assertEqual([{false, [?T_ROOM], 0}, {true, [?T_ROOM], 0}], Held()),
+	%% the laptop still there when the time comes: held on, no wake counted
+	close_window(false),
+	close_window(true),
+	?assertEqual([], collect(300)),
+	?assertEqual([{false, [?T_ROOM], 0}, {true, [?T_ROOM], 0}], Held()),
+	%% and gone: looked at at once, no time waited for
+	mod_apush:mark_away(#{jid => j(Laptop)}),
+	?assertEqual(lists:sort([Unknown#message.id, Signed#message.id]), lists:sort(ids(collect(500), Priv)))
+    end).
+
+%% Ten wakes in a row, then a window of ten minutes.
+sealed_row() ->
+    ?assertEqual(60000, mod_apush:sealed_length(9, 60000)),
+    ?assertEqual(600000, mod_apush:sealed_length(10, 60000)),
+    ?assertEqual(900000, mod_apush:sealed_length(10, 900000)),
+    {Pub, _} = keypair(),
+    Phone = sealed_phone(Pub),
+    Proc = mod_apush:proc(?THROTTLE),
+    with_apushd(?THROTTLE, fun() ->
+	?assertEqual(1, length(push_now([Phone], line(?T_ROOM, [])))),
+	mod_push:notify(<<"ann">>, ?THROTTLE, [Phone], line(?T_ROOM, []), recv),
+	%% as after nine
+	sys:replace_state(Proc, fun({_, Tab} = State) ->
+	    [{Key, Ref, Held, {sealed, 1, R}}] = ets:tab2list(Tab),
+	    ets:insert(Tab, {Key, Ref, Held, {sealed, 9, R}}),
+	    State
+	end),
+	?assertEqual(1, length(window_end())),
+	?assertMatch([{_, _, _, {sealed, 10, _}}], windows()),
+	?assertEqual([], push_now([Phone], line(?T_ROOM, []))),
+	?assertEqual([], window_end())
+    end),
+    %% a full table: no window, no wake
+    Tab = ets:new(full, [ordered_set]),
+    ets:insert(Tab, [{{N}, ref, none, window} || N <- lists:seq(1, 10000)]),
+    ?assertMatch({reply, hold, _},
+		 mod_apush:handle_call({sealed, {a, {sealed, false}, {<<>>, ?THEIRS, <<>>}, n}, <<"r">>, {c, pkt}, now, 1000}, from, {?THROTTLE, Tab})),
+    ets:delete(Tab),
+    %% a window that is not there any more
+    gen_server:cast(Proc, {unsent, nokey, noref}),
+    ?assertMatch({_, _}, sys:get_state(Proc)),
+    %% the process gone: no wake
+    ?assertEqual(hold, mod_apush:sealed(<<"nowhere.example">>, {?ANN, {sealed, false}, p, n}, <<"r">>, line(?T_ROOM, []), now, 1000)).
+
+%% Ten signed at once; the next are held until one is back (six minutes),
+%% the newest then sent. Those with no sign draw from the same ten and leave
+%% the last five; what they may not take is held too, not lost. At another
+%% server's App Server five and two, and twelve minutes.
+sealed_brake() ->
+    {Pub, Priv} = keypair(),
+    Phone = sealed_phone(Pub),
+    Service = jid:tolower(j(<<"push.throttle.example">>)),
+    {Account, Node} = {<<"ann@throttle.example">>, <<"tok-", ?T_PHONE/binary>>},
+    Signed = fun() -> line(?T_ROOM, [any(<<"1">>)]) end,
+    Wait = fun(Any) -> mod_apush:brake({Account, {sealed, Any}, Service, Node}) end,
+    %% as if N wakes had gone just now
+    Gone = fun(N) -> ets_cache:update(apush_brake, {Account, Service, Node}, {ok, mod_apush:now_ms() + N * 365000}, fun() -> ok end) end,
+    with_apushd(?THROTTLE, fun() ->
+	?assertEqual(10, length(lists:append([push_now([Phone], Signed()) || _ <- lists:seq(1, 10)]))),
+	?assert(Wait(true) > 350000 andalso Wait(true) =< 365000),
+	?assertEqual([], push_now([Phone], Signed())),
+	Newest = Signed(),
+	?assertEqual([], push_now([Phone], Newest)),
+	Unknown = line(?T_ROOM, []),
+	?assertEqual([], push_now([Phone], Unknown)),
+	%% still no wake when the time was wrong: held on
+	close_window(true),
+	close_window(false),
+	?assertEqual([], collect(300)),
+	?assertEqual(2, length(windows())),
+	%% one is back: the signed one's, none for the other
+	Gone(9),
+	close_window(true),
+	close_window(false),
+	?assertEqual([Newest#message.id], ids(collect(500), Priv)),
+	%% five are back
+	Gone(5),
+	close_window(false),
+	?assertEqual([], collect(300)),
+	Gone(4),
+	close_window(false),
+	?assertEqual([Unknown#message.id], ids(collect(500), Priv)),
+	?assert(Wait(false) > 0),
+	?assertEqual(0, Wait(true)),
+	%% at once too, only while more than five are there
+	fresh(),
+	Gone(5),
+	?assertEqual([], push_now([Phone], line(?T_ROOM, []))),
+	?assertEqual(1, length(push_now([Phone], Signed())))
+    end),
+    ?assertEqual({10, 365000}, mod_apush:brake_measure(<<"push.throttle.example">>)),
+    ?assertEqual({5, 725000}, mod_apush:brake_measure(?THEIRS)),
+    Theirs = fun(Any) -> {Account, {sealed, Any}, {<<>>, ?THEIRS, <<>>}, Node} end,
+    [mod_apush:brake_take(Theirs(true)) || _ <- [1, 2]],
+    ?assertEqual({0, true}, {mod_apush:brake(Theirs(true)), mod_apush:brake(Theirs(false)) > 0}),
+    [mod_apush:brake_take(Theirs(true)) || _ <- [3, 4, 5]],
+    ?assert(mod_apush:brake(Theirs(true)) > 700000).
+
+%% A session going pending: a push the user hears of goes first, then a
+%% signed line, then one with no sign.
+sealed_pending() ->
+    {Pub, Priv} = keypair(),
+    {ID, _, _, _} = enable(?PHONE, sealed_fields(Pub)),
+    Pend = fun(Pkts) ->
+		   fresh(),
+		   Q = lists:foldl(fun({N, P}, A) -> p1_queue:in({N, erlang:timestamp(), P}, A) end,
+				   p1_queue:new(), lists:enumerate(Pkts)),
+		   with_apushd(?HOST, fun() ->
+		       ejabberd_hooks:run_fold(c2s_session_pending, ?HOST,
+					       #{jid => j(?PHONE), lserver => ?HOST, push_enabled => true,
+						 push_session_id => ID, mgmt_queue => Q}, []),
+		       ids(collect(), Priv)
+		   end)
+	   end,
+    L = fun(Els) -> groupchat(<<"carol">>, <<"[encrypted]">>, [omemo2(true) | Els]) end,
+    Nobody = L([any(<<"0">>)]),
+    Unknown = L([]),
+    Signed = L([any(<<"1">>), replace(<<"X">>)]),
+    Bob = msg(?BOB, <<"hi">>),
+    ?assertEqual([Bob#message.id], Pend([Nobody, Unknown, Signed, Bob])),
+    ?assertEqual([Signed#message.id], Pend([Nobody, Unknown, Signed])),
+    ?assertEqual([Unknown#message.id], Pend([Nobody, Unknown])),
+    ?assertEqual([], Pend([Nobody])).
+
+%% The push service away: held, one wake when it is back. Two accounts have
+%% two windows. A session's second registration is woken by its own flag.
+sealed_away() ->
+    {Pub, Priv} = keypair(),
+    Phone = sealed_phone(Pub),
+    Host = ?THROTTLE,
+    Notify = fun(M) -> mod_push:notify(<<"ann">>, Host, [Phone], M, recv) end,
+    Notify(line(?T_ROOM, [])),
+    timer:sleep(5),
+    Last = line(?T_ROOM, []),
+    Notify(Last),
+    timer:sleep(1300),
+    ?assertMatch([{_, _, #{?T_ROOM := _}, {sealed, _, _}}], windows()),
+    with_apushd(Host, fun() -> ?assertEqual([Last#message.id], ids(collect(2500), Priv)) end),
+    fresh(),
+    EveFull = <<"eve@throttle.example/phone">>,
+    Eve = sealed_phone(EveFull, Pub),
+    with_apushd(Host, fun() ->
+	?assertEqual(1, length(push_now([Phone], line(?T_ROOM, [])))),
+	?assertEqual(1, length(push_now([Eve], (line(?T_ROOM, []))#message{to = j(EveFull)})))
+    end),
+    fresh(),
+    Full = <<"ann@throttle.example/two">>,
+    {ID, _, _, _} = enable(Full, <<"one">>, [key_field(Pub), {<<"apushMuted">>, [?T_ROOM]}]),
+    result = enable_in(Full, <<"two">>, sealed_fields(Pub)),
+    app_gone(Full),
+    ?assertEqual([<<"two">>], tokens(to_offline(Full, ID, line(?T_ROOM, [])))),
+    ?assertEqual([], to_offline(Full, ID, line(?T_ROOM, []))),
+    with_apushd(Host, fun() -> ?assertEqual([<<"two">>], tokens(window_end())) end).
+
+%% (review F of Prosody's, 1) A session goes pending with a contact's message
+%% and a signed line. The message is the pick, and only deferred, the user
+%% being in that chat on the laptop; read there, it never goes. The line's
+%% wake goes by itself, at once. The same when the chat's window holds it.
+sealed_beside() ->
+    {Pub, Priv} = keypair(),
+    {ID, _, _, _} = Client = enable(?T_PHONE, sealed_fields(Pub)),
+    app_gone(?T_PHONE),
+    Laptop = <<"ann@throttle.example/laptop">>,
+    session(Laptop),
+    Bob = <<"bob@throttle.example/home">>,
+    Pend = fun(Pkts) ->
+		   Q = lists:foldl(fun({N, P}, A) -> p1_queue:in({N, erlang:timestamp(), P}, A) end,
+				   p1_queue:new(), lists:enumerate(Pkts)),
+		   ejabberd_hooks:run_fold(c2s_session_pending, ?THROTTLE,
+					   #{jid => j(?T_PHONE), lserver => ?THROTTLE, push_enabled => true,
+					     push_session_id => ID, mgmt_queue => Q}, []),
+		   ?assertEqual(undefined, get(apush_beside)),
+		   ids(collect(), Priv)
+	   end,
+    with_apushd(?THROTTLE, fun() ->
+	mod_apush:user_send_packet({msg(Laptop, Bob, chat, <<>>, [chatstate(<<"composing">>)]), #{jid => j(Laptop)}}),
+	timer:sleep(5),
+	Line = line(?T_ROOM, [any(<<"1">>)]),
+	?assertEqual([Line#message.id], Pend([t_msg(Bob, <<"deferred">>), Line])),
+	mod_apush:user_send_packet({displayed(Laptop, <<"bob@throttle.example">>), #{jid => j(Laptop)}}),
+	?assertEqual([], window_end()),
+	%% a window open for bob's chat
+	fresh(),
+	[_] = push_now([Client], t_msg(Bob, <<"first">>)),
+	timer:sleep(5),
+	Unknown = line(?T_ROOM, []),
+	?assertEqual([Unknown#message.id], Pend([Unknown, t_msg(Bob, <<"second">>)])),
+	%% it goes: one push, as ever
+	fresh(),
+	timer:sleep(5),
+	Loud = t_msg(Bob, <<"now">>),
+	?assertEqual([Loud#message.id], Pend([line(?T_ROOM, [any(<<"1">>)]), Loud])),
+	?assertEqual([], window_end())
+    end).
+
+%% (review F, 2) A line held because the user is in its room on another
+%% device holds no other room's: a signed one goes at once, and so does the
+%% first with no sign, which opens the window.
+sealed_rooms_apart() ->
+    {Pub, Priv} = keypair(),
+    Phone = sealed_phone(Pub),
+    Laptop = <<"ann@throttle.example/laptop">>,
+    session(Laptop),
+    with_apushd(?THROTTLE, fun() ->
+	mod_apush:user_send_packet({msg(Laptop, ?T_ROOM, groupchat, <<>>, [chatstate(<<"composing">>)]), #{jid => j(Laptop)}}),
+	[begin
+	     ?assertEqual([], push_now([Phone], line(?T_ROOM, Els))),
+	     Other = line(?T_ROOM2, Els),
+	     ?assertEqual([Other#message.id], ids(push_now([Phone], Other), Priv))
+	 end || Els <- [[any(<<"1">>)], []]],
+	%% what waited waits on, and the window is one now
+	?assertEqual([{false, [?T_ROOM], 1}, {true, [?T_ROOM], 0}],
+		     lists:sort([{Any, maps:keys(H), Row} || {{_, {sealed, Any}, _, _}, _, H, {sealed, Row, _}} <- windows()])),
+	?assertEqual([], push_now([Phone], line(?T_ROOM2, [])))
+    end).
+
+%% A session of ann's phone goes pending with Pkts in its queue.
+queued(ID, Pkts) ->
+    Q = lists:foldl(fun({N, P}, A) -> p1_queue:in({N, erlang:timestamp(), P}, A) end, p1_queue:new(), lists:enumerate(Pkts)),
+    ejabberd_hooks:run_fold(c2s_session_pending, ?THROTTLE,
+			    #{jid => j(?T_PHONE), lserver => ?THROTTLE, push_enabled => true, push_session_id => ID, mgmt_queue => Q}, []).
+
+%% (review F, A to C) One queue, a line of a room where nobody is and then
+%% one of a room the user is in on the laptop: the second is only held, the
+%% first goes. A newer line of a room, gone at once, leaves no older one of it
+%% held. A window that opened with no wake lets another room's line through,
+%% and the row of ten goes on.
+sealed_queue() ->
+    {Pub, Priv} = keypair(),
+    {ID, _, _, _} = Phone = sealed_phone(Pub),
+    Laptop = <<"ann@throttle.example/laptop">>,
+    Busy = fun() ->
+		   session(Laptop),
+		   mod_apush:user_send_packet({msg(Laptop, ?T_ROOM, groupchat, <<>>, [chatstate(<<"composing">>)]), #{jid => j(Laptop)}}),
+		   timer:sleep(5)
+	   end,
+    with_apushd(?THROTTLE, fun() ->
+	[begin
+	     fresh(),
+	     Busy(),
+	     Free = line(?T_ROOM2, Els),
+	     queued(ID, Order([Free, line(?T_ROOM, Els)])),
+	     ?assertEqual([Free#message.id], ids(collect(), Priv))
+	 end || Els <- [[any(<<"1">>)], []], Order <- [fun(L) -> L end, fun lists:reverse/1]],
+	%% held by the brake, or the push service away: whichever is first in
+	%% the queue, its room read, the other is still told
+	Service = {<<>>, <<"push.throttle.example">>, <<>>},
+	[begin
+	     fresh(),
+	     [A, B] = [line(R, [any(<<"1">>)]) || R <- [?T_ROOM, ?T_ROOM2]],
+	     case Why of
+		 brake -> ets_cache:update(apush_brake, {<<"ann@throttle.example">>, Service, <<"tok-", ?T_PHONE/binary>>},
+					   {ok, mod_apush:now_ms() + 3600000}, fun() -> ok end);
+		 away -> ejabberd_router:unregister_route(<<"push.throttle.example">>)
+	     end,
+	     queued(ID, Order([A, B])),
+	     ?assertEqual([], collect(50)),
+	     mod_apush:user_send_packet({displayed(Laptop, Read), #{jid => j(Laptop)}}),
+	     ets_cache:clear(apush_brake),
+	     Why == away andalso ejabberd_router:register_route(<<"push.throttle.example">>, ?THROTTLE),
+	     sys:get_state(mod_apush:proc(?THROTTLE)),
+	     close_window(true),
+	     Told = case Read of ?T_ROOM -> B; _ -> A end,
+	     ?assertEqual([Told#message.id], ids(collect(300), Priv))
+	 end || Why <- [brake, away], Order <- [fun(L) -> L end, fun lists:reverse/1], Read <- [?T_ROOM, ?T_ROOM2]],
+	fresh(),
+	Busy(),
+	?assertEqual([], push_now([Phone], line(?T_ROOM, [any(<<"1">>)]))),
+	app_gone(Laptop),	% (without a word: what is held stays)
+	Newer = line(?T_ROOM, [any(<<"1">>)]),
+	?assertEqual([Newer#message.id], ids(push_now([Phone], Newer), Priv)),
+	close_window(true),
+	?assertEqual([], collect(300)),
+	fresh(),
+	Busy(),
+	?assertEqual([], push_now([Phone], line(?T_ROOM, []))),
+	sys:replace_state(mod_apush:proc(?THROTTLE), fun({_, Tab} = State) ->
+	    [{Key, Ref, Held, {sealed, 0, R}}] = ets:tab2list(Tab),
+	    ets:insert(Tab, {Key, Ref, Held, {sealed, 10, R}}),
+	    State
+	end),
+	close_window(false),
+	?assertEqual([], collect(300)),
+	?assertMatch([{_, _, _, {sealed, -10, _}}], windows()),
+	Other = line(?T_ROOM2, []),
+	?assertEqual([Other#message.id], ids(push_now([Phone], Other), Priv)),
+	?assertMatch([{_, _, #{?T_ROOM := _}, {sealed, 11, _}}], windows())
+    end).
+
+%% Any order of what can happen, three rules: every line that wants a wake and
+%% whose room was not read after it has one at last, its own or a later one;
+%% no line has two, and none has one after its room was read. Among it: the brake on, the push service away.
+sealed_orders() ->
+    {Pub, Priv} = keypair(),
+    {ID, _, _, _} = Phone = sealed_phone(Pub),
+    Laptop = <<"ann@throttle.example/laptop">>,
+    session(Laptop),
+    Proc = mod_apush:proc(?THROTTLE),
+    Rooms = [?T_ROOM, ?T_ROOM2],
+    Any = fun(L) -> lists:nth(rand:uniform(length(L)), L) end,
+    Line = fun() -> {Any(Rooms), Any([[any(<<"1">>)], [any(<<"1">>)], []])} end,
+    Step = fun() -> case rand:uniform(13) of
+			N when N =< 2 -> {line, Line()};
+			N when N =< 6 -> {queue, [Line() || _ <- lists:seq(1, rand:uniform(4))]};
+			7 -> {busy, Any(Rooms)};
+			8 -> {read, Any(Rooms)};
+			9 -> Any([gone, back]);
+			10 -> close;
+			11 -> braked;
+			12 -> Any([away, here]);
+			13 -> Any([away, free])
+		    end
+	   end,
+    Laptops = fun(To, Els) -> mod_apush:user_send_packet({msg(Laptop, To, groupchat, <<>>, Els), #{jid => j(Laptop)}}) end,
+    Push = <<"push.throttle.example">>,
+    Here = fun() -> mod_apush:is_away(Push) andalso (ok = ejabberd_router:register_route(Push, ?THROTTLE)) end,
+    Brake = fun(To) -> ets_cache:update(apush_brake, {<<"ann@throttle.example">>, {<<>>, Push, <<>>}, <<"tok-", ?T_PHONE/binary>>},
+					To, fun() -> ok end) end,
+    Close = fun() -> [whereis(Proc) ! {close, K, Ref} || {K, Ref, _, _} <- windows()] end,
+    Settle = fun() -> sys:get_state(Proc), timer:sleep(5), sys:get_state(Proc), ids(collect(3), Priv) end,
+    %% what a step does: the lines it brings, [{Room, Id}]
+    Do = fun(M, {line, {Room, Els}}) ->
+		 P = M(Room, Els), mod_push:notify(<<"ann">>, ?THROTTLE, [Phone], P, recv), [{Room, P#message.id}];
+	    (M, {queue, Ls}) ->
+		 Ps = [{Room, M(Room, Els)} || {Room, Els} <- Ls],
+		 queued(ID, [P || {_, P} <- Ps]), [{Room, P#message.id} || {Room, P} <- Ps];
+	    (_, {busy, Room}) -> Laptops(Room, [chatstate(<<"composing">>)]), [];
+	    (_, {read, Room}) -> Laptops(Room, [el(<<"displayed">>, <<"urn:xmpp:chat-markers:0">>, [{<<"id">>, <<"m">>}], [])]), [];
+	    (_, gone) -> mod_apush:mark_away(#{jid => j(Laptop)}), [];
+	    (_, back) -> ejabberd_sm:del_user_info(<<"ann">>, ?THROTTLE, <<"laptop">>, apush_away), [];
+	    (_, close) -> Close(), [];
+	    (_, braked) -> Brake({ok, mod_apush:now_ms() + 3600000}), [];
+	    (_, free) -> ets_cache:clear(apush_brake), [];
+	    (_, away) -> ejabberd_router:unregister_route(Push), [];
+	    (_, here) -> Here(), []
+	 end,
+    with_apushd(?THROTTLE, fun() ->
+	[begin
+	     rand:seed(exsss, {Run, 12, 25}),
+	     fresh(),
+	     app_gone(?T_PHONE),
+	     Steps = [Step() || _ <- lists:seq(1, 5)],
+	     Happened = [begin
+			     timer:sleep(2),
+			     Lines = Do(fun line/2, S),
+			     {N, S, Lines, Settle()}
+			 end || {N, S} <- lists:enumerate(Steps)],
+	     %% the end: nobody anywhere, time enough for every hold
+	     app_gone(Laptop),
+	     Here(),
+	     Last = lists:append([begin
+				      ets_cache:clear(apush_brake),
+				      Close(),
+				      Settle()
+				  end || _ <- [1, 2, 3]]),
+	     Wakes = [{N, Id} || {N, _, _, Ids} <- Happened ++ [{99, 'end', [], Last}], Id <- Ids],
+	     Untold = [{N, Id} || {N, _, Lines, _} <- Happened, {Room, Id} <- Lines,
+				  not lists:any(fun({M, _}) -> M >= N end, Wakes),
+				  not lists:any(fun({M, S, _, _}) -> M > N andalso S == {read, Room} end, Happened)],
+	     Told = [Id || {_, Id} <- Wakes],
+	     Late = [{M, Id} || {M, Id} <- Wakes, {N, _, Lines, _} <- Happened, {Room, I} <- Lines, I == Id,
+				lists:any(fun({K, S, _, _}) -> K > N andalso K < M andalso S == {read, Room} end, Happened)],
+	     ?assertEqual({Run, [], [], []}, {Run, Untold, Told -- lists:usort(Told), Late})
+	 end || Run <- lists:seq(1, 100)]
+    end).
+
+%% (review F, 3; G, 1 and 8) Signed corrections to a session that does not
+%% acknowledge: no registration is asked for as they are sent; at the check
+%% one that is woken for them gets one wake for all, the newest line's, and
+%% one that did not ask is as before: no push, its session not marked away.
+sealed_not_asked() ->
+    {Pub, Priv} = keypair(),
+    Edit = fun(Room) -> msg(<<Room/binary, "/carol">>, ?PHONE, groupchat, <<"[encrypted]">>,
+			    [omemo2(true), replace(<<"X">>), any(<<"1">>)]) end,
+    Sent = fun(Full, Fields, Pkts) ->
+		   {ID, _, _, _} = enable(Full, Fields),
+		   erlang:trace_pattern({mod_push_mnesia, '_', '_'}, true, [call_count]),
+		   St = lists:foldl(
+			  fun(Pkt0, #{mgmt_stanzas_out := N, mgmt_queue := Q} = St0) ->
+				  Pkt = Pkt0#message{to = j(Full)},
+				  mod_apush:c2s_handle_send(St0#{mgmt_stanzas_out => N + 1,
+								 mgmt_queue => p1_queue:in({N + 1, erlang:timestamp(), Pkt}, Q)}, Pkt, ok)
+			  end, #{mgmt_state => active, mgmt_stanzas_out => 0, jid => j(Full), lserver => ?HOST,
+				 mgmt_queue => p1_queue:new(), push_session_id => ID}, Pkts),
+		   ?assertEqual([{call_count, 0}], [erlang:trace_info({mod_push_mnesia, F, A}, call_count) || {F, A} <- [{lookup_session, 3}]]),
+		   {call_count, 0} = erlang:trace_info({mod_push_mnesia, lookup_sessions, 2}, call_count),
+		   erlang:trace_pattern({mod_push_mnesia, '_', '_'}, false, [call_count]),
+		   {_, _, TRef} = maps:get(apush_ack, St),
+		   erlang:cancel_timer(TRef),
+		   with_apushd(?HOST, fun() ->
+		       {stop, St1} = mod_apush:c2s_handle_info(St, {timeout, TRef, apush_ack}),
+		       {maps:get(apush_away, St1, false), ids(collect(), Priv)}
+		   end)
+	   end,
+    Edits = [Edit(R) || R <- [?ROOM, ?ROOM, ?MUX_ROOM, ?ROOM, ?ROOM]],
+    Unasked = lists:keydelete(<<"apushSealed">>, 1, sealed_fields(Pub)),
+    ?assertEqual({true, [(lists:last(Edits))#message.id]}, Sent(<<"ann@example.com/asked">>, sealed_fields(Pub), Edits)),
+    ?assertEqual({false, []}, Sent(<<"ann@example.com/notasked">>, Unasked, Edits)),
+    %% beside another message: that one's push, for either
+    fresh(),
+    Hi = msg(?BOB, <<"hi">>),
+    ?assertEqual({true, [Hi#message.id]}, Sent(<<"ann@example.com/asked">>, sealed_fields(Pub), [Hi | Edits])),
+    fresh(),
+    ?assertEqual({true, [Hi#message.id]}, Sent(<<"ann@example.com/notasked">>, Unasked, [Hi | Edits])).
+
+%% (review F, 4 and 5) A room read on another device takes its line out of
+%% what is held at once: neither a read forgotten since (the cache is full)
+%% nor a line that seems newer than the read (the clock was set back) lets a
+%% wake go. The brake's own time is monotonic.
+sealed_read() ->
+    {Pub, Priv} = keypair(),
+    Phone = sealed_phone(Pub),
+    Laptop = <<"ann@throttle.example/laptop">>,
+    Ahead = fun(#message{meta = Meta} = M) -> M#message{meta = Meta#{apush_at => erlang:system_time(millisecond) + 3600000}} end,
+    with_apushd(?THROTTLE, fun() ->
+	[_] = push_now([Phone], line(?T_ROOM, [])),
+	?assertEqual([], push_now([Phone], Ahead(line(?T_ROOM, [])))),
+	Other = line(?T_ROOM2, []),
+	mod_push:notify(<<"ann">>, ?THROTTLE, [Phone], Other, recv),
+	mod_apush:user_send_packet({displayed(Laptop, ?T_ROOM), #{jid => j(Laptop)}}),
+	sys:get_state(mod_apush:proc(?THROTTLE)),
+	?assertMatch([{_, _, #{?T_ROOM2 := _} = H, _}] when map_size(H) == 1, windows()),
+	ets_cache:clear(apush_read_at),
+	?assertEqual([Other#message.id], ids(window_end(), Priv))
+    end).
+
+%% (review F, 6) An account has at most 20 windows open; past them a line
+%% that would need one wakes nobody, a signed one still does. A registration
+%% switched off leaves none.
+sealed_share() ->
+    {Pub, _} = keypair(),
+    Tab = ets:new(share, [ordered_set]),
+    Service = {<<>>, <<"push.throttle.example">>, <<>>},
+    Ask = fun(Account, Any, N) ->
+		  {reply, Reply, _} = mod_apush:handle_call({sealed, {Account, {sealed, Any}, Service, N}, <<"r">>, {?T_ROOM, pkt}, now, 100000},
+							    from, {?THROTTLE, Tab}),
+		  Reply
+	  end,
+    ?assertEqual(lists:duplicate(20, send) ++ [hold, hold], [Ask(<<"a@throttle.example">>, false, N) || N <- lists:seq(1, 22)]),
+    ?assertEqual(20, ets:info(Tab, size)),
+    ?assertEqual(send, Ask(<<"a@throttle.example">>, true, 23)),
+    ?assertEqual(send, Ask(<<"b@throttle.example">>, false, 1)),
+    ets:delete(Tab),
+    Phone = sealed_phone(Pub),
+    Tablet = sealed_phone(<<"ann@throttle.example/tablet2">>, Pub),
+    Line = line(?T_ROOM, []),
+    with_apushd(?THROTTLE, fun() ->
+	[_, _] = push_now([Phone, Tablet], Line),
+	?assertEqual([], push_now([Phone, Tablet], line(?T_ROOM, []))),
+	?assertEqual(2, length(windows())),
+	result = disable_in(?T_PHONE, <<"tok-", ?T_PHONE/binary>>),
+	sys:get_state(mod_apush:proc(?THROTTLE)),
+	?assertMatch([{{_, _, _, <<"tok-ann@throttle.example/tablet2">>}, _, _, _}], windows()),
+	%% all of an App Server's, no node named
+	mod_apush:disabled_here(?THROTTLE, <<"ann@throttle.example">>, Service, <<>>),
+	sys:get_state(mod_apush:proc(?THROTTLE)),
+	?assertEqual([], windows()),
+	?assertEqual([], window_end())
+    end).
+
+%% (review G, 3) Held for this server's own push service, an hour at most,
+%% and for no other name under its domain; and sealed wakes' windows leave
+%% half of the host's table to the ordinary pushes.
+sealed_away_end() ->
+    {Pub, _} = keypair(),
+    Tab = ets:new(away, [ordered_set]),
+    At = fun(Ago) -> #message{meta = Meta} = M = line(?T_ROOM, []), M#message{meta = Meta#{apush_at => erlang:system_time(millisecond) - Ago}} end,
+    Closed = fun(Service, Held) ->
+		     Key = {<<"ann@throttle.example">>, {sealed, true}, {<<>>, Service, <<>>}, <<"n">>},
+		     ets:insert(Tab, {Key, ref, Held, {sealed, 0, <<"phone">>}}),
+		     {noreply, _} = mod_apush:handle_info({close, Key, ref}, {?THROTTLE, Tab}),
+		     Left = [maps:keys(H) || {_, _, H, _} <- ets:tab2list(Tab)],
+		     ets:delete_all_objects(Tab),
+		     Left
+	     end,
+    Ours = <<"push.throttle.example">>,
+    ?assertEqual([[?T_ROOM]], Closed(Ours, #{?T_ROOM => At(0), ?T_ROOM2 => At(3700000)})),
+    ?assertEqual([], Closed(Ours, #{?T_ROOM => At(3700000)})),
+    ?assertEqual([], Closed(<<"x.throttle.example">>, #{?T_ROOM => At(0)})),
+    Ask = fun() -> element(2, mod_apush:handle_call({sealed, {<<"a@throttle.example">>, {sealed, false}, {<<>>, Ours, <<>>}, n}, <<"r">>,
+						     {?T_ROOM, pkt}, now, 100000}, from, {?THROTTLE, Tab})) end,
+    ets:insert(Tab, [{{N}, ref, none, window} || N <- lists:seq(1, 5000)]),
+    ?assertEqual(hold, Ask()),
+    ets:delete(Tab, {1}),
+    ?assertEqual(send, Ask()),
+    ets:delete(Tab),
+    %% registered at a name nothing serves: nothing held
+    Full = <<"ann@throttle.example/unserved">>,
+    session(Full),
+    X = reg(Full, sealed_fields(Pub)),
+    mod_push:notify(<<"ann">>, ?THROTTLE, [{erlang:timestamp(), {<<>>, <<"x.throttle.example">>, <<>>}, <<"n">>, X}],
+		    line(?T_ROOM, [any(<<"1">>)]), recv),
+    ?assertEqual([], windows()).
+
+%% (review G, 4 and 5) The database fails at the window's end: what was held
+%% is held again, and goes later. A line put back does not take the place of
+%% one that came after it.
+sealed_again() ->
+    {Pub, Priv} = keypair(),
+    Full = <<"ann@example.com/again">>,
+    Phone = sealed_phone(Full, Pub),
+    Proc = mod_apush:proc(?HOST),
+    Close = fun() -> [Proc ! {close, K, Ref} || {{_, {sealed, _}, _, _} = K, Ref, _, _} <- ets:tab2list(Proc)] end,
+    Sql = fun(Q) -> {updated, _} = ejabberd_sql:sql_query(?HOST, Q) end,
+    First = groupchat(<<"carol">>, <<"[encrypted]">>, [omemo2(true)]),
+    Second = groupchat(<<"carol">>, <<"[encrypted]">>, [omemo2(true)]),
+    with_apushd(?HOST, fun() ->
+	?assertEqual([First#message.id], ids(push_now([Phone], First), Priv)),
+	?assertEqual([], push_now([Phone], Second)),
+	Sql(<<"ALTER TABLE apush_sibling RENAME TO apush_sibling_gone">>),
+	Close(),
+	?assertEqual([], collect(300)),
+	Sql(<<"ALTER TABLE apush_sibling_gone RENAME TO apush_sibling">>),
+	?assertMatch([{_, _, #{?ROOM := _}, {sealed, -1, _}}], ets:tab2list(Proc)),
+	Close(),
+	?assertEqual([Second#message.id], ids(collect(500), Priv))
+    end),
+    [{Key, _, _, _}] = ets:tab2list(Proc),
+    At = fun(M, T) -> M#message{meta = #{apush_at => T}} end,
+    Put = fun(M) -> hold = mod_apush:sealed(?HOST, Key, <<"again">>, M, {hold, 60000}, 60000) end,
+    Now = erlang:system_time(millisecond),
+    Put(At(Second, Now)),
+    Put(At(First, Now - 1000)),
+    Id = Second#message.id,
+    ?assertMatch([{_, _, #{?ROOM := #message{id = Id}}, _}], ets:tab2list(Proc)).
+
+%% (review G, a limit) mod_push_keepalive gives a sleeping session five
+%% minutes instead of its day at the first message with a body. For a
+%% session of ours only a loud push does; the day is not begun anew. Another
+%% client's session as ever.
+session_kept() ->
+    {Pub, Priv} = keypair(),
+    {ID, _, _, _} = Phone = enable(?T_PHONE, sealed_fields(Pub)),
+    app_gone(?T_PHONE),
+    Day = 86400000,
+    Base = #{jid => j(?T_PHONE), lserver => ?THROTTLE, push_enabled => true, push_session_id => ID, apush_session => true,
+	     push_resume_timeout => Day, push_wake_on_timeout => true, mgmt_timeout => 300000, mgmt_state => pending},
+    Asleep = fun(State, Pkts) ->
+		     Q = lists:foldl(fun({N, P}, A) -> p1_queue:in({N, erlang:timestamp(), P}, A) end,
+				     p1_queue:new(), lists:enumerate(Pkts)),
+		     TRef = erlang:start_timer(300000, self(), pending_timeout),
+		     St = ejabberd_hooks:run_fold(c2s_session_pending, ?THROTTLE, State#{mgmt_queue => Q, mgmt_pending_timer => TRef}, []),
+		     ?assertEqual(length(Pkts), p1_queue:len(maps:get(mgmt_queue, St))),
+		     St
+	     end,
+    Gets = fun(State, Pkt) ->
+		   {Pkt1, State1} = ejabberd_hooks:run_fold(user_receive_packet, ?THROTTLE, {Pkt, State}, []),
+		   St = ejabberd_hooks:run_fold(c2s_handle_send, ?THROTTLE, State1, [Pkt1, ok]),
+		   ?assertNot(maps:is_key(apush_kept, St)),
+		   St
+	   end,
+    Held = fun(#{mgmt_timeout := T}) -> T end,
+    Timer = fun(#{mgmt_pending_timer := TRef}) -> TRef end,
+    Nobody = line(?T_ROOM, [any(<<"0">>)]),
+    Loud = t_msg(<<"bob@throttle.example/x">>, <<"hi">>),
+    with_apushd(?THROTTLE, fun() ->
+	St0 = Asleep(Base, []),
+	?assertEqual(Day, Held(St0)),
+	%% nobody, a signed one (woken, silently), our own line: the day, its end where it was
+	St1 = lists:foldl(fun(P, St) -> Gets(St, P) end, St0,
+			  [Nobody, line(?T_ROOM, [any(<<"1">>)]), msg(<<?T_ROOM/binary, "/Ann">>, ?T_PHONE, groupchat, <<"mine">>, [])]),
+	?assertEqual({Day, Timer(St0)}, {Held(St1), Timer(St1)}),
+	%% a message the user hears of: five minutes, as ever
+	?assertEqual(300000, Held(Gets(St1, Loud))),
+	%% asleep with such a line in its queue
+	fresh(),
+	?assertEqual(Day, Held(Asleep(Base, [Nobody]))),
+	?assertEqual(Day, Held(Asleep(Base, [line(?T_ROOM, [any(<<"1">>)])]))),
+	fresh(),
+	?assertEqual(300000, Held(Asleep(Base, [Nobody, Loud]))),
+	%% another client's session
+	Theirs = maps:remove(apush_session, Base),
+	?assertEqual(300000, Held(Gets(Asleep(Theirs, []), Nobody))),
+	?assertEqual(300000, Held(Asleep(Theirs, [Nobody]))),
+	collect(100)
+    end),
+    %% its queue at a thousand: a wake with no line's id; one that did not ask none
+    Full = fun(N, State) ->
+		   Q = lists:foldl(fun(I, A) -> p1_queue:in({I, erlang:timestamp(), Nobody}, A) end, p1_queue:new(), lists:seq(1, N)),
+		   mod_apush:c2s_handle_send(State#{mgmt_queue => Q}, Nobody, ok),
+		   ?assertEqual(undefined, get(apush_full)),
+		   [maps:without([<<"t">>, <<"v">>], summary(IQ, Priv)) || IQ <- collect(100)]
+	   end,
+    with_apushd(?THROTTLE, fun() ->
+	?assertEqual([], Full(999, Base)),
+	?assertEqual([#{<<"kind">> => <<"sealed">>, <<"account">> => <<"ann@throttle.example">>, <<"any">> => false}], Full(1000, Base)),
+	?assertEqual([], Full(1001, Base)),
+	%% counted by the brake as a line with no sign: the first five of ten
+	?assertEqual([1, 1, 1, 1, 0], [length(Full(1000, Base)) || _ <- lists:seq(1, 5)]),
+	ets_cache:clear(apush_brake),
+	?assertEqual([], Full(1000, maps:remove(apush_session, Base))),
+	{PlainID, _, _, _} = enable(<<"ann@throttle.example/plain">>, lists:keydelete(<<"apushSealed">>, 1, sealed_fields(Pub))),
+	?assertEqual([], Full(1000, Base#{push_session_id => PlainID})),
+	?assertEqual([], Full(1000, Base#{push_session_id => erlang:timestamp()}))
+    end),
+    ?assertEqual([], Full(1000, Base)),	% the push service away: lost
+    with_apushd(?THROTTLE, fun() ->		% nor when the module's process is not there
+	Proc = mod_apush:proc(?THROTTLE),
+	Pid = whereis(Proc),
+	unregister(Proc),
+	try ?assertEqual([], Full(1000, Base)) after register(Proc, Pid) end
+    end),
+    %% whose a session is, by its last enable, and after a resumption
+    Enable = fun(Fields, St) ->
+		     IQ = #iq{type = set, id = <<"e">>, from = j(?T_PHONE), to = jid:remove_resource(j(?T_PHONE)),
+			      sub_els = [xmpp:encode(#push_enable{jid = j(?THEIRS), node = <<"n">>, xdata = form(Fields)})]},
+		     {_, St2} = mod_apush:user_send_packet({IQ, St}),
+		     St2
+	     end,
+    Ours = Enable(sealed_fields(Pub), #{jid => j(?T_PHONE)}),
+    ?assertMatch(#{apush_session := true}, Ours),
+    ?assertMatch(#{apush_session := true}, mod_apush:c2s_copy_session(#{}, Ours)),
+    ?assertNot(maps:is_key(apush_session, Enable([{<<"secret">>, [<<"s">>]}], Ours))),
+    _ = Phone.
+
+%% sealed_window 0: no feature and no wake, whatever is asked.
+sealed_off() ->
+    {Pub, _} = keypair(),
+    Full = <<"ann@nograce.example/phone">>,
+    Phone = enable(Full, sealed_fields(Pub)),
+    ?assertEqual([], pushes([Phone], msg(?ROOM_CAROL, Full, groupchat, <<"x">>, [omemo2(true), any(<<"1">>)]))),
+    Named = fun(Host) ->
+		    Me = <<"ann@", Host/binary>>,
+		    {result, Fs} = ejabberd_hooks:run_fold(disco_sm_features, Host, empty, [j(<<Me/binary, "/x">>), j(Me), <<>>, <<"en">>]),
+		    [lists:member(F, Fs) || F <- [<<"https://ns.another.im/push/apush/0">>, <<"https://ns.another.im/push/sealed/0">>]]
+	    end,
+    ?assertEqual([true, true], Named(?HOST)),
+    ?assertEqual([true, false], Named(?NOGRACE)).
 
 %% An apush registration stored before mod_apush bound it names no
 %% account: nothing is pushed to it.

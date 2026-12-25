@@ -32,6 +32,7 @@ modules:
     grace_period: 120       # seconds, per chat; 0 turns it off
     deferred_max: 120       # seconds: an older deferred push is dropped
     push_window: 20         # seconds; 0 turns it off
+    sealed_window: 60       # seconds; 0 turns the sealed wake off
     unacked_message: 5      # seconds; 0 turns it off
     unacked_call: 2         # seconds; 0 turns it off
     stale_after: 30         # days; 0 turns it off
@@ -81,6 +82,7 @@ The enable's publish-options form:
 | `apushMentionsOnly` | list: `<room-bare-jid> <our-nick>` |
 | `apushQuiet` | list: `<bare-jid>`, or `<room-bare-jid> <our-nick>` for a room: chats pushed quietly (libtacky 1.3's quiet level) |
 | `apushRead` | `1` (or `true`): the device withdraws a chat's notice on a read push, silently (below); the Android app sends it, a browser or a desktop does not |
+| `apushSealed` | `1` (or `true`): the device is woken for encrypted messages in its mentions-only rooms (the sealed wake, below). For an app that can connect when woken and show nothing: Android. Not for a browser, which must show a notice for every push, nor yet for an iPhone |
 | `apushNickMentions` | `1` (or `true`): our nick written in a room's body is a mention too, the legacy rule below (libtacky's `muc_legacy_mentions` setting); absent: only explicit mentions count |
 
 At an apush enable the module adds `apushAccount` and `apushResource`, the
@@ -128,6 +130,9 @@ from before is copied in at start and dropped.
   given up by the caller: a call-end push (below);
 - a new presence subscription request (someone asks to see the user's
   presence): a subscription request push (below).
+
+- an encrypted message in a mentions-only room: a sealed wake, to the
+  registrations that asked for it (below).
 
 Nothing else: receipts, markers, chat states, key transports, errors,
 anything the account sent itself (a sent carbon, a note to self). Nor what
@@ -513,6 +518,83 @@ clean:
   every host's go, as the command does. A phone silent for that long gets
   push again at its next launch.
 
+## The sealed wake
+
+Whom an encrypted message mentions the server cannot read. So a phone with
+an encrypted room on "mentions only" heard nothing while its app was closed.
+With `apushSealed` it is woken for such a message: it connects, decrypts, and
+rings if it is named. The account's disco#info names
+`https://ns.another.im/push/sealed/0` where the server does this.
+
+The sender may say in the clear that somebody is mentioned, never whom:
+`<mention xmlns='https://ns.another.im/hints/0' any='1'/>` beside the
+envelope (libtacky 1.5 on).
+
+| the message | the phone |
+|---|---|
+| `any='1'` | woken at once |
+| `any='0'` | not woken |
+| no sign, or another value | woken at once, then at most once per `sealed_window` for all such rooms of the account together |
+
+- Encrypted is OMEMO 0.3 with a payload, OMEMO 2 with its fallback body, or
+  Megolm (`<event xmlns='https://ns.another.im/megolm/0'
+  type='m.room.encrypted'>`) with its body.
+- `any='1'` also wakes for what is no push otherwise: a correction, a
+  caption, a message with `<no-push/>`. Nothing wakes for the user's own
+  message, a muted room, or an envelope with nothing beside it.
+- A message the server can read is judged as ever. A mention in the clear
+  and a XEP-0452 copy are ordinary, loud pushes.
+- The window: what comes in it is held, and is one wake at its end. After
+  ten wakes in a row the window is ten minutes, until one ends with nothing
+  held or the app is in use (XEP-0352 `<active/>`; merely connecting does
+  not count, since every wake makes the app connect).
+- The brake: a registration has ten wakes, and one more every six minutes;
+  at another server's App Server five, and one every twelve. Wakes with no
+  sign leave half of them to the signed. This is what apushd lets through
+  for FCM; it drops the rest without a word. What is over it is held here and
+  is one wake later. Two accounts on one phone have a brake each, and apushd
+  counts them together.
+- A room the user is in on another device wakes nothing until its grace
+  period is over; other rooms do not wait for it. What is held is dropped
+  once the user has read the room, the phone has connected, its session is
+  active, or the registration is switched off.
+- When a session goes pending with a loud message and an encrypted line in
+  its queue, the loud push stands for both, if it goes. If it is only
+  deferred, the line's wake goes by itself. Of several encrypted lines one
+  goes for all, chosen among those whose room is not held.
+- An account has at most 20 windows open at once, and all sealed wakes
+  together half of the host's 10,000.
+- While apushd is away the wake is held until it is back, an hour at most.
+- Several encrypted lines a session does not acknowledge are one wake.
+
+**A room the phone only joined.** In a room of `mod_muc` it is an occupant
+as long as its session is held. `mod_push_keepalive` holds a sleeping session
+for `resume_timeout`, but five minutes only from the first message with a
+body on, whether that one is pushed or not. For a session whose registration
+is this module's only a push the user hears of does that: a line that wakes
+nobody, or wakes silently, leaves the time as it is. It is not begun anew
+either. Other clients' sessions are as before.
+
+The price is memory: what wakes nobody waits in the session's queue for up
+to a day instead of five minutes. 1,000 OMEMO lines of a room with 30
+devices took 20 to 28 MB of a session's process, 1,000 Megolm lines 3 MB. A
+phone takes its queue whenever it connects, but a line that says it mentions
+nobody makes no phone connect. So a phone that asked for sealed wakes is
+woken once per 1,000 stanzas queued, which the brake counts like a wake with
+no sign; its envelope names no line. A phone that is off goes on collecting:
+at 5,000 (`mod_stream_mgmt`'s `max_ack_queue`) ejabberd ends the session,
+and the phone is out of the rooms it only joined until it connects again.
+
+**What this costs.** Anyone in the room can write `any='1'`. It makes no
+phone ring, since the app decides after decrypting, but one person can use up
+a phone's ten wakes, and a real mention then waits up to six minutes. The
+server does not count per sender.
+
+apushd gets `apushKind` `wake` with `apushSealed` beside it: `any` for a
+signed message, `1` for the others. An apushd that does not know the field
+sends it as a wake-up, and drops it for UnifiedPush. A plain wake-up is
+unchanged, and a registration without `apushSealed` never gets the new kind.
+
 ## What a device is told
 
 A JSON summary sealed to the device's key:
@@ -559,6 +641,12 @@ A JSON summary sealed to the device's key:
 - a subscription request: `"kind": "subscribe"`, the requester's `chat`,
   `name` and `status` (above).
 - a wake-up: `"kind": "wake"`.
+- a sealed wake: `"kind": "sealed"`, the message's `id` (the newest one's),
+  `t`, and `any`: `true` when its sender said that somebody is mentioned,
+  else `false`. With `true` also `chat`, the room, and `name`, its
+  bookmark's, for a phone that cannot decrypt. Spaces after the JSON bring
+  every one to 1024 bytes, inside the seal: its length would tell Google or
+  Apple that somebody was mentioned. A long `name` is cut to fit.
 
 Sealed as `1 || ephemeral X25519 key (32) || nonce (12) || AES-256-GCM
 tag (16) || ciphertext`; the key is HKDF-SHA256 of the shared secret with
@@ -574,7 +662,7 @@ no chat.
 
 ## A cluster
 
-The grace period, the counts, the push windows and deferred pushes, the
+The grace period, the counts, the push windows, the sealed wakes' and deferred pushes, the
 calls remembered for the call-end push and the subscription requests
 pushed are in memory on one node per account: a hash of the account over
 the running nodes. Every push decision about the account, and every
@@ -613,7 +701,7 @@ polls are `urn:fluux:poll:0` since libtacky 1.2.0, votes XEP-0444
 reactions).
 
 The notification hints are one namespace, `https://ns.another.im/hints/0`
-(`<silent/>`, `<no-push/>`, the disco feature `#sealed-signals`). Their
+(`<silent/>`, `<no-push/>`, `<mention/>`, the disco feature `#sealed-signals`). Their
 old names, `https://ns.another.im/silent/0`, `https://ns.another.im/push-hint/0`
 and `https://ns.another.im/push/sealed-signals/0`, are still read and
 advertised for one release, then removed.

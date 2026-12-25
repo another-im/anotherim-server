@@ -36,7 +36,9 @@
 # 6. an account whose decisions are made on ejabberd2 (mod_apush's
 #    owner): the count kept there alone; ejabberd2 stopped, a push still
 #    goes, once, decided on another node; back, once again, decided there;
-#    the three pushes carry one collapse tag.
+#    the three pushes carry one collapse tag. A room running on ejabberd1
+#    makes that account's sealed wake: decided on ejabberd2, which does not
+#    ask the room for its salt while the room waits for it.
 # 7. a captcha_protected room's challenge, its web page through another
 #    node than the one keeping it, its answer (the counter the page's
 #    script finds) through the third, and the join done;
@@ -439,6 +441,26 @@ check "the count on ejabberd2 again" held_on 2
 t=$(tags)
 check "the three pushes, decided on two nodes, carry one collapse tag ($(tr '\n' ' ' <<<"$t"))" \
     eval '[ "$(wc -l <<<"$t")" = 3 ] && [ "$(sort -u <<<"$t" | wc -l)" = 1 ] && [ -n "$(head -1 <<<"$t")" ]'
+
+# a room on ejabberd1, the account subscribed to it (MUC/Sub) and gone: the
+# push is made in the room's process, which waits for ejabberd2's decision,
+# and ejabberd2 needs the room's salt (whose message it is)
+sroom=sealed@conference.$DOMAIN
+silent() { compose logs --no-log-prefix ejabberd1 2>&1 | grep -c "cannot be asked" || true; }
+x room ejabberd1 5223 "bob@$DOMAIN" secret-bob "$sroom" bob >/dev/null 2>&1 || true
+out=$(x room ejabberd1 5223 "$po@$DOMAIN" "$(pw $po)" "$sroom" Po 2>&1 || true)
+check "$po is subscribed to a room" has subscribed
+check "$po's phone asks for sealed wakes" register "$po" 1 apushSealed=1 "apushMentionsOnly=$sroom Po"
+where=$(echo "{ok, P} = mod_muc:find_online_room(<<\"sealed\">>, <<\"conference.$DOMAIN\">>), node(P)." | erl_eval 2)
+check "the room runs on ejabberd1 ($where)" grep -q ejabberd1 <<<"$where"
+echo 'ets_cache:clear(apush_rooms).' | erl_eval 2 >/dev/null
+before=$(envelopes | wc -l); asked=$(silent)
+x roomraw ejabberd1 5223 "bob@$DOMAIN" secret-bob "$sroom" bob "<message to='$sroom' type='groupchat' id='c-sealed'><body>[encrypted]</body><encrypted xmlns='urn:xmpp:omemo:2'><header sid='1'/><payload>eA==</payload></encrypted><mention xmlns='https://ns.another.im/hints/0' any='1'/></message>" >/dev/null
+more "$before" 15; sleep 3
+check "a signed line there: one push ($(count $before))" [ "$(count $before)" = 1 ]
+check "of kind sealed, the line's" has_all "$(summaries $before)" '"kind":"sealed"' '"id":"c-sealed"'
+n=$(silent)
+check "ejabberd2 was not taken for silent ($((n - asked)))" [ "$n" = "$asked" ]
 
 echo "7. web captchas across nodes"
 # a captcha_protected room's challenge, its page through another node
