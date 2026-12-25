@@ -122,13 +122,15 @@ sealed_round() {  # the sealed wake: a phone on "mentions only", its session hel
     check "a correction with the same wakes it too" [ "$got" = 1 ]
     WAIT=4 pushed "one that says nobody is" says "$(sealed_line s-nobody "$(sign 0)")"
     check "one that says nobody is: no wake" [ "$got" = 0 ]
-    WAIT=4 pushed "three with no word of it" says "$(sealed_line s-first)" "$(sealed_line s-second)" "$(sealed_line s-third)"
-    out=$(opened 1); show
-    check "three with no word of it: one wake, naming no room, as long as the signed one" \
-        eval '[ "$got" = 1 ] && matches s-first && matches "\"any\":false" && ! matches chat && [ "$(envelopes | tail -1 | wc -c)" = "$signed" ]'
-    WAIT=28 pushed "until the window's end and after it" true
-    out=$(opened 1); show
-    check "one more at the window's end, the newest line's" eval '[ "$got" = 1 ] && matches s-third'
+    # both wakes are looked at when the window is over, by the times in them: opening one may take longer than it lasts
+    WAIT=40 pushed "three with no word of it, till after the window's end" says "$(sealed_line s-first)" "$(sealed_line s-second)" "$(sealed_line s-third)"
+    out=$(opened 2); show
+    local first last; first=$(sed -n 1p <<<"$out") last=$(sed -n 2p <<<"$out")
+    t() { sed -n 's/.*"t":\([0-9]*\).*/\1/p' <<<"$1"; }
+    check "three with no word of it: one wake at once, naming no room, as long as the signed one" \
+        eval 'grep -q s-first <<<"$first" && grep -q "\"any\":false" <<<"$first" && ! grep -q chat <<<"$first" && [ "$(envelopes | tail -2 | head -1 | wc -c)" = "$signed" ]'
+    check "one more at the window's end, the newest line's, and no third" \
+        eval '[ "$got" = 2 ] && grep -q s-third <<<"$last" && [ $(($(t "$last") - $(t "$first"))) -ge 12000 ]'
     wait $maker 2>/dev/null || true
 }
 sits() { grep -q "$1" <<<"$(octl api GET chatrooms/pushroom/participants 2>&1)"; }
@@ -158,14 +160,14 @@ seat_round() {  # seat_round WHEN: dave's phone was in the room, bookmarked, and
     check "$1: a phone with no session is pushed for its bookmarked room" [ "$got" = 1 ]
 }
 raw_line() { echo "<message to='$R' type='groupchat' id='$1'>$2</message>"; }
+hers() { out=$(opened "$got"); show; [ "$(grep -c '"account":"erin@' <<<"$out")" = 1 ]; }     # carol's phone is woken for the last of them too
 three_lines() {  # three_lines WHERE ID: each a line of dave's, past the chat's window of 20 seconds; erin's phone has no session
     pushed "$1: a line" says "$(raw_line "$2-plain" "<body>hello all</body>")"
-    check "$1: a room's line is pushed to the phone, once" [ "$got" = 1 ]; sleep 21
+    check "$1: a room's line is pushed to the phone, once" hers; sleep 21
     pushed "$1: a mention" says "$(raw_line "$2-names" "<body>erin: look</body><reference xmlns='urn:xmpp:reference:0' type='mention' begin='0' end='4' uri='xmpp:erin@$DOMAIN'/>")"
-    out=$(opened 1); show
-    check "$1: and a mention, once" eval '[ "$got" = 1 ] && matches "\"mention\":true"'; sleep 21
+    check "$1: and a mention, once" eval 'hers && matches "\"mention\":true"'; sleep 21
     pushed "$1: an encrypted line that mentions somebody" says "$(sealed_line "$2-sealed" "$(sign 1)")"
-    check "$1: and an encrypted line, once" [ "$got" = 1 ]
+    check "$1: and an encrypted line, once" hers
     WAIT=24 pushed "$1: after that" true
     check "$1: none comes twice" [ "$got" = 0 ]
 }
