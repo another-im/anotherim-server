@@ -88,6 +88,7 @@ mk certs-selfsigned >/dev/null
 rooms=muc; ! grep -qx ROOMS=mux "$state/compose.env" || rooms=mux
 mux=; ! grep -q 'compose.mux.yaml' "$state/compose.env" || mux=1
 tg=; ! grep -q 'compose.tackygram.yaml' "$state/compose.env" || tg=1
+dg=; ! grep -q 'compose.deltagram.yaml' "$state/compose.env" || dg=1
 muxname=mux.$DOMAIN; [ $rooms = muc ] || muxname=conference.$DOMAIN
 out=$(mk show)
 check "make show names the deployment's choices (${settings[*]:-the default})" \
@@ -138,6 +139,10 @@ if [ -n "$tg" ]; then
     check "the Telegram gateway is connected as telegram.$DOMAIN" logged tackygram "connected as telegram.$DOMAIN"
     wait_for 30 logged tackygram 'the server grants the roster' || true
     check "and is granted the roster (XEP-0356)" logged tackygram 'the server grants the roster'
+fi
+if [ -n "$dg" ]; then
+    wait_for 120 logged deltagram "connected as delta.$DOMAIN" || true
+    check "the Delta Chat gateway is connected as delta.$DOMAIN" logged deltagram "connected as delta.$DOMAIN"
 fi
 
 # --- accounts
