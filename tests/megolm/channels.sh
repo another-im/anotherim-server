@@ -180,16 +180,13 @@ run m8e dev frank1 "megwait:secret:60:$mroom" "send:room:mgpt-while-dora2-away"
 run m8f dev dora2 up:120 "megwait:secret:120:$mroom" "expect:room:body=mgpt-while-dora2-away .*enc=matrix:120"
 mck 8 "after mux was stopped and started, what frank said while dora's second device was offline reaches it (the channel's archive)" \
     has "$tmp/m8f" 'body=mgpt-while-dora2-away .*enc=matrix'
-# ejabberd restarted (mux lives in its network namespace)
+# ejabberd restarted, mux left as it is: it connects again by itself
 free -g | sed -n 2p > "$tmp/mem8"
 compose restart -t 30 ejabberd >/dev/null 2>&1
 for _ in $(seq 90); do ctl status >/dev/null 2>&1 && break; sleep 1; done
 # a half-started ejabberd (seen under host memory pressure) makes every
 # check after it meaningless: said, with the host's memory
 mck 8 "ejabberd is up again after its restart (host memory: $(cat "$tmp/mem8"))" ctl status
-# a new container for mux (a restart of the old one can fail on podman's
-# overlay, "device or resource busy")
-compose up -d --force-recreate --no-deps mux >/dev/null 2>&1
 mck 8 "mux is back after ejabberd's restart" muxup
 sleep 20
 run m8g dev dora1 online:180 sleep:20 "send:room:mgpt-after-ej-restart"

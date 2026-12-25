@@ -134,39 +134,27 @@ COPY ejabberd/modules/mod_guests /build/mod_guests
 COPY ejabberd/modules/mod_tombstones /build/mod_tombstones
 COPY ejabberd/modules/mod_megolm /build/mod_megolm
 COPY ejabberd/modules/mod_account_quota /build/mod_account_quota
-COPY ejabberd/modules/mod_matrix_gw /build/mod_matrix_gw
 COPY ejabberd/patches/test /build/patches/test
 COPY --from=release /build/patched /build/patched
 COPY --from=release /build/patched-test /build/patched-test
 COPY --from=release /build/patched.list /build/patched.list
 COPY ejabberd/build-modules.sh ejabberd/test_runner.erl /build/
-# the fork's last commit, for its federation/v1/version (the Makefile's)
-ARG MATRIX_GW_STAMP=unknown
 ARG EJABBERD_VERSION
 # (the patched files are in the release: its own beams of them go into the image)
-RUN EJABBERD_ROOT=/opt/ejabberd-$EJABBERD_VERSION MATRIX_GW_STAMP=$MATRIX_GW_STAMP \
-        /build/build-modules.sh \
- && echo "mod_apush, mod_client_access, mod_guests, mod_tombstones, mod_megolm, mod_account_quota, mod_matrix_gw and the patched ejabberd ($(tr '\n' ' ' < /build/patched.list)) eunit passed against ejabberd $EJABBERD_VERSION" > /build/eunit-passed \
- && for m in $(cat /build/patched.list); do rm /build/out/$m.beam; done \
- && (cd /build/out && sha256sum mod_matrix_gw*.beam) > /build/matrix-gw.sha256
+RUN EJABBERD_ROOT=/opt/ejabberd-$EJABBERD_VERSION /build/build-modules.sh \
+ && echo "mod_apush, mod_client_access, mod_guests, mod_tombstones, mod_megolm, mod_account_quota and the patched ejabberd ($(tr '\n' ' ' < /build/patched.list)) eunit passed against ejabberd $EJABBERD_VERSION" > /build/eunit-passed \
+ && for m in $(cat /build/patched.list); do rm /build/out/$m.beam; done
 
 # ---- the image
 FROM base
 ARG EJABBERD_VERSION
 COPY --from=build /build/eunit-passed /opt/ejabberd-${EJABBERD_VERSION}/eunit-passed
 COPY --from=build /build/out/ /opt/ejabberd-${EJABBERD_VERSION}/lib/ejabberd-${EJABBERD_VERSION}/ebin/
-COPY --from=build /build/matrix-gw.sha256 /opt/ejabberd-${EJABBERD_VERSION}/matrix-gw.sha256
 # The configuration: the same for every deployment, which differ only in the
 # environment's macros (ejabberd.yml's header).
 COPY --chown=ejabberd:ejabberd ejabberd/ejabberd.yml /opt/ejabberd/conf/ejabberd.yml
-# The Matrix gateway's: ejabberd.yml and the gateway, which the entry point
-# runs ejabberd on with MATRIX_GW=1 (matrix-gw.yml's header).
-COPY --chown=ejabberd:ejabberd ejabberd/matrix-gw.yml /opt/ejabberd/conf/matrix-gw.yml
 COPY ejabberd/entrypoint.sh /usr/local/bin/ejabberd-entrypoint
 RUN set -eux; \
-    ebin=/opt/ejabberd-$EJABBERD_VERSION/lib/ejabberd-$EJABBERD_VERSION/ebin; \
-    # the fork's beams are the ones in ebin, the release's replaced
-    (cd "$ebin" && sha256sum -c --quiet /opt/ejabberd-$EJABBERD_VERSION/matrix-gw.sha256); \
     # the release's resolver configuration, which ejabberdctl names in the
     # configuration directory (ProcessOne's package has it there)
     install -o ejabberd -g ejabberd -m 644 /opt/ejabberd-$EJABBERD_VERSION/conf/inetrc /opt/ejabberd/conf/inetrc; \

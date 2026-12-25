@@ -226,7 +226,6 @@ if [ $SERVER = ejabberd ]; then
     check "not in from its subdomain either" no in_ conference.stranger.fedrig
     out=$(menv PUBLIC_PUSH=1 || true)
     check "PUBLIC_PUSH=1 beside a list is refused" grep -q 'PUBLIC_PUSH=1 with FEDERATION=friend.fedrig' <<<"$out"
-    # (matrigram's switch: ejabberd's own gateway is switched off and is refused before this rule speaks)
     out=$(menv MATRIGRAM=1 MATRIGRAM_IMAGE=registry.example.org/unused/matrigram:0 || true)
     check "the Matrix gateway beside a list is refused unless MATRIX_FEDERATION=on says it is meant" \
         grep -q 'MATRIX_FEDERATION=on says that is meant' <<<"$out"

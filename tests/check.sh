@@ -9,19 +9,17 @@
 # `TYPE NAME DATA` lines, first made from the zone make dns prints, then
 # spoiled a record at a time; the stand-in probe (PROBE) answers for the
 # ports listed in a file and presents the certificate make certs-selfsigned
-# made; the stand-in FETCH gives the .well-known a file holds.
+# made; the stand-in FETCH, of a part's own checks, says that it was asked.
 #
 # Checked: with everything as make dns says, every line ok or not
 # checkable and exit 0, the zone's own name server found and named; each
 # spoiled thing (an A record, a missing SRV, a second SRV target, the MX,
 # SPF gone or without this host, DKIM of another key, DMARC gone, the PTR,
-# a direct TLS record for servers, a Matrix delegation to another host by
-# .well-known and by SRV, a closed port, no answer at the uploads' address, a certificate without a name, one
+# a direct TLS record for servers, a closed port, no answer at the uploads' address, a certificate without a name, one
 # beside another's key, no certificate file) is one WRONG line naming what is there and what is
 # needed, and exit 1; a resolver that does not answer gives lines that are
 # not checkable and exit 0; the mail records are checked when the gateway is
-# on though DELTAGRAM=1 is not given; the Matrix federation tester's address
-# is printed and nothing outside is called (the stand-ins are the only
+# on though DELTAGRAM=1 is not given; nothing outside is called (the stand-ins are the only
 # things asked: the test runs with no dig, drill or host in PATH and no
 # engine).
 set -euo pipefail
@@ -54,7 +52,6 @@ EOF
 cat > "$tmp/fetch" <<EOF
 #!/bin/sh
 echo "\$*" >> "$tmp/fetched"
-cat "$tmp/wellknown" 2>/dev/null || :
 EOF
 chmod +x "$tmp/dnsq" "$tmp/probe" "$tmp/fetch"
 mk() { make -C "$root" --no-print-directory -s "$@" ENGINE="$here/compat/engine" REGISTRY=registry.example.org/im; }
@@ -71,8 +68,7 @@ for t in sh sed awk grep sort tr cat rm mkdir rmdir printf head cut paste dirnam
     ln -s "$(command -v $t)" "$tmp/bin/$t"
 done
 
-# (the Matrix gateway is switched off: on here as in its own rigs, for its part of the check)
-MATRIX_GW_TEST=1 mk env DOMAIN=$D IP=$IP TACKYGRAM=1 DELTAGRAM=1 DELTAGRAM_IMAGE=registry.example.org/im/deltagram:test MUX=1 MATRIX_GW=1 PUBLIC_PUSH=1 >/dev/null 2>&1
+mk env DOMAIN=$D IP=$IP TACKYGRAM=1 DELTAGRAM=1 DELTAGRAM_IMAGE=registry.example.org/im/deltagram:test MUX=1 MATRIGRAM=1 MATRIGRAM_IMAGE=registry.example.org/im/matrigram:test PUBLIC_PUSH=1 >/dev/null 2>&1
 mk certs-selfsigned DOMAIN=$D >/dev/null
 mk dns DOMAIN=$D IP=$IP IP6=$IP6 DELTAGRAM=1 > "$tmp/zone"
 sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p' "$state/certs/server.pem" > "$tmp/cert.pem"
@@ -82,7 +78,7 @@ good() {
     { echo "NS $D ns1.example.net."; echo "SOA $D ns1.example.net."
       echo "PTR 9.2.0.192.in-addr.arpa $D."; } >> "$tmp/records"
     printf '%s\n' 5222 5223 5269 5443 7777 3478 25 7881 5349 8448 5444 > "$tmp/open"
-    rm -f "$tmp/wellknown" "$tmp/dead" "$tmp/noproxy"
+    rm -f "$tmp/dead" "$tmp/noproxy"
 }
 count() { grep -c "^$1" <<<"$out" || :; }
 # spoiled DESCRIPTION PATTERN: make check fails with exactly one WRONG line, which matches
@@ -111,12 +107,10 @@ check "a self-signed certificate is ok for its names, and said to be self-signed
 check "the certificate: the files and what is presented cover the domain, conference, push and mux" \
     eval '[ "$(grep -c "^ok     certs/ covers" <<<"$out")" = 4 ] && grep -q "^ok     mux.$D on 5269" <<<"$out" && grep -q "^ok     $D on 5223" <<<"$out"'
 check "no direct TLS record for servers: ok" grep -q "^ok     SRV _xmpps-server._tcp.$D" <<<"$out"
-check "Matrix: no delegation is ok, and the federation tester's address is printed" \
-    eval 'grep -q "^ok     https://$D/.well-known/matrix/server" <<<"$out" && grep -qF "https://federationtester.matrix.org/#$D" <<<"$out"'
 check "the uploads' address, upload.<domain> on 443, answers: ok" \
     eval 'grep -q "^ok     https://upload.$D/files/" <<<"$out" && grep -qx "upload.$D 443 tcp upload.$D" "$tmp/probed"'
-check "nothing but the stand-ins was asked: the probes went to $IP and the uploads' address, the fetch to the domain" \
-    eval '! grep -v "^$IP \|^upload.$D " "$tmp/probed" | grep . >/dev/null && ! grep -v "^$D " "$tmp/fetched" | grep . >/dev/null'
+check "nothing but the stand-ins was asked: the probes went to $IP and the uploads' address, and nothing was fetched" \
+    eval '! grep -v "^$IP \|^upload.$D " "$tmp/probed" | grep . >/dev/null && [ ! -e "$tmp/fetched" ]'
 
 sed -i "s/^A $D .*/A $D 198.51.100.1/" "$tmp/records";              spoiled "the domain's A elsewhere" "A $D .*is: 198.51.100.1; needed: $IP"
 sed -i "/^SRV _xmpp-client._tcp.$D /d" "$tmp/records";              spoiled "no SRV for clients" "SRV _xmpp-client._tcp.$D .*is: nothing; needed: 0 5 5222 $D"
@@ -129,8 +123,6 @@ sed -i "s/^\(TXT deltagram._domainkey.$D .*p=\)..../\1AAAA/" "$tmp/records"; spo
 sed -i "/^TXT _dmarc/d" "$tmp/records";                             spoiled "no DMARC" "DMARC.*is: nothing"
 sed -i "s/^PTR .*/PTR 9.2.0.192.in-addr.arpa host9.example.net./" "$tmp/records"; spoiled "the PTR elsewhere" "PTR $IP .*is: host9.example.net; needed: $D"
 echo "SRV _xmpps-server._tcp.$D 0 5 5270 $D." >> "$tmp/records";    spoiled "a direct TLS record for servers" "_xmpps-server.*needed: none"
-echo '{"m.server": "matrix.example.net:443"}' > "$tmp/wellknown";   spoiled "a Matrix .well-known to another host" "well-known/matrix/server .*is: matrix.example.net:443"
-echo "SRV _matrix-fed._tcp.$D 0 5 8448 matrix.example.net." >> "$tmp/records"; spoiled "a Matrix SRV to another host" "SRV _matrix-fed._tcp.$D .*matrix.example.net"
 sed -i '/^7777$/d' "$tmp/open";                                     spoiled "a closed port" "7777/tcp .*nothing answers at $IP:7777"
 
 touch "$tmp/noproxy";                                               spoiled "no TLS proxy for the uploads" "https://upload.$D/files/ .*nothing answers there.*127.0.0.1:5445"
@@ -139,11 +131,6 @@ check "UPLOAD_URL names another address and port: that one is asked" grep -q "^f
 chk $D UPLOAD_URL='https://[2001:db8::9]/up/' >/dev/null || :; chk $D UPLOAD_URL='https://[2001:db8::9]:8443/up/' >/dev/null || :
 check "an IPv6 address, without a port and with one" \
     eval 'grep -qF "[2001:db8::9] 443 tcp" "$tmp/probed" && grep -qF "[2001:db8::9] 8443 tcp" "$tmp/probed"'
-
-echo '{"m.server": "'$D':443"}' > "$tmp/wellknown"
-rc=0; chk $D >/dev/null || rc=$?
-check "a Matrix .well-known to this host is ok" eval '[ $rc = 0 ] && grep -q "^ok     https://$D/.well-known/matrix/server  *$D:443" <<<"$out"'
-good
 
 # the certificate
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj "/CN=$D" \

@@ -110,7 +110,7 @@ alone. Later, change them inside it first (`ALTER USER`).
 | ejabberd | `USER_INVITES` (every account may invite there) |
 | Prosody | `MODE=cluster` and its settings, `MORE_DOMAINS`, `FEDERATION` as a list, `POW_DIFFICULTY`, `SQL_POOL` |
 | Openfire | `MODE=cluster` and its settings, `MORE_DOMAINS`, `FEDERATION` other than `on`, `USER_INVITES` |
-| all | `MATRIX_GW=1`; two parts on one port |
+| all | two parts on one port |
 
 ## The files in `state/<domain>/`
 

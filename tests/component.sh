@@ -116,8 +116,8 @@ check "PROTOCOLS passes the planned part over for the one that exists" \
     line "$t/state/m.$D/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.deltagram.yaml
 out=$(mk env DOMAIN=m.$D IP=192.0.2.8 'PROTOCOLS=xmpp matrix' || true)
 echo "      $(head -1 <<<"$out")"
-check "PROTOCOLS with matrix: nothing to be had; it says that the gateway is switched off and what replaces it is not there yet" \
-    grep -q 'PROTOCOLS: matrix cannot be had with SERVER=ejabberd: the Matrix gateway mod_matrix_gw is switched off, and what replaces it (matrigram) is not available yet' <<<"$out"
+check "PROTOCOLS with matrix: nothing to be had, since matrigram has no released image yet" \
+    grep -q 'PROTOCOLS: matrix cannot be had with SERVER=ejabberd: not available yet: matrigram, the Matrix gateway, has no released image' <<<"$out"
 out=$(mk env DOMAIN=aw.$D IP=192.0.2.8 DELTAGRAM=1 || true); echo "      $out" | head -1
 check "a part whose image is not released yet: refused as not available yet, naming the way with an image of one's own" \
     eval 'grep -q "DELTAGRAM=1 is not available yet: the Delta Chat gateway has no released image yet. With an image of your own: DELTAGRAM_IMAGE=" <<<"$out" && [ ! -e "$t/state/aw.$D" ]'

@@ -67,7 +67,7 @@ on_exit cleanup
 wipe
 
 # --- make env
-for s in MODE=cluster MATRIX_GW=1 POW_DIFFICULTY=5 ANONYMOUS_POW=x SQL_POOL=20 UPLOAD_DIR=/tmp USER_INVITES=yes; do
+for s in MODE=cluster POW_DIFFICULTY=5 ANONYMOUS_POW=x SQL_POOL=20 UPLOAD_DIR=/tmp USER_INVITES=yes; do
     out=$(menv SERVER=prosody "$s" || true)
     check "make env SERVER=prosody $s is refused, saying why, and writes nothing" \
         eval 'matches "^make env: .*${s%%=*}" && [ ! -e "$state" ]'

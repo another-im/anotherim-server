@@ -243,8 +243,7 @@ XMPP: [docs/out-of-standard.md](docs/out-of-standard.md). The first ones to know
 MIT ([LICENSE](LICENSE)), with these exceptions:
 
 - `openfire/privilege-plugin/`: GPL-3.0, after tackygram's plugin by og9jcr2gy
-- the patches to ejabberd and `ejabberd/modules/mod_matrix_gw`: GPL-2.0 or
-  later, as ejabberd
+- the patches to ejabberd: GPL-2.0 or later, as ejabberd
 - the patches to Openfire and Ignite Realtime's plugins: Apache-2.0
 
 The images hold other people's software under its own licence. The ejabberd

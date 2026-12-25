@@ -4,10 +4,13 @@ Neither gateway has a released image. `make env` answers `DELTAGRAM=1`,
 `MATRIGRAM=1` and the words `imap` and `matrix` of `PROTOCOLS` with "not
 available yet", unless you name an image of your own (`DELTAGRAM_IMAGE=`,
 `MATRIGRAM_IMAGE=`). Without them no mail runs and no Matrix server is
-reachable. ejabberd's own Matrix gateway is switched off: `MATRIX_GW=1` is
-refused, and a deployment that had it on loses it at the next `make env`. Keep
-such a deployment's `secrets.env` and database: they hold its Matrix key and
-the list of its users' Matrix rooms, which are out of reach meanwhile.
+reachable.
+
+The Matrix gateway inside ejabberd (`MATRIX_GW=1`) is gone. A deployment that
+had it goes on without it, and `make env` or `make up` says so once. Keep its
+`secrets.env` and database: they hold its Matrix key (`MATRIX_KEY`) and the only
+list of its users' Matrix rooms (the table `matrix_gw`). Nothing here deletes
+them.
 
 What the two will be, and what is prepared:
 

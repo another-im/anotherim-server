@@ -14,6 +14,8 @@ jingle/gateway-sas/0 tackygram
 hat/admin tackygram
 schedule/0 tackygram
 mail/0 deltagram
+matrix-rtc/0 matrigram
+matrix-e2e/0 libtacky
 mux/0 mux
 mux/perm/0 mux
 mux/hat mux

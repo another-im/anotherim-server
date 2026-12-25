@@ -23,8 +23,7 @@
 #               refused, unless MOVED_FROM_01=1 says that it is being moved
 #               by hand (docs/move-from-0.1.md; docs/update-backup.md).
 #   the parts   a directory under components/, each with its switch:
-#               TACKYGRAM, DELTAGRAM, MUX (1 or 0); MATRIX_GW, which is
-#               switched off (refused but in the gateway's own rigs). On when
+#               TACKYGRAM, DELTAGRAM, MATRIGRAM, MUX (1 or 0). On when
 #               compose.env's COMPOSE_FILE names its file. A part the server
 #               cannot carry is refused, with the servers that can.
 #   PROTOCOLS   the protocols the deployment speaks, by name: the server's
@@ -100,7 +99,7 @@
 #                    else generated once), the STUN secret, each component
 #                    listener's hosts map, every name with a secret of its
 #                    own (secret= in a part's description), and what a part
-#                    keeps there (the Matrix federation's signing key); each
+#                    keeps there; each
 #                    made once (added to an older file that lacks it)
 #   compose.env      compose's variables: the project, its files, the
 #                    images, the choices (rewritten)
@@ -161,6 +160,7 @@ for c in $(components); do
     eval "[ \"\${$(cget "$c" switch):-}\" != 0 ]" || given_off="$given_off $c"
 done
 switches
+gone_parts
 
 # --- ROOMS: the server's own rooms (muc), or a part in their place
 # (an empty ROOMS= is not given: it must not be a way from a part back to

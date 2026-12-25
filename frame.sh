@@ -188,6 +188,27 @@ protocols() {   # in $(...): the protocols the deployment speaks: the server's, 
     echo "$p"
 }
 
+# gone_parts [write]: the parts this tree had once (gone= in the file
+# `choices`) that the deployment still has, or that make env is asked for:
+# a sentence each, and no error, so that an update goes on. With `write`
+# their lines go out of compose.env, where compose would stop at a file
+# that is not there, and settings.env (make env writes both anew anyway).
+# What the part kept (secrets.env, the database) is never touched.
+gone_parts() {
+    getall "$here/choices" gone | while read -r _sw _file _text; do
+        case :$(saved compose.env COMPOSE_FILE || :): in
+            *":$_file:"*) ;;
+            *) saved settings.env "$_sw" >/dev/null || eval "[ \"\${$_sw:-0}\" != 0 ]" || continue ;;
+        esac
+        echo "${_who:-make env}: $_text" >&2
+        [ "${1:-}" = write ] || continue
+        sed "/^COMPOSE_FILE=/{s|:$_file:|:|;s|:$_file\$||;}" "$state/compose.env" > "$state/compose.env.tmp"
+        sed "/^$_sw=/d" "$state/settings.env" > "$state/settings.env.tmp"
+        mv "$state/compose.env.tmp" "$state/compose.env"
+        mv "$state/settings.env.tmp" "$state/settings.env"
+    done
+}
+
 # --- what a part needs of the server
 need_words() {  # a `needs` word in plain words
     case $1 in

@@ -49,7 +49,7 @@ the descriptions say; run it after adding one.
 | `default`, `without` | `default=1`: on unless its switch is 0; its service is in the servers' own compose files, and `without` is the one compose file that leaves it out | `1`, `compose.no-apushd.yaml` (apushd) |
 | `secret_on` | the map and secret are made when the part is first on, not for every deployment (a part added later: existing deployments get no new line) | `1` (matrigram) |
 | `guests` | `LABEL`: its guests log in anonymously and may write to `LABEL.<domain>` (ejabberd then takes anonymous logins) | `mux` |
-| `settings` | a line added to the server's `settings.env` while it is on (ejabberd) | `MATRIX_GW=1` |
+| `settings` | a line added to the server's `settings.env` while it is on (ejabberd) | |
 | `federation`, `peers` | for a part that federates in its own protocol: what it can do of on/off/list, and who with | `on` |
 | `domains`, `domains_note` | with `MORE_DOMAINS`: `one` (the default: `make env` says that the part serves the first domain alone, with the note) or `all` | |
 | `zone` | `given`: its records are added to `make dns` only when its switch is given there | |
@@ -83,8 +83,7 @@ variables; there is no `local` in POSIX sh.
 `components/<name>/dns.sh` may define `<name>_zone` (print zone lines for
 `make dns`, as `components/deltagram/dns.sh` does for mail) and
 `<name>_check_dns` (lines for `make check`, with `say ok|WRONG|-- WHAT
-DETAIL`, `ask TYPE NAME`, `fetch HOST PATH`, as
-`components/matrix_gw/dns.sh` does for the Matrix delegation). A check asks
+DETAIL`, `ask TYPE NAME`, `fetch HOST PATH`). A check asks
 DNS and the deployment's own names only; for an outside service it prints
 the address.
 
