@@ -229,7 +229,7 @@ and an earlier build of our Openfire.
 | the limit on a message's size | **68/0** | **73/0** | **66/0** |
 | the web client 0.11-rc2 in Chromium | **15/0** | **15/0** | **15/0** |
 | each container killed, every part comes back | **35/0** | **37/0** | **38/0** |
-| update from 20261225.1, and back | **33/0** | **35/0** | **33/0** |
+| update from 20261225.1, and back | **34/0** | **35/0** | **33/0** |
 | parts turned on and off on a running server | **52/0** | **52/0** | **52/0** |
 | the move from 0.1.x, 300,000 messages | **39/0** | - | - |
 | a cluster: three nodes, three hosts | **108/0**, **52/0** | - | - |
