@@ -72,6 +72,13 @@ start_server ${mount[@]+"${mount[@]}"}
 ctl register ann "$DOMAIN" secret-ann >/dev/null
 ctl register admin "$DOMAIN" secret-admin >/dev/null
 
+# --- the registration form names the page that solves the proof of work, in
+# its first instructions: Dino shows those alone
+out=$(client webregister localhost 5223 "$DOMAIN" nobody2 secret-nobody 2>&1 || true)
+echo "$out" | grep instructions | sed 's/^/      /'
+check "the registration form's first instructions name the page that solves the proof of work" \
+    eval 'grep "^form instructions: " <<<"$out" | head -1 | grep -q "https://$DOMAIN:5443/captcha/"'
+
 # --- any standard client: RFC 6120's mandatory SCRAM-SHA-1 beside the stronger ones
 S="SCRAM-SHA-1 SCRAM-SHA-1-PLUS SCRAM-SHA-256 SCRAM-SHA-256-PLUS SCRAM-SHA-512 SCRAM-SHA-512-PLUS X-OAUTH2"
 out=$(client offer localhost 5223 "$DOMAIN" 5222 2>&1 || true)

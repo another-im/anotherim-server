@@ -34,7 +34,8 @@ With captcha_pow alone and a page to send the user to (captcha_url set,
 or a listener serving ejabberd_captcha), the message challenge names the
 page in its body and as OOB, and both the message challenge's form and
 the registration form name it in their instructions, which clients that
-render the form show. mod_register_web with captcha_pow alone puts the
+render the form show; the page comes first, since some of them show the
+first instructions element alone. mod_register_web with captcha_pow alone puts the
 proof of work on its form, solved while the form is filled in and sent
 once solved, and refuses a registration without the answer.
 
@@ -107,7 +108,7 @@ index 77f903a..d03f25c 100644
 +			   _ -> pow_instructions(Id, Lang, [pow])
 +		       end,
 +	    Captcha = X#xdata{type = form, fields = [H | Fs ++ T],
-+			      instructions = X#xdata.instructions ++ PowInstr},
++			      instructions = PowInstr ++ X#xdata.instructions},
  	    Tref = erlang:send_after(?CAPTCHA_LIFETIME, ?MODULE, {remove_id, Id}),
  	    ets:insert(captcha, #captcha{id = Id, key = Key, tref = Tref, pow = PowState}),
  	    {ok, [Captcha | ExtraEls]};

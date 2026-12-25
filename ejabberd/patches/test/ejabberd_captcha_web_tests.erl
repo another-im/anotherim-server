@@ -178,8 +178,9 @@ register_form() ->
 					  undefined, #xdata{type = form, fields = [],
 							    instructions = [<<"Choose">>]}),
     #xdata_field{values = [Id]} = lists:keyfind(<<"challenge">>, #xdata_field.var, Fs),
-    ?assertMatch([<<"Choose">>, _], Instr),
-    ?assertNotEqual(nomatch, binary:match(lists:last(Instr), <<?URL/binary, "/", Id/binary>>)),
+    %% the page first: a client that shows one <instructions/> shows that one
+    ?assertMatch([_, <<"Choose">>], Instr),
+    ?assertNotEqual(nomatch, binary:match(hd(Instr), <<?URL/binary, "/", Id/binary>>)),
     {200, _, Html} = get_page(Id),
     ?assertNotEqual(nomatch, binary:match(Html, <<"id='pow-answer'">>)),
     ?assertEqual(nomatch, binary:match(Html, <<"id='pow-send'">>)),
