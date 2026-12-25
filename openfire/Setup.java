@@ -117,6 +117,7 @@ public class Setup {
     static void derive() {
         String domain = need("XMPP_DOMAIN");
         env.putIfAbsent("RESERVED_NAMES", "");
+        env.putIfAbsent("SIGN_IN_HOSTS", "");
         env.putIfAbsent("UPLOAD_QUOTA", "1073741824");
         env.putIfAbsent("UPLOAD_DELETE", "true");
         boolean mux = "1".equals(env.get("MUX"));
