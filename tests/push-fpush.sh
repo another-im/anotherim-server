@@ -54,7 +54,9 @@ case $way in instead|foreign) ;; *) echo "usage: $0 ejabberd|prosody|openfire [i
 COMPOSE=${COMPOSE:-$ENGINE compose}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
 commit=$(sed -n 's/^ARG FPUSH_COMMIT=//p' "$root/components/fpush/Dockerfile")
-export FPUSH_TEST_IMAGE=${FPUSH_TEST_IMAGE:-localhost/anotherim-fpush-test:${commit:0:7}}
+# (named after what it is made of too, so that one of an older tree is not taken for it)
+made=$(cat "$root/components/fpush/Dockerfile" "$here/fpush/Dockerfile" "$here/fpush/stand.go" | sha256sum | cut -c1-8)
+export FPUSH_TEST_IMAGE=${FPUSH_TEST_IMAGE:-localhost/anotherim-fpush-test:${commit:0:7}-$made}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 DOMAIN=fp-$SERVER.fedrig IP=127.0.0.1
 state=$root/state/$DOMAIN work=$root/state/$DOMAIN/rig
