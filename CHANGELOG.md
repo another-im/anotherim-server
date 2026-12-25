@@ -56,7 +56,7 @@ takes this line.
   can be made.
 - **Two accounts of one server on one phone, on Prosody:** a message in a room both are in rang for one of them only, and a
   message from a contact both have could come up to 20 seconds late for the second. Each is told now.
-- **A mention in an encrypted room rings a closed app** (ejabberd and Prosody). With the room on "mentions only" the phone
+- **A mention in an encrypted room rings a closed app,** on all three servers, with apushd 0.6. With the room on "mentions only" the phone
   heard nothing, since the server cannot read who is mentioned. Now it wakes the phone without a sound, and the app rings
   if the person is named. It needs an app that asks for it. When the sender's app says that somebody is mentioned the
   phone is woken at once, else at most once a minute. `mod_apush`'s new option, 60 seconds, 0 turns it off: `sealed_window`
@@ -70,7 +70,8 @@ takes this line.
 - **A limit on the size and structure of a message.** One from a client, another server or a component that is larger than
   256 KiB, has more than 4096 elements or is nested deeper than 64 levels is refused to its sender (`policy-violation`)
   before it is stored or passed on. A presence past it is dropped; what is published to a node is held to twice the
-  elements and to the levels, any other request or answer (iq) to the levels. On all three servers, with Openfire the image's main, not the released 5.1.2. The three numbers are settings
+  elements and to the levels, any other request or answer (iq) to the levels. On all three servers, with Openfire the
+  image's main, not the released 5.1.2. The three numbers are settings
   ([docs/settings.md](docs/settings.md), "The size of a message", which also says what is not held to them). On an
   ejabberd or a Prosody of your own: `ejabberd-mod-message-bounds`, and `message_bounds` in our Prosody package.
   The limit holds for the gateways too: a longer text from Delta Chat or Telegram does not arrive; files do.
@@ -128,8 +129,6 @@ takes this line.
   another client is pushed as before. A room one was banned from or has left does not ring.
 - **A room only the desktop knows does not ring the phone** (another.im's apps): it has to be bookmarked or on one of the
   phone's own lists. Before, looking into a large room on the desktop rang the phone for every line.
-- **A mention in an encrypted room on "mentions only" rings a closed app**, as on ejabberd: see [docs/push.md](docs/push.md).
-  It needs apushd 0.6.
 - **Rooms made in Dino and Gajim work without a hand:** a new room is open at once, and Gajim's keep their history.
 - Bookmarks as XEP-0402 has them: the second one was refused.
 - What a person shares with one named contact, that contact can read. Openfire had shut out the very one who was named. Who was
