@@ -1,0 +1,133 @@
+mod_privilege: permissions for single pubsub nodes
+
+With permission for http://jabber.org/protocol/pubsub a component reads and
+writes everything in every user's PEP, the OMEMO device lists among it. In
+place of "get", "set" or "both" a namespace may now have a table naming nodes:
+
+	iq = {
+		["http://jabber.org/protocol/pubsub"] = {
+			nodes = { ["urn:xmpp:bookmarks:1"] = "both" };
+		};
+	};
+
+A node ending with ":*" stands for all the nodes whose name continues after
+that colon. Such a component can get, publish and retract items in those nodes
+of the user's own account, and nothing else. For prosody-modules: to be sent
+upstream; until it is in, applied to the pinned file.
+
+--- a/mod_privilege/mod_privilege.lua
++++ b/mod_privilege/mod_privilege.lua
+@@ -40,6 +40,8 @@
+ local _TO_CHECK = {roster=_ALLOWED_ROSTER, message=_ALLOWED_MESSAGE, presence=_ALLOWED_PRESENCE}
+ local _PRIV_ENT_NS = 'urn:xmpp:privilege:2'
+ local _FORWARDED_NS = 'urn:xmpp:forward:0'
++local _PUBSUB_NS = 'http://jabber.org/protocol/pubsub'
++local _PUBSUB_ITEMS = set.new({'items', 'publish', 'retract'})
+ local _MODULE_HOST = module:get_host()
+ 
+ 
+@@ -140,6 +142,26 @@
+ end
+ 
+ 
++local function read_iq_nodes(nodes_config)
++    -- read the permissions for single pubsub nodes; a node ending with ":*"
++    -- stands for all the nodes whose name continues after that colon
++    local ns_perm = {get = false, set = false, nodes = {}}
++    for node, perm in pairs(nodes_config) do
++        if node:find("*", 1, true) and not node:find("^[^*]+:%*$") then
++            module:log("warn", "Invalid node in iq privilege, ignored: [%s]", node)
++        else
++            local node_perm = {
++                ["get"] = perm == "get" or perm == "both",
++                ["set"] = perm == "set" or perm == "both"
++            }
++            ns_perm.nodes[node] = node_perm
++            ns_perm.get = ns_perm.get or node_perm.get
++            ns_perm.set = ns_perm.set or node_perm.set
++        end
++    end
++    return ns_perm
++end
++
+ local function on_auth(event)
+     -- Check if entity is privileged according to configuration,
+     -- and set session.privileges accordingly
+@@ -182,10 +204,14 @@
+             local iq_perm = {}
+             ent_priv["iq"] = iq_perm
+             for ns, ns_perm_config in pairs(iq_perm_config) do
+-                iq_perm[ns] = {
+-                    ["get"] = ns_perm_config == "get" or ns_perm_config == "both",
+-                    ["set"] = ns_perm_config == "set" or ns_perm_config == "both"
+-                }
++                if type(ns_perm_config) == "table" then
++                    iq_perm[ns] = read_iq_nodes(ns_perm_config.nodes or {})
++                else
++                    iq_perm[ns] = {
++                        ["get"] = ns_perm_config == "get" or ns_perm_config == "both",
++                        ["set"] = ns_perm_config == "set" or ns_perm_config == "both"
++                    }
++                end
+             end
+         else
+             ent_priv["iq"] = nil
+@@ -509,6 +535,39 @@
+ 
+ --> IQ permission <--
+ 
++local function is_node_permitted(nodes, node, iq_type)
++    for pattern, perm in pairs(nodes) do
++        if perm[iq_type] then
++            if pattern == node then return true; end
++            local prefix = pattern:match("^(.*:)%*$")
++            if prefix and #node > #prefix and node:sub(1, #prefix) == prefix then return true; end
++        end
++    end
++    return false
++end
++
++local function are_nodes_permitted(nodes, wrapped_iq, user_jid, iq_type)
++    -- with permission for single nodes, only a request to the user's own
++    -- account to get, publish or retract items, all of them in those nodes
++    local payload = wrapped_iq.tags[1]
++    if wrapped_iq.name ~= "iq" or (wrapped_iq.attr.to or user_jid) ~= user_jid
++        or payload.name ~= "pubsub" or payload.attr.xmlns ~= _PUBSUB_NS then
++        return false
++    end
++    local permitted = false
++    for _, child in ipairs(payload.tags) do
++        if (child.attr.xmlns or _PUBSUB_NS) ~= _PUBSUB_NS then return false; end
++        if child.name ~= "publish-options" then
++            local node = child.attr.node
++            if not (_PUBSUB_ITEMS:contains(child.name) and node and is_node_permitted(nodes, node, iq_type)) then
++                return false
++            end
++            permitted = true
++        end
++    end
++    return permitted
++end
++
+ module:hook("iq/bare/".._PRIV_ENT_NS..":privileged_iq", function(event)
+     local session, stanza = event.origin, event.stanza
+     if not stanza.attr.to then
+@@ -609,6 +668,18 @@
+             )
+         )
+         return true
++    end
++
++    if ns_perms.nodes and not are_nodes_permitted(ns_perms.nodes, wrapped_iq, stanza.attr.to, iq_type) then
++        session.send(
++            st.error_reply(
++                stanza,
++                "auth",
++                "forbidden",
++                "you are not allowed to send this privileged <IQ> to these nodes"
++            )
++        )
++        return true
+     end
+ 
+     if wrapped_iq.attr.from ~= nil and wrapped_iq.attr.from ~= stanza.attr.to then

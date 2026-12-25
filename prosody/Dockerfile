@@ -5,8 +5,8 @@
 # (prosody.cfg.lua), and lego for CERTS=acme (acme.sh, a container of its
 # own from this image). The build context is the repository root (Makefile).
 #
-# Stock Prosody plus modules: nothing of Prosody's own is changed. One
-# community module has a fix of ours (patches/), meant for its repository.
+# Stock Prosody plus modules: nothing of Prosody's own is changed. Two
+# community modules have a patch of ours (patches/), meant for their repository.
 #
 # Pinned: the base image by digest, Prosody's package and each community
 # module by SHA-256; what Debian provides comes from trixie as of the build.
@@ -58,13 +58,15 @@ COPY prosody/mod_guests/mod_guests.lua /usr/local/lib/prosody/modules/mod_guests
 COPY prosody/mod_account_quota/*.lua /usr/local/lib/prosody/modules/mod_account_quota/
 COPY prosody/prosody.cfg.lua /etc/prosody/prosody.cfg.lua
 COPY --chmod=0755 prosody/entrypoint.sh prosody/acme.sh /usr/local/bin/
-# mod_apush's, mod_guests' and mod_account_quota's own tests, on the libraries of this very image
+# mod_apush's, mod_guests' and mod_account_quota's own tests and patched mod_privilege's, on the libraries of this very image
 COPY prosody/mod_apush /tmp/mod_apush
 COPY prosody/mod_guests /tmp/mod_guests
 COPY prosody/mod_account_quota /tmp/mod_account_quota
+COPY prosody/patches/test /tmp/patches
 RUN cd /tmp/mod_apush/test && lua5.4 test_seal.lua .. && lua5.4 test_module.lua .. && rm -rf /tmp/mod_apush && \
     cd /tmp/mod_guests/test && lua5.4 test_guests.lua .. && rm -rf /tmp/mod_guests && \
-    cd /tmp/mod_account_quota/test && lua5.4 test_uploads.lua .. && rm -rf /tmp/mod_account_quota
+    cd /tmp/mod_account_quota/test && lua5.4 test_uploads.lua .. && rm -rf /tmp/mod_account_quota && \
+    cd /tmp/patches && lua5.4 test_privilege.lua /usr/local/lib/prosody/modules/mod_privilege && rm -rf /tmp/patches
 USER prosody
 WORKDIR /var/lib/prosody
 VOLUME /var/lib/prosody
