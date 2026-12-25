@@ -98,8 +98,9 @@ check "on the older image ($OLD_IMAGE): the server answers" apply "$OLD_IMAGE"
 account ann; account bob
 c roster ann@$DOMAIN secret-ann bob@$DOMAIN Bob >/dev/null
 c send bob@$DOMAIN secret-bob ann@$DOMAIN "the first day" >/dev/null
+# (Openfire keeps a new room locked, as XEP-0045 has it, until its maker has sent its configuration)
+[ $SERVER != openfire ] || c mucroom ann@$DOMAIN secret-ann room@conference.$DOMAIN ann >/dev/null
 c groupchat ann@$DOMAIN secret-ann room@conference.$DOMAIN ann "hello room" >/dev/null
-[ $SERVER != openfire ] || sleep 5      # its archive is written a moment after the messages
 day "on the older image"
 
 before=$(started)
