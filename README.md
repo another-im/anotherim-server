@@ -242,9 +242,9 @@ part of it. Rows with (1) ran on 20261225.0 or .1; what changed since is in
 | tackygram 0.6.6, the same (1) | **2200/0** | 0.6.5: 2162/0 | start and stop |
 | our modules on a server of your own (1) | push alone 60/0 | **96/0** | 16/0 |
 
-Never run: Docker, a cluster on separate machines, calls between different
-networks, pushes of other people's clients to a real phone, the web client in
-Firefox, Safari or a phone's browser.
+Never run: Docker, MUX between two servers on Openfire, a cluster on separate
+machines, calls between different networks, pushes of other people's clients to a
+real phone, the web client in Firefox, Safari or a phone's browser.
 
 ## Layout
 
