@@ -2,5 +2,7 @@
 state/
 # What the move from 0.1.x writes (docs/move-from-0.1.md): password verifiers and messages.
 move-files/
+# Backups (docs/update-backup.md): every message and secret.
+backup/
 __pycache__/
 dist/

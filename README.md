@@ -157,18 +157,18 @@ make up     DOMAIN=chat.example.org                              # ... and apply
 make update DOMAIN=chat.example.org                              # newer images of the parts
 ```
 
-A newer server is a newer tag. Back up first:
+A newer server is a newer tag. **Back up first**: the database, the uploads, the
+parts' volumes and `state/<domain>/`. [docs/update-backup.md](docs/update-backup.md)
+has the commands, and how to restore. Then:
 
 ```sh
-docker compose --env-file state/chat.example.org/compose.env exec -T postgres \
-    pg_dump -Fc -U ejabberd -d ejabberd > ejabberd-before-update.dump      # and the uploads, and state/chat.example.org/
 git fetch --tags && git checkout <the newer tag>
 make env DOMAIN=chat.example.org IP=203.0.113.7 IMAGE=dev.another.im/another-im/anotherim-server:<the newer tag>
 make up  DOMAIN=chat.example.org
 ```
 
-Keep `state/<domain>/` safe: it holds every secret and key. The whole backup, and
-how to restore it: [docs/update-backup.md](docs/update-backup.md).
+The image is `anotherim-server-prosody` with Prosody, `anotherim-server-openfire`
+with Openfire. Keep `state/<domain>/` safe: it holds every secret and key.
 
 ## What to know before
 

@@ -75,6 +75,7 @@ make dns DOMAIN=chat.example IP=203.0.113.7 NODES="203.0.113.7 203.0.113.8"
 | take out a host lost for good | on another host `make forget DOMAIN=... NODE=<its private address>` |
 | put a new host in its place, at the same address | an empty volume `database`, `make env ... SEED=<a host that runs>`, `make up`; no `forget` |
 | update | one host after the other |
+| restore the database | `make down` on every other host first, then [update-backup.md](update-backup.md) on the one with PostgreSQL |
 | move MUX and the gateways | there `make env ... PARTS_HERE=0` and `make up`; copy the volumes `mux` and `tackygram` and `state/<domain>/tackygram/`; on the new host `PARTS_HERE=1 CLUSTER="..."` and `make up`; change the record of `sfu.` and open the ports |
 
 **Never let MUX or a gateway run on two hosts**: the messages would split
@@ -91,8 +92,13 @@ between them.
 - **A deployment that ran as `single`** becomes the first host with
   `CONVERTED=1`, its uploads copied to `UPLOAD_DIR` and its `database` volume
   emptied.
-- **A node is to run alone again**: empty its `database` volume and run `make
-  env` without `SEED`.
+- **A node is to run alone again**: first `make down` on every other host, for
+  good, or there are two servers on one database. Then here `make down`, empty
+  the `database` volume, `make env ... SEED= PARTS_HERE=1 CLUSTER=<this node's
+  private address>` and `make up`. `SEED=` has to be given empty: left out, the
+  old one is kept.
+  With the bundled PostgreSQL only the first host can. On another host bring the
+  volumes of MUX and the gateways over first, as in the table.
 
 **The first host's private address changes.** With the bundled PostgreSQL:
 

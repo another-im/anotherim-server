@@ -4,53 +4,130 @@
 first start, and the older image then cannot read it. The way back is the
 backup.
 
-## Backup
-
-| what | where |
-|---|---|
-| accounts, history, rooms | the database: `pg_dump`, below |
-| uploads | the volume `uploads` (ejabberd), `prosody` or `openfire`; in a cluster `UPLOAD_DIR` |
-| settings, secrets, keys | `state/<domain>/` |
-| the parts that are on | the volumes `mux` (and each `mux-<domain>`), `tackygram`, `deltagram`, `matrigram` |
+The commands here are the same for ejabberd, Prosody and Openfire. Paste these
+lines first, with your domain, in the directory the deployment is run from:
 
 ```sh
-C="docker compose --env-file state/<domain>/compose.env"
-$C exec -T postgres pg_dump -Fc -U ejabberd -d ejabberd > ejabberd-before-update.dump
-make down DOMAIN=<domain>
-docker run --rm -v <project>_uploads:/v:ro -v "$PWD:/b:z" \
-    docker.io/library/python:3-slim tar -C /v -cf /b/uploads.tar .      # the same for each other volume
-sudo tar --numeric-owner -cpf state.tar state/<domain>                  # rootless Podman: podman unshare tar ...
-make up DOMAIN=<domain>
+D=chat.example.org
+E=$(command -v podman >/dev/null && echo podman || echo docker)      # the engine, chosen as make does
+P=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' state/$D/compose.env)
+S=$(sed -n 's/^SERVER=//p' state/$D/compose.env)
+TAR=docker.io/library/python:3-slim                                  # an image with tar
+dc() { $E compose --env-file state/$D/compose.env "$@"; }
 ```
 
-- The files hold every message and secret. Keep them where nobody else reads
-  them.
-- The database and its user are named after the server (`ejabberd`, `prosody`,
-  `openfire`) unless you set `SQL_DATABASE` and `SQL_USER`. Back up a
-  PostgreSQL of your own by your own means.
-- `<project>` is `COMPOSE_PROJECT_NAME` in `compose.env`.
+## Backup
+
+It takes the database, every volume with data (uploads, MUX's rooms, Telegram's
+links) and `state/<domain>/`. The server is away while the volumes are copied,
+and comes back also when something fails.
+
+```sh
+B=backup/$(date +%Y%m%d-%H%M%S)
+( set -e
+  (umask 077; mkdir -p $B)
+  dc exec -T postgres sh -c 'pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > $B/database.dump
+  dc exec -T postgres pg_restore -f /dev/null < $B/database.dump
+  V=$(dc config --volumes | grep -vE '^(postgres|logs|.*-tls)$')
+  trap "make up DOMAIN=$D" EXIT
+  make down DOMAIN=$D
+  for v in $V; do
+      $E volume inspect ${P}_$v >/dev/null
+      $E run --rm -v ${P}_$v:/v:ro $TAR tar -C /v -cf - . > $B/$v.tar
+      echo "$v: $(tar -tf $B/$v.tar | grep -vc '/$' || true) files"
+  done
+  $E run --rm -v "$PWD/state/$D:/v:ro,z" $TAR tar -C /v -cf - . > $B/state.tar
+  tar -tf $B/state.tar | grep -x ./secrets.env
+  echo "THE BACKUP IS WHOLE: $B"
+)
+```
+
+- **Without the line "THE BACKUP IS WHOLE" there is none.** Read the error
+  above it. Look at the numbers of files too: 0 uploads is right only where
+  nobody has sent a file.
+- `backup/` holds every message and secret. Only you can enter it. Copy it to
+  another machine.
 - Keep `state/<domain>/tackygram/key` apart from the volume `tackygram`. The
   volume opens nothing without the key, and without it every user links
   Telegram again.
-- With `CERTS=acme` ejabberd keeps the certificate and the ACME account key in
-  the volume `database`. Nothing else in that volume lasts.
+- A PostgreSQL of your own you back up by your own means; leave out the two
+  lines with `postgres`.
+- In a cluster the uploads are in `UPLOAD_DIR`: copy it too. Run this on the
+  host with the bundled PostgreSQL; MUX's and the gateways' volumes are on the
+  host they run on.
+- The volume `database` is ejabberd's own. With `CERTS=acme` it has the
+  certificate and the ACME account key, and nothing else that lasts.
 
 ## Restoring the database
 
-**This throws away what is in the database now.** The deployment must run the
-image the backup was made with (`IMAGE=` at `make env`). With the bundled
-PostgreSQL:
+The backup goes into a new database first, while the server runs. Only when it
+is there whole does it take the place of the present one, which is kept under
+the name `<database>_old`. A dump that is empty or cut changes nothing.
+
+What was written since the backup is not in it. To go back to an older image,
+check out its tag and give it to `make env` first (`IMAGE=`). In a cluster stop
+the server on every other host first: `make down`.
 
 ```sh
-C="docker compose --env-file state/<domain>/compose.env"
-$C stop ejabberd
-$C exec -T postgres sh -c 'dropdb -U ejabberd --force ejabberd && createdb -U ejabberd ejabberd'
-$C exec -T postgres pg_restore -U ejabberd -d ejabberd --exit-on-error < ejabberd-before-update.dump
-make up DOMAIN=<domain>
+B=backup/20261225-031500          # the one to restore
+( set -e
+  dc up -d --wait postgres
+  dc exec -T postgres sh -c 'dropdb --if-exists --force -U "$POSTGRES_USER" "${POSTGRES_DB}_new"'
+  dc exec -T postgres sh -c 'createdb -U "$POSTGRES_USER" "${POSTGRES_DB}_new"'
+  dc exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "${POSTGRES_DB}_new" --single-transaction --exit-on-error' < $B/database.dump
+  trap "make up DOMAIN=$D" EXIT
+  dc stop $S
+  dc exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -1 -U "$POSTGRES_USER" -d postgres \
+      -c "ALTER DATABASE \"$POSTGRES_DB\" RENAME TO \"${POSTGRES_DB}_old\"" \
+      -c "ALTER DATABASE \"${POSTGRES_DB}_new\" RENAME TO \"$POSTGRES_DB\""'
+  echo "THE DATABASE IS RESTORED from $B"
+)
 ```
 
-This was run on ejabberd. To put a volume back, stop the containers, empty it,
-and unpack its tar with `tar -C /v -xpf` in the same kind of container.
+- **Without the line "THE DATABASE IS RESTORED" the server goes on with the data
+  it had.**
+- "database ... already exists": an older restore's `_old` is still there.
+- Once all is well, days later, drop the old one:
+
+  ```sh
+  dc exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" "${POSTGRES_DB}_old"'
+  ```
+
+## Restoring a volume
+
+It replaces what is in the volume. `v` is the name of its file in the backup:
+`uploads` (Prosody `prosody`, Openfire `openfire`), `mux`, `tackygram`.
+
+```sh
+v=uploads
+( set -e
+  tar -tf $B/$v.tar >/dev/null
+  trap "make up DOMAIN=$D" EXIT
+  make down DOMAIN=$D
+  $E run --rm -i -v ${P}_$v:/v $TAR sh -c 'find /v -mindepth 1 -delete && tar -C /v -xpf -' < $B/$v.tar
+  echo "$v IS RESTORED"
+)
+```
+
+## On a new host
+
+Install as in the README up to `git checkout`, copy the backup there, and put
+the state back **before** the lines at the head of this page:
+
+```sh
+D=chat.example.org
+B=backup/20261225-031500
+E=$(command -v podman >/dev/null && echo podman || echo docker)
+(umask 077; mkdir -p state/$D)
+$E run --rm -i -v "$PWD/state/$D:/v:z" docker.io/library/python:3-slim tar -C /v -xpf - < $B/state.tar
+```
+
+Then the lines at the head, "Restoring the database", and "Restoring a volume"
+for each volume. If the address changed: `make env` with the new `IP`, `make
+up`, and the DNS records.
+
+Run by these very lines: backup and restore on ejabberd and Prosody, a volume, an
+empty and a cut dump on ejabberd. Not run yet: Openfire, a new host, a cluster.
 
 ## Updating
 
@@ -71,6 +148,9 @@ git checkout <the newer tag>
 make env DOMAIN=<domain> IP=<address> IMAGE=dev.another.im/another-im/anotherim-server:<the newer tag>
 make up DOMAIN=<domain>
 ```
+
+The image is `anotherim-server-prosody` with Prosody and
+`anotherim-server-openfire` with Openfire.
 
 A deployment keeps every image it names until you give another. Run from a
 newer tree, `make env` and `make show` say which images are behind and print
