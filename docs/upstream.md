@@ -122,7 +122,6 @@ with `ejabberd-`.
 - [mod_client_access](../ejabberd/modules/mod_client_access): a person's devices, listed and ended (XEP-0494)
 - [mod_guests](../ejabberd/modules/mod_guests): what a guest without an account may do
 - [mod_tombstones](../ejabberd/modules/mod_tombstones): a deleted name is not registered again
-- [mod_megolm](../ejabberd/modules/mod_megolm): one-time keys for encrypted channels
 
 Also ours: the configuration, `ejabberd/ejabberd.yml`, and `ejabberd/sql/`, which
 splits ejabberd's message archive by month ([postgresql.md](postgresql.md)).

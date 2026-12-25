@@ -48,6 +48,17 @@ newer release refuses it and leaves it as it is. A 0.1.x one that does nothing s
   - Prosody: registration stays by invitation. `make env ... OPEN_REGISTRATION=1` opens it to everybody behind the proof of
     work: one account an address in ten minutes. `POW_DIFFICULTY` is taken there now, and `ANONYMOUS_POW=auto` follows it.
   - `make test-captcha [SERVER=]`: one script for the three.
+- **ejabberd's own module for Megolm keys is gone** (`mod_megolm`, which handed out one-time keys). Megolm chats go on: a
+  device that is online is asked for a key directly, one that is off is reached with its fallback key, as on Prosody and
+  Openfire all along. Nothing to do when you update.
+  With the apps that are out today a device linked anew may not show a channel's older Megolm messages.
+  The keys the devices had laid up for it stay in the database, public halves only, and do no harm. To delete them, once,
+  after the update and with bundled PostgreSQL (a device that is connected just then may put some back until its next sign-in):
+
+      docker compose --env-file state/<domain>/compose.env exec postgres psql -U ejabberd -d ejabberd \
+          -c "DELETE FROM pubsub_node WHERE node = 'https://ns.another.im/megolm/0#otk'"
+
+  Exactly this name, with `#otk`: the node without it holds the devices' own keys.
 - **Openfire:** in a moderated room a visitor can ask for the right to speak and a moderator gives it (once in 30 minutes
   per person and room). The items of a personal node are listed by service discovery. What is sent to a gateway that is not
   connected is answered with an error at once.

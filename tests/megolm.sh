@@ -2,8 +2,8 @@
 # Megolm channels with real clients (make test-megolm): the server image
 # with MUX beside it (tests/compose.megolm.yaml) and libtacky's real device
 # (dora, erin, frank) in MUX channels in Megolm mode (libtacky's megolm-0
-# §5.2: a text channel and a voice channel's chat), the one-time keys
-# claimed through the server (mod_megolm). What is checked, scenario by
+# §5.2: a text channel and a voice channel's chat), on a
+# server without a claim service for one-time keys. What is checked, scenario by
 # scenario, is at the head of tests/megolm/channels.sh.
 #
 #   tests/megolm.sh     `make test-megolm`

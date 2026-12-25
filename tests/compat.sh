@@ -223,7 +223,6 @@ ANONYMOUS_POW=x
 SERVER=prosody
 SERVER=jabberd2
 USER_INVITES=1
-OPEN_REGISTRATION=1
 PROTOCOLS=xmpp,matrix
 LIST
 d=refuse-p.example.org

@@ -4,8 +4,9 @@
 # mux's mux-0 §6.2 and mux-voice-0 §12): a channel made with `requires
 # https://ns.another.im/megolm/0` whose events are groupchat stanzas at the
 # channel itself, the room keys between the members' devices over Olm
-# <to-device/>, the one-time keys claimed from the devices' PEP pools
-# through the server (mod_megolm). Checked with real clients, libtacky's
+# <to-device/>. The server names no claim service (megolm-0 §4.1): a device
+# that is online is asked for a one-time key itself, one that is off is
+# reached with its fallback key, and nobody keeps a pool. Checked with real clients, libtacky's
 # device (tests/megolm/device.tcl): dora (dora1, later dora2), erin and
 # frank on another.test, MUX members; mux beside the server
 # (tests/compose.megolm.yaml).
@@ -15,14 +16,17 @@
 #
 #  1. dora makes a MUX room and a Megolm text channel in it; erin joins the
 #     room; both devices are in the channel's chat and read each other
-#  2. the one-time keys: a claim of dora's device's key through the server
-#     (mod_megolm, megolm-0 §4.1) takes one from her pool, a second another
+#  2. the one-time keys without a claim service: the server names none and
+#     refuses a claim; dora's device got erin's key from erin's device; no
+#     device put a key into a pool
 #  3. a voice channel in Megolm mode: its chat (mux-voice-0 §12), both ways
 #  4. dora's second device, linked later: live messages, and what was said
 #     before it existed (the keys from her first device)
 #  5. erin leaves the room: dora's next message is under a new Megolm
 #     session, and erin's device cannot read it
-#  6. a late joiner (frank) reads what is said after his join, nothing older
+#  6. a late joiner (frank) reads what is said after his join, nothing older;
+#     dora's second device, off since before frank had a device, reads what
+#     he writes: he reached it with its fallback key
 #  7. on the wire: a plain body and one without the Megolm event refused at
 #     the channel (not-acceptable, <not-encrypted/>); mux's store keeps
 #     m.room.encrypted and no marker; ejabberd's log and database none
@@ -51,6 +55,10 @@ lastdiffer() {
 }
 
 for u in dora erin frank; do ctl register "$u" "$DOMAIN" "secret-$u" >/dev/null 2>&1; done
+# contacts: a device asks another for a key where it sees its presence
+for u in dora erin frank; do for v in dora erin frank; do
+    [ "$u" = "$v" ] || ctl add_rosteritem "$u" "$DOMAIN" "$v" "$DOMAIN" "$v" "" both >/dev/null 2>&1
+done; done
 compose exec -T device sh -c 'rm -rf /scratch/*' >/dev/null 2>&1
 # again SERVICE: a new container on the same volume, where podman cannot start
 # the old one ("creating overlay mount ... device or resource busy")
@@ -88,16 +96,18 @@ mck 1 "dora's message goes as a Megolm event (megolm-0 §6) to the channel" has 
 mck 1 "erin reads it (enc=matrix)" has "$tmp/m1f" 'body=mgpt-hello-erin .*enc=matrix'
 mck 1 "dora reads erin's" has "$tmp/m1g" 'body=mgpt-hello-dora .*enc=matrix'
 
-# ---- 2. the one-time keys, claimed through the server (mod_megolm)
-run m2k dev dora1 keys
-ddev=$(val "$tmp/m2k" 's/^own device=\([A-Z2-7]*\) .*/\1/p')
-run m2 plain "frank@$DOMAIN" secret-frank/claim "claim:dora@$DOMAIN:${ddev:-none}" "claim:dora@$DOMAIN:${ddev:-none}"
-k1=$(sed -n "s/^claimed ${ddev:-none} \([^ ]*\) fallback=0\$/\1/p" "$tmp/m2" | head -1)
-k2=$(sed -n "s/^claimed ${ddev:-none} \([^ ]*\) fallback=0\$/\1/p" "$tmp/m2" | sed -n 2p)
-mck 2 "a <claim/> of dora's device at her JID is answered by the server with a one-time key of her pool (megolm-0 §4.1)" \
-    test -n "$k1"
-mck 2 "the next claim another: the first was taken from the pool" \
-    sh -c "[ -n '$k2' ] && [ '$k1' != '$k2' ]"
+# ---- 2. the one-time keys: from device to device, no claim service, no pool
+run m2 plain "dora@$DOMAIN" secret-dora/claim "named:$DOMAIN" "named:dora@$DOMAIN" "claim:dora@$DOMAIN:NODEVICE"
+run m2d dev dora1 claims otk
+run m2e dev erin1 claims otk
+otks=$(compose exec -T postgres sh -c "psql -qAt -U \"\$POSTGRES_USER\" \"\$POSTGRES_DB\" -c \"select count(*) from pubsub_node where node = '$NS_MG#otk'\"" 2>/dev/null)
+mck 2 "neither the server nor an account names a claim service" \
+    test "$(grep -c '^claim service named=0$' "$tmp/m2")" = 2
+mck 2 "a <claim/> to an account is refused: service-unavailable (megolm-0 §4.1)" has "$tmp/m2" '^claim refused service-unavailable$'
+mck 2 "a device got the other's one-time key from the device itself (a claim to its full JID)" \
+    sh -c "cat '$tmp/m2d' '$tmp/m2e' | grep -Eq '^claim to=[^/]+/.+ device=[^ ]+ -> key '"
+mck 2 "no device put a key into a pool, and no account has the node (${otks:-?})" \
+    sh -c "[ '$otks' = 0 ] && grep -q '^otk published=0 ' '$tmp/m2d' && grep -q '^otk published=0 ' '$tmp/m2e'"
 
 # ---- 3. a voice channel in Megolm mode: its chat
 run m3 dev dora1 "megchan:huddle:voice"
@@ -117,6 +127,7 @@ mck 3 "and erin's on dora's" has "$tmp/m3d" 'body=mgpt-erin-in-the-huddle .*enc=
 # ---- 4. dora's second device: live, then what was said before it existed
 run m4 dev dora1 link:dora2
 run m4a dev dora2 up:120 "megwait:secret:120:$mroom"
+ddev2=$(val "$tmp/m4a" 's/^up device=\([A-Z2-7]*\) .*/\1/p')
 run m4c dev erin1 "megwait:secret:30:$mroom" "send:room:mgpt-live-for-dora2"
 run m4d dev dora2 "expect:room:body=mgpt-live-for-dora2 .*enc=matrix:90"
 run m4b dev dora2 "expect:room:body=mgpt-hello-erin .*enc=matrix:60" "request_keys:room" \
@@ -134,7 +145,8 @@ mck 5 "erin leaves the MUX room" has "$tmp/m5" '^muxleft '
 mck 5 "dora's next message is under a new Megolm session (megolm-0 §7)" lastdiffer "$tmp/m5b"
 mck 5 "erin's device cannot read it" gone "$tmp/m5e" 'body=mgpt-after-erin-left'
 
-# ---- 6. a late joiner sees nothing older
+# ---- 6. a late joiner sees nothing older; a device that is off
+run m6a dev dora2 down
 run m6f dev dora1 "muxinvite:$mroom"
 ftoken=$(val "$tmp/m6f" 's/^muxinvite token=//p')
 run m6g dev frank1 up:120 "muxjoin:$mroom:$ftoken" "megwait:secret:120:$mroom"
@@ -143,6 +155,12 @@ run m6i dev frank1 "expect:room:body=mgpt-for-frank .*enc=matrix:90" "expect:roo
 mck 6 "frank joins the MUX room late and is in the channel's chat" has "$tmp/m6g" '^megjoined '
 mck 6 "he reads what is said after his join" has "$tmp/m6i" 'body=mgpt-for-frank .*enc=matrix'
 mck 6 "and nothing from before it" gone "$tmp/m6i" 'mgpt-hello-erin'
+
+run m6j dev frank1 "send:room:mgpt-frank-to-one-that-is-off" sleep:10 claims
+run m6k dev dora2 up:120 "megwait:secret:120:$mroom" "expect:room:body=mgpt-frank-to-one-that-is-off .*enc=matrix:120"
+mck 6 "frank's device asks for a one-time key of dora's second device, which is off: refused, and none from anywhere" \
+    sh -c "[ -n '$ddev2' ] && grep -q 'device=$ddev2 -> service-unavailable' '$tmp/m6j' && ! grep -q 'device=$ddev2 -> key' '$tmp/m6j'"
+mck 6 "which reads what he wrote when it is back (its fallback key)" has "$tmp/m6k" 'body=mgpt-frank-to-one-that-is-off .*enc=matrix'
 
 # ---- 7. on the wire: ciphertext only
 run m7 plain "dora@$DOMAIN" secret-dora/raw "plain:$C/raw:mgpt-plain-at-c"
