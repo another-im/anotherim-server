@@ -25,6 +25,7 @@ state/<domain>/compose.env exec openfire openfirectl ...`):
 |---|---|
 | `status`, `users` | is it up; the accounts |
 | `register NAME`, `password NAME`, `unregister NAME` | make, give a new password, remove. The password is read from the standard input |
+| `invite` | a link with which one person makes an account, good for five days; `./invite.sh` does it |
 | `tombstones`, `free NAME` | deleted names; let one be registered again |
 | `quota NAME`, `quota-cleanup [NAME]` | what an account keeps; trim now |
 | `quota-get`, `quota-set`, `quota-reset`, `quota-list`, `quota-files` | an account's limits: [accounts.md](accounts.md), "The quotas" |

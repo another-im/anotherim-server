@@ -119,7 +119,7 @@ check "and a password sent before TLS all the same is refused" matches "^PLAIN b
 invite() { pctl shell invite create_account "$@" 2>/dev/null | sed -n 's/.*preauth=\([A-Za-z0-9_-]*\).*/\1/p'; }
 out=$(c invitereg $DOMAIN mallory secret-mallory -)
 check "registration without an invitation is refused" eval '! matches "^register mallory: result"'
-token=$(invite $DOMAIN)
+check "invite.sh prints one clean link" invite_line $DOMAIN
 out=$(c invitereg $DOMAIN ann secret-ann "$token"; c invitereg $DOMAIN mallory secret-mallory "$token")
 sed 's/^/      /' <<<"$out"
 check "with one it is done" has "register ann: result"

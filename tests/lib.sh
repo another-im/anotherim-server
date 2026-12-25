@@ -52,6 +52,15 @@ project_free() {
     exit 2
 }
 
+# invite_line DOMAIN: what invite.sh prints for it is one line, a link and
+# nothing before or behind it (a tab there and an app refuses the link);
+# the link's token is in $token.
+invite_line() {
+    local l; l=$(ENGINE=$ENGINE COMPOSE=${COMPOSE:-} "$root/invite.sh" "$1"; echo .) || return 1
+    [[ $l =~ ^xmpp:([^[:space:]]+)\?register\;preauth=([A-Za-z0-9_-]+)$'\n'\.$ ]] && [ "${BASH_REMATCH[1]}" = "$1" ] || return 1
+    token=${BASH_REMATCH[2]}
+}
+
 # links CONTAINER: how many parts are connected to the server in it, the
 # open connections on its component ports (5347, 5348, 5350-5352), in hex
 # as the kernel writes them.

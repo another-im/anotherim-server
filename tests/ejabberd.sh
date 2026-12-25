@@ -156,6 +156,10 @@ show
 check "four accounts register in band behind the proof of work" \
     eval '[ "$(grep -c "^register [a-z]*: result" <<<"$out")" = 4 ]'
 check "a reserved name does not" eval '! matches "^register postmaster: result"'
+check "invite.sh prints one clean link" invite_line $DOMAIN
+out=$(c invitereg $DOMAIN erin secret-erin "$token"; c invitereg $DOMAIN mallory secret-mallory "$token")
+show
+check "it makes one account" eval 'matches "^register erin: result" && ! matches "^register mallory: result"'
 out=$(c login dave@$DOMAIN secret-dave secret-dave2)
 show
 check "SASL2 and Bind 2, a FAST token given and taken" has "token: given" "token login: bound"

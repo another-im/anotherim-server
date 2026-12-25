@@ -35,6 +35,9 @@ newer release refuses it and leaves it as it is. A 0.1.x one that does nothing s
 - `ROOMS_CONVERTED=1` is `CONVERTED=1`.
 - **From an ejabberd of ProcessOne's package to the image**, on the same directory, database and `ejabberd.yml`, and back:
   [docs/move-from-package.md](docs/move-from-package.md).
+- **`./invite.sh <domain>`** prints an invitation, one clean link, on all three servers; on Openfire there was no such
+  command. ejabberd's own puts a tab behind the link, with which Conversations refuses it. What to send and what the
+  person sees: [docs/accounts.md](docs/accounts.md#an-invitation).
 - `state/<domain>/compose.local.yaml`: your own additions to the compose files. `make env` keeps it and puts it last.
 - **Apps before 0.10** (libtacky before 1.4): their quiet messages ring, and their receipts are no longer sealed. The hints'
   old names are not read any more. Update the app.

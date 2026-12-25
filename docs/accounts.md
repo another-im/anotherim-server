@@ -44,7 +44,7 @@ removing accounts, restarting the server.
 | | ejabberd | Prosody | Openfire |
 |---|---|---|---|
 | people register in an app | yes, after a proof of work; one per address in 10 minutes | with an invitation | yes, after a proof of work; one per address in 10 minutes |
-| an invitation from you | `ejabberdctl generate_invite <domain>` | `prosodyctl shell invite create_account <domain>` (good for a week) | from the app |
+| an invitation from you | `./invite.sh <domain>`, on the host | the same (good for a week) | the same |
 | you make the account | `ejabberdctl register <name> <domain> <password>` | `prosodyctl adduser <name>@<domain>` | `openfirectl register <name>` |
 | a new password | `ejabberdctl change_password <name> <domain> <password>` | `prosodyctl shell invite create_reset <name>@<domain>`, a link | `openfirectl password <name>` |
 | remove it | `ejabberdctl unregister <name> <domain>` | `prosodyctl shell user delete <name>@<domain>` | `openfirectl unregister <name>` |
@@ -56,14 +56,37 @@ removing accounts, restarting the server.
   stranger could make accounts without end.
 - On ejabberd an invited person registers without the proof of work. The people
   they invite in turn have to solve it.
-- **Conversations** cannot register openly: it has no proof of work. Give its
-  users an invitation link to open on the phone.
+- **Conversations** cannot register openly: it has no proof of work, and says
+  only "Registration failed". Send its users [an invitation](#an-invitation).
 - **Gajim and Dino** show a form whose first line is a link to a web page. The
   page solves the proof of work and shows an answer; paste it into the form.
   There are 120 seconds to finish it.
 - `prosodyctl shell user clients <name>@<domain>` lists who has access to an
   account.
 - An account may have ten sessions at once on ejabberd.
+
+### An invitation
+
+On the host, with any of the three servers:
+
+```sh
+./invite.sh chat.example.org
+```
+
+It prints one line, a link such as
+`xmpp:chat.example.org?register;preauth=...`. It makes one account. Send it as it
+is, or as a QR code, by any way you trust: whoever opens it first has the
+account. It is no web address, so some mail programs and messengers do not make
+it a link one can press; then a QR code is easier.
+
+The person installs Conversations, opens the link on the phone, or presses the
+QR code's sign on Conversations' first screen and scans it. Conversations says
+"You have been invited to chat.example.org", asks for a name, then shows a
+password, which can be changed there, and is in. Dino 0.5 and Psi 2.1 do nothing
+with such a link: there people register openly (ejabberd, Openfire), or you make
+the account (Prosody).
+
+With more domains: `./invite.sh chat.example.org b.example.org`, on ejabberd.
 
 ## Logging in
 
