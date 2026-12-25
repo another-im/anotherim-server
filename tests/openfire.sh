@@ -406,9 +406,13 @@ if ours; then
     show
     check "the archive begins after what went; the vCard and the node are there" \
         has "mam: $((30 - ${gone:-0})) first m${gone:-0} last m29" "vcard photo: 20000" "pep k1: yes"
+    # (the timer may come between the two messages and take them one by one: all its lines are counted)
+    timed() { compose logs --no-log-prefix openfire 2>&1 | sed -n 's/.*quinn is past its quota: its \([0-9]*\) oldest.*/\1/p' | awk '{n += $1} END {print n + 0}'; }
+    before=$(timed)
     property plugin.anotherim.quota.interval 3
     c mamfill quinn@$DOMAIN secret-quinn rita@$DOMAIN 2 200000 >/dev/null
-    check "the timer does the same" wait_for 40 logged openfire "quinn is past its quota: its 2 oldest"
+    both() { [ "$(timed)" -ge $((before + 2)) ]; }
+    check "the timer does the same" wait_for 60 both
     property plugin.anotherim.quota.interval 3600
     property plugin.anotherim.quota.limit 134217728
 fi
