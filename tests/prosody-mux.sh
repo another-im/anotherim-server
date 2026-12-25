@@ -152,7 +152,10 @@ out=$(enable faye hibernate "join=$room/faye")
 check "the plain phone enables push, hibernating inside the MUX room ($(head -1 <<<"$out" | cut -c1-80))" matches "^push: result"
 for u in carol faye olga pia mona; do last[$u]=$(kinds tok-$u); done
 o0=$(offline olga) p0=$(offline pia)
-c fmuc frank@$DOMAIN secret-frank $room frank groupchat >/dev/null; sleep 8
+rung() { local u; for u; do [ "$(kinds tok-$u)" != "${last[$u]}" ] || return 1; done; }     # rung USER...: apushd has something new for each
+c fmuc frank@$DOMAIN secret-frank $room frank groupchat >/dev/null
+wait_for 60 rung olga pia || true       # a loaded machine takes its time
+sleep 8
 step "a message in the MUX room, phones inside it" carol faye
 om=$(kinds tok-olga) pm=$(kinds tok-pia)
 check "a member who is NOT in the room is rung for its message: another.im's registration and a plain one" \
@@ -160,7 +163,9 @@ check "a member who is NOT in the room is rung for its message: another.im's reg
 check "a member at mentions, not in the room, is not rung for it" [ "$(kinds tok-mona)" = "${last[mona]}" ]
 step "the same, members not in the room" olga pia
 note "their offline stores: the apush member +$(( $(offline olga) - o0 )), the plain member +$(( $(offline pia) - p0 ))"
-c fmuc frank@$DOMAIN secret-frank $room frank mention:carol mention:faye mention:olga mention:pia mention:mona >/dev/null; sleep 8
+c fmuc frank@$DOMAIN secret-frank $room frank mention:carol mention:faye mention:olga mention:pia mention:mona >/dev/null
+wait_for 60 rung olga mona || true
+sleep 8
 step "mentions in the MUX room, phones inside it" carol faye
 out=$(delta "${last[mona]}" "$(kinds tok-mona)")
 check "named there, the member at mentions is rung once ($out)" [ "$out" = "message+1" ]
