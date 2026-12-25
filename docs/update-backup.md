@@ -126,8 +126,10 @@ Then the lines at the head, "Restoring the database", and "Restoring a volume"
 for each volume. If the address changed: `make env` with the new `IP`, `make
 up`, and the DNS records.
 
-Run by these very lines: backup and restore on ejabberd and Prosody, a volume, an
-empty and a cut dump on ejabberd. Not run yet: Openfire, a new host, a cluster.
+Run by these very lines, with Podman: backup and restore on ejabberd, Prosody and
+Openfire; on ejabberd also a volume, an empty and a cut dump, and "On a new host"
+after everything was deleted, on the same machine. Not run: a second machine, a
+cluster, Docker.
 
 ## Updating
 
