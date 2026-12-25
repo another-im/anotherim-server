@@ -148,12 +148,13 @@ splits ejabberd's message archive by month ([postgresql.md](postgresql.md)).
 Prosody itself is unchanged.
 
 <!-- made patches prosody/patches/prosody-modules -->
-2 patches, applied in the order of the numbers.
+3 patches, applied in the order of the numbers.
 
 | patch | what it does | why | upstream |
 |---|---|---|---|
 | [`01-client-management-revoke`](../prosody/patches/prosody-modules/01-client-management-revoke.patch) | taking a device's access away also ends its sign-in token | the token stayed valid | not offered yet |
 | [`02-privilege-nodes`](../prosody/patches/prosody-modules/02-privilege-nodes.patch) | `mod_privilege` can name the personal nodes (PEP) a gateway may use | before, it was all of them or none | not offered yet |
+| [`03-disabled-tokens`](../prosody/patches/prosody-modules/03-disabled-tokens.patch) | a disabled account's login tokens end with it | they go the way of its password, which is refused then | not offered yet |
 <!-- end -->
 
 **Ours, new code** (`prosody/`):

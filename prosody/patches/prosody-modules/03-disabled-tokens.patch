@@ -1,0 +1,46 @@
+Subject: a disabled account's login tokens end with it
+Why: they go the way of its password, which is refused then
+Upstream: not offered
+Applies-to: prosody-modules ab902813457ccbe7b691f156cb0b7b509dcff8ef
+
+mod_sasl2_fast: refuse the tokens of a disabled account
+
+With the condition its password is refused with (account-disabled). For
+prosody-modules: to be sent upstream; until it is in, applied to the pinned
+file.
+
+--- a/mod_sasl2_fast/mod_sasl2_fast.lua
++++ b/mod_sasl2_fast/mod_sasl2_fast.lua
+@@ -46,6 +46,9 @@
+ local function new_token_tester(hmac_f)
+ 	return function (mechanism, username, client_id, token_hash, cb_data, invalidate)
+ 		local account_info = usermanager.get_account_info(username, module.host);
++		if account_info and account_info.enabled == false then
++			return nil, "account-disabled";
++		end
+ 		local last_password_change = account_info and account_info.password_updated;
+ 		local tried_current_token = false;
+ 		local key = hash.sha256(client_id, true).."-new";
+@@ -61,7 +64,7 @@
+ 						log("debug", "Token found, but it has expired (%ds ago). Cleaning up...", current_time - token.expires_at);
+ 						token_store:set(username, key, nil);
+ 						return nil, "credentials-expired";
+-					elseif last_password_change and token.issued_at < last_password_change then
++					elseif last_password_change and math.floor(token.issued_at) <= last_password_change then
+ 						log("debug", "Token found, but issued prior to password change (%ds ago). Cleaning up...",
+ 							current_time - last_password_change
+ 						);
+@@ -261,11 +264,11 @@
+ 	local client_id_hash = hash.sha256(client_id, true);
+ 	local curr_time = now();
+ 	local cur = token_store:get(username, client_id_hash.."-cur");
+-	if cur and cur.expires_at >= curr_time and (not last_password_change or last_password_change < cur.issued_at) then
++	if cur and cur.expires_at >= curr_time and (not last_password_change or last_password_change < math.floor(cur.issued_at)) then
+ 		return true;
+ 	end
+ 	local new = token_store:get(username, client_id_hash.."-new");
+-	if new and new.expires_at >= curr_time and (not last_password_change or last_password_change < new.issued_at) then
++	if new and new.expires_at >= curr_time and (not last_password_change or last_password_change < math.floor(new.issued_at)) then
+ 		return true;
+ 	end
+ 	return false;

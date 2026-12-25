@@ -57,7 +57,8 @@ A room's owner can ask for the same proof before somebody joins:
 ## The modules
 
 - From Prosody's community, at fixed versions: `mod_sasl2` with `_bind2`, `_sm`
-  and `_fast`; `mod_client_management` (with a fix of ours);
+  and `_fast` (with a fix of ours: a disabled account's login tokens end with it);
+  `mod_client_management` (with a fix of ours);
   `mod_muc_moderation`; `mod_block_registrations`; with a gateway
   `mod_privilege`, with a patch of ours: it names the personal data a gateway
   may use, the bookmarks and for Delta Chat the OpenPGP public keys, and OMEMO

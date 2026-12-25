@@ -68,7 +68,8 @@ RUN cd /tmp/mod_apush/test && lua5.4 test_seal.lua .. && lua5.4 test_module.lua 
     cd /tmp/mod_account_quota/test && lua5.4 test_uploads.lua .. && rm -rf /tmp/mod_account_quota && \
     cd /tmp/mod_message_bounds/test && lua5.4 test_message_bounds.lua .. && rm -rf /tmp/mod_message_bounds && \
     cd /tmp/mod_push_fence/test && lua5.4 test_module.lua .. && rm -rf /tmp/mod_push_fence && \
-    cd /tmp/patches && lua5.4 test_privilege.lua /usr/local/lib/prosody/modules/mod_privilege && rm -rf /tmp/patches
+    cd /tmp/patches && lua5.4 test_privilege.lua /usr/local/lib/prosody/modules/mod_privilege && \
+    lua5.4 test_sasl2_fast.lua /usr/local/lib/prosody/modules/mod_sasl2_fast && rm -rf /tmp/patches
 USER prosody
 WORKDIR /var/lib/prosody
 VOLUME /var/lib/prosody
