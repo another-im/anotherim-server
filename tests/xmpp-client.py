@@ -32,6 +32,7 @@ call each check the `<what>: <outcome>` lines it prints):
   webregister HOST PORT DOMAIN USER PASSWORD
   websub HOST PORT USER USERPASSWORD STRANGER STRANGERPASSWORD
   powroom HOST PORT OWNER OWNERPASSWORD JOINER JOINERPASSWORD ROOM [SUBSCRIBER SUBSCRIBERPASSWORD]
+  roomraw HOST PORT JID PASSWORD ROOM NICK STANZA...
   groupchat HOST PORT JID PASSWORD ROOM NICK BODY [OCCUPANTID]
   appserver HOST PORT NAME SECRET SECONDS
   component HOST PORT NAME SECRET [SERVICE streamhost:]
@@ -1223,6 +1224,17 @@ def join_unchallenged(s, room_jid, nick):
                 return "none (error %s)" % outcome(el)
             if any(st.get("code") == "110" for st in el.iter("{%s#user}status" % NS_MUC)):
                 return "none (joined)"
+
+
+def roomraw(host, port, jid, password, room_jid, nick, *stanzas):
+    """As `raw`, from an occupant of the room."""
+    s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    join(s, room_jid, nick)
+    for stanza in stanzas:
+        s.write(stanza)
+    time.sleep(1)
+    s.close()
+    print("sent", flush=True)
 
 
 def groupchat(host, port, jid, password, room_jid, nick, body, occupant_id=None):
@@ -4405,6 +4417,8 @@ if __name__ == "__main__":
         websub(args[0], int(args[1]), *args[2:])
     elif cmd == "powroom" and len(args) in (7, 9):
         powroom(args[0], int(args[1]), *args[2:])
+    elif cmd == "roomraw" and len(args) >= 7:
+        roomraw(args[0], int(args[1]), *args[2:])
     elif cmd == "groupchat" and len(args) in (7, 8):
         groupchat(args[0], int(args[1]), *args[2:])
     elif cmd == "component" and len(args) in (4, 6):
