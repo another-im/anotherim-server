@@ -178,6 +178,9 @@ with Openfire. Keep `state/<domain>/` safe: it holds every secret and key.
 - Nothing removes uploads. Watch the disk. On Openfire give them one of their
   own ([docs/uploads.md](docs/uploads.md)).
 - Turning a part on or off disconnects everybody for about half a minute.
+- If the server's process itself crashes, the server comes back by itself, but
+  pushes, group rooms (MUX) and the gateways stay away until `make down` and
+  `make up` ([how one sees it](docs/update-backup.md#after-a-crash)).
 - Nothing converts rooms between the server and MUX yet.
 - MUX in place of the server's rooms (`ROOMS=mux`) needs a pre-release of MUX.
 - Dino 0.5 cannot log in to an ejabberd account made with 20261225.0, or moved
@@ -188,30 +191,29 @@ with Openfire. Keep `state/<domain>/` safe: it holds every secret and key.
 
 ## Tested
 
-passed / failed. Bold: the whole suite of that part; plain: a part of it. Turning parts on and off, the move and the cluster ran on 20261225.0, whose server differs in the login settings alone.
+passed / failed. Bold: the whole suite of that part; plain: a part of it. The first rows ran on 20261225.2. Turning parts on and off and the cluster ran on 20261225.0, the ordinary clients on 20261225.1. What changed since is in CHANGELOG.md.
 
 | | ejabberd 26.12 | Prosody 13 | Openfire (experimental) |
 |---|---|---|---|
-| anotherim-server 20261225.1, one person's day | **30/0** | **88/0** (1) | **120/0** |
+| anotherim-server 20261225.2, one person's day | **30/0** | **83/0** | **124/0** |
 | MUX and Telegram at once | **41/0** | in the first row | in the first row |
-| pushes | **70/0** | in the first row (1) | in the first row |
+| pushes | **70/0** | in the first row | in the first row |
 | guests | **61/0** | in the first row | in the first row |
 | update from the release before | **20/0** | **20/0** | **20/0** |
 | parts turned on and off on a running server | **43/0** | **43/0** | **43/0** |
 | the move from 0.1.x, 300,000 messages | **39/0** | - | - |
 | a cluster: three nodes, three hosts, a rolling upgrade | **95/0**, **56/0**, **52/0** | - | - |
-| Dino 0.5.1, Gajim 2.1.1, Conversations 2.21.5, by hand | work | work | work, two gaps in rooms (2) |
+| Dino 0.5.1, Gajim 2.1.1, Conversations 2.21.5, by hand | work | work | work, two gaps in rooms (1) |
 | MUX 0.3.4 | **171/0** | **163/0** | 51/0 |
 | MUX 0.4.0-rc1 | **268/0** | **258/0** | **242/0** without our parts; 27/0 its guests with them |
-| MUX 0.4.0-rc1 as the only rooms | **33/0** | 10/0 (3) | 13/1 (3) |
+| MUX 0.4.0-rc1 as the only rooms | **33/0** | 14/0 | 13/1 (2) |
 | tackygram 0.6.6 | **2200/0**, 2164/0 without privileges | 0.6.5: 2162/0 without | start and stop |
 | tackygram 0.7.0-rc1 | **2203/0**, 2165/0 without | **2184/0**, 2163/0 without | 2157/0 without |
 | the server alone, nothing of ours | 18/0 | **clean** on files, SQLite, PostgreSQL | 13/2, both the tests' own faults |
 | our modules on a server of your own | push alone 60/0 | **96/0** | 16/0 |
 
-1. In one run of two a push in the first ten seconds after a start was lost (81/1): Prosody does not hold pushes while apushd is away.
-2. A room made in Dino is closed to others until its owner changes a setting; a room made in Gajim keeps no history.
-3. Who joined with an ordinary client is not notified after signing out: Openfire's one failure here, meant so by MUX. On Prosody a mention at the level "mentions" rings no phone (read in the code).
+1. A room made in Dino is closed to others until its owner changes a setting; a room made in Gajim keeps no history.
+2. Who joined with an ordinary client is not notified after signing out: the one failure here, meant so by MUX.
 
 In work, not released: matrigram 0.1.0-rc1 (messages, rooms, files and calls with Element Web and Synapse: 212/0 on ejabberd 26.12, 214/0 on Prosody), deltagram 0.2.0-rc1 (665/0 on ejabberd with a stand-in for mail; text, files and call signalling against Delta Chat's core).
 

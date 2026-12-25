@@ -30,6 +30,8 @@ takes this line.
 - Said in the documentation now: turning Telegram on or off starts ejabberd anew, since the gateway's ports are published
   there; and after the first `make up`, `ejabberdctl started` waits until the administrator's account can be made.
 - MUX's default line, `mux:0.3`, is at 0.3.4.
+- **Known, and not new:** after a crash of the server's own process, pushes, MUX's rooms and the gateways stay away until
+  `make down` and `make up` ([docs/update-backup.md](docs/update-backup.md#after-a-crash)).
 
 ## 20261225.1 — 2026-12-25
 
