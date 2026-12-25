@@ -16,7 +16,9 @@
 # Then a phone with no session while the account's desktop stands in the room,
 # or is online outside it: a line, a mention and an encrypted one that says
 # somebody is mentioned, each pushed once, one's own not at all; and a phone
-# whose session sleeps and that the room does not have any more.
+# whose session sleeps and that the room does not have any more. And a room's
+# line in a MUC/Sub wrapper that was kept for a person with nothing online:
+# pushed once as it comes, not again when a desktop signs in and gets it.
 # The sealed wake's rows need apushd 0.6: an older one lets one wake in 15
 # seconds through and drops the rest.
 # The prober is a stand-in under telegram.<domain>, the gateway's own
@@ -69,7 +71,7 @@ check "apushd connected as push.$DOMAIN" connected
 plugins=$(compose exec -T openfire sh -c 'cd /opt/openfire/plugins; ls *.jar | sed s/.jar$//' | sort | xargs)
 echo "      plugins: $plugins"
 ours() { [[ " $plugins " = *" anotherim "* ]]; }
-for u in ann bob carol dave erin; do octl register $u secret-$u >/dev/null; done
+for u in ann bob carol dave erin frank; do octl register $u secret-$u >/dev/null; done
 pushes() { alog | grep -c 'demo push envelope' || true; }
 pushed() {  # pushed WHAT COMMAND...: $got, the envelopes at apushd the command brings
     local what=$1 n said; shift; n=$(pushes); said=$("$@" 2>&1 || true); sleep "${WAIT:-8}"; got=$(($(pushes) - n)); echo "      $what: $got at apushd"
@@ -235,6 +237,10 @@ check "the control, the same message with a body, waits in the offline store" [ 
 
 # --- the server started again
 if ours; then
+    c fenable frank@$DOMAIN secret-frank push.$DOMAIN tok-frank offline $F | sed 's/^/      /'
+    pushed "a wrapped room's line to frank, nothing of his online" comp "<message id='k1' from='talk@telegram.$DOMAIN' to='frank@$DOMAIN'><event xmlns='http://jabber.org/protocol/pubsub#event'><items node='urn:xmpp:mucsub:nodes:messages'><item id='k1'><message xmlns='jabber:client' type='groupchat' id='k1' from='talk@telegram.$DOMAIN/bob' to='frank@$DOMAIN'><body>last night</body></message></item></items></event></message>"
+    kept=$SECONDS
+    check "a wrapped room's line to a person with nothing online is pushed and kept" eval '[ "$got" = 1 ] && [ "$(offline frank)" = 1 ]'
     compose restart openfire >/dev/null 2>&1; wait_for 240 up || { compose logs --tail 40 openfire; exit 1; }
     compose restart apushd >/dev/null 2>&1 || true
     back() { [ "$(alog | grep -c msg=connected || true)" -ge 2 ]; }; wait_for 60 back || true
@@ -242,6 +248,9 @@ if ours; then
     check "after a restart the phone is still pushed, with no new enable" [ "$got" -ge 1 ]
     sleep 2; seat_round "after a restart"
     push_round "after a restart"
+    while [ $((SECONDS - kept)) -lt 310 ]; do sleep 1; done     # past what is still news, and the restart has forgotten it
+    pushed "frank's desktop signs in" c fread frank@$DOMAIN secret-frank bob@$DOMAIN marker
+    check "a desktop that signs in gets the line, and the phone is not rung again" eval '[ "$got" = 0 ] && [ "$(offline frank)" = 0 ]'
 fi
 out=$(compose logs --no-log-prefix openfire 2>&1 | grep -E '^[0-9: -]* (ERROR|WARN)' | sed 's/^[0-9. :-]*//' | cut -c1-160 | sort | uniq -c | sort -rn | head -12 || true)
 echo "      the server's warnings and errors, by kind:"; show
