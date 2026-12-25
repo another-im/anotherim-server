@@ -227,31 +227,35 @@ with Openfire. Keep `state/<domain>/` safe: it holds every secret and key.
 ## Tested
 
 Checks passed / failed, with Podman. Bold: the whole suite of that part; plain: a
-part of it. Rows with (1) ran on 20261225.0 or .1; what changed since is in
-[CHANGELOG.md](CHANGELOG.md). (2): its own suite, on ejabberd 26.09, Prosody 13.0
-and an earlier build of our Openfire. (3): two checks more failed in that run by a
-fault of the test; the part they belong to is mended and ran again, 4/0.
+part of it. (1): ran on 202612.1 or before it, and not again on this release; what
+changed since is in [CHANGELOG.md](CHANGELOG.md). (2): the same, on ejabberd 26.09,
+Prosody 13.0 and an earlier build of our Openfire. (3): with a stand-in for the phone,
+not the ntfy app.
 
 | | ejabberd 26.12 | Prosody 13 | Openfire |
 |---|---|---|---|
-| one person's day | **31/0** | **90/0** | **133/0** |
-| MUX and Telegram at once | **44/0** | in the first row | in the first row |
-| pushes (3) | **95/0** | in the first row | in the first row |
-| guests | **61/0** | in the first row | in the first row |
-| the limit on files, deleting them | **64/0**, two nodes **15/0** | **58/0** | **58/0** |
-| the limit on a message's size | **68/0** | **73/0** | **66/0** |
-| the web client 0.11-rc2 in Chromium | **15/0** | **15/0** | **15/0** |
-| each container killed, every part comes back | **35/0** | **37/0** | **38/0** |
-| update from 20261225.1, and back | **34/0** | **35/0** | **33/0** |
-| parts turned on and off on a running server | **52/0** | **52/0** | **52/0** |
-| a cluster: three nodes, three hosts | **108/0**, **52/0** | - | - |
+| one person's day | **33/0** | **94/0** | **140/0** |
+| registration, invitations and rooms behind the proof of work | **61/0** | **59/0** | **59/0** |
+| pushes | **97/0** | in the first row | in the first row |
+| pushes by fpush, Monal's (`PUSH_SERVICE=fpush`) | **68/0** | **68/0** | **65/0** |
+| pushes by ntfy (`NTFY=1`) (3) | **46/0** | **40/0** | **38/0** |
+| MUX as the rooms (`ROOMS=mux`) | **37/0**, pushes **43/0** | **35/0**, pushes **28/0** | **34/0** |
+| MUX as the rooms, with Telegram | **42/0** | in the first row | in the first row |
+| guests | **62/0** | in the first row | in the first row |
+| the limit on files, deleting them | **64/0** | **59/0** | **58/0** |
+| the limit on a message's size: the server's rooms, MUX's | **69/0**, **75/0** | **67/0**, **73/0** | **66/0**, **72/0** |
+| the web client 0.11-rc2 in Chromium (1) | **15/0** | **15/0** | **15/0** |
+| each container killed, every part comes back | **50/0** | **54/0** | **54/0** |
+| update from 202612.1, and back | **45/0** | **46/0** | **45/0** |
+| parts turned on and off on a running server | **35/0** | **36/0** | **35/0** |
+| `CERTS=acme`, against a test authority | **9/0** | - | - |
+| several domains | **55/0** | - | - |
+| a cluster: three nodes, three hosts (1) | **108/0**, **52/0** | - | - |
 | a rolling upgrade of a cluster (1) | **52/0** | - | - |
-| Dino 0.5.1, Gajim 2.1.1, Conversations 2.21.5, by hand (1) | work | work | work |
-| MUX 0.4.0-rc2 | **274/0** | **261/0** | 74/0 |
-| MUX 0.4.0-rc2 as the only rooms | **34/0** | 27/0 | 29/0 |
-| tackygram 0.7.0-rc2 (2) | **2238/0** | **2342/0** | **2418/0** |
-| MUX 0.3.4, which older deployments keep (1) | **171/0** | **163/0** | 51/0 |
-| tackygram 0.6.6, the same (1) | **2200/0** | 0.6.5: 2162/0 | start and stop |
+| [Dino 0.5.1, Conversations 2.21.5, Psi 2.1](docs/clients.md), by hand | work | work | work |
+| MUX 0.4.0-rc2, its own suite (1) | **274/0** | **261/0** | 74/0 |
+| tackygram 0.7.0-rc2, its own suite (2) | **2238/0** | **2342/0** | **2418/0** |
+| tackygram 0.6.6, which older deployments keep (1) | **2200/0** | 0.6.5: 2162/0 | start and stop |
 
 The same with Docker: Engine 29.10 and Compose 5.8, on Debian 13 in a virtual machine.
 (4): with the server's images of 202612.1 and this release's tests, the other rows
@@ -262,10 +266,11 @@ Delta Chat, which has no public image yet, or of tests that have changed since.
 |---|---|---|---|
 | one person's day | **33/0** | **90/0** | **135/0** (5) |
 | MUX, Telegram and the web client at once (4) | **43/0** | in the first row | in the first row |
-| this page's commands with every port open, a restart of the host, backup and restore | **30/0** (4) | **27/0** | **27/0** |
+| this page's commands with every port open, a restart of the host, backup and restore | **30/0** | **27/0** | **27/0** |
 | each container killed, every part comes back (4) | **35/0** | **38/0** | **38/0** |
 | parts turned on and off on a running server (4) | **52/0** | **53/0** | **52/0** |
 | update from 20261225.1 to 202612.1, and back (4) | **34/0** | **35/0** | **34/0** |
+| from ProcessOne's package to the image, and back, by [the page](docs/move-from-package.md) | **53/0** | - | - |
 
 (5): on 202612.1 one run of two was 132/1: for eleven seconds a gateway had no answer
 about one user. It has not come back; the cause is not known.
@@ -293,11 +298,11 @@ part of our lines that the unit tests in the image's build run.
 
 | | code | its unit tests | covered |
 |---|---|---|---|
-| modules for ejabberd, Erlang | 5,354 | 5,790 | 99.4 % |
+| modules for ejabberd, Erlang | 5,354 | 5,760 | 99.4 % |
 | modules for Prosody, Lua | 3,487 | 3,172 | not measured |
-| plugins for Openfire, Java | 10,860 | 7,561 | not measured |
-| the commands, compose files and images' build | 4,900 | live tests of all: 17,500 | - |
-| our changes in others' code, with their tests, lines of the patches | 8,800 | in them | - |
+| plugins for Openfire, Java | 10,890 | 7,561 | not measured |
+| the commands, compose files and images' build | 5,100 | live tests of all: 18,300 | - |
+| our changes in others' code, with their tests, lines of the patches | 9,900 | in them | - |
 
 ## Documentation
 
