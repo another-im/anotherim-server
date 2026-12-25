@@ -120,5 +120,3 @@ for ten minutes. To let one in again: `ejabberdctl unban_ip <address>`.
 - Behind a proxy or NAT with a public address, one person's wrong passwords
   shut out everybody there. Give your proxy a private address towards the
   server.
-- After a move from 0.1.x many devices behind one address can hit it. Wait ten
-  minutes or use `unban_ip`.

@@ -23,7 +23,6 @@ Start with the [README](../README.md).
 - [telegram.md](telegram.md): the Telegram gateway
 - [not-yet.md](not-yet.md): telephone calls, Delta Chat and Matrix, which come with the next release
 - [cluster.md](cluster.md): several ejabberd hosts for one domain
-- [move-from-0.1.md](move-from-0.1.md): bringing over a 0.1.x deployment
 
 **Each server**
 

@@ -27,6 +27,18 @@ pick() {    # pick FILE NAME DEFAULT: as keep, but an empty NAME is not given
     saved "$1" "$2" || echo "$3"
 }
 
+# before_202612: what is wrong with a state directory that a release before
+# 202612.1 wrote, nothing for any other. This tree does not take one on: the
+# 0.1 line kept its accounts in mnesia, and up to 20261225.1 the parts looked
+# for the server on the loopback (and some settings had other names).
+before_202612() {
+    if grep -q '^EJABBERD_MACRO_AUTH_METHOD=.*mnesia' "$state/settings.env" 2>/dev/null; then
+        echo "$state is a deployment of the 0.1 line, whose accounts are in mnesia. Go to 202612.1 first, by that release's page docs/move-from-0.1.md, or keep it on its own line, with IMAGE=<name>:0.1 and that line's tree, where it goes on working"
+    elif grep -q '"serverHostname": "127.0.0.1"' "$state/apushd/settings.json" 2>/dev/null || saved compose.env PUBLIC_PUSH >/dev/null; then
+        echo "$state was written by a release before 202612.1 (20261225.0 or .1). Go to 202612.1 first: that tag's tree, its make env and make up, as its docs/update-backup.md says"
+    fi
+}
+
 # --- what is fixed once a deployment has started (the file `choices`)
 # started: the deployment is there and has been started. make env marks a
 # new one and make up takes the mark away; one started with compose by hand
@@ -149,25 +161,14 @@ was_on() {
 said() { cget "$1" said || echo "$(cget "$1" switch)=1"; }
 # --- push.<domain>, one setting: PUSH_SERVICE is apushd (the default),
 # apushd-public (open to other servers' accounts too) or nothing (given
-# empty; `none` and `off` are the same). push_setting [say] sets $push to that
+# empty; `none` and `off` are the same). push_setting sets $push to that
 # word (none for nothing), $public to 1 with apushd-public, $push_line to what
 # compose.env keeps of it, no line where nothing was ever chosen, and the
-# inner switch of the part behind it, APUSHD, which nobody gives. PUBLIC_PUSH=1 or 0, given or in a state of 20261225.1 and before, is
-# apushd-public or apushd, and `say` tells so.
+# inner switch of the part behind it, APUSHD, which nobody gives.
 push_setting() {
     [ -z "${APUSHD:-}" ] || die "APUSHD is no setting: PUSH_SERVICE is apushd, apushd-public or empty (none)"
-    push_line= _old=
-    if push=$(printenv PUSH_SERVICE) || { [ -z "${PUBLIC_PUSH:-}" ] && push=$(saved compose.env PUSH_SERVICE); }; then
-        push_line="PUSH_SERVICE=$push"
-        case ${PUBLIC_PUSH:-}:$push in
-            :*|1:apushd-public) ;;
-            0:*) [ "$push" != apushd-public ] ;;
-            *) false ;;
-        esac || die "PUBLIC_PUSH=$PUBLIC_PUSH is the old name of a part of PUSH_SERVICE, and says something else than PUSH_SERVICE=$push: give PUSH_SERVICE alone"
-    elif _old=${PUBLIC_PUSH:-$(saved compose.env PUBLIC_PUSH || :)} && [ -n "$_old" ]; then
-        case $_old in 1) push=apushd-public ;; 0) push=apushd ;; *) die "PUBLIC_PUSH is 0 or 1 (and its new name PUSH_SERVICE=apushd-public), not '$_old'" ;; esac
-        push_line="PUSH_SERVICE=$push"
-        [ "${1:-}" != say ] || echo "make env: PUBLIC_PUSH=$_old is PUSH_SERVICE=$push now, and is taken as that" >&2
+    push_line=
+    if push=$(printenv PUSH_SERVICE) || push=$(saved compose.env PUSH_SERVICE); then push_line="PUSH_SERVICE=$push"
     else push=apushd; fi
     public=
     case $push in

@@ -19,10 +19,6 @@
 #                  with state/<domain>/reserved-names, RESERVED_NAMES
 
 ejabberd_check() {
-    # A state directory of the 0.1 line: its accounts are in mnesia, and this
-    # make env would write PostgreSQL settings over it without a word.
-    ! grep -q '^EJABBERD_MACRO_AUTH_METHOD=.*mnesia' "$state/settings.env" 2>/dev/null || [ "${MOVED_FROM_01:-}" = 1 ] ||
-        die "$state is a deployment of the 0.1 line, whose accounts are in mnesia, and this make env would write PostgreSQL settings over it: keep it on its own line, with IMAGE=<name>:0.1 and that line's make env, where it goes on working, or move it by the steps of docs/move-from-0.1.md, one of which is this make env with MOVED_FROM_01=1. Nothing was written"
     # read up to 202612.1: without a word its accounts would get the limit, and lose their oldest messages
     [ ! -s "$state/quota-exempt.yml" ] ||
         die "$state/quota-exempt.yml is not read any more. For each account in it: ./quota.sh $DOMAIN set <name> messages unlimited (docs/accounts.md, \"The quotas\"), while the deployment runs; then delete the file and run make env again. Nothing was written"

@@ -7,8 +7,8 @@
 # Checked first: every standard client can log in: SCRAM-SHA-1 (RFC 6120's
 # mandatory one), -256 and -512 each by a client that knows it alone, PLAIN
 # refused, three hashes and no password in the database, XEP-0474's hash of
-# the offer right; an account that has no SHA-1 hash, as one made with
-# 20261225.0, logs in as before and gets it with its next password.
+# the offer right; an account that has no SHA-1 hash, as one from
+# before 202612.1, logs in as before and gets it with its next password.
 # MOUNT_CONFIG=1 runs this tree's ejabberd.yml on the image.
 # Then: a password login gets a FAST token and the token logs in; a
 # session that logged in with the token may not change the password, one
@@ -93,7 +93,7 @@ done
 check "XEP-0474: each stream's list is signed as it was sent" eval '[ "$(grep -c "^  h: the list as sent" <<<"$out")" = 6 ] && ! grep -q "ANOTHER" <<<"$out"'
 check "PLAIN is refused, over both" eval 'grep -q "^sasl PLAIN: refused" <<<"$out" && grep -q "^sasl2 PLAIN: refused" <<<"$out"'
 check "no password is stored, but three hashes" [ "$(sql "select string_agg(type::text, ',' order by type) from users where username = 'ann'")" = 2,3,4 ]
-# an account of 20261225.0, or moved from 0.1: the two stronger hashes alone
+# an account from before 202612.1: the two stronger hashes alone
 ctl register old "$DOMAIN" secret-old >/dev/null
 sql "delete from users where username = 'old' and type = 2" >/dev/null; ctl clear_cache >/dev/null 2>&1 || true
 out=$(client mechs localhost 5223 "old@$DOMAIN" secret-old SCRAM-SHA-1 SCRAM-SHA-256 2>&1 || true)

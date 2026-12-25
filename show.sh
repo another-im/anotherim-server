@@ -67,7 +67,7 @@ SERVER=$(saved compose.env SERVER || echo ejabberd)
 for c in $(components); do
     if was_on "$c"; then eval "$(cget "$c" switch)=1"; else eval "$(cget "$c" switch)="; fi
 done
-unset PUSH_SERVICE PUBLIC_PUSH APUSHD; push_setting
+unset PUSH_SERVICE APUSHD; push_setting
 rooms=$(saved compose.env ROOMS || echo muc)
 more=$(saved compose.env MORE_DOMAINS || :)
 rooms_domains=$(saved compose.env ROOMS_DOMAINS || :)
@@ -134,11 +134,4 @@ done
 runs=$(saved compose.env IMAGE || :)
 [ -z "${IMAGE_DEFAULT:-}" ] || [ -z "$runs" ] || [ "$runs" = "$IMAGE_DEFAULT" ] ||
     row "" "this tree is $IMAGE_DEFAULT, the deployment runs $runs: make env DOMAIN=$DOMAIN IP=... IMAGE=$IMAGE_DEFAULT and make up DOMAIN=$DOMAIN update it"
-# The 0.1 line (0.1.0, 0.1.1: accounts in mnesia) and the date-tagged line
-# (PostgreSQL) are two: a deployment of the first stays on :0.1, and one
-# of the second names no 0.x tag.
-if grep -q '^EJABBERD_MACRO_AUTH_METHOD=.*mnesia' "$state/settings.env" 2>/dev/null; then
-    row "" "this deployment is of the 0.1 line (its accounts are in mnesia). Its image is <name>:0.1, which that line's fixes move: make sure IMAGE= says :0.1 (:latest is that line's too for now, and may move in a later release). It goes on working on :0.1; moving it to the newer line is by hand (docs/move-from-0.1.md)"
-elif sed -n 's/^IMAGE=//p' "$state/compose.env" | grep -q ':0\.[0-9]'; then
-    row "" "IMAGE names a tag of the 0.1 line, which does not start on this deployment's settings (PostgreSQL): make env ... IMAGE=<the same name>:<a release's date tag>, then make up"
-fi
+old=$(before_202612); [ -z "$old" ] || row "" "$old"

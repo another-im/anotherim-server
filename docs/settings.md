@@ -35,7 +35,6 @@ deployment holds nothing you keep, start over: [install.md](install.md),
 | `PROTOCOLS` | a short way to the parts: `xmpp`, `imap`, `matrix`. Nothing is released behind the last two ([not-yet.md](not-yet.md)) | `xmpp` | free |
 | `NOFILE` | file descriptors of the server's container; with rootless Podman your user's hard limit at most | 524288 | free |
 | `CONVERTED` | 1, once, beside a new value of a fixed choice | | not kept |
-| `MOVED_FROM_01` | 1, once, in [the move from 0.1.x](move-from-0.1.md) | | not kept |
 
 ## Accounts and uploads
 
@@ -84,7 +83,7 @@ alone. Later, change them inside it first (`ALTER USER`).
 |---|---|---|---|
 | `FCM_KEY` | path of the Firebase service account's key; copied once | none | free |
 | `APNS_KEY_ID`, `APNS_TEAM_ID`, `IOS_BUNDLE` | needed at **every** `make env` once `apushd/apns.p8` is there | none | not kept |
-| `PUSH_SERVICE` | the push service: `apushd`, `apushd-public` (for other servers' accounts too; `PUBLIC_PUSH=1` up to 20261225.1) or empty for none ([push](push.md#which-push-service)) | `apushd` | free |
+| `PUSH_SERVICE` | the push service: `apushd`, `apushd-public` (for other servers' accounts too) or empty for none ([push](push.md#which-push-service)) | `apushd` | free |
 | `PUBLIC_PUSH_DENY` | servers `apushd-public` refuses | none | free |
 
 ## The parts

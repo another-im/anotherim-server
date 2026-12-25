@@ -19,9 +19,7 @@
 #               prosody or openfire. Given once and kept in compose.env: a deployment
 #               stays what it was made (a state/<domain>/ from before SERVER
 #               is ejabberd's). What a server has none of is refused.
-#               A state directory of the 0.1 line (accounts in mnesia) is
-#               refused, unless MOVED_FROM_01=1 says that it is being moved
-#               by hand (docs/move-from-0.1.md; docs/update-backup.md).
+#               A state directory of a release before 202612.1 is refused.
 #   the parts   a directory under components/, each with its switch:
 #               TACKYGRAM, DELTAGRAM, MATRIGRAM, MUX (1 or 0). On when
 #               compose.env's COMPOSE_FILE names its file. A part the server
@@ -88,8 +86,7 @@
 #               apushd-public, open to the accounts of other servers too
 #               (XEP-0357 over federation: docs/push.md); or empty (given so): none
 #               here, and the server's stock push for a service elsewhere.
-#               Not given: as it is. PUBLIC_PUSH=1 is apushd-public's older
-#               name, taken and carried over. PUBLIC_PUSH_DENY lists the server
+#               Not given: as it is. PUBLIC_PUSH_DENY lists the server
 #               domains apushd-public refuses (spaces or commas; a domain's
 #               subdomains too)
 #
@@ -128,16 +125,14 @@ here=$(cd "$(dirname "$0")" && pwd)
 case $DOMAIN in *[!a-z0-9.-]*|.*|*.|*..*|-*) die "DOMAIN is a domain in small letters (letters, digits, dots and dashes), not '$DOMAIN'" ;; esac
 is_ip "$IP" || die "IP is the server's public IPv4 address, not '$IP'"
 state=$here/state/$DOMAIN
+old=$(before_202612); [ -z "$old" ] || die "$old. Nothing was written"
 # the server's image: as given, else as the deployment has it, else the
 # Makefile's default (this tree's release tag): a deployment keeps the image
 # it names until another is given
-# (a 0.1.x state being moved names the other line's image: this tree's then, unless one is given)
-[ "${MOVED_FROM_01:-}" != 1 ] || IMAGE=${IMAGE:-${IMAGE_DEFAULT:-}}
 [ -n "${IMAGE:-}" ] || ! was_image=$(saved compose.env IMAGE) || [ -z "${IMAGE_DEFAULT:-}" ] || [ "$was_image" = "$IMAGE_DEFAULT" ] ||
     echo "make env: this tree is $IMAGE_DEFAULT, the deployment runs $was_image: make env DOMAIN=$DOMAIN IP=... IMAGE=$IMAGE_DEFAULT and make up DOMAIN=$DOMAIN update it" >&2
 IMAGE=$(pick compose.env IMAGE "${IMAGE_DEFAULT:-}")
-# apushd's the same way (and with a 0.1.x state being moved, this tree's)
-[ "${MOVED_FROM_01:-}" != 1 ] || APUSHD_IMAGE=${APUSHD_IMAGE:-${APUSHD_IMAGE_DEFAULT:-}}
+# apushd's the same way
 [ -n "${APUSHD_IMAGE:-}" ] || ! n=$(image_note APUSHD_IMAGE "${APUSHD_IMAGE_DEFAULT:-}") || [ -z "$n" ] || echo "make env: apushd: $n" >&2
 APUSHD_IMAGE=$(pick compose.env APUSHD_IMAGE "${APUSHD_IMAGE_DEFAULT:-}")
 : "${APUSHD_IMAGE:?APUSHD_IMAGE=<apushd's image> is needed}"
@@ -157,7 +152,7 @@ fixed_check SERVER      # the first of what is fixed once started (below, with t
 # make passes them empty when not given, so 0 is how a part is turned off
 CERTS=$(pick compose.env CERTS files)
 case $CERTS in files|acme) ;; *) die "CERTS is files or acme" ;; esac
-push_setting say
+push_setting
 given= given_off=   # the parts whose switch was given as 1, and as 0
 for c in $(components); do
     eval "[ \"\${$(cget "$c" switch):-}\" != 1 ]" || given="$given $c"

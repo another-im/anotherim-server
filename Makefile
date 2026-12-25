@@ -38,7 +38,6 @@
 #   make test-switch [SERVER=]         live: the parts turned on and off on a deployment with data in it (tests/switch.sh)
 #   make test-alone [SERVER=]          live: each container killed, all restarted in any order: all is back by itself (tests/alone.sh)
 #   make test-update [SERVER=] OLD_IMAGE=  live: a running deployment takes a newer image by make env and make up (tests/update.sh)
-#   make test-move-01 OLD_IMAGE=       live: a 0.1.1 deployment moved to this line by the steps of docs/move-from-0.1.md (tests/move-01.sh)
 #   make modules [SERVER=] [OUT=dir]   our modules of that server as files, for a server of your own (modules.sh)
 #   make test-megolm                   live: Megolm MUX channels with libtacky's device (tests/megolm.sh)
 #   make env DOMAIN=chat.example IP=203.0.113.7 [CERTS=acme] [FCM_KEY=firebase-key.json]
@@ -209,12 +208,11 @@ test-prosody-mux:
 test-prosody-combos:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/prosody-combos.sh $(PUSH) $(OURS)
 
-# Switching, updating and the move from the 0.1 line
-# (tests/switch.sh, update.sh, move-01.sh; each file's head says what it checks). The parts' images come from the
+# Switching and updating
+# (tests/switch.sh, update.sh; each file's head says what it checks). The parts' images come from the
 # environment as the Makefile names them; OLD_IMAGE is the image a
-# deployment runs before (update: an older one of this line; move-01: the
-# 0.1.1 image).
-.PHONY: test-upload-quota test-upload-quota-cluster test-switch test-update test-move-01 test-alone
+# deployment runs before.
+.PHONY: test-upload-quota test-upload-quota-cluster test-switch test-update test-alone
 test-upload-quota:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) SLOW=$(SLOW) tests/upload-quota.sh $(server)
 test-upload-quota-cluster:
@@ -227,8 +225,6 @@ test-alone:
 	    tests/alone.sh $(server)
 test-update:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" OLD_IMAGE=$(OLD_IMAGE) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/update.sh $(server)
-test-move-01:
-	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" OLD_IMAGE=$(OLD_IMAGE) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/move-01.sh
 
 # The limit on failed logins, live from both sides: a client from a private
 # address is never shut out, one from another is after 20 wrong passwords,
@@ -467,16 +463,9 @@ certs-selfsigned:
 # (SQL_HOST) from this host with psql in POSTGRES_IMAGE, the password from
 # secrets.env, before ejabberd first starts on it. Prosody makes its tables
 # itself.
-# SERVER_TABLES=1: ejabberd's own tables too, which it makes at its first
-# start: that start is done here in a one-off container that publishes no
-# port, and ended, so that an import can follow before anybody reaches a
-# server that knows nobody (docs/move-from-0.1.md).
 pg-schema:
 	$(need_domain)
 	$(need_env)
-	@if [ "$(SERVER_TABLES)" = 1 ] && [ $(server) = ejabberd ] && [ -n "$$($(compose) ps -q ejabberd 2>/dev/null)" ]; then \
-	    echo "make pg-schema: SERVER_TABLES=1 is for a deployment whose server does not run: this one's does, and a second ejabberd on its database would take the guests that are in for leftovers. Its tables are there already" >&2; exit 1; \
-	fi
 	@if [ $(server) != ejabberd ]; then \
 	    echo "make pg-schema: nothing to do, $(server) makes its tables at its first start"; \
 	elif [ -f $(STATE)/postgres.env ]; then \
@@ -490,15 +479,6 @@ pg-schema:
 	            PGUSER=$$EJABBERD_MACRO_SQL_USER PGPASSWORD=$$EJABBERD_MACRO_SQL_PASSWORD \
 	            PGSSLMODE=$$([ "$$EJABBERD_MACRO_SQL_SSL" = true ] && echo require || echo prefer); exec /anotherim-sql/init.sh'; \
 	fi
-	@if [ "$(SERVER_TABLES)" = 1 ] && [ $(server) = ejabberd ]; then \
-	    echo "make pg-schema: ejabberd's own tables, by a first start in a container that publishes no port: nobody reaches it"; \
-	    c=$$($(compose) run -d ejabberd | tail -1) && [ -n "$$c" ] || { echo "make pg-schema: that container did not start"; exit 1; }; \
-	    for _ in $$(seq 180); do $(ENGINE) exec "$$c" ejabberdctl status >/dev/null 2>&1 && ok=1 && break; sleep 1; done; \
-	    [ -z "$${ok:-}" ] || $(ENGINE) exec "$$c" ejabberdctl stop >/dev/null 2>&1; \
-	    $(ENGINE) rm -f "$$c" >/dev/null 2>&1; \
-	    [ -n "$${ok:-}" ] || { echo "make pg-schema: ejabberd did not start there (its log went with the container: $(compose) run ejabberd shows it)"; exit 1; }; \
-	    echo "make pg-schema: made; the server is not running"; \
-	fi
 
 # First, up.sh: an image that does not know a setting the deployment relies
 # on (FEDERATION=off on an older image) is not started. The containers of a
@@ -507,7 +487,7 @@ pg-schema:
 # container from being made anew), which the line before says; a volume is
 # never touched. Each container has a network of its own, so a server made
 # anew is compose's to replace alone. Where one shares the server's network
-# still (all did up to 20261225.1) an engine may refuse to remove the
+# (a component of the operator's own may) an engine may refuse to remove the
 # server's container ('has dependent containers which must be removed before
 # it'), and compose up alone ended there with an error: such a deployment is
 # taken down first and all of it started again, those that share the network
@@ -540,7 +520,7 @@ up:
 	        $(ENGINE) image inspect "$$i" >/dev/null 2>&1 || $(ENGINE) pull -q "$$i" >/dev/null || \
 	            { echo "make up: the image $$i is not here and cannot be fetched: nothing is stopped. See its name (make show), or build it (make image)" >&2; exit 1; }; \
 	    done; \
-	    echo "make up: $(server)'s container is made anew, and some of this deployment's containers share its network (as all did up to 20261225.1): all of them are stopped first and started again; volumes are not touched"; \
+	    echo "make up: $(server)'s container is made anew, and some of this deployment's containers share its network: all of them are stopped first and started again; volumes are not touched"; \
 	    shared=$$(for i in $$($(compose) ps -aq); do $(ENGINE) inspect -f '{{.HostConfig.NetworkMode}} {{.Id}}' $$i; done | sed -n 's/^container:[^ ]* //p'); \
 	    $(ENGINE) stop $$shared >/dev/null && $(ENGINE) rm $$shared >/dev/null; \
 	    $(compose) down --remove-orphans; \

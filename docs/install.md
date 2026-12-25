@@ -65,16 +65,14 @@ these pages.
 - With `CERTS=acme` it asks for the certificate when one is missing.
 - When the server's own container must be made anew, compose replaces that one;
   the parts run on and connect again. Everybody is disconnected for about half
-  a minute, and their apps reconnect. A deployment made by a release up to
-  20261225.1 is stopped and started as a whole, once, and `make up` says so.
+  a minute, and their apps reconnect.
 - When nothing changed it touches no container.
 
 Turning MUX on or off makes the server's container anew. Turning the Telegram
 gateway on or off does not on ejabberd.
 
 Compose by hand works too, but does none of this:
-`docker compose --env-file state/<domain>/compose.env up -d`. For the first start
-after an update from 20261225.1 or older run `make down` before it.
+`docker compose --env-file state/<domain>/compose.env up -d`.
 
 An `IMAGE` or `..._IMAGE` exported in your shell wins over the one in
 `compose.env`. Give images to `make env`, not to the shell.

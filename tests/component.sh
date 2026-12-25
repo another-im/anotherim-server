@@ -222,8 +222,8 @@ check "make update pulls the deployment's images first, then does make up" \
     eval '[ "$(sed -n "s/^compose-would-run .* \(pull\|up\)\( -d --remove-orphans\)\{0,1\}$/\1/p" <<<"$out" | xargs)" = "pull up" ]'
 mk env DOMAIN=up.$D IP=192.0.2.8 SERVER=prosody FEDERATION=off IMAGE=registry.example.org/im/older-prosody:1 >/dev/null
 check "the same with SERVER=prosody" grep -q 'make up: FEDERATION=off is set' <<<"$(up DOMAIN=up.$D)"
-# the server's container to be made anew, and others in its network (as
-# up to 20261225.1): the images first (one that
+# the server's container to be made anew, and others in its network (an
+# operator's own component): the images first (one that
 # is here is not asked for, whatever its tag), then the taking down
 cat > "$tmp/podman-stub" <<EOF
 #!/bin/sh
@@ -295,17 +295,6 @@ asenv >/dev/null
 check "  kept by the next make env" line "$as/compose.env" PUSH_SERVICE=apushd-public
 asenv PUSH_SERVICE= >/dev/null
 check "  and gone without a service: the zone has no push." eval '! mk dns DOMAIN=as.$D IP=192.0.2.8 | grep -q "^push "'
-for v in "1 apushd-public" "0 apushd"; do
-    out=$(asenv PUBLIC_PUSH=${v% *})
-    check "PUBLIC_PUSH=${v% *}, the older name: taken as PUSH_SERVICE=${v#* }, said, and carried over" \
-        eval 'grep -q "PUBLIC_PUSH=${v% *} is PUSH_SERVICE=${v#* } now" <<<"$out" && line "$as/compose.env" PUSH_SERVICE=${v#* } && ! grep -q "^PUBLIC_PUSH=" "$as/compose.env"'
-done
-sed -i 's/^PUSH_SERVICE=.*/PUBLIC_PUSH=1/' "$as/compose.env"
-out=$(asenv)
-check "  in a state of an older release too" eval 'grep -q "PUBLIC_PUSH=1 is PUSH_SERVICE=apushd-public now" <<<"$out" && line "$as/compose.env" PUSH_SERVICE=apushd-public && ! grep -q "PUBLIC_PUSH=" <<<"$(asenv)"'
-for v in "PUBLIC_PUSH=1 PUSH_SERVICE=apushd" "PUBLIC_PUSH=0 PUSH_SERVICE=apushd-public" "PUBLIC_PUSH=1 PUSH_SERVICE="; do
-    check "  $v contradicts itself and is refused" grep -q 'is the old name of a part of PUSH_SERVICE, and says something else' <<<"$(asenv $v || true)"
-done
 for s in prosody openfire; do
     mk env DOMAIN=as-$s.$D IP=192.0.2.8 SERVER=$s PUSH_SERVICE= >/dev/null || true
     check "PUSH_SERVICE= with SERVER=$s: none, the server told" eval 'line "$t/state/as-$s.$D/settings.env" APUSHD=0 && line "$t/state/as-$s.$D/compose.env" PUSH_SERVICE= && grep -q compose.no-apushd.yaml "$t/state/as-$s.$D/compose.env"'
@@ -487,8 +476,6 @@ check "  with a PostgreSQL of one's own the first host joins the others under it
           mk env DOMAIN=fm.$D IP=192.0.2.8 NODE=10.0.0.9 SEED=10.0.0.2 CLUSTER="10.0.0.9 10.0.0.2" PARTS_HERE=1 >/dev/null; line "$t/state/fm.$D/compose.env" NODE=10.0.0.9 && line "$t/state/fm.$D/compose.env" PARTS_HERE=1'
 check "another NODE beside a database that is not the first host's is still refused" \
     grep -q 'SQL_HOST is fixed' <<<"$(mk env DOMAIN=fj.$D IP=192.0.2.8 NODE=10.0.0.2 SEED=10.0.0.1 SQL_HOST=10.0.0.9 || true)"
-check "make pg-schema SERVER_TABLES=1 on a deployment whose server runs is refused" \
-    grep -q "SERVER_TABLES=1 is for a deployment whose server does not run" <<<"$(mk pg-schema DOMAIN=fx.$D SERVER_TABLES=1 COMPOSE="echo a-container-id" || true)"
 # a cluster whose hosts lost each other: make status and make check say so and fail (cluster.sh, on ejabberdctl's list)
 T=$(printf '\t')
 whole="ejabberd@ejabberd1${T}true${T}The node ejabberd@ejabberd1 is started. Status: started

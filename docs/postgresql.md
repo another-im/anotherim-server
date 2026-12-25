@@ -34,8 +34,6 @@ make up DOMAIN=<domain>
 - Prosody opens one connection and waits for each query.
 - The database's place is fixed once started. To move it: stop the server,
   `pg_dump` there, restore here, then `make env ... SQL_HOST=... CONVERTED=1`.
-- `make pg-schema ... SERVER_TABLES=1` also makes ejabberd's own tables, by a
-  start nobody can reach. It is for an import before the first real start.
 
 ## The archive's partitions (ejabberd)
 

@@ -419,8 +419,7 @@ acl:
       - fc00::/7
   ## The administrator: admin@<domain>, the whole address. The operator
   ## makes the account (ejabberdctl register admin <domain> <password>); no
-  ## client can (role_names below). By the name alone, as this was before
-  ## 0.1.1, whoever registered it first was the administrator.
+  ## client can (role_names below).
   admin:
     user:
       - "admin@@DOMAIN@"

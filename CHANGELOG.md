@@ -5,13 +5,8 @@ A release is a tag `YYYYMM.N`: 202612.1 is the first, 202612.2 the next. Its ima
 date tags 20261225.0 and 20261225.1, older than 202612.1 though their number is larger; 0.1.0 and 0.1.1 (images `:0.1.0`, `:0.1.1`, `:0.1` and, still, `:latest`; README, "Images"), and before those the date
 tags v2026.10.26 and v2026.11.07.
 
-**A 0.1.x deployment is not moved to this line by an image or by `make update`.** It keeps its accounts in mnesia and
-its archive in SQLite, this line keeps both in PostgreSQL, and neither image starts on the other's deployment. One that
-does nothing stays on `IMAGE=...:0.1` and goes on working. It can be moved by hand: README, "Moving a 0.1.x deployment"
-(ejabberd's export called in the running node, the SQLite archive by `ejabberd/move-01/archive.py`, then this tree's
-`make env MOVED_FROM_01=1` and the import; `make test-move-01` runs README's own commands). FAST tokens, remembered clients, OAuth
-tokens and unused invitations do not come along: everybody signs in once more with their password. A new installation
-takes this line.
+**A deployment from before 202612.1 (0.1.x, 20261225.0, 20261225.1) goes to 202612.1 first**, by that tag's own pages; a
+newer release refuses it and leaves it as it is. A 0.1.x one that does nothing stays on `IMAGE=...:0.1` and goes on working.
 
 ## 202612.2 (in work)
 
@@ -25,6 +20,15 @@ takes this line.
     `mod_http_upload`, `captcha_if_inviter_invited` of `mod_invites`, `nodes` of `mod_privilege`: without it a gateway has
     all personal data or none); stop ejabberd; `apt-get remove 'ejabberd-mod-*' ejabberd-patch-captcha-pow`, never
     `ejabberd` itself; copy the modules' files, start. The patches' mending goes with the package.
+
+- **From before 202612.1 go to 202612.1 first.** `make env` and `make up` stop at a deployment of 0.1.x, 20261225.0 or .1
+  and say so. The move from 0.1.x, `PUBLIC_PUSH=1` (it is `PUSH_SERVICE=apushd-public`) and `MATRIX_GW` are gone.
+- **`quota-exempt.yml` is not read any more** (ejabberd). `make env` stops where one is. Before the update, for each account
+  in it: `./quota.sh <domain> set <name> messages unlimited`; then delete the file.
+- `ROOMS_CONVERTED=1` is `CONVERTED=1`.
+- **Apps before 0.10** (libtacky before 1.4): their quiet messages ring, and their receipts are no longer sealed. The hints'
+  old names are not read any more. Update the app.
+- Openfire: our plugins run on the version in our image alone, not on the released 5.1.2 too.
 
 ## 202612.1 — 2026-12-25
 

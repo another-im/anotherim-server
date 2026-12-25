@@ -131,17 +131,6 @@ Openfire; on ejabberd also a volume, an empty and a cut dump, and "On a new host
 after everything was deleted, on the same machine. Not run: a second machine, a
 cluster, Docker.
 
-Openfire can also go back to 20261225.1 on the database as it is. Tell it first
-that nobody is a "member" of a personal node, a word the older image cannot
-read: without this, bookmarks, keys and pictures of whoever shared something
-with a named contact do not load there. The contact keeps his access:
-
-```sh
-dc stop openfire
-dc exec -T postgres psql -U openfire -d openfire \
-    -c "UPDATE ofPubsubAffiliation SET affiliation='none' WHERE affiliation='member'"
-```
-
 ## Updating
 
 ```sh
@@ -177,24 +166,15 @@ the commands. Follow them: a newer image may be a security release, as MUX
 An image built on the machine with `make image` is on no registry, and `make
 update` stops at it. Build it anew, then `make up`.
 
-## Coming from the 20261225 releases
+## Coming from before 202612.1
 
-1. **Back up**, as above.
-2. **You have a compose file of your own that closes or narrows a part's
-   ports?** Move those lines before you go on. The parts publish their ports
-   themselves now: lines under `ejabberd:`, `prosody:` or `openfire:` do nothing
-   any more, **and those ports are open on every address** until the lines stand
-   under `mux:`, `tackygram:` or `turn:`. A `command:` of your own for
-   `tackygram:` needs `-host <server>` ([telegram.md](telegram.md)).
-3. The three commands of "Updating", with `make env` before `make up`. This
-   first `make up` stops the whole deployment and starts it again, once. If you
-   start with `docker compose ... up -d` by hand, run `make down` between.
-4. **Who has sent more than 1 GiB of files sends no more** until you give room:
-   [accounts.md](accounts.md), "The quotas".
-5. The images of MUX, tackygram and apushd stay the ones you have. `make env`
-   prints the commands for the newer ones.
-
-Everything else that changed: [CHANGELOG.md](../CHANGELOG.md).
+0.1.0, 0.1.1, 20261225.0 and 20261225.1 go to 202612.1 first. That tag has the
+pages and the tools for it:
+[from the 20261225 releases](https://dev.another.im/another-im/anotherim-server/src/tag/202612.1/docs/update-backup.md#coming-from-the-20261225-releases),
+[from 0.1.x](https://dev.another.im/another-im/anotherim-server/src/tag/202612.1/docs/move-from-0.1.md).
+This tree's `make env` and `make up` refuse such a deployment and leave it as it is.
+A 0.1.x deployment you leave alone goes on working, with `IMAGE=...:0.1` and the
+tree at `v0.1.1`.
 
 ## Images
 
@@ -202,8 +182,8 @@ Everything else that changed: [CHANGELOG.md](../CHANGELOG.md).
 |---|---|---|
 | the server | `IMAGE` | `anotherim-server:<release>`, `anotherim-server-prosody:<release>`, `anotherim-server-openfire:<release>` |
 | apushd | `APUSHD_IMAGE` | `apushd:0.6.0-rc2` |
-| tackygram | `TACKYGRAM_IMAGE` | `tackygram:0.7.0-rc2`, a pre-release; up to 20261225.1 `tackygram:0.6` |
-| MUX | `MUX_IMAGE` | `mux:0.4.0-rc2`, a pre-release; up to 20261225.1 `mux:0.3` |
+| tackygram | `TACKYGRAM_IMAGE` | `tackygram:0.7.0-rc2`, a pre-release |
+| MUX | `MUX_IMAGE` | `mux:0.4.0-rc2`, a pre-release |
 | the web client | `WEB_IMAGE` | `anotherim-js-web:0.11-rc2` |
 | deltagram, matrigram | `DELTAGRAM_IMAGE`, `MATRIGRAM_IMAGE` | none yet ([not-yet.md](not-yet.md)) |
 | PostgreSQL 17 | `POSTGRES_IMAGE` | Docker's own, 17.12 by digest |
@@ -219,12 +199,3 @@ dev.another.im`. The parts' images are built in their own repositories.
   and no other. 20261225.0 and 20261225.1 are older.
 - `:latest` is still the image of the 0.1 line. Never use it for a deployment
   of this line.
-- 0.1.0 and 0.1.1 are another line. They keep accounts in mnesia and the
-  archive in SQLite; this line keeps both in PostgreSQL. Neither image starts
-  on the other's deployment.
-- A 0.1.x deployment you leave alone goes on working. Let its `IMAGE` say
-  `...:0.1`, the tag that line's fixes move; `:0.1.0` and `:0.1.1` never move.
-  Use the tree at `v0.1.1` for its `make env` and `make update`. This tree's
-  `make env` refuses its state directory.
-- To bring it over, follow [move-from-0.1.md](move-from-0.1.md). No image and
-  no `make update` does it.

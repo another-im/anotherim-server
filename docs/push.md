@@ -146,8 +146,7 @@ Your app enables push at `push.<domain>` with its token as the node and
 ## Pushes for other servers
 
 `PUSH_SERVICE=apushd-public` lets accounts on any XMPP server use your `push.<domain>`, as
-Conversations' users use `p2.siacs.eu`. (Up to 20261225.1 it was
-`PUBLIC_PUSH=1`, which is still taken.)
+Conversations' users use `p2.siacs.eu`.
 
 ```sh
 make env DOMAIN=<domain> IP=<address> PUSH_SERVICE=apushd-public

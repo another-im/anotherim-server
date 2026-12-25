@@ -198,19 +198,16 @@ with Openfire. Keep `state/<domain>/` safe: it holds every secret and key.
   until you give it room or delete old ones ([docs/accounts.md](docs/accounts.md),
   "The quotas"). A gateway's files have no limit: watch the disk. On Openfire give
   the files one of their own ([docs/uploads.md](docs/uploads.md)).
-- **Coming from 20261225.0 or .1?** [Read this first](docs/update-backup.md#coming-from-the-20261225-releases),
-  or ports you had closed may be open to everybody.
+- **Coming from 0.1.x, 20261225.0 or .1?** Go to 202612.1 first, by that tag's pages:
+  this release takes on nothing older ([docs/update-backup.md](docs/update-backup.md#coming-from-before-2026121)).
 - Turning MUX on or off disconnects everybody for about half a minute.
 - MUX 0.4.0-rc2, tackygram 0.7.0-rc2, apushd 0.6.0-rc2 and the web client
   0.11-rc2 are pre-releases. A deployment keeps the ones it names; `make env`
   says how to take these.
 - Nothing converts rooms between the server and MUX.
 - Guests' links to rooms do not work in the web client yet.
-- Dino 0.5 cannot log in to an ejabberd account made with 20261225.0, or moved
-  from 0.1.x, until its password is set again ([docs/accounts.md](docs/accounts.md)).
-- A 0.1.x deployment does not start on this line's image, and `:latest` is
-  still that line's. It can stay as it is or be
-  [moved by hand](docs/move-from-0.1.md).
+- `:latest` is still the image of 0.1.x, which does not start on this line's
+  deployments, nor this line's on its.
 
 ## Tested
 
@@ -232,7 +229,6 @@ fault of the test; the part they belong to is mended and ran again, 4/0.
 | each container killed, every part comes back | **35/0** | **37/0** | **38/0** |
 | update from 20261225.1, and back | **34/0** | **35/0** | **33/0** |
 | parts turned on and off on a running server | **52/0** | **52/0** | **52/0** |
-| the move from 0.1.x, 300,000 messages | **39/0** | - | - |
 | a cluster: three nodes, three hosts | **108/0**, **52/0** | - | - |
 | a rolling upgrade of a cluster (1) | **52/0** | - | - |
 | Dino 0.5.1, Gajim 2.1.1, Conversations 2.21.5, by hand (1) | work | work | work |

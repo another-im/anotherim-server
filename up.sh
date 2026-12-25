@@ -14,9 +14,7 @@
 # not know it: make up stops here, with the reason and the two ways out.
 # With - in SETTING's place this tree needs it whatever is set.
 #
-# And a state directory an older tree wrote (up to 20261225.1: the parts
-# shared the server's network, and their files name the loopback) is not
-# started by this one before make env has written it anew.
+# And a state directory from before 202612.1 is not started (frame.sh).
 # The Makefile runs this with DOMAIN and ENGINE.
 set -eu
 : "${DOMAIN:?}" "${ENGINE:?}"
@@ -26,11 +24,7 @@ state=$here/state/$DOMAIN
 die() { echo "make up: $*" >&2; exit 1; }
 SERVER=$(saved compose.env SERVER || echo ejabberd)
 image=$(saved compose.env IMAGE)
-case :$(saved compose.env COMPOSE_FILE): in
-    *:compose.no-apushd.yaml:*) ;;
-    *) ! grep -q '"serverHostname": "127.0.0.1"' "$state/apushd/settings.json" 2>/dev/null ||
-        die "state/$DOMAIN was written by an older release's tree (up to 20261225.1), where the parts looked for the server on another address. Run make env DOMAIN=$DOMAIN IP=<its address> first: it keeps every setting. Then make up. Nothing was stopped" ;;
-esac
+old=$(before_202612); [ -z "$old" ] || die "$old. Nothing was stopped"
 getall "$here/$SERVER/server" knows | while read -r setting file word; do
     if [ "$setting" = - ]; then    # needed always, by this tree's compose files
         rc=0; "$ENGINE" run --rm --entrypoint grep "$image" -q -e "$word" "$file" || rc=$?

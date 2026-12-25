@@ -14,8 +14,6 @@
 #
 # A foreground run waits for PostgreSQL to take connections first, and
 # with NODE and SEED (a cluster) joins the seed's cluster once started.
-[ "${MATRIX_GW:-0}" = 0 ] ||
-    echo "ejabberd-entrypoint: MATRIX_GW=$MATRIX_GW is passed over: this image has no Matrix gateway of its own any more" >&2
 # One domain unless make env wrote more (MORE_DOMAINS): ejabberd.yml's hosts
 # is the macro XMPP_DOMAINS, a list, made here of the one domain.
 : "${EJABBERD_MACRO_XMPP_DOMAINS:=[${EJABBERD_MACRO_XMPP_DOMAIN:-}]}"

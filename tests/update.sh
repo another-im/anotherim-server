@@ -6,12 +6,11 @@
 #
 #   tests/update.sh [ejabberd|prosody|openfire]    OLD_IMAGE, IMAGE, APUSHD_IMAGE
 #
-# OLD_TREE=<a tag or commit> begins with that tree, in a directory of its
-# own, and puts this one (what is committed or in the index) in its place,
-# as git checkout does: up to
-# 20261225.1 the parts shared the server's network, and make up takes such a
-# deployment down once. It ends with the way back: that tree and OLD_IMAGE
-# again. SETTINGS="MUX=1 ..." are more settings of make env, for parts that
+# It begins with the tree of OLD_TREE, a tag or commit (202612.1, the first
+# release, unless given), in a directory of its own, and puts this one (what
+# is committed or in the index) in its place, as git checkout does. It ends
+# with the way back: that tree and OLD_IMAGE again. OLD_TREE= (empty): this
+# tree alone, the images change. SETTINGS="MUX=1 ..." are more settings of make env, for parts that
 # run; each is connected before and after.
 # OLD_PARTS="MUX_IMAGE=..." are the parts' images beside OLD_IMAGE, where
 # they are others than the environment's.
@@ -21,8 +20,7 @@
 # make env IMAGE=<new> and make up: the server answers again on the new image, and
 # the seconds it was away are printed; the day passes with what was there
 # before; her account still logs in with SCRAM-SHA-256, and with SCRAM-SHA-1
-# (Openfire at once, ejabberd once the password is set again) or, on
-# Prosody, PLAIN; then make up once more with nothing changed: no line of taking
+# or, on Prosody, PLAIN; then make up once more with nothing changed: no line of taking
 # down, the server's container not started anew; then a new image that
 # does not exist: make env or make up ends with an error, nothing is taken
 # down for it, the server runs on and the day passes; then the new image
@@ -40,12 +38,13 @@ project_free
 state=$root/state/$DOMAIN
 cd "$root"
 : "${OLD_IMAGE:?the older image of the server}" "${IMAGE:?}" "${APUSHD_IMAGE:?}"
+OLD_TREE=${OLD_TREE-202612.1}
 work=
 place() {   # place TREE: that tree's files in $work, in place of the ones there; the deployment's own (state/) stay
     (cd "$work" && { ls -A | grep -vx state || true; } | xargs -r rm -r --)
     git -C "$root" archive "$1" | tar -x -C "$work"
 }
-if [ -n "${OLD_TREE:-}" ]; then
+if [ -n "$OLD_TREE" ]; then
     new_tree=$(git -C "$root" write-tree)
     work=$(mktemp -d "${TMPDIR:-/tmp}/update-tree.XXXXXX")
     state=$work/state/$DOMAIN
@@ -132,21 +131,11 @@ c groupchat ann@$DOMAIN secret-ann room@conference.$DOMAIN ann "hello room" >/de
 day "on the older image"
 
 before=$(started) before_push=$(started apushd)
-if [ -n "$work" ]; then
-    place "$new_tree"
-    out=$(mk up 2>&1) && rc=0 || rc=$?
-    check "the new tree and no make env: make up says to run it, and stops nothing" \
-        eval '[ $rc != 0 ] && matches "Run make env .* first" && [ "$(started)" = "$before" ] && [ "$(started apushd)" = "$before_push" ] && ready'
-fi
+[ -z "$work" ] || place "$new_tree"
 check "the new image ($NEW_IMAGE): make env, make up, and the server answers again, no hand needed" apply "$NEW_IMAGE"
 sed 's/^/      /' <<<"$upout" | grep 'make up:' | cut -c1-240 || true
-if [ -n "$work" ]; then
-    check "make up said that the server's container is made anew and the deployment taken down first" \
-        grep -q "^make up: .*container is made anew" <<<"$upout"
-else
-    check "the server alone is made anew: nothing is taken down, the push service's container is the same" \
-        eval '! grep -q "made anew" <<<"$upout" && [ "$(started apushd)" = "$before_push" ]'
-fi
+check "the server alone is made anew: nothing is taken down, the push service's container is the same" \
+    eval '! grep -q "made anew" <<<"$upout" && [ "$(started apushd)" = "$before_push" ]'
 check "the server runs the new image, its container started anew" \
     eval '[ "$(started)" != "$before" ] && [ "$(image)" = "$NEW_IMAGE" ]'
 echo "      from make up to the server answering again: $took s (the time it was away is within that)"
@@ -157,10 +146,7 @@ out=$(c mechs ann@$DOMAIN secret-ann SCRAM-SHA-1 SCRAM-SHA-256)
 show
 check "her account of the older image logs in with SCRAM-SHA-256 over SASL and SASL2, as before" has "sasl SCRAM-SHA-256: accepted" "sasl2 SCRAM-SHA-256: accepted"
 case $SERVER in
-    openfire) check "and with SCRAM-SHA-1: Openfire has always kept that hash too" has "sasl SCRAM-SHA-1: accepted" "sasl2 SCRAM-SHA-1: accepted" ;;
-    ejabberd) compose exec -T ejabberd ejabberdctl change_password ann $DOMAIN secret-ann >/dev/null
-        out=$(c mechs ann@$DOMAIN secret-ann SCRAM-SHA-1)
-        check "and with SCRAM-SHA-1 once her password is set again, the same one" has "sasl SCRAM-SHA-1: accepted" "sasl2 SCRAM-SHA-1: accepted" ;;
+    openfire|ejabberd) check "and with SCRAM-SHA-1" has "sasl SCRAM-SHA-1: accepted" "sasl2 SCRAM-SHA-1: accepted" ;;
     prosody) out=$(c mechs ann@$DOMAIN secret-ann PLAIN)
         check "and with PLAIN, inside TLS, for a client that knows no more" has "sasl PLAIN: accepted" "sasl2 PLAIN: accepted" ;;
 esac
@@ -193,11 +179,6 @@ check "an image that is on this machine alone and called :latest: make up starts
 check "the server runs it, its container started anew" eval '[ "$(started)" != "$before" ] && [ "$(image)" = "$own" ]'
 day "on the image of this machine alone"
 if [ -n "$work" ]; then
-    # (docs/update-backup.md, "Openfire can also go back": a word the older image cannot read)
-    if [ $SERVER = openfire ]; then
-        compose stop openfire >/dev/null 2>&1
-        compose exec -T postgres psql -q -U openfire -d openfire -c "UPDATE ofPubsubAffiliation SET affiliation='none' WHERE affiliation='member'" >/dev/null
-    fi
     place "$OLD_TREE"
     check "and back: that tree ($OLD_TREE) and its image, make env, make up: the server answers" apply "$OLD_IMAGE"
     day "back on the older tree"

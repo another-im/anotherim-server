@@ -38,17 +38,6 @@ set everybody's password, and nothing else stops a patient guesser. The
 administrator may also run XEP-0133's commands from a client: passwords,
 removing accounts, restarting the server.
 
-**A deployment made with an image before 0.1.1**: any client could register
-`admin` there. Run the command above. If the account exists and you did not
-make it:
-
-1. `ejabberdctl change_password admin <domain> <password>`, then
-   `ejabberdctl kick_user admin <domain>`.
-2. Look in `make logs` for passwords changed since the server was made, and
-   give those people new ones.
-3. Look at the accounts that are there: `ejabberdctl registered_users <domain>`.
-4. Let the deployment name the fixed image (`IMAGE=...:0.1`), fetch it, and
-   `make up`.
 
 ## Making accounts
 
@@ -86,7 +75,7 @@ ends every token.
 Other clients (Conversations, Dino, Gajim) log in with address and password.
 
 - **"Wrong username or password" in Dino 0.5 on ejabberd**, though it is right:
-  the account was made with 20261225.0 or moved from 0.1.x, and has no
+  the account is from before 202612.1, and has no
   SCRAM-SHA-1 form of its password. Set the password once more; it may be the
   same one. The person does it in a client that gets in, or you do it with
   `ejabberdctl change_password`. In that case the password stands in your
