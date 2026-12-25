@@ -294,7 +294,12 @@ final class SealedWakes {
         pace = most;
         waits.values().removeIf(w -> {
             if (all || w.due <= now || w.away && pace > 0) {
-                look(w, true, now);
+                try {
+                    look(w, true, now);
+                } catch (RuntimeException | StackOverflowError e) { // it costs no other phone its wake, now or at the next tick
+                    Log.error("What waits for a phone is given up", e);
+                    return true;
+                }
             }
             return w.ends == 0 && w.isEmpty();
         });

@@ -5,12 +5,15 @@
 package im.another.openfire.server.push;
 
 import org.junit.jupiter.api.Test;
+import org.xmpp.packet.IQ;
 import org.xmpp.packet.Message;
 import org.xmpp.packet.Packet;
 import org.xmpp.packet.Presence;
 
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.LinkedList;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -66,6 +69,37 @@ class UnackedQueueTest {
         manager.acknowledged();
         assertFalse(queue.holds(manager, a));
         assertTrue(queue.holds(manager, b));
+    }
+
+    @Test
+    void whatIsNoMessageInTheQueueIsPassedOver() throws Exception {
+        UnackedQueue queue = UnackedQueue.open(Released.class);
+        Released manager = new Released();
+        List<Packet> others = new ArrayList<>();
+        List<Packet> messages = new ArrayList<>();
+        for (String id : List.of("a", "b")) { // before, between and after
+            others.add(manager.sent(other(new Presence(), id)));
+            others.add(manager.sent(other(new IQ(), id)));
+            messages.add(manager.sent(message(id)));
+        }
+        others.add(manager.sent(other(new Presence(), "b")));
+        others.add(manager.sent(other(new IQ(), "b")));
+        others.add(manager.sent(new Presence()));
+        assertSame(messages.get(0), queue.copyOf(manager, message("a")));
+        assertSame(messages.get(1), queue.copyOf(manager, message("b")));
+        assertNull(queue.copyOf(manager, message("c")));
+        for (Packet p : others) {
+            assertTrue(queue.holds(manager, p));
+        }
+        manager.acknowledged();
+        assertFalse(queue.holds(manager, others.get(0)));
+        assertTrue(queue.holds(manager, messages.get(0)));
+    }
+
+    private static Packet other(Packet p, String id) {
+        p.setID(id);
+        p.setFrom("bob@example.com/x");
+        return p;
     }
 
     @Test
