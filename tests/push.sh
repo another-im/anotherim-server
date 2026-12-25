@@ -53,7 +53,8 @@
 # and none.
 # Last a room on every message with ann's laptop standing in it: her phone,
 # with no session, is told of bob's line once, and never of her own.
-# And a phone that falls asleep with a contact's presence unacknowledged.
+# And a phone that falls asleep with a contact's presence unacknowledged, and
+# a desktop that is slow to take a room's history.
 # Exit status 0 when every check holds; KEEP=1 leaves the project running;
 # MOUNT_CONFIG=1 runs this tree's ejabberd.yml on the image.
 set -euo pipefail
@@ -616,6 +617,38 @@ n=$(($(envelopes | wc -l) - before))
 check "ann writes there from the laptop: no push of her own line ($n)" eval '[ "$n" = 1 ] && grep -qxF sent "$holdlog"'
 rm -f "$holdlog"
 
+# A desktop signs in and enters a room with an old mention in its history,
+# and is busy: nothing is acknowledged for longer than unacked_message. The
+# phone is not woken for the old line (it was, 2026-12-25); for a new one it
+# is. What the server remembers of the lines told is cleared, as after ten
+# minutes.
+node_eval() {   # an Erlang expression on stdin, in the server
+    compose exec -T ejabberd sh -c '. /opt/ejabberd/conf/ejabberdctl.cfg
+        $(ls -d /opt/ejabberd-*/erts-*/bin)/erl_call -sname "$ERLANG_NODE" -c "$(cat ~/.erlang.cookie)" -e' 2>&1
+}
+client push localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" Bob "push.$DOMAIN" tok-1 \
+    pushModule=demo apushSealed=1 "apushMentionsOnly=$room Ann" "apushEncryptionPublicKey=$pub" >/dev/null 2>&1
+says "$(sealed_line s-old "$(sign 1)")"
+wait_for 20 eval 'is_sealed "$(opened "$(envelopes | tail -1)")" s-old true "$room"' || true
+check "a mention, nobody of ann's there: her phone is woken" is_sealed "$(opened "$(envelopes | tail -1)")" s-old true "$room"
+sleep $((sealed_window + 3))
+echo 'ets_cache:clear(apush_told).' | node_eval >/dev/null
+before=$(envelopes | wc -l)
+deaflog=$(mktemp)
+client deaf localhost 5223 "ann@$DOMAIN" secret-ann "$room/Ann" 40 >"$deaflog" 2>&1 &
+wait_for 30 grep -qxF entered "$deaflog" || true
+sleep 9
+n=$(($(envelopes | wc -l) - before))
+check "her desktop enters, is sent the old line and acknowledges nothing for nine seconds: no push ($n)" \
+    eval '[ "$n" = 0 ] && grep -qxF "history: s-old" "$deaflog" && ! grep -qxF left "$deaflog"'
+says "$(sealed_line s-new "$(sign 1)")"
+wait_for 90 eval '[ "$(envelopes | wc -l)" -gt "$before" ]' || true
+wait_for 60 grep -qxF left "$deaflog" || true
+n=$(($(envelopes | wc -l) - before))
+check "a new mention behind it: one push ($n)" [ "$n" = 1 ]
+check "the new line's" is_sealed "$(opened "$(envelopes | tail -1)")" s-new true "$room"
+rm -f "$deaflog"
+
 # A phone falling asleep with more than messages unacknowledged: carol's app
 # is in the background, bob's presence and his call come (the presence waits
 # for a stanza of the same contact, the app being inactive), and her
@@ -623,9 +656,7 @@ rm -f "$holdlog"
 # mod_apush alone sees it. (With a presence there its hook crashed,
 # 2026-12-25: no push of the call, and the session held five minutes.)
 held_for() {    # the milliseconds carol's session waits to be resumed
-    compose exec -T ejabberd sh -c '. /opt/ejabberd/conf/ejabberdctl.cfg
-        $(ls -d /opt/ejabberd-*/erts-*/bin)/erl_call -sname "$ERLANG_NODE" -c "$(cat ~/.erlang.cookie)" -e' \
-        <<<"[{_, P}] = ejabberd_sm:get_session_sids(<<\"carol\">>, <<\"$DOMAIN\">>), #{mgmt_state := pending, mgmt_timeout := T} = sys:get_state(P), T." 2>&1
+    node_eval <<<"[{_, P}] = ejabberd_sm:get_session_sids(<<\"carol\">>, <<\"$DOMAIN\">>), #{mgmt_state := pending, mgmt_timeout := T} = sys:get_state(P), T."
 }
 sleeplog=$(mktemp)
 before=$(envelopes | wc -l)

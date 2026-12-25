@@ -51,6 +51,7 @@ call each check the `<what>: <outcome>` lines it prints):
   cam HOST PORT JID PASSWORD OTHERJID OTHERPASSWORD
   pubreg HOST PORT JID PASSWORD PUSHJID FIELD=VALUE...
   burst HOST PORT JID PASSWORD READER PASSWORD COUNT PAGE [ROOM]
+  deaf HOST PORT JID PASSWORD ROOM/NICK SECONDS
   fenable HOST PORT JID PASSWORD PUSHJID NODE offline|hibernate|frozen:SECONDS|resumed:SECONDS|cut:ID FIELD=VALUE...
   fsend HOST PORT JID PASSWORD TO KIND...
   fmuc HOST PORT JID PASSWORD ROOM NICK KIND...
@@ -2286,6 +2287,28 @@ def pubreg(host, port, jid, password, push_jid, *answers):
     for note in cmd.iter(q(NS_COMMANDS, "note")):
         print("note %s: %s" % (note.get("type", "info"), note.text or ""), flush=True)
     s.close()
+
+
+def deaf(host, port, jid, password, room, seconds):
+    """A desktop with stream management that enters ROOM/NICK, takes its
+    history and acknowledges nothing for SECONDS, busy as an app is with its
+    catch-up."""
+    s = legacy_login(host, port, jid, password)
+    s.write("<enable xmlns='%s' resume='true'/>" % NS_SM)
+    s.expect(q(NS_SM, "enabled"))
+    s.write("<presence/><presence to=%s><x xmlns='http://jabber.org/protocol/muc'/></presence>" % quoteattr(room))
+    end = time.time() + float(seconds)
+    while time.time() < end:
+        el = s.read(max(0.1, end - time.time()))
+        if el is None or el.tag != q(NS_CLIENT, "message") or el.get("type") != "groupchat":
+            continue
+        old = el.find("{urn:xmpp:delay}delay") is not None
+        if el.find(q(NS_CLIENT, "subject")) is not None and el.find(q(NS_CLIENT, "body")) is None:
+            print("entered", flush=True)
+        else:
+            print("%s: %s" % ("history" if old else "line", el.get("id")), flush=True)
+    s.close()
+    print("left", flush=True)
 
 
 def fenable(host, port, jid, password, push_jid, node, mode, *fields):
@@ -4932,6 +4955,8 @@ if __name__ == "__main__":
         idle(args[0], int(args[1]), *args[2:])
     elif cmd == "pubreg" and len(args) >= 5:
         pubreg(args[0], int(args[1]), *args[2:])
+    elif cmd == "deaf" and len(args) == 6:
+        deaf(args[0], int(args[1]), *args[2:])
     elif cmd == "fenable" and len(args) >= 7 and (args[6] in ("offline", "hibernate") or args[6].startswith(("frozen:", "resumed:", "cut:"))):
         fenable(args[0], int(args[1]), *args[2:])
     elif cmd == "fsend" and len(args) >= 6:
