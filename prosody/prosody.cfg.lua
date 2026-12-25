@@ -123,8 +123,8 @@ limits = {
 c2s_stanza_size_limit = 262144
 s2s_stanza_size_limit = 524288
 -- A message's size and structure (mod_message_bounds, ours): one past a bound
--- is refused to its sender with <not-acceptable/>, and the stream stays (the
--- two limits above are for every stanza and end it); 0 is no limit
+-- is refused to its sender with <policy-violation/> (the two limits above are
+-- for every stanza and end the stream); 0 is no limit (docs/settings.md)
 message_max_size = 262144
 message_max_elements = 4096
 message_max_depth = 64

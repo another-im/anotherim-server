@@ -26,14 +26,16 @@ local HOST, ROOMS = "home.test", "conference.home.test";
 local options, hooks = {}, {};
 local module = { host = "*" };
 function module:set_global() end -- luacheck: ignore 212/self
-function module:log() end -- luacheck: ignore 212/self
+local logged = {};
+function module:log(level, f, ...) logged[#logged + 1] = level .. " " .. f:format(...) end -- luacheck: ignore 212/self
 function module:get_option_integer(name, default) return options[name] or default end -- luacheck: ignore 212/self
 function module:hook(name, f, priority)
 	local h = self.host .. " " .. name;
 	hooks[h] = { f = f, priority = priority };
 end
 function module:context(host) return setmetatable({ host = host }, { __index = self }) end
-local env = setmetatable({ module = module, prosody = { hosts = { [HOST] = {}, [ROOMS] = {} } } }, { __index = _G });
+local now = 0;
+local env = setmetatable({ os = { time = function () return now end }, module = module, prosody = { hosts = { [HOST] = {}, [ROOMS] = {} } } }, { __index = _G });
 local function load_module(o) options, hooks = o, {}; assert(loadfile(dir .. "/mod_message_bounds.lua", "t", env))() end
 load_module({});
 
@@ -42,18 +44,28 @@ local function origin(type, conn) return { type = type, conn = conn, send = func
 local client, server, component = origin("c2s", {}), origin("s2sin", {}), origin("component", {});
 local own = origin("component");          -- a module's of this server, as the rooms'
 
--- pass | refused, as the router would come to it
+-- pass | refused, as the router would come to it; or no_store: passed on with that hint added
 local function ask(event, from, stanza)
 	sent = {};
-	return hooks[event].f({ origin = from, stanza = stanza }) and "refused" or "pass";
+	local before = #stanza.tags;
+	if hooks[event].f({ origin = from, stanza = stanza }) then return "refused" end
+	if #stanza.tags == before then return "pass" end
+	local hint = table.remove(stanza.tags); table.remove(stanza);   -- as it was, for the next to ask
+	return #stanza.tags == before and hint.name == "no-store" and hint.attr.xmlns == "urn:xmpp:hints" and "no_store" or "changed";
 end
-local function judge(stanza)
-	local all = {
-		ask(HOST .. " pre-message/bare", client, stanza), ask(ROOMS .. " message/full", server, stanza),
-		ask(HOST .. " message/bare", component, stanza), ask(ROOMS .. " route/remote", component, stanza),
-	};
+local function same(all)
 	for i = 2, #all do if all[i] ~= all[1] then return table.concat(all, " ") end end
 	return all[1];
+end
+-- a client's; another server's and a component's, at a host of ours and on the way to another server
+local function judge(stanza)
+	return same({ ask(HOST .. " pre-" .. stanza.name .. "/bare", client, stanza), ask(ROOMS .. " pre-" .. stanza.name .. "/full", client, stanza) });
+end
+local function others(stanza)
+	return same({
+		ask(ROOMS .. " " .. stanza.name .. "/full", server, stanza), ask(HOST .. " " .. stanza.name .. "/bare", component, stanza),
+		ask(HOST .. " " .. stanza.name .. "/host", server, stanza), ask(ROOMS .. " route/remote", component, stanza),
+	});
 end
 
 local function message(type) return st.message({ type = type or "chat", id = "m1", from = "ann@peer.test/phone", to = "bob@" .. HOST }) end
@@ -107,13 +119,87 @@ eq("a carbon of nothing", judge(message():tag("sent", { xmlns = "urn:xmpp:carbon
 eq("any other wrapper counts whole", judge(message():tag("privilege", { xmlns = "urn:xmpp:privilege:2" })
 	:tag("forwarded", { xmlns = FORWARD }):add_child(inner(sized(262000))):reset()), "refused");
 
-local result = message():tag("result", { xmlns = "urn:xmpp:mam:2", id = "1" }):add_child(many(4097)):add_child(large()):reset();
-eq("an archive's result from an address with a resource", judge(result), "refused");
-result.attr.from = "room@peer.test";
-eq("from a room of another server", ask(HOST .. " message/full", server, result), "pass");
-eq("from a component's room", ask(HOST .. " message/full", component, result), "pass");
-eq("from a client", ask(HOST .. " pre-message/full", client, result), "refused");
-eq("with a body beside it", ask(HOST .. " message/full", server, st.clone(result):tag("body"):up()), "refused");
+---------------------------------------------------------------------------
+-- The margin of another server and of a component
+---------------------------------------------------------------------------
+eq("others: 266240 bytes", others(sized(262144 + 4096)) .. " " .. others(sized(262144 + 4097)), "pass refused");
+eq("others: 4160 elements", others(many(4160)) .. " " .. others(many(4161)), "pass refused");
+eq("others: 72 levels", others(deep(72)) .. " " .. others(deep(73)), "pass refused");
+
+---------------------------------------------------------------------------
+-- What an archive sends to who asked it, past a bound: passed on, not to be kept
+---------------------------------------------------------------------------
+local function result(change, inner_)
+	local m = st.message({ from = "room@peer.test", to = "bob@" .. HOST .. "/phone", id = "m1" })
+		:tag("result", { xmlns = "urn:xmpp:mam:2", id = "1" }):tag("forwarded", { xmlns = FORWARD }):add_child(inner_ or many(4200)):reset();
+	if change then change(m) end
+	return m;
+end
+local function hint(name, xmlns) return function (m) m:tag(name, { xmlns = xmlns or "urn:xmpp:hints" }):up() end end
+eq("an archive's result", others(result()), "no_store");
+eq("with a hint not to copy it", others(result(hint("no-copy"))), "no_store");
+eq("with one not to keep it", others(result(hint("no-store"))), "pass");
+eq("one within the bounds", others(result(nil, many(100))), "pass");
+eq("from a client", judge(result()), "refused");
+eq("to nobody who asked", others(result(function (m) m.attr.to = "bob@" .. HOST end)), "refused");
+eq("from an address with a resource", others(result(function (m) m.attr.from = "room@peer.test/x" end)), "refused");
+eq("with a hint to keep it", others(result(hint("store"))), "refused");
+eq("with a hint of another namespace", others(result(hint("no-store", "test"))), "refused");
+eq("with a subject", others(result(function (m) m:text_tag("subject", "s") end)), "refused");
+eq("with a body", others(result(function (m) m:text_tag("body", "b") end)), "refused");
+eq("with something large beside it", others(result(function (m) m:add_child(large()) end, message())), "refused");
+
+---------------------------------------------------------------------------
+-- An iq that publishes: all but the size; a presence: all of it, and no answer
+---------------------------------------------------------------------------
+local function iq(type, name, payload)
+	return st.iq({ type = type, id = "i1", from = "ann@peer.test/p", to = "bob@" .. HOST })
+		:tag("pubsub", { xmlns = "http://jabber.org/protocol/pubsub" }):tag(name, { node = "n" }):tag("item"):add_child(payload):reset();
+end
+eq("a publish of 4096 elements", judge(iq("set", "publish", many(4092))) .. " " .. judge(iq("set", "publish", many(4093))), "pass refused");
+eq("others: of 4160", others(iq("set", "publish", many(4156))) .. " " .. others(iq("set", "publish", many(4157))), "pass refused");
+eq("of 64 levels", judge(iq("set", "publish", deep(60))) .. " " .. judge(iq("set", "publish", deep(61))), "pass refused");
+eq("of any size", judge(iq("set", "publish", large())), "pass");
+eq("a retract", judge(iq("set", "retract", many(4200))), "pass");
+eq("a get", judge(iq("get", "publish", many(4200))), "pass");
+eq("a component's as the user", others(st.iq({ type = "set", id = "i1", from = "gw." .. HOST, to = "bob@" .. HOST })
+	:tag("privileged_iq", { xmlns = "urn:xmpp:privilege:2" }):add_child(iq("set", "publish", many(4200))):reset()), "refused");
+ask(HOST .. " iq/bare", server, iq("set", "publish", many(4200)));
+eq("its answer", sent[1] and table.concat({ sent[1].name, sent[1].attr.type, sent[1].attr.to, sent[1].attr.id, #sent[1].tags,
+	table.concat({ sent[1]:get_error() }, " ", 1, 3) }, " "), "iq error ann@peer.test/p i1 1 modify policy-violation The message is too large");
+for _, type in ipairs({ "subscribe", "available" }) do
+	local function presence(payload)
+		return st.presence({ type = type ~= "available" and type or nil, from = "eve@peer.test", to = "bob@" .. HOST }):add_child(payload);
+	end
+	eq("a presence, " .. type, others(presence(many(4000))), "pass");
+	eq("of too many elements", others(presence(many(4200))) .. " " .. judge(presence(many(4200))), "refused refused");
+	eq("nested too deeply", others(presence(deep(80))), "refused");
+	eq("too large", others(presence(large())), "refused");
+	eq("and nobody is told", #sent, 0);
+end
+
+---------------------------------------------------------------------------
+-- As many attributes as elements, all together
+---------------------------------------------------------------------------
+local function attributes(n) local a = {}; for i = 1, n do a["a" .. i] = "1" end return message():tag("a", a):up() end
+eq("4000 attributes", judge(attributes(4000)) .. " " .. judge(attributes(4097)), "pass refused");
+
+-- as Prosody's parser builds it: the namespace on every element
+local keys = message():tag("encrypted", { xmlns = "o" }):tag("header", { xmlns = "o" });
+for i = 1, 2000 do keys:tag("key", { xmlns = "o", rid = tostring(i), prekey = "true" }):up() end
+eq("a namespace is no attribute", judge(keys:reset()), "pass");
+
+---------------------------------------------------------------------------
+-- The log: five lines a minute
+---------------------------------------------------------------------------
+now, logged = 6000, {};
+judge(many(4097)); logged = {};    -- (the minute before had more)
+for _ = 1, 4 do judge(many(4097)) end
+eq("five lines a minute", #logged, 3);
+eq("what one says", logged[1], "info a message from ann@peer.test/phone to bob@home.test is refused: too many elements");
+now, logged = 6060, {};
+judge(many(4097));
+eq("then how many there were", logged[1], "info 5 more were refused, not in this log");
 
 ---------------------------------------------------------------------------
 -- Two thousand devices
@@ -127,14 +213,14 @@ load_module({});
 ---------------------------------------------------------------------------
 -- The answer
 ---------------------------------------------------------------------------
-ask(HOST .. " message/bare", server, many(4097):tag("body"):text("hi"):up():tag("thread"):text("t"):up());
+ask(HOST .. " message/bare", server, many(4200):tag("body"):text("hi"):up():tag("thread"):text("t"):up());
 eq("one answer", #sent, 1);
 local a = sent[1] or message();
 eq("an error to the sender", a.name .. " " .. tostring(a.attr.type) .. " " .. a.attr.from .. " " .. a.attr.to .. " " .. a.attr.id,
 	"message error bob@home.test ann@peer.test/phone m1");
 eq("with nothing of the message", #a.tags, 1);
-eq("not-acceptable", table.concat({ a:get_error() }, " ", 1, 3), "modify not-acceptable The message is too large");
-local err = many(4097); err.attr.type = "error";
+eq("policy-violation", table.concat({ a:get_error() }, " ", 1, 3), "modify policy-violation The message is too large");
+local err = many(4200); err.attr.type = "error";
 eq("an error is refused too", ask(HOST .. " message/bare", server, err), "refused");
 eq("and not answered", #sent, 0);
 
@@ -144,11 +230,9 @@ eq("and not answered", #sent, 0);
 eq("a message of this server's own", ask(HOST .. " message/bare", own, many(4097)), "pass");
 eq("the answer to another server, routed with no origin", ask(HOST .. " route/remote", nil, message()), "pass");
 eq("a client's, where it was looked at before", ask(HOST .. " message/bare", client, many(4097)), "pass");
-eq("a component's iq to another server", ask(HOST .. " route/remote", component, st.iq({ type = "set", id = "1", from = "a@b" }):add_child(large())), "pass");
-local n = 0; for name in pairs(hooks) do if name:find("iq", 1, true) or name:find("presence", 1, true) then n = n + 1 end end
-eq("no iq, no presence", n, 0);
+eq("any other iq", others(st.iq({ type = "set", id = "1", from = "a@b", to = "bob@" .. HOST }):add_child(many(4200))), "pass");
 hooks["* host-activated"].f("later.test");
-eq("a host that comes later", ask("later.test message/bare", server, many(4097)), "refused");
+eq("a host that comes later", ask("later.test message/bare", server, many(4200)), "refused");
 
 ---------------------------------------------------------------------------
 -- The settings

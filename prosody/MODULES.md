@@ -157,12 +157,16 @@ See that it works: `proxy65_flush: ready`.
 ## mod_message_bounds
 
 A message from a client, another server or a component that is larger than
-256 KiB, has more than 4096 elements or is nested deeper than 64 levels is
-refused: its sender gets `not-acceptable`, nobody else gets it, and it is not
-archived. The connection stays (Prosody's own `c2s_stanza_size_limit` and
-`s2s_stanza_size_limit` are for every stanza and end it; from a client the
-smaller of the two is what holds). Pubsub events without a body are not held
-to the size, an archive's results to nothing.
+256 KiB, has more than 4096 elements (or as many attributes) or is nested
+deeper than 64 levels is refused: its sender gets `policy-violation`, nobody
+else gets it, and it is not archived. Another server and a component may send a
+little more (4096 bytes, 64 elements, 8 levels). A presence is held to the same
+and dropped; what is published to a node is held to the elements and levels.
+Not held to it: any other iq, the size of a pubsub event without a body, and
+what another server's archive sends to who asked it.
+
+The connection stays, unless Prosody's own `c2s_stanza_size_limit` is reached
+first, which is for every stanza and the same 256 KiB by default.
 
 ```lua
 modules_enabled = { "message_bounds" }
