@@ -87,13 +87,18 @@ sql = {
 -- certificate; it signals Prosody when they change
 certificates = "/run/prosody/certs"
 
----- Login: SCRAM-SHA-256 with channel binding, over TLS only, and FAST's
--- tokens (mod_sasl2_fast). One hash is kept, no password. OAUTHBEARER would
+---- Login: SCRAM-SHA-256 with channel binding, and FAST's tokens
+-- (mod_sasl2_fast), over TLS only. One hash is kept, no password: so
+-- SCRAM-SHA-1, which every client knows, cannot be offered beside it, and
+-- PLAIN is there for clients that do not know SCRAM-SHA-256 (Dino 0.5), as
+-- on a stock Prosody. Such a client's password passes through the server at
+-- its login, inside TLS; never before TLS (c2s_require_encryption, and
+-- insecure_sasl_mechanisms' default). OAUTHBEARER would
 -- come with mod_tokenauth (mod_client_management loads it); nothing here
 -- issues such tokens.
 authentication = "internal_hashed"
 password_hash = "SHA-256"
-disable_sasl_mechanisms = { "PLAIN"; "LOGIN"; "DIGEST-MD5"; "SCRAM-SHA-1"; "SCRAM-SHA-1-PLUS"; "OAUTHBEARER" }
+disable_sasl_mechanisms = { "LOGIN"; "DIGEST-MD5"; "SCRAM-SHA-1"; "SCRAM-SHA-1-PLUS"; "OAUTHBEARER" }
 c2s_require_encryption = true
 c2s_ports = { 5222 }
 c2s_direct_tls_ports = { 5223 }

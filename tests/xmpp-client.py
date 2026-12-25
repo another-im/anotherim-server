@@ -3028,6 +3028,20 @@ def offer(host, port, domain, plain_port=None):
             data += sock.recv(65536).decode()
         print("before TLS: %s, %s" % ("starttls" if "<starttls" in data else "no starttls",
                                       "mechanisms" if "<mechanism" in data else "no mechanisms"), flush=True)
+        # and a client that sends its password all the same: refused, unread
+        sock.sendall(("<auth xmlns='%s' mechanism='PLAIN'>%s</auth>" % (NS_SASL, b64("\0someone\0secret"))).encode())
+        sock.settimeout(10)
+        data = ""
+        try:
+            while not any(t in data for t in ("</failure>", "<success", "</stream:error>")):
+                more = sock.recv(65536).decode()
+                if not more:
+                    break
+                data += more
+        except OSError:
+            pass
+        print("PLAIN before TLS: %s" % (("refused " + (re.search(r"<([a-z-]+)[ /]", data.split("<failure", 1)[1].split(">", 1)[1]) or [0, "?"])[1])
+                                        if "<failure" in data else "ACCEPTED" if "<success" in data else "stream closed"), flush=True)
         sock.close()
 
 
