@@ -1,6 +1,6 @@
 # ejabberd: patches, modules, packages
 
-The image is ejabberd 26.12, built from source, with 14 patches and seven
+The image is ejabberd 26.12, built from source, with 14 patches and six
 modules of ours. The same patches and modules come as packages for ProcessOne's
 `.deb` of 26.12, for a server you keep yourself.
 
@@ -14,7 +14,6 @@ modules of ours. The same patches and modules come as packages for ProcessOne's
 | `mod_guests` | what an anonymous guest may do | `ejabberd-mod-guests` |
 | `mod_tombstones` | a deleted name is never registered again | `ejabberd-mod-tombstones` |
 | `mod_megolm` | one-time keys for Megolm channels | `ejabberd-mod-megolm` |
-| `mod_matrix_gw` | the Matrix gateway, switched off in the image | `ejabberd-mod-matrix-gw` |
 
 ## On an ejabberd of your own
 
@@ -51,6 +50,11 @@ comes within two minutes.
 `apt-get remove`. In the other order the next start fails. Its tables stay in
 the database.
 
+**`ejabberd-mod-matrix-gw`, the Matrix gateway, has no new versions**, and apt
+removes it when it upgrades `ejabberd-mod-megolm`. Before that take
+`mod_matrix_gw` and its listener out of `ejabberd.yml` and its `-pa` out of
+`ejabberdctl.cfg`, then `apt-get remove ejabberd-mod-matrix-gw`.
+
 `ejabberd-patch-captcha-pow` has the patches below. It puts patched files in
 place of the release's, and removing it puts those back. Each package fits
 26.12-1 alone; for a newer ejabberd install all new ones in one `apt-get
@@ -67,10 +71,9 @@ install`.
    starts the server before our packages are in.
 3. In `ejabberd.yml` take out `anonymous_username`. The ACLs `anonymous` and
    `guest_names` must match `^[0-9]{16,}$`.
-4. In `ejabberdctl.cfg` change the Matrix gateway's `-pa` path to
-   `/opt/ejabberd-26.12/...`. Where `ERLANG_NODE` is not `ejabberd@localhost`,
-   set `INET_DIST_INTERFACE` and `ERL_EPMD_ADDRESS` to the address of its host
-   name.
+4. Take the Matrix gateway, if you have it, out of both files (above). In
+   `ejabberdctl.cfg`, where `ERLANG_NODE` is not `ejabberd@localhost`, set
+   `INET_DIST_INTERFACE` and `ERL_EPMD_ADDRESS` to the address of its host name.
 5. All packages in one run:
 
    ```sh
