@@ -1,12 +1,14 @@
 Offline messages: deliver what arrives while a session becomes available
 
-When a session becomes available, the messages that were stored for the user
-are delivered to it first, and only then messages are routed to it. A message
-that arrived in between was stored, and remained there until the user became
-available the next time. Stored messages are now delivered once more right
-before messages are routed to the session, and after a message was stored for
-a user that became available in the meantime. This is mutually exclusive per
-user, which keeps the messages of a sender in order.
+When a session becomes available, the messages that are stored for the user
+were delivered to it first, and only then messages were routed to it. A
+message that arrived in between was stored, and remained there until the user
+became available the next time. Messages are now routed to the session as soon
+as it is established that nothing is stored anymore, and a message for which
+no session was found is stored only if there still is none. These two checks
+exclude each other by a lock per user. It is held only for a query or an
+insert in the database: messages are delivered without it. The messages of a
+sender are delivered in order.
 
 The messages that were read from the store were removed by deleting all
 messages of the user, including any that was stored after they were read. Only
@@ -14,31 +16,33 @@ the messages that were read are deleted now, and a message that another
 session obtained at the same time is not delivered twice.
 
 diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/MessageRouter.java b/xmppserver/src/main/java/org/jivesoftware/openfire/MessageRouter.java
-index 51699b3..2b9e27e 100644
+index 51699b3..8b9d85e 100644
 --- a/xmppserver/src/main/java/org/jivesoftware/openfire/MessageRouter.java
 +++ b/xmppserver/src/main/java/org/jivesoftware/openfire/MessageRouter.java
-@@ -268,7 +268,23 @@ public class MessageRouter extends BasicModule {
+@@ -29,6 +29,7 @@ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+ import org.xmpp.packet.*;
+ 
++import java.util.ArrayList;
+ import java.util.List;
+ import java.util.StringTokenizer;
+ 
+@@ -268,7 +269,17 @@ public class MessageRouter extends BasicModule {
          {
              // Delegate to offline message strategy, which will either bounce or ignore the message depending on user settings.
              log.trace( "Delegating to offline message strategy." );
 -            messageStrategy.storeOffline( (Message) packet );
-+            if (recipient.getNode() == null) {
-+                messageStrategy.storeOffline( msg );
-+                return;
-+            }
-+            messageStrategy.executeExclusively( recipient.getNode(), () -> {
-+                messageStrategy.storeOffline( msg );
-+
-+                // The recipient may have become available after no route was found, but before the message was stored. In
-+                // that case, the messages that were stored have been delivered already, without this one.
-+                for (JID address : routingTable.getRoutes(recipient.asBareJID(), packet.getFrom())) {
++            // The recipient may have become available after no route was found.
++            messageStrategy.storeOffline( msg, () -> {
++                final List<ClientSession> available = new ArrayList<>();
++                for (JID address : routingTable.getRoutes(recipient.asBareJID(), null)) {
 +                    final ClientSession session = routingTable.getClientRoute(address);
 +                    if (session != null && session.isInitialized() && session.getPresence().getPriority() >= 0) {
-+                        messageStrategy.deliverStoredMessages(session);
-+                        break;
++                        available.add(session);
 +                    }
 +                }
-+            });
++                return available;
++            } );
          }
          else
          {
@@ -177,15 +181,20 @@ index 8802e68..b8cb3ae 100644
          // Update the cached size if it exists.
          sizeCache.remove(username);
 diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/OfflineMessageStrategy.java b/xmppserver/src/main/java/org/jivesoftware/openfire/OfflineMessageStrategy.java
-index a379500..f35efbd 100644
+index a379500..de611a0 100644
 --- a/xmppserver/src/main/java/org/jivesoftware/openfire/OfflineMessageStrategy.java
 +++ b/xmppserver/src/main/java/org/jivesoftware/openfire/OfflineMessageStrategy.java
-@@ -20,11 +20,14 @@ import java.util.Collections;
+@@ -16,15 +16,19 @@
+ 
+ package org.jivesoftware.openfire;
+ 
++import java.util.Collection;
+ import java.util.Collections;
  import java.util.Iterator;
  import java.util.List;
  import java.util.concurrent.CopyOnWriteArrayList;
-+import java.util.concurrent.TimeUnit;
 +import java.util.concurrent.locks.Lock;
++import java.util.function.Supplier;
  
  import org.jivesoftware.openfire.container.BasicModule;
  import org.jivesoftware.openfire.disco.ServerFeaturesProvider;
@@ -195,7 +204,48 @@ index a379500..f35efbd 100644
  import org.jivesoftware.openfire.user.UserManager;
  import org.jivesoftware.util.JiveGlobals;
  import org.slf4j.Logger;
-@@ -169,6 +172,49 @@ public class OfflineMessageStrategy extends BasicModule implements ServerFeature
+@@ -77,6 +81,17 @@ public class OfflineMessageStrategy extends BasicModule implements ServerFeature
+     }
+ 
+     public void storeOffline(Message message) {
++        storeOffline(message, Collections::emptyList);
++    }
++
++    /**
++     * Processes a message for which no available session was found, as {@link #storeOffline(Message)}, unless the user
++     * became available in the meantime: instead of being stored, the message is then delivered.
++     *
++     * @param message the message.
++     * @param available provides the sessions of the recipient that messages are routed to at the moment that it is invoked.
++     */
++    public void storeOffline(Message message, Supplier<Collection<ClientSession>> available) {
+         if (message != null) {
+             // Do nothing if the message was sent to the server itself, an anonymous user or a non-existent user
+             // Also ignore message carbons
+@@ -144,11 +159,11 @@ public class OfflineMessageStrategy extends BasicModule implements ServerFeature
+                 bounce(message);
+                 break;
+             case store:
+-                store(message);
++                store(message, available);
+                 break;
+             case store_and_bounce:
+                 if (underQuota(message)) {
+-                    store(message);
++                    store(message, available);
+                 }
+                 else {
+                     Log.debug( "Unable to store, as user is over storage quota. Bouncing message instead: " + message.toXML() );
+@@ -157,7 +172,7 @@ public class OfflineMessageStrategy extends BasicModule implements ServerFeature
+                 break;
+             case store_and_drop:
+                 if (underQuota(message)) {
+-                    store(message);
++                    store(message, available);
+                 } else {
+                     Log.debug( "Unable to store, as user is over storage quota. Silently dropping message: " + message.toXML() );
+                 }
+@@ -169,6 +184,51 @@ public class OfflineMessageStrategy extends BasicModule implements ServerFeature
          }
      }
  
@@ -214,39 +264,64 @@ index a379500..f35efbd 100644
 +    }
 +
 +    /**
-+     * Performs an action that depends on, or changes, whether messages for a user are stored or routed to a session. Such
-+     * actions are not executed at the same time for the same user. This prevents that a message is stored right after the
-+     * stored messages were delivered to a session that becomes available, and that a newer message is delivered before it.
++     * Has messages routed to a session that becomes available, after all messages that are stored for its user have been
++     * delivered to it.
 +     *
-+     * @param username the username of the user
-+     * @param action the action to perform
++     * A message that is sent at the same time is either stored before it is established here that nothing is stored, and
++     * delivered, or it finds the session initialized (see {@link #storeOffline(Message, Supplier)}). Only these checks
++     * are guarded by a lock. Nothing is delivered while it is held.
++     *
++     * @param session the session that becomes available.
 +     */
-+    public void executeExclusively(String username, Runnable action) {
-+        final Lock lock = messageStore.getLock(username);
-+        boolean locked = false;
-+        try {
-+            // Do not wait forever: the order of messages is not worth blocking a session.
-+            locked = lock.tryLock(10, TimeUnit.SECONDS);
-+            if (!locked) {
-+                Log.warn("Unable to obtain the lock for the offline messages of user '{}'. Continuing without it.", username);
-+            }
-+        } catch (InterruptedException e) {
-+            Thread.currentThread().interrupt();
-+        }
-+        try {
-+            action.run();
-+        } finally {
-+            if (locked) {
++    public void initialize(ClientSession session) {
++        final String username = session.getAddress().getNode();
++        // The amount of attempts is limited, as messages are stored again when the session can not be written to anymore.
++        for (int attempt = 0; attempt < 10 && !session.isInitialized(); attempt++) {
++            deliverStoredMessages(session);
++            final Lock lock = messageStore.getLock(username);
++            lock.lock();
++            try {
++                if (!session.canFloodOfflineMessages() || messageStore.getCount(username) == 0) {
++                    session.setInitialized(true);
++                }
++            } finally {
 +                lock.unlock();
 +            }
++        }
++        if (!session.isInitialized()) {
++            session.setInitialized(true);
++            deliverStoredMessages(session);
 +        }
 +    }
 +
      /**
       * Registers a listener to receive events.
       *
+@@ -194,8 +254,20 @@ public class OfflineMessageStrategy extends BasicModule implements ServerFeature
+         return quota > messageStore.getSize(message.getTo().getNode()) + message.toXML().length();
+     }
+ 
+-    private void store(Message message) {
+-        final OfflineMessage offlineMessage = messageStore.addMessage(message);
++    private void store(Message message, Supplier<Collection<ClientSession>> available) {
++        final Collection<ClientSession> sessions;
++        final OfflineMessage offlineMessage;
++        final Lock lock = messageStore.getLock(message.getTo().getNode());
++        lock.lock();
++        try {
++            sessions = available.get();
++            offlineMessage = sessions.isEmpty() ? messageStore.addMessage(message) : null;
++        } finally {
++            lock.unlock();
++        }
++        for (ClientSession session : sessions) {
++            session.process(message);
++        }
+         // Inform listeners that an offline message was stored
+         if (offlineMessage != null && !listeners.isEmpty()) {
+             for (OfflineMessageListener listener : listeners) {
 diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/handler/PresenceUpdateHandler.java b/xmppserver/src/main/java/org/jivesoftware/openfire/handler/PresenceUpdateHandler.java
-index e1daec2..5d2c1dc 100644
+index e1daec2..95ae23e 100644
 --- a/xmppserver/src/main/java/org/jivesoftware/openfire/handler/PresenceUpdateHandler.java
 +++ b/xmppserver/src/main/java/org/jivesoftware/openfire/handler/PresenceUpdateHandler.java
 @@ -130,7 +130,7 @@ public class PresenceUpdateHandler extends BasicModule implements ChannelHandler
@@ -258,25 +333,29 @@ index e1daec2..5d2c1dc 100644
      private SessionManager sessionManager;
      private UserManager userManager;
  
-@@ -157,7 +157,16 @@ public class PresenceUpdateHandler extends BasicModule implements ChannelHandler
+@@ -157,7 +157,12 @@ public class PresenceUpdateHandler extends BasicModule implements ChannelHandler
  
                  if (session != null && !session.isInitialized()) {
                      initSession(session);
 -                    session.setInitialized(true);
++                    // Until now, messages to this user were not routed to this session, but stored.
 +                    if (userManager.isRegisteredUser(session.getAddress(), false)) {
-+                        // Until now, messages to this user were not routed to this session. Those that arrived after the
-+                        // initialization delivered the stored messages have been stored: first deliver these too.
-+                        messageStrategy.executeExclusively(session.getAddress().getNode(), () -> {
-+                            messageStrategy.deliverStoredMessages(session);
-+                            session.setInitialized(true);
-+                        });
++                        messageStrategy.initialize(session);
 +                    } else {
 +                        session.setInitialized(true);
 +                    }
                  }
  
                  // Notify the presence manager that the user is now available. The manager may
-@@ -264,13 +273,8 @@ public class PresenceUpdateHandler extends BasicModule implements ChannelHandler
+@@ -234,7 +239,6 @@ public class PresenceUpdateHandler extends BasicModule implements ChannelHandler
+      * This includes:
+      * <ul>
+      * <li>Sending all offline presence subscription requests</li>
+-     * <li>Sending offline messages</li>
+      * </ul>
+      *
+      * @param session The session being updated
+@@ -264,13 +268,6 @@ public class PresenceUpdateHandler extends BasicModule implements ChannelHandler
                      }
                  }
              }
@@ -287,12 +366,10 @@ index e1daec2..5d2c1dc 100644
 -                    session.process(message);
 -                }
 -            }
-+            // deliver offline messages if any
-+            messageStrategy.deliverStoredMessages(session);
          }
      }
  
-@@ -555,7 +559,7 @@ public class PresenceUpdateHandler extends BasicModule implements ChannelHandler
+@@ -555,7 +552,7 @@ public class PresenceUpdateHandler extends BasicModule implements ChannelHandler
          rosterManager = server.getRosterManager();
          presenceManager = server.getPresenceManager();
          deliverer = server.getPacketDeliverer();
@@ -316,10 +393,10 @@ index e7fc805..c5cefba 100644
       * Flag that indicates if the session was available ever.
 diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/OfflineMessageRaceTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/OfflineMessageRaceTest.java
 new file mode 100644
-index 0000000..9c75919
+index 0000000..7e5d4d7
 --- /dev/null
 +++ b/xmppserver/src/test/java/org/jivesoftware/openfire/OfflineMessageRaceTest.java
-@@ -0,0 +1,176 @@
+@@ -0,0 +1,316 @@
 +/*
 + * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
 + *
@@ -338,22 +415,40 @@ index 0000000..9c75919
 +package org.jivesoftware.openfire;
 +
 +import org.jivesoftware.Fixtures;
++import org.jivesoftware.database.ConnectionProvider;
++import org.jivesoftware.database.DbConnectionManager;
 +import org.jivesoftware.openfire.handler.PresenceUpdateHandler;
 +import org.jivesoftware.openfire.session.LocalClientSession;
 +import org.jivesoftware.openfire.user.UserManager;
 +import org.jivesoftware.util.JiveGlobals;
 +import org.jivesoftware.util.cache.CacheFactory;
++import org.junit.jupiter.api.AfterAll;
 +import org.junit.jupiter.api.AfterEach;
 +import org.junit.jupiter.api.BeforeAll;
 +import org.junit.jupiter.api.BeforeEach;
 +import org.junit.jupiter.api.Test;
-+import org.mockito.InOrder;
++import org.mockito.MockedStatic;
 +import org.xmpp.packet.JID;
 +import org.xmpp.packet.Message;
++import org.xmpp.packet.Packet;
 +import org.xmpp.packet.Presence;
 +
++import java.nio.file.Files;
++import java.nio.file.Path;
++import java.nio.file.Paths;
++import java.sql.Connection;
++import java.sql.DriverManager;
++import java.sql.Statement;
++import java.util.ArrayList;
++import java.util.Date;
 +import java.util.List;
++import java.util.UUID;
++import java.util.concurrent.atomic.AtomicBoolean;
++import java.util.concurrent.locks.ReentrantLock;
 +
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.junit.jupiter.api.Assertions.assertFalse;
++import static org.junit.jupiter.api.Assertions.assertTrue;
 +import static org.mockito.ArgumentMatchers.any;
 +import static org.mockito.ArgumentMatchers.anyBoolean;
 +import static org.mockito.ArgumentMatchers.anyString;
@@ -368,8 +463,27 @@ index 0000000..9c75919
 +{
 +    private static final JID USER = new JID("john", Fixtures.XMPP_DOMAIN, "res");
 +
++    private static final Path SCHEMA = Paths.get("..", "distribution", "src", "database", "openfire_hsqldb.sql");
++
++    private static Connection database;
++    private static ConnectionProvider originalConnectionProvider;
++
++    private final ReentrantLock lock = new ReentrantLock();
++
++    /** The messages that are in the store. */
++    private final List<OfflineMessage> stored = new ArrayList<>();
++
++    /** The messages that were delivered to the session. */
++    private final List<String> delivered = new ArrayList<>();
++
++    private final AtomicBoolean initialized = new AtomicBoolean();
++
++    /** Invoked each time that messages were read from the store. */
++    private Runnable afterRead = () -> {};
++
++    private MockedStatic<UserManager> userManagerClass;
 +    private XMPPServer xmppServer;
-+    private RoutingTable routingTable;
++    private OfflineMessageStore messageStore;
 +    private OfflineMessageStrategy messageStrategy;
 +    private LocalClientSession session;
 +
@@ -379,54 +493,115 @@ index 0000000..9c75919
 +        Fixtures.reconfigureOpenfireHome();
 +        Fixtures.disableDatabasePersistence();
 +        CacheFactory.initialize();
++
++        // The privacy lists of the recipient are evaluated, which requires a database.
++        final String url = "jdbc:hsqldb:mem:" + UUID.randomUUID();
++        database = DriverManager.getConnection(url, "sa", "");
++        try (final Statement statement = database.createStatement()) {
++            for (final String sql : Files.readString(SCHEMA).replaceAll("(?m)^//.*$", "").split(";")) {
++                if (!sql.isBlank()) {
++                    statement.execute(sql);
++                }
++            }
++        }
++        final ConnectionProvider connectionProvider = mock(ConnectionProvider.class);
++        when(connectionProvider.getConnection()).thenAnswer(invocation -> DriverManager.getConnection(url, "sa", ""));
++        originalConnectionProvider = DbConnectionManager.getConnectionProvider();
++        DbConnectionManager.setConnectionProvider(connectionProvider);
++    }
++
++    @AfterAll
++    public static void tearDownClass() throws Exception
++    {
++        DbConnectionManager.setConnectionProvider(originalConnectionProvider);
++        try (final Statement statement = database.createStatement()) {
++            statement.execute("SHUTDOWN");
++        }
++        database.close();
 +    }
 +
 +    @BeforeEach
 +    public void setUp() throws Exception
 +    {
 +        xmppServer = Fixtures.mockXMPPServer();
-+        routingTable = mock(RoutingTable.class);
-+        messageStrategy = mock(OfflineMessageStrategy.class);
-+        doAnswer(invocation -> {
-+            invocation.<Runnable>getArgument(1).run();
-+            return null;
-+        }).when(messageStrategy).executeExclusively(anyString(), any());
-+        final UserManager userManager = mock(UserManager.class);
-+        when(userManager.isRegisteredUser(any(JID.class), anyBoolean())).thenReturn(true);
-+        doReturn(routingTable).when(xmppServer).getRoutingTable();
-+        doReturn(messageStrategy).when(xmppServer).getOfflineMessageStrategy();
-+        doReturn(userManager).when(xmppServer).getUserManager();
-+        doReturn(mock(PresenceManager.class)).when(xmppServer).getPresenceManager();
 +        //noinspection deprecation
 +        XMPPServer.setInstance(xmppServer);
 +        Fixtures.clearExistingProperties();
 +        JiveGlobals.setProperty("xmpp.client.roster.active", "false");
 +
++        final UserManager userManager = mock(UserManager.class);
++        when(userManager.isRegisteredUser(any(JID.class), anyBoolean())).thenReturn(true);
++        doReturn(userManager).when(xmppServer).getUserManager();
++        userManagerClass = mockStatic(UserManager.class);
++        userManagerClass.when(UserManager::getInstance).thenReturn(userManager);
++        doReturn(mock(PresenceManager.class)).when(xmppServer).getPresenceManager();
++
++        messageStore = mock(OfflineMessageStore.class);
++        when(messageStore.getLock(USER.getNode())).thenReturn(lock);
++        when(messageStore.getCount(USER.getNode())).thenAnswer(invocation -> stored.size());
++        when(messageStore.getMessages(USER.getNode(), true)).thenAnswer(invocation -> {
++            assertFalse(lock.isHeldByCurrentThread(), "Messages should not be read while the lock is held.");
++            final List<OfflineMessage> result = List.copyOf(stored);
++            stored.clear();
++            afterRead.run();
++            return result;
++        });
++        when(messageStore.addMessage(any())).thenAnswer(invocation -> {
++            assertTrue(lock.isHeldByCurrentThread(), "A message should be stored while the lock is held.");
++            final OfflineMessage result = new OfflineMessage(new Date(), invocation.<Message>getArgument(0).getElement());
++            stored.add(result);
++            return result;
++        });
++        doReturn(messageStore).when(xmppServer).getOfflineMessageStore();
++
 +        session = mock(LocalClientSession.class);
 +        when(session.getAddress()).thenReturn(USER);
 +        when(session.getPresence()).thenReturn(new Presence());
++        when(session.canFloodOfflineMessages()).thenReturn(true);
++        when(session.isInitialized()).thenAnswer(invocation -> initialized.get());
++        doAnswer(invocation -> {
++            initialized.set(invocation.getArgument(0));
++            return null;
++        }).when(session).setInitialized(anyBoolean());
++        doAnswer(invocation -> {
++            assertFalse(lock.isHeldByCurrentThread(), "Nothing should be delivered while the lock is held.");
++            delivered.add(invocation.<Packet>getArgument(0).getID());
++            return null;
++        }).when(session).process(any());
 +        final SessionManager sessionManager = xmppServer.getSessionManager();
 +        when(sessionManager.getSession(USER)).thenReturn(session);
++        final RoutingTable routingTable = mock(RoutingTable.class);
 +        when(routingTable.getRoutes(eq(USER.asBareJID()), any())).thenReturn(List.of(USER));
 +        when(routingTable.getClientRoute(USER)).thenReturn(session);
++        doReturn(routingTable).when(xmppServer).getRoutingTable();
++
++        messageStrategy = new OfflineMessageStrategy();
++        messageStrategy.initialize(xmppServer);
++        doReturn(messageStrategy).when(xmppServer).getOfflineMessageStrategy();
 +    }
 +
 +    @AfterEach
 +    public void tearDown()
 +    {
++        userManagerClass.close();
 +        //noinspection deprecation
 +        XMPPServer.setInstance(null);
 +        Fixtures.clearExistingProperties();
 +    }
 +
 +    /**
-+     * Asserts that messages that were stored while a session was being initialized are delivered once messages are routed
-+     * to that session.
++     * Asserts that a message that is stored after the stored messages were read, but before messages are routed to the
++     * session, is delivered, in order, before messages are routed to the session.
 +     */
 +    @Test
-+    public void testMessagesStoredDuringInitializationAreDelivered() throws Exception
++    public void testMessageStoredDuringInitializationIsDelivered() throws Exception
 +    {
 +        // Setup test fixture.
++        stored.add(offlineMessage("1"));
++        afterRead = () -> {
++            stored.add(offlineMessage("2"));
++            afterRead = () -> assertFalse(initialized.get(), "The session should not have been initialized while messages are stored.");
++        };
 +        final PresenceUpdateHandler handler = new PresenceUpdateHandler();
 +        handler.initialize(xmppServer);
 +        final Presence presence = new Presence();
@@ -436,64 +611,106 @@ index 0000000..9c75919
 +        handler.process(presence);
 +
 +        // Verify results.
-+        final InOrder order = inOrder(session, messageStrategy);
-+        order.verify(messageStrategy).deliverStoredMessages(session); // As part of the initialization.
-+        order.verify(messageStrategy).executeExclusively(eq(USER.getNode()), any());
-+        order.verify(messageStrategy).deliverStoredMessages(session);
-+        order.verify(session).setInitialized(true);
++        assertTrue(initialized.get());
++        assertEquals(List.of("1", "2"), delivered);
++        assertEquals(0, stored.size());
 +    }
 +
 +    /**
-+     * Asserts that a message that could not be routed is delivered, after having been stored, when the recipient became
++     * Asserts that a session becomes available when messages can not be removed from the store, as these are stored again
++     * by a session that can not be written to.
++     */
++    @Test
++    public void testSessionIsInitializedWhenMessagesAreStoredAgain() throws Exception
++    {
++        // Setup test fixture.
++        stored.add(offlineMessage("1"));
++        afterRead = () -> stored.add(offlineMessage("1"));
++
++        // Execute system under test.
++        messageStrategy.initialize(session);
++
++        // Verify results.
++        assertTrue(initialized.get());
++        assertEquals(1, stored.size());
++    }
++
++    /**
++     * Asserts that messages remain stored when the session does not accept these.
++     */
++    @Test
++    public void testMessagesRemainStoredWhenSessionDoesNotAcceptThem() throws Exception
++    {
++        // Setup test fixture.
++        stored.add(offlineMessage("1"));
++        when(session.canFloodOfflineMessages()).thenReturn(false);
++
++        // Execute system under test.
++        messageStrategy.initialize(session);
++
++        // Verify results.
++        assertTrue(initialized.get());
++        assertEquals(List.of(), delivered);
++        assertEquals(1, stored.size());
++    }
++
++    /**
++     * Asserts that a message for which no session was found is delivered, instead of stored, when the recipient became
 +     * available in the meantime.
 +     */
 +    @Test
 +    public void testMessageIsDeliveredWhenRecipientBecameAvailable() throws Exception
 +    {
 +        // Setup test fixture.
-+        when(session.isInitialized()).thenReturn(false);
-+        doAnswer(invocation -> when(session.isInitialized()).thenReturn(true)).when(messageStrategy).storeOffline(any());
++        initialized.set(true);
 +        final MessageRouter router = new MessageRouter();
 +        router.initialize(xmppServer);
-+        final Message message = createMessage();
 +
 +        // Execute system under test.
-+        router.routingFailed(message.getTo(), message);
++        router.routingFailed(USER.asBareJID(), message("1"));
 +
 +        // Verify results.
-+        final InOrder order = inOrder(messageStrategy);
-+        order.verify(messageStrategy).storeOffline(message);
-+        order.verify(messageStrategy).deliverStoredMessages(session);
++        assertEquals(List.of("1"), delivered);
++        assertEquals(0, stored.size());
 +    }
 +
 +    /**
-+     * Asserts that a message remains stored when the recipient did not become available.
++     * Asserts that a message is stored when the recipient is not available, or has a negative priority.
 +     */
 +    @Test
-+    public void testMessageRemainsStoredWhenRecipientIsNotAvailable() throws Exception
++    public void testMessageIsStoredWhenRecipientIsNotAvailable() throws Exception
 +    {
 +        // Setup test fixture.
-+        when(session.isInitialized()).thenReturn(false);
 +        final MessageRouter router = new MessageRouter();
 +        router.initialize(xmppServer);
-+        final Message message = createMessage();
 +
 +        // Execute system under test.
-+        router.routingFailed(message.getTo(), message);
++        router.routingFailed(USER.asBareJID(), message("1"));
++        initialized.set(true);
++        final Presence presence = new Presence();
++        presence.setPriority(-1);
++        when(session.getPresence()).thenReturn(presence);
++        router.routingFailed(USER.asBareJID(), message("2"));
 +
 +        // Verify results.
-+        verify(messageStrategy).storeOffline(message);
-+        verify(messageStrategy, never()).deliverStoredMessages(any());
++        assertEquals(List.of(), delivered);
++        assertEquals(2, stored.size());
 +    }
 +
-+    private static Message createMessage()
++    private static Message message(final String id)
 +    {
 +        final Message message = new Message();
++        message.setID(id);
 +        message.setType(Message.Type.chat);
 +        message.setFrom(new JID("jane", Fixtures.XMPP_DOMAIN, "res"));
 +        message.setTo(USER.asBareJID());
 +        message.setBody("test");
 +        return message;
++    }
++
++    private static OfflineMessage offlineMessage(final String id)
++    {
++        return new OfflineMessage(new Date(), message(id).getElement());
 +    }
 +}
 diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/OfflineMessageStoreConcurrencyTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/OfflineMessageStoreConcurrencyTest.java
