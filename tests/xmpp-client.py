@@ -4208,7 +4208,7 @@ def late(host, port, jid, password, sender, sender_password, rounds, before=0):
     s = Session(host, port, sender, sender_password)
     come_online(s)
     s.drain(1)
-    first = next_login = lost = twice = disorder = 0
+    first = next_login = lost = kept = twice = disorder = 0
     rounds, before = int(rounds), int(before)
     for i in range(rounds):
         tag = "late%d-%d" % (i, before)
@@ -4230,17 +4230,24 @@ def late(host, port, jid, password, sender, sender_password, rounds, before=0):
         again = Session(host, port, jid, password)
         come_online(again)
         again.drain(1)
-        again.s.close()
         after = numbers(again.events, tag)
+        gone = want - set(got) - set(after)
+        if gone:
+            again.events.clear()
+            again.ask("<query xmlns='%s'><set xmlns='http://jabber.org/protocol/rsm'><max>500</max><before/></set></query>" % NS_MAM, "set", jid)
+            kept += len(gone & set(numbers([m for el in again.events for m in el.iter(q(NS_CLIENT, "message")) if m is not el], tag)))
+        again.s.close()
         first += len(set(got))
         next_login += len(set(after) - set(got))
-        lost += len(want - set(got) - set(after))
+        lost += len(gone)
         twice += len(got + after) - len(set(got + after))
         disorder += sum(a > b for a, b in zip(got, got[1:]))
         s.drain(0)
     s.s.close()
     print("late: %d written, %d at once, %d at the next login, %d lost, %d twice, %d out of order"
           % (rounds * (before + 4), first, next_login, lost, twice, disorder), flush=True)
+    if lost:
+        print("of the lost, in the archive: %d" % kept, flush=True)
 
 
 def handover(host, port, jid, password, sender, sender_password, many=1000):
@@ -4250,6 +4257,7 @@ def handover(host, port, jid, password, sender, sender_password, many=1000):
     come_online(s)
 
     def leave(tag, n):
+        time.sleep(1)   # the server has seen the last session's end
         chat(s, jid, tag, range(n), 100)
         s.ask("<ping xmlns='urn:xmpp:ping'/>")
 
@@ -4265,12 +4273,14 @@ def handover(host, port, jid, password, sender, sender_password, many=1000):
 
     leave("own", 3)
     c = Session(host, port, jid, password)
-    c.ask("<query xmlns='http://jabber.org/protocol/disco#info' node='http://jabber.org/protocol/offline'/>", to=jid)
+    n = next(v.text for f in c.ask("<query xmlns='http://jabber.org/protocol/disco#info' node='http://jabber.org/protocol/offline'/>", to=jid)
+             .iter("{jabber:x:data}field") if f.get("var") == "number_of_messages" for v in f.iter("{jabber:x:data}value"))
+    print("asks for them itself: %s wait" % n, flush=True)
     come_online(c)
     c.drain(1)
-    leave("live", 1)
+    chat(s, jid, "live", [0])
     c.drain(1.5)
-    print("asks itself: sent %d of the store, live %d, kept %s" % (
+    print("asks for them itself: sent %d of the store, live %d, kept %s" % (
         len(numbers(c.events, "own")), len(numbers(c.events, "live")), stored(host, port, jid, password)), flush=True)
     c.s.close()
     time.sleep(1)
