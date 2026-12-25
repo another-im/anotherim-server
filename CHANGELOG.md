@@ -22,7 +22,8 @@ takes this line.
   shows that line alone, and it had no link.
 - **Prosody: no push is lost while the push service is away** or still starting. A message rings the phone when it is back
   within two minutes, a call within one. Before, that notice was lost.
-- **Prosody: a mention in a group room (MUX) rings** somebody who is signed out. Before, it never did.
+- **Prosody: a mention in a group room (MUX) rings** a member who asked for mentions alone, also after signing out. Before,
+  it never did.
 - Prosody: if reloading the guests' module fails, the guests who are in are signed out. Before, they stayed without their
   limits.
 - Said in the documentation now: turning Telegram on or off starts ejabberd anew, since the gateway's ports are published

@@ -83,8 +83,8 @@ make env DOMAIN=<domain> IP=<address> ROOMS=mux      # before the first make up
 | the server's own rooms on ejabberd | our apps always, unless the room's owner forbids subscriptions; others while their session lives or is held |
 | the server's own rooms on Prosody and Openfire | while the session lives or is held ([servers.md](servers.md)) |
 
-In a MUX room set to "mentions only", a message that names somebody rings
-their phone, also after signing out.
+On ejabberd and Prosody, a member who joined MUX its own way and asked for
+mentions only is rung when a message names them, also after signing out.
 
 ## Options of MUX
 
