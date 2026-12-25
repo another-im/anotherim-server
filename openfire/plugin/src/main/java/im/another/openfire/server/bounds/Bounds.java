@@ -12,49 +12,67 @@ import java.nio.charset.StandardCharsets;
 /**
  * The most bytes, elements (and as many attributes) and levels of a message or a presence; 0 is no limit. Every
  * element counts, the stanza too, which is level 1. The size is the stanza's as XML, whatever wraps the message; but a
- * pubsub event is held to all but the size where it is the content (no body and nothing encrypted beside it), the size
+ * pubsub event is held to what is published, twice the elements and no size (a sticker pack), where it is the content
+ * (no body and nothing encrypted beside it), the size
  * of MUC/Sub's event and of a carbon is that of the message inside, and in these the rest, what is beside the content,
  * is held to the size too.
  */
-record Bounds(int size, int elements, int depth) {
+record Bounds(int size, int elements, int published, int depth) {
     private static final String EVENT = "http://jabber.org/protocol/pubsub#event";
     private static final String CARBONS = "urn:xmpp:carbons:2";
 
     static Bounds current() {
-        return new Bounds(Settings.number("bounds.size", 262144), Settings.number("bounds.elements", 4096),
-            Settings.number("bounds.depth", 64));
+        return of(Settings.number("bounds.size", 262144), Settings.number("bounds.elements", 4096), Settings.number("bounds.depth", 64));
+    }
+
+    static Bounds of(int size, int elements, int depth) {
+        return new Bounds(size, elements, (int) Math.min(Integer.MAX_VALUE - 64, 2L * elements), depth);
     }
 
     /** What another server and a component may send: a room there adds its own to a member's message. */
     Bounds withMargin() {
-        return new Bounds(size == 0 ? 0 : size + 4096, elements == 0 ? 0 : elements + 64, depth == 0 ? 0 : depth + 8);
+        return new Bounds(size == 0 ? 0 : size + 4096, elements == 0 ? 0 : elements + 64, elements == 0 ? 0 : published + 64,
+            depth == 0 ? 0 : depth + 8);
     }
 
     /** Which bound STANZA is past, or null. */
     String past(Element stanza) {
-        String past = pastStructure(stanza);
+        String past = new Count(isEvent(stanza) ? published : elements).past(stanza, 1);
         return past != null || size == 0 || fits(stanza) ? past : "too large";
     }
 
-    /** The same but for the size. */
-    String pastStructure(Element stanza) {
-        return new Count().past(stanza, 1);
+    /** The same of an iq that publishes to a node: twice the elements, any size. */
+    String pastPublishing(Element iq) {
+        return new Count(published).past(iq, 1);
+    }
+
+    private static boolean isEvent(Element stanza) {
+        if (!"message".equals(stanza.getName()) || isPlain(stanza) || carbon(stanza) != null) {
+            return false;
+        }
+        Element event = child(stanza, "event", EVENT);
+        return event != null && delivered(event) == null;
     }
 
     /** One pass over the elements, which ends at the bound. */
     private final class Count {
+        private final int most;
         private int counted;
         private int attributes;
+
+        Count(int most) {
+            this.most = most;
+        }
 
         String past(Element element, int level) {
             if (depth > 0 && level > depth) {
                 return "nested too deeply";
             }
-            if (elements > 0 && ++counted > elements) {
+            if (most > 0 && ++counted > most) {
                 return "too many elements";
             }
             attributes += element.attributeCount();
-            if (elements > 0 && attributes > elements) {
+            if (most > 0 && attributes > most) {
                 return "too many attributes";
             }
             for (Element child : element.elements()) {

@@ -117,8 +117,8 @@ message is too large"), and nobody else gets it. 0 is no limit.
   bytes, 64 elements, 8 levels.
 - A presence is held to the same and dropped, a stranger's request for a
   subscription too. What is published to a node (an avatar, bookmarks, a
-  sticker pack) is held to the elements and levels; at nine
-  elements a sticker about 450 fit into a pack.
+  sticker pack) is held to the levels and to twice the elements, not to the
+  bytes.
 - Not held to it: any other request (iq), files, and what is in an archive
   already.
 - The connection stays, unless its own limit is reached first. On ejabberd and

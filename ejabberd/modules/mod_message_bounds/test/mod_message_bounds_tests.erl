@@ -122,11 +122,17 @@ devices() ->
     Keys = [#xmlel{name = <<"key">>, attrs = [{<<"rid">>, integer_to_binary(2147480000 + I)}], children = [text(132)]}
 	    || I <- lists:seq(1, 2000)],
     Msg = msg([el(<<"encrypted">>, <<"eu.siacs.conversations.axolotl">>, [el(<<"header">>, Keys), el(<<"payload">>, [text(100)])])]),
-    ?assertEqual(ok, mod_message_bounds:check(message, xmpp:encode(Msg), [infinity, 4096, 64])),
+    ?assertEqual(ok, mod_message_bounds:check(message, xmpp:encode(Msg), [infinity, {4096, 0}, 64])),
     ?debugFmt("an OMEMO message to 2000 devices: ~b bytes", [bytes(Msg)]).
 
 event(Item) -> el(<<"event">>, ?NS_PUBSUB_EVENT, [#xmlel{name = <<"items">>, attrs = [{<<"node">>, <<"n">>}], children = [el(<<"item">>, Item)]}]).
 large() -> el(<<"pack">>, <<"test">>, [text(300000)]).
+
+%% As a client publishes it: nine elements a sticker.
+pack(N) ->
+    Sticker = el(<<"item">>, [el(<<"file">>, <<"urn:xmpp:file:metadata:0">>, [el(T, [text(10)]) || T <- [<<"media-type">>, <<"desc">>, <<"size">>, <<"dimensions">>, <<"hash">>]]),
+			      el(<<"sources">>, <<"urn:xmpp:sfs:0">>, [el(<<"url-data">>, <<"http://jabber.org/protocol/url-data">>, [])])]),
+    el(<<"pack">>, <<"urn:xmpp:stickers:0">>, lists:duplicate(N, Sticker)).
 
 event() ->
     ?assertEqual(pass, judge(msg([event([large()])]))),
@@ -134,7 +140,15 @@ event() ->
     ?assertEqual(refused, judge(msg([event([large()]), el(<<"encrypted">>, <<"urn:xmpp:omemo:2">>, [])]))),
     ?assertEqual(refused, judge(msg([event([]), large()]))),
     ?assertEqual(refused, judge(msg([el(<<"event">>, <<"test">>, [large()])]))),
-    ?assertEqual(refused, judge(msg([event([el(<<"a">>, []) || _ <- lists:seq(1, 4096)])]))),
+    %% twice the elements, a pack of 512 stickers and more: message, event, items and item, and the rest
+    Many = fun(N) -> [el(<<"a">>, []) || _ <- lists:seq(1, N)] end,
+    ?assertEqual(pass, judge(msg([event([pack(512)])]))),
+    ?assertEqual(pass, judge(msg([event(Many(8188))]))),
+    ?assertEqual(refused, judge(msg([event(Many(8189))]))),
+    ?assertEqual(pass, others(msg([event(Many(8188 + 64))]))),
+    ?assertEqual(refused, others(msg([event(Many(8189 + 64))]))),
+    ?assertEqual(refused, judge(msg([event(Many(4200)), el(<<"body">>, [text(2)])]))),
+    ?assertEqual(refused, judge(msg([event([el(<<"message">>, ?NS_CLIENT, Many(4200))])]))),
     ?assertEqual(refused, judge(msg([event([hd((deep(63))#message.sub_els)])]))).
 
 mucsub() ->
@@ -195,21 +209,22 @@ publish() ->
     Many = fun(N) -> [el(<<"a">>, []) || _ <- lists:seq(1, N)] end,
     [Deep] = (deep(64))#message.sub_els,		% 63 levels of its own
     Publish = fun(Els) -> IQ(set, [Pubsub(<<"publish">>, Els)]) end,
-    ?assertEqual(pass, judge(Publish(Many(4092)))),
-    ?assertEqual(refused, judge(Publish(Many(4093)))),
+    ?assertEqual(pass, judge(Publish([pack(512)]))),
+    ?assertEqual(pass, judge(Publish(Many(8188)))),
+    ?assertEqual(refused, judge(Publish(Many(8189)))),
     ?assertEqual(refused, judge(Publish([Deep]))),
     ?assertEqual(pass, judge(Publish([large()]))),
-    ?assertEqual(pass, others(Publish(Many(4093)))),
-    ?assertEqual(refused, others(Publish(Many(4093 + 64)))),
+    ?assertEqual(pass, others(Publish(Many(8188 + 64)))),
+    ?assertEqual(refused, others(Publish(Many(8189 + 64)))),
     %% a component's as the user (XEP-0356)
-    Inner = #xmlel{name = <<"iq">>, attrs = [{<<"xmlns">>, ?NS_CLIENT}, {<<"type">>, <<"set">>}], children = [Pubsub(<<"publish">>, Many(4200))]},
+    Inner = #xmlel{name = <<"iq">>, attrs = [{<<"xmlns">>, ?NS_CLIENT}, {<<"type">>, <<"set">>}], children = [Pubsub(<<"publish">>, Many(8300))]},
     ?assertEqual(refused, others(IQ(set, [el(<<"privileged_iq">>, <<"urn:xmpp:privilege:2">>, [Inner])]))),
-    [?assertEqual(pass, judge(M)) || M <- [IQ(get, [Pubsub(<<"publish">>, Many(4200))]), IQ(set, [Pubsub(<<"retract">>, Many(4200))]),
+    [?assertEqual(pass, judge(M)) || M <- [IQ(get, [Pubsub(<<"publish">>, Many(8300))]), IQ(set, [Pubsub(<<"retract">>, Many(8300))]),
 					  IQ(set, [el(<<"query">>, <<"test">>, Many(4200))]), IQ(result, [])]],
     %% the answer
     ejabberd_router:register_route(<<"peer.example">>, ?HOST),
     Peer = jid:make(<<"eve">>, <<"peer.example">>, <<"r">>),
-    {stop, {drop, st}} = mod_message_bounds:s2s_receive_packet({(Publish(Many(4200)))#iq{from = Peer}, st}),
+    {stop, {drop, st}} = mod_message_bounds:s2s_receive_packet({(Publish(Many(8300)))#iq{from = Peer}, st}),
     Err = receive {route, E} -> E after 5000 -> none end,
     ejabberd_router:unregister_route(<<"peer.example">>),
     ?assertMatch(#iq{type = error, id = <<"i1">>, to = Peer}, Err),

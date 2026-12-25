@@ -568,9 +568,10 @@ is nested deeper than max_depth levels is refused: its sender gets
 <policy-violation/> "The message is too large", nobody else gets it, and it is
 not archived. Another server and a component may send a little more (4096
 bytes, 64 elements, 8 levels). A presence is held to the same and dropped; what
-is published to a node is held to the elements and levels.
+is published to a node, and the event it becomes, is held to the levels and to
+twice the elements.
 
-Not held to it: any other iq, the size of a pubsub event without a body, and
+Not held to it: any other iq, and
 what another server'"'"'s archive sends to who asked it.
 
 The stream stays, unless its own limit is reached first: a listener'"'"'s

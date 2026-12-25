@@ -24,8 +24,8 @@ import java.util.Set;
 /**
  * Refuses a message past the bounds where it comes in, from a client, another server or an external component; those
  * two have a margin. Its sender gets policy-violation with nothing of the message in it; an error is dropped without an
- * answer. The same holds for a presence, which is dropped (Openfire tells a client of its own), and, but for the size,
- * for an iq that publishes to a node, since it becomes a message to others.
+ * answer. The same holds for a presence, which is dropped (Openfire tells a client of its own), and, with twice the
+ * elements and any size, for an iq that publishes to a node, since it becomes a message to others.
  *
  * What the server makes itself (its rooms' messages, personal events, archive results) is not looked at. What an
  * archive elsewhere sends to who asked it (XEP-0313) is not refused: a result, alone or with hints not to keep it, from
@@ -63,7 +63,7 @@ class Gate implements PacketInterceptor {
         String past;
         try {
             Bounds bounds = source == Source.CLIENT ? Bounds.current() : Bounds.current().withMargin();
-            past = publish ? bounds.pastStructure(packet.getElement()) : bounds.past(packet.getElement());
+            past = publish ? bounds.pastPublishing(packet.getElement()) : bounds.past(packet.getElement());
         } catch (RuntimeException | StackOverflowError e) {
             // caught here: Openfire would log the stanza with it, and let it through
             past = "it cannot be read (" + e.getClass().getSimpleName() + ")";

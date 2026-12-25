@@ -44,6 +44,7 @@ def fill(kind, amount, head):
 # just under and just over, a client's and the others'. A client's bytes over
 # are so many that the sender's address, which the server adds, takes them past
 # the bound: as sent they are just within the stream's limit, the same number.
+# (what is published, and its event, may have twice the elements)
 CLIENTS = {"elements": (4096, 4097), "depth": (64, 65), "size": (261500, 262124)}
 OTHERS = {"elements": (4160, 4161), "depth": (72, 73), "size": (265500, 266400)}
 
@@ -201,7 +202,9 @@ def main(host, port, domain, peerhost, peer, component, secret, mux=None):
               + many + "</message></forwarded></result>")
     store, room_, full, bare = "<store xmlns='urn:xmpp:hints'/>", "room@" + component, bob.s.bound, "bob@" + domain
     for name, from_, to, xml in (
-            ("event", component, full, event), ("event-body", component, full, event + "<body>event-body-over</body>"),
+            ("event", component, full, event), ("event-pack", component, full, event.replace(large, "<p xmlns='urn:test'>%s</p>" % ("<a/>" * 4608))),
+            ("event-many", component, full, event.replace(large, "<p xmlns='urn:test'>%s</p>" % ("<a/>" * 8300))),
+            ("event-body", component, full, event + "<body>event-body-over</body>"),
             ("result", room_, full, result % "result"), ("result-resource", room_ + "/x", full, result % "result-resource"),
             ("result-bare", room_, bare, result % "result-bare"), ("result-store", room_, full, result % "result-store" + store),
             ("result-subject", room_, full, result % "result-subject" + "<subject>s</subject>"),
@@ -220,8 +223,8 @@ def main(host, port, domain, peerhost, peer, component, secret, mux=None):
         inner = "<a/>" * (amount - 5) if kind == "elements" else "<a>" * (amount - 5) + "</a>" * (amount - 5)
         r = ann.ask(head % inner, "set", "ann@" + domain)
         return "result" if x.outcome(r) == "result" else error(r, True)
-    for kind in ("elements", "depth"):
-        say("publish %s: under %s, over %s" % (kind, publish(kind, CLIENTS[kind][0]), publish(kind, CLIENTS[kind][1])))
+    for kind, amounts in (("elements", (8192, 8193)), ("depth", CLIENTS["depth"])):
+        say("publish %s: under %s, over %s" % (kind, publish(kind, amounts[0]), publish(kind, amounts[1])))
     r = ann.ask("<query xmlns='jabber:iq:private'><b xmlns='urn:test:private'>%s</b></query>" % many, "set", "ann@" + domain)
     say("another iq: %s" % x.outcome(r))
 

@@ -161,9 +161,8 @@ A message from a client, another server or a component that is larger than
 deeper than 64 levels is refused: its sender gets `policy-violation`, nobody
 else gets it, and it is not archived. Another server and a component may send a
 little more (4096 bytes, 64 elements, 8 levels). A presence is held to the same
-and dropped; what is published to a node is held to the elements and levels.
-Not held to it: any other iq, the size of a pubsub event without a body, and
-what another server's archive sends to who asked it.
+and dropped; what is published to a node, and the event it becomes, is held to
+the levels and to twice the elements. Not held to it: any other iq, and what another server's archive sends to who asked it.
 
 The connection stays, unless Prosody's own `c2s_stanza_size_limit` is reached
 first, which is for every stanza and the same 256 KiB by default.

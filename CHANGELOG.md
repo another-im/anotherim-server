@@ -31,8 +31,8 @@ takes this line.
   there; and after the first `make up`, `ejabberdctl started` waits until the administrator's account can be made.
 - **A limit on the size and structure of a message.** One from a client, another server or a component that is larger than
   256 KiB, has more than 4096 elements or is nested deeper than 64 levels is refused to its sender (`policy-violation`)
-  before it is stored or passed on. A presence past it is dropped; what is published to a node is held to the elements and
-  the levels. On all three servers, with Openfire the image's main, not the released 5.1.2. The three numbers are settings
+  before it is stored or passed on. A presence past it is dropped; what is published to a node is held to twice the
+  elements and to the levels. On all three servers, with Openfire the image's main, not the released 5.1.2. The three numbers are settings
   ([docs/settings.md](docs/settings.md), "The size of a message", which also says what is not held to them). On an
   ejabberd or a Prosody of your own: `ejabberd-mod-message-bounds`, and `message_bounds` in our Prosody package.
 - MUX's default line, `mux:0.3`, is at 0.3.4.

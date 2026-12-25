@@ -101,7 +101,22 @@ eq("one with a body beside it", judge(message():add_child(event(large())):tag("b
 eq("one with something encrypted", judge(message():add_child(event(large())):tag("encrypted", { xmlns = "urn:xmpp:omemo:2" }):up()), "refused");
 eq("a small one with something large beside it", judge(message():add_child(event(large(1))):add_child(large())), "refused");
 eq("an event of another namespace", judge(message():tag("event", { xmlns = "test" }):add_child(large()):reset()), "refused");
-eq("an event of too many elements", judge(message():add_child(event(many(4096)))), "refused");
+-- twice the elements, a pack of 512 stickers and more: message, event, items and item, and the rest
+local function pack(n)   -- as a client publishes it: nine elements a sticker
+	local p = st.stanza("pack", { xmlns = "urn:xmpp:stickers:0" });
+	for _ = 1, n do
+		p:tag("item"):tag("file", { xmlns = "urn:xmpp:file:metadata:0" }):text_tag("media-type", "image/webp"):text_tag("desc", "d")
+			:text_tag("size", "1"):text_tag("dimensions", "1x1"):text_tag("hash", "h", { xmlns = "urn:xmpp:hashes:2", algo = "sha-256" }):up()
+			:tag("sources", { xmlns = "urn:xmpp:sfs:0" }):tag("url-data", { xmlns = "http://jabber.org/protocol/url-data", target = "u" }):up():up():up();
+	end
+	return p;
+end
+local function other(n) local b = st.stanza("b", { xmlns = "test" }); for _ = 2, n do b:tag("a"):up() end return b end
+eq("an event of 512 stickers", judge(message():add_child(event(pack(512)))), "pass");
+eq("of 8192 elements", judge(message():add_child(event(other(8188)))) .. " " .. judge(message():add_child(event(other(8189)))), "pass refused");
+eq("others: of 8256", others(message():add_child(event(other(8252)))) .. " " .. others(message():add_child(event(other(8253)))), "pass refused");
+eq("of 4200 with a body beside it", judge(message():add_child(event(other(4200))):text_tag("body", "b")), "refused");
+eq("MUC/Sub's of 4200", judge(message():add_child(event(inner(many(4200))))), "refused");
 eq("an event nested too deeply", judge(message():add_child(event(deep(61)))), "refused");
 eq("MUC/Sub's event with a message that fits", judge(message():add_child(event(inner(sized(262000))))), "pass");
 eq("with one that does not", judge(message():add_child(event(inner(sized(262200))))), "refused");
@@ -156,15 +171,16 @@ local function iq(type, name, payload)
 	return st.iq({ type = type, id = "i1", from = "ann@peer.test/p", to = "bob@" .. HOST })
 		:tag("pubsub", { xmlns = "http://jabber.org/protocol/pubsub" }):tag(name, { node = "n" }):tag("item"):add_child(payload):reset();
 end
-eq("a publish of 4096 elements", judge(iq("set", "publish", many(4092))) .. " " .. judge(iq("set", "publish", many(4093))), "pass refused");
-eq("others: of 4160", others(iq("set", "publish", many(4156))) .. " " .. others(iq("set", "publish", many(4157))), "pass refused");
+eq("a publish of 512 stickers", judge(iq("set", "publish", pack(512))), "pass");
+eq("a publish of 8192 elements", judge(iq("set", "publish", many(8188))) .. " " .. judge(iq("set", "publish", many(8189))), "pass refused");
+eq("others: of 8256", others(iq("set", "publish", many(8252))) .. " " .. others(iq("set", "publish", many(8253))), "pass refused");
 eq("of 64 levels", judge(iq("set", "publish", deep(60))) .. " " .. judge(iq("set", "publish", deep(61))), "pass refused");
 eq("of any size", judge(iq("set", "publish", large())), "pass");
-eq("a retract", judge(iq("set", "retract", many(4200))), "pass");
-eq("a get", judge(iq("get", "publish", many(4200))), "pass");
+eq("a retract", judge(iq("set", "retract", many(8300))), "pass");
+eq("a get", judge(iq("get", "publish", many(8300))), "pass");
 eq("a component's as the user", others(st.iq({ type = "set", id = "i1", from = "gw." .. HOST, to = "bob@" .. HOST })
-	:tag("privileged_iq", { xmlns = "urn:xmpp:privilege:2" }):add_child(iq("set", "publish", many(4200))):reset()), "refused");
-ask(HOST .. " iq/bare", server, iq("set", "publish", many(4200)));
+	:tag("privileged_iq", { xmlns = "urn:xmpp:privilege:2" }):add_child(iq("set", "publish", many(8300))):reset()), "refused");
+ask(HOST .. " iq/bare", server, iq("set", "publish", many(8300)));
 eq("its answer", sent[1] and table.concat({ sent[1].name, sent[1].attr.type, sent[1].attr.to, sent[1].attr.id, #sent[1].tags,
 	table.concat({ sent[1]:get_error() }, " ", 1, 3) }, " "), "iq error ann@peer.test/p i1 1 modify policy-violation The message is too large");
 for _, type in ipairs({ "subscribe", "available" }) do

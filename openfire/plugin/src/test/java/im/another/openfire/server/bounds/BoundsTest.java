@@ -32,7 +32,7 @@ import static org.mockito.Mockito.*;
 
 /** mod_message_bounds_tests.erl's cases: just under and just over each bound, and who is asked. */
 class BoundsTest {
-    private static final Bounds DEFAULT = new Bounds(262144, 4096, 64);
+    private static final Bounds DEFAULT = Bounds.of(262144, 4096, 64);
     private static final String LARGE = "<pack xmlns='test'>" + "a".repeat(300000) + "</pack>";
 
     private final Props props = new Props();
@@ -123,7 +123,7 @@ class BoundsTest {
 
     @Test
     void zeroIsNoLimit() {
-        Bounds none = new Bounds(0, 0, 0);
+        Bounds none = Bounds.of(0, 0, 0);
         for (Element message : new Element[] {sized(262200), many(4097), deep(65)}) {
             assertNull(none.past(message));
         }
@@ -133,9 +133,17 @@ class BoundsTest {
     void theSettings() {
         assertEquals(DEFAULT, Bounds.current());
         props.set("plugin.anotherim.bounds.size", 2000).set("plugin.anotherim.bounds.elements", 0).set("plugin.anotherim.bounds.depth", 5);
-        assertEquals(new Bounds(2000, 0, 5), Bounds.current());
+        assertEquals(Bounds.of(2000, 0, 5), Bounds.current());
         assertNull(Bounds.current().past(sized(2000)));
         assertNotNull(Bounds.current().past(sized(2001)));
+    }
+
+    /** As a client publishes it: nine elements a sticker. */
+    private static String pack(int stickers) {
+        return "<pack xmlns='urn:xmpp:stickers:0'>" + ("<item><file xmlns='urn:xmpp:file:metadata:0'><media-type>image/webp</media-type>"
+            + "<desc>d</desc><size>1</size><dimensions>1x1</dimensions><hash xmlns='urn:xmpp:hashes:2' algo='sha-256'>h</hash></file>"
+            + "<sources xmlns='urn:xmpp:sfs:0'><url-data xmlns='http://jabber.org/protocol/url-data' target='u'/></sources></item>").repeat(stickers)
+            + "</pack>";
     }
 
     @Test
@@ -145,7 +153,14 @@ class BoundsTest {
         refused("too large", message(event(LARGE) + "<encrypted xmlns='urn:xmpp:omemo:2'/>"));
         refused("too large", message(event("") + LARGE));
         refused("too large", message("<event xmlns='test'>" + LARGE + "</event>"));
-        refused("too many elements", message(event("<a/>".repeat(4096))));
+        // twice the elements, a pack of 512 stickers and more: message, event, items and item, and the rest
+        passes(message(event(pack(512))));
+        passes(message(event("<a/>".repeat(8188))));
+        refused("too many elements", message(event("<a/>".repeat(8189))));
+        assertNull(DEFAULT.withMargin().past(message(event("<a/>".repeat(8252)))));
+        assertNotNull(DEFAULT.withMargin().past(message(event("<a/>".repeat(8253)))));
+        refused("too many elements", message(event("<a/>".repeat(4200)) + "<body/>"));
+        refused("too many elements", message(event(inner(many(4200)))));
         refused("nested too deeply", message(event("<a>".repeat(61) + "</a>".repeat(61))));
     }
 
@@ -176,8 +191,8 @@ class BoundsTest {
     @Test
     void theMarginOfAnotherServerAndAComponent() {
         Bounds more = DEFAULT.withMargin();
-        assertEquals(new Bounds(262144 + 4096, 4096 + 64, 64 + 8), more);
-        assertEquals(new Bounds(0, 0, 0), new Bounds(0, 0, 0).withMargin());
+        assertEquals(new Bounds(262144 + 4096, 4096 + 64, 8192 + 64, 64 + 8), more);
+        assertEquals(Bounds.of(0, 0, 0), Bounds.of(0, 0, 0).withMargin());
         assertNull(more.past(many(4160)));
         assertNotNull(more.past(many(4161)));
         assertNull(more.past(deep(72)));
@@ -263,17 +278,18 @@ class BoundsTest {
     @Test
     void anIqThatPublishes() {
         String ann = "ann@home.test/phone", eve = "eve@peer.test/x";
-        assertTrue(taken(publish("set", "publish", ann, "<a/>".repeat(4092)), null));
-        assertFalse(taken(publish("set", "publish", ann, "<a/>".repeat(4093)), null));
+        assertTrue(taken(publish("set", "publish", ann, pack(512)), null));
+        assertTrue(taken(publish("set", "publish", ann, "<a/>".repeat(8188)), null));
+        assertFalse(taken(publish("set", "publish", ann, "<a/>".repeat(8189)), null));
         assertTrue(taken(publish("set", "publish", ann, "<a>".repeat(60) + "</a>".repeat(60)), null));
         assertFalse(taken(publish("set", "publish", ann, "<a>".repeat(61) + "</a>".repeat(61)), null));
         assertTrue(taken(publish("set", "publish", ann, LARGE), null));
-        assertTrue(taken(publish("set", "publish", eve, "<a/>".repeat(4156)), null));
-        assertFalse(taken(publish("set", "publish", eve, "<a/>".repeat(4157)), null));
-        assertTrue(taken(publish("set", "retract", ann, "<a/>".repeat(4200)), null));
-        assertTrue(taken(publish("get", "publish", ann, "<a/>".repeat(4200)), null));
+        assertTrue(taken(publish("set", "publish", eve, "<a/>".repeat(8252)), null));
+        assertFalse(taken(publish("set", "publish", eve, "<a/>".repeat(8253)), null));
+        assertTrue(taken(publish("set", "retract", ann, "<a/>".repeat(8300)), null));
+        assertTrue(taken(publish("get", "publish", ann, "<a/>".repeat(8300)), null));
         assertFalse(taken(new IQ(xml("<iq type='set' id='1' from='mux.home.test' to='ann@home.test'><privileged_iq xmlns='urn:xmpp:privilege:2'>"
-            + publish("set", "publish", ann, "<a/>".repeat(4200)).toXML() + "</privileged_iq></iq>")), null));
+            + publish("set", "publish", ann, "<a/>".repeat(8300)).toXML() + "</privileged_iq></iq>")), null));
     }
 
     /** With a session Openfire answers with the error and what the iq held, which is emptied; without one the gate does. */
@@ -285,11 +301,11 @@ class BoundsTest {
 
     @Test
     void theAnswerToAnIq() {
-        IQ iq = publish("set", "publish", "ann@home.test/phone", "<a/>".repeat(4200));
+        IQ iq = publish("set", "publish", "ann@home.test/phone", "<a/>".repeat(8300));
         assertFalse(taken(iq, mock(LocalClientSession.class)));
         verifyNoInteractions(iqs);
         assertTrue(iq.getChildElement().elements().isEmpty());
-        assertFalse(taken(publish("set", "publish", "eve@peer.test/x", "<a/>".repeat(4200)), null));
+        assertFalse(taken(publish("set", "publish", "eve@peer.test/x", "<a/>".repeat(8300)), null));
         ArgumentCaptor<IQ> sent = ArgumentCaptor.forClass(IQ.class);
         verify(iqs).route(sent.capture());
         IQ error = sent.getValue();

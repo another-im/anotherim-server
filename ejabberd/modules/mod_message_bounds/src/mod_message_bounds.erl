@@ -10,8 +10,8 @@
 %%%
 %%%   - a <presence/>, which is dropped without an answer;
 %%%   - an iq that publishes to a node (XEP-0060, a component's as the user by
-%%%     XEP-0356 too), which becomes a message to others: its elements,
-%%%     attributes and depth, not its size.
+%%%     XEP-0356 too), which becomes a message to others: its depth and
+%%%     twice the elements and attributes (a sticker pack), not its size.
 %%%
 %%% It is looked at where it comes in (user_send_packet, s2s_receive_packet,
 %%% component_send_packet), before the archive, the offline store, carbons,
@@ -24,7 +24,7 @@
 %%% the stanza's as XML, with the from the server stamps, whatever wraps the
 %%% message; but
 %%%
-%%%   - a pubsub event is held to all but the size where it is the content:
+%%%   - a pubsub event is held to what is published where it is the content:
 %%%     no <body/> and no <encrypted/> beside it;
 %%%   - the size of MUC/Sub's event and of a carbon is that of the message
 %%%     inside;
@@ -155,9 +155,10 @@ publishes(#xmlel{children = Els}) ->
 
 bounds(Host, Source) ->
     Opts = gen_mod:get_module_opts(Host, ?MODULE),
-    More = fun(_, _) when Source == client -> 0; (_, N) -> N end,
-    [bound(gen_mod:get_opt(Opt, Opts), More(Opt, N))
-     || {Opt, N} <- [{max_size, ?MORE_SIZE}, {max_elements, ?MORE_ELEMENTS}, {max_depth, ?MORE_DEPTH}]].
+    More = fun(_) when Source == client -> 0; (N) -> N end,
+    Elements = case gen_mod:get_opt(max_elements, Opts) of 0 -> infinity; Most -> {Most, More(?MORE_ELEMENTS)} end,
+    [bound(gen_mod:get_opt(max_size, Opts), More(?MORE_SIZE)), Elements,
+     bound(gen_mod:get_opt(max_depth, Opts), More(?MORE_DEPTH))].
 
 log(Pkt, Why) ->
     case log_line(erlang:system_time(second) div 60) of
@@ -220,7 +221,7 @@ no_store(#message{sub_els = Els} = Msg) ->
 %% ok, or which bound the stanza is past. One pass over the elements, which
 %% ends at the bound.
 check(Kind, El, [Size, Elements, Depth]) ->
-    try count([El], 1, {0, 0}, Elements, Depth) of
+    try count([El], 1, {0, 0}, elements(Kind, El, Elements), Depth) of
 	_ ->
 	    case Size == infinity orelse Kind == publish orelse size_of(El) =< Size
 		orelse Kind == message andalso fits(El, Size) of
@@ -229,6 +230,15 @@ check(Kind, El, [Size, Elements, Depth]) ->
 	    end
     catch throw:Why -> Why
     end.
+
+elements(_Kind, _El, infinity) -> infinity;
+elements(publish, _El, {Most, More}) -> 2 * Most + More;
+elements(message, El, {Most, More}) ->
+    case content(El) of
+	{event, _} -> 2 * Most + More;
+	_ -> Most + More
+    end;
+elements(presence, _El, {Most, More}) -> Most + More.
 
 count([#xmlel{attrs = Attrs, children = Els} | T], Level, {N, A}, Elements, Depth) ->
     A1 = A + length(Attrs),

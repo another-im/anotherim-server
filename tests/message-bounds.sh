@@ -21,8 +21,8 @@
 # without the second; every stream still the same at the end. A large pubsub
 # event without a body passes, and what an archive sends to who asked it, with
 # a hint not to keep it; what only looks like them does not, and is in no
-# archive. An iq that publishes is held to the elements and the depth, any
-# other to nothing. A request for a subscription over the limit reaches nobody,
+# archive. An iq that publishes is held to twice the elements and to the
+# depth, any other to nothing. A request for a subscription over the limit reaches nobody,
 # there or signing in later, and its sender is not told.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -160,6 +160,8 @@ for way in client server component room room-server; do
 done
 check "a large pubsub event without a body arrives" has "event: delivered"
 check "one with a body does not" has "event-body: $no"
+check "an event as large as a pack of 512 stickers arrives" has "event-pack: delivered"
+check "one of more than twice the elements of a message does not" has "event-many: $no"
 check "what an archive sends to who asked it arrives, not to be kept" has "result: delivered, not to be kept"
 for w in resource bare store subject beside; do check "what only looks like it does not ($w)" has "result-$w: $no"; done
 for k in elements depth; do

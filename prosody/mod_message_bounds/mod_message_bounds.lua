@@ -11,8 +11,8 @@
 -- same holds for
 --   * a <presence/>, which is dropped without an answer;
 --   * an iq that publishes to a node (XEP-0060, a component's as the user by
---     XEP-0356 too), which becomes a message to others: its elements,
---     attributes and depth, not its size.
+--     XEP-0356 too), which becomes a message to others: its depth and twice
+--     the elements and attributes (a sticker pack), not its size.
 --
 -- It is looked at where it comes in, before the archive, the offline store,
 -- carbons, push, the roster and the rooms, on every host, components too.
@@ -23,7 +23,7 @@
 -- Counted: every element, the stanza too, which is level 1. The size is the
 -- stanza's as XML, with the from the server stamps, whatever wraps the
 -- message; but
---   * a pubsub event is held to all but the size where it is the content: no
+--   * a pubsub event is held to what is published where it is the content: no
 --     <body/> and no <encrypted/> beside it;
 --   * the size of MUC/Sub's event and of a carbon is that of the message
 --     inside;
@@ -46,21 +46,24 @@ end
 local client = {
 	size = bound("message_max_size", 262144), elements = bound("message_max_elements", 4096), depth = bound("message_max_depth", 64);
 };
-local others = { size = client.size + 4096, elements = client.elements + 64, depth = client.depth + 8 };
+client.published = 2 * client.elements;
+local others = {
+	size = client.size + 4096, elements = client.elements + 64, published = client.published + 64, depth = client.depth + 8;
+};
 
 -- One pass over the elements, which ends at the bound: how many there are and
 -- their attributes, or nil and which bound the stanza is past.
-local function count(el, max, level, n, attributes)
-	if level > max.depth then return nil, "nested too deeply" end
+local function count(el, elements, depth, level, n, attributes)
+	if level > depth then return nil, "nested too deeply" end
 	n = n + 1;
-	if n > max.elements then return nil, "too many elements" end
+	if n > elements then return nil, "too many elements" end
 	for name in pairs(el.attr) do
 		-- the parser writes the namespace on every element
 		if name ~= "xmlns" then attributes = attributes + 1 end
 	end
-	if attributes > max.elements then return nil, "too many attributes" end
+	if attributes > elements then return nil, "too many attributes" end
 	for _, child in ipairs(el.tags) do
-		n, attributes = count(child, max, level + 1, n, attributes);
+		n, attributes = count(child, elements, depth, level + 1, n, attributes);
 		if not n then return nil, attributes end
 	end
 	return n, attributes;
@@ -148,7 +151,8 @@ local function check(event, max)
 	local origin, stanza = event.origin, event.stanza;
 	local publish = stanza.name == "iq";
 	if publish and not (stanza.attr.type == "set" and publishes(stanza)) then return end
-	local n, why = count(stanza, max, 1, 0, 0);
+	local published = publish or stanza.name == "message" and select(2, content(stanza)) ~= nil;
+	local n, why = count(stanza, published and max.published or max.elements, max.depth, 1, 0, 0);
 	if n then
 		if publish or max.size == math.huge or fits(stanza, max.size) then return end
 		why = "too large";
