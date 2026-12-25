@@ -253,6 +253,26 @@ show
 burst=("60 messages written at once come back from the archive once each, in the order sent, to a person and in a room" \
     eval 'matches "^burst: 60 sent, 60 back in [0-9]* pages, in order$" && matches "^burst in a room: 60 sent, 60 back in [0-9]* pages, in order$"')
 if [ -n "$patches" ]; then check "${burst[@]}"; else xfail "the Monitoring plugin has no 03-page-order" "${burst[@]}"; fi
+# rooms as other clients make them: Dino never sends the settings, Gajim turns "public logging" off
+for u in dina dino gail late1 late2; do octl register $u secret-$u >/dev/null; done
+out=$(c foreignroom dina@$DOMAIN secret-dina dino@$DOMAIN secret-dino byd@conference.$DOMAIN dino)
+show
+patched 08-open-new-rooms "a room made as Dino makes it is told to be new, open to others at once, and archived" \
+    eval 'matches "^made: .*201" && has "other: joined" "archived first words"'
+out=$(c foreignroom gail@$DOMAIN secret-gail dino@$DOMAIN secret-dino byg@conference.$DOMAIN gajim)
+show
+patched 10-room-archiving-field "one made as Gajim makes it, for members, keeps its history" \
+    has "configured: result" "other: joined" "archived first words" "archive: result, complete: true"
+out=$(c foreignroom gail@$DOMAIN secret-gail dino@$DOMAIN secret-dino byn@conference.$DOMAIN noarchive)
+show
+complete=("one without an archive says so at once" eval 'has "other: joined" "archive: result, complete: true" && ! matches "^archived"')
+if [ -n "$patches" ]; then check "${complete[@]}"; else xfail "the Monitoring plugin has no 05-complete" "${complete[@]}"; fi
+# messages at the very moment their receiver signs in, with nothing and with much waiting
+out=$(c late late1@$DOMAIN secret-late1 late2@$DOMAIN secret-late2 20
+      c late late1@$DOMAIN secret-late1 late2@$DOMAIN secret-late2 5 60)
+show
+patched 09-offline-race "what is written as somebody signs in comes at once, once, in order" \
+    eval '[ "$(grep -c "at once, 0 at the next login, 0 lost, 0 twice, 0 out of order$" <<<"$out")" = 2 ]'
 # ann's node keeps one item; bob's, of the same name, ten. What is over the
 # limit goes when Openfire stops
 out=$(c pepput bob@$DOMAIN secret-bob urn:test:bookmarks 10 one two three
