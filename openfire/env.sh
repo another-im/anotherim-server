@@ -72,6 +72,10 @@ openfire_settings() {
     [ -z "$reserved" ] || echo "RESERVED_NAMES=$reserved" >> "$state/settings.env.tmp"
     [ "${TACKYGRAM:-0}" = 0 ] || echo "TELEGRAM_BOOKMARKS=$(openfire_bookmarks "$TACKYGRAM_IMAGE")" >> "$state/settings.env.tmp"
     [ "${MATRIGRAM:-0}" = 0 ] || echo "MATRIGRAM=1" >> "$state/settings.env.tmp"
+    # the parts' services that ask Openfire about everybody's passwords, each from its one address (openfire/patches/20)
+    # (a dot behind each: the name as it is, never with a search domain of the host's resolver behind it)
+    hosts=$(for c in $(components); do ! is_on "$c" || cget "$c" signs_in || :; done | sed 's/$/./' | paste -sd, -)
+    [ -z "$hosts" ] || echo "SIGN_IN_HOSTS=$hosts" >> "$state/settings.env.tmp"
     # the rooms on a part (Setup.java: no service of Openfire's own, the component named conference)
     [ "$rooms" = muc ] || echo "ROOMS=$rooms" >> "$state/settings.env.tmp"
     turn_secret=$(sed -n 's/^EJABBERD_MACRO_STUN_SECRET=//p' "$state/secrets.env")

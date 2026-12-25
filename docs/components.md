@@ -51,6 +51,7 @@ the descriptions say; run it after adding one.
 | `secret_on` | the map and secret are made when the part is first on, not for every deployment (a part added later: existing deployments get no new line) | `1` (matrigram) |
 | `guests` | `LABEL`: its guests log in anonymously and may write to `LABEL.<domain>` (ejabberd then takes anonymous logins) | `mux` |
 | `settings` | a line added to the server's `settings.env` while it is on (ejabberd) | |
+| `signs_in` | the service of the part that asks the server about everybody's passwords, from its one address, and bounds the guessing by the visitors' own: Openfire's limit on failed logins leaves it alone (`SIGN_IN_HOSTS`; ejabberd exempts private addresses, Prosody has no limit) | |
 | `federation`, `peers` | for a part that federates in its own protocol: what it can do of on/off/list, and who with | `on` |
 | `domains`, `domains_note` | with `MORE_DOMAINS`: `one` (the default: `make env` says that the part serves the first domain alone, with the note) or `all` | |
 | `zone` | `given`: its records are added to `make dns` only when its switch is given there | |

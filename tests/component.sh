@@ -369,6 +369,13 @@ check "the Openfire plugin's list is the file itself" cmp -s "$root/reserved-nam
 check "the proof of work's web page runs the same script on Openfire as on ejabberd" \
     cmp -s <(sed -n '/^+pow_script() ->/,/^+    >>\./s/^+      "\(.*\)\\n"$/\1/p' "$root/ejabberd/patches/ejabberd/06-captcha-pow-web.patch") "$root/openfire/modules/anotherim/src/main/resources/captcha/pow.js"
 mk env DOMAIN=ro.$D IP=192.0.2.8 SERVER=openfire >/dev/null
+# a part that asks the server about everybody's passwords from one address (signs_in=): Openfire's limit on failed logins leaves it alone
+check "SERVER=openfire: SIGN_IN_HOSTS is not there without such a part" eval '! grep -q SIGN_IN_HOSTS "$t/state/ro.$D/settings.env"'
+mkdir "$t/components/asker"; printf '%s\n' 'title=a part that signs people in' switch=ASKER signs_in=asker-check compose_openfire=components/asker/compose.yaml > "$t/components/asker/component"
+mk env DOMAIN=ro.$D IP=192.0.2.8 SERVER=openfire ASKER=1 >/dev/null
+check "and with one it names its service" line "$t/state/ro.$D/settings.env" SIGN_IN_HOSTS=asker-check.
+check "make up stops at an image that does not know it" grep -q 'make up: SIGN_IN_HOSTS=asker-check. is set, and the image .* does not know that setting' <<<"$(mk up COMPOSE="echo compose-would-run" DOMAIN=ro.$D || true)"
+mk env DOMAIN=ro.$D IP=192.0.2.8 SERVER=openfire ASKER=0 >/dev/null; rm -r "$t/components/asker"
 check "SERVER=openfire: no line without the file" eval '! grep -q RESERVED "$t/state/ro.$D/settings.env"'
 printf '%s\n' root front.desk > "$t/state/ro.$D/reserved-names"
 mk env DOMAIN=ro.$D IP=192.0.2.8 SERVER=openfire >/dev/null
