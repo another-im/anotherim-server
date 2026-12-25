@@ -626,7 +626,7 @@ final class Decider {
         try {
             server.publish(r, form, told);
         } catch (RuntimeException e) {
-            Log.error("A push to {} is not sent: {}", r, e.getClass().getName()); // its message may quote the stanza
+            Log.error("A push to {} is not sent: {}", r, Lanes.where(e));
         }
     }
 
@@ -906,7 +906,7 @@ final class Decider {
                         || (isCall || pace > 0) && !server.isAway(s.r.serviceDomain());
                 };
             } catch (RuntimeException failed) { // taken out, or it would end every tick here
-                Log.error("A held push is not looked at", failed);
+                Log.error("A held push is not looked at: {}", Lanes.where(failed));
                 goes = true;
             }
             if (goes) {
