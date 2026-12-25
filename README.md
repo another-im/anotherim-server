@@ -233,7 +233,8 @@ and an earlier build of our Openfire.
 | update from 20261225.1, and back | **33/0** | **35/0** | **33/0** |
 | parts turned on and off on a running server | **52/0** | **52/0** | **52/0** |
 | the move from 0.1.x, 300,000 messages | **39/0** | - | - |
-| a cluster: three nodes, three hosts, a rolling upgrade (1) | **95/0**, **56/0**, **52/0** | - | - |
+| a cluster: three nodes, three hosts | **108/0**, **52/0** | - | - |
+| a rolling upgrade of a cluster (1) | **52/0** | - | - |
 | Dino 0.5.1, Gajim 2.1.1, Conversations 2.21.5, by hand (1) | work | work | work |
 | MUX 0.4.0-rc2 | **274/0** | **261/0** | 74/0 |
 | MUX 0.4.0-rc2 as the only rooms | **34/0** | 27/0 | 29/0 |
