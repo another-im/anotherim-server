@@ -3659,7 +3659,14 @@ room_history_unacked() ->
 	fresh(),
 	Asleep = enters(Phone#{mgmt_state => pending}, ?ROOM, <<"Ann">>),
 	[ejabberd_hooks:run_fold(user_receive_packet, ?HOST, {H#message{to = j(Own)}, Asleep}, []) || H <- History],
-	?assertEqual([], ids(collect(), Priv))
+	?assertEqual([], ids(collect(), Priv)),
+	%% a phone that takes every line of the room, a plain one last
+	gone_phone(<<"ann@example.com/histall">>, [key_field(Pub)]),
+	Said = Line(<<"nobody in particular">>, []),
+	All = Send(Said#message{sub_els = [By(?ROOM) | Said#message.sub_els]}, enters(Desk, ?ROOM, <<"Ann">>)),
+	?assertEqual([], Unacked(All)),
+	Next = Line(<<"and now">>, []),
+	?assertEqual([Next#message.id], Unacked(Send(Next, All)))
     end).
 
 %% The phone asleep in a room on "all" (its session held), a room that does
