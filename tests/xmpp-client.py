@@ -103,6 +103,10 @@ call each check the `<what>: <outcome>` lines it prints):
   wsguest HOST PORT PATH DOMAIN
   grants HOST PORT NAME SECRET SECONDS
   bookmark HOST PORT JID PASSWORD ROOM...
+  foreignroom HOST PORT JID PASSWORD OTHER OTHERPASSWORD ROOM dino|gajim|noarchive
+  forgedid HOST PORT JID PASSWORD TO TOPASSWORD
+  late HOST PORT JID PASSWORD SENDER SENDERPASSWORD ROUNDS [WAITING]
+  handover HOST PORT JID PASSWORD SENDER SENDERPASSWORD [MANY]
   token HOST PORT JID PASSWORD DEVICE
   tokenlogin HOST PORT JID TOKEN DEVICE
   archive HOST PORT JID PASSWORD TO
@@ -3811,7 +3815,7 @@ def bookmark(host, port, jid, password, *rooms):
         ("persist_items", "true"), ("max_items", "max"), ("send_last_published_item", "never"), ("access_model", "whitelist")))
     for i, r in enumerate(rooms):
         print("bookmark %s: %s" % (r, outcome(ask(
-            s, "<pubsub xmlns='%s'><publish node='urn:xmpp:bookmarks:1'><item id=%s><conference xmlns='urn:xmpp:bookmarks:1'/></item></publish>"
+            s, "<pubsub xmlns='%s'><publish node='urn:xmpp:bookmarks:1'><item id=%s><conference xmlns='urn:xmpp:bookmarks:1' autojoin='true'/></item></publish>"
                "<publish-options><x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE' type='hidden'>"
                "<value>http://jabber.org/protocol/pubsub#publish-options</value></field>%s</x></publish-options></pubsub>"
                % (NS_PUBSUB, quoteattr(r), options), "bm%d" % i, "set"))), flush=True)
@@ -3852,6 +3856,79 @@ def stanzaid(host, port, jid, password, to, to_password, body):
     print("archive: %s" % ("once, the same id" if ids == [sid] else "%d copies" % len(ids)), flush=True)
     a.s.close()
     b.s.close()
+
+
+def forgedid(host, port, jid, password, to, to_password):
+    """A message JID to TO with a stanza-id forged by TO's account and by JID's: what TO's two devices, one with carbons,
+    and JID's other device by its carbon get as their own account's id, and whether that is their archive's."""
+    a, a2 = Session(host, port, jid, password), Session(host, port, jid, password)
+    b, b2 = Session(host, port, to, to_password), Session(host, port, to, to_password)
+    for c in (a2, b, b2):
+        c.ask("<enable xmlns='%s'/>" % NS_CARBONS, "set", c.jid)
+        come_online(c)
+    come_online(a)
+    b2.drain(1)
+    full = b.ask("<query xmlns='jabber:iq:version'/>").get("to")
+    body = "forged %d" % time.time_ns()
+    a.s.write("<message to=%s type='chat' id='fi1'><body>%s</body>%s</message>" % (quoteattr(full), body, "".join(
+        "<stanza-id xmlns='urn:xmpp:sid:0' id='evil' by=%s/>" % quoteattr(x) for x in (to, jid, to.upper()))))
+    time.sleep(2)
+    for name, c in (("the receiver", b), ("its other device", b2), ("the sender's other device", a2)):
+        c.drain(0.5)
+        got = [i.get("id") for el in c.events for m in el.iter(q(NS_CLIENT, "message")) if m.findtext(q(NS_CLIENT, "body")) == body
+               for i in m.iter("{urn:xmpp:sid:0}stanza-id") if (i.get("by") or "").lower() == c.jid]
+        c.events.clear()
+        c.ask("<query xmlns='%s'><set xmlns='http://jabber.org/protocol/rsm'><max>5</max><before/></set></query>" % NS_MAM, "set", c.jid)
+        kept = [r.get("id") for el in c.events for r in el.iter(q(NS_MAM, "result"))
+                if any(x.text == body for x in r.iter(q(NS_CLIENT, "body")))]
+        print("%s: %s" % (name, "the archive's id" if got and got == kept else "id %s, archive %s" % (got, kept)), flush=True)
+    prefs = a.ask("<prefs xmlns='%s'/>" % NS_MAM, to=jid)
+    print("archive preferences: %s" % outcome(prefs), flush=True)
+    for c in (a, a2, b, b2):
+        c.s.close()
+
+
+def private(host, port, jid, password, to, to_password):
+    """Messages from JID to TO's full and bare address, with <private/>, with <no-copy/> and plain: how many of the sender's
+    and the receiver's two devices each, all with carbons, have it, and whether the mark is still in it."""
+    a, a2 = Session(host, port, jid, password), Session(host, port, jid, password)
+    b, b2 = Session(host, port, to, to_password), Session(host, port, to, to_password)
+    for n, c in enumerate((a, b, a2, b2)):
+        c.ask("<enable xmlns='%s'/>" % NS_CARBONS, "set", c.jid)
+        come_online(c, 5 if n < 2 else 0)
+    full = b.ask("<query xmlns='jabber:iq:version'/>").get("to")
+    for name, mark in (("plain", ""), ("private", "<private xmlns='%s'/>" % NS_CARBONS), ("no-copy", "<no-copy xmlns='urn:xmpp:hints'/>")):
+        for where, address in (("one device", full), ("the account", to)):
+            body = "%s %d" % (name, time.time_ns())
+            a.s.write("<message to=%s type='chat' id='pr1'><body>%s</body>%s</message>" % (quoteattr(address), body, mark))
+            time.sleep(1)
+            seen = []
+            for c in (b, b2, a2):
+                c.drain(0.5)
+                seen.append([m for el in c.events for m in el.iter(q(NS_CLIENT, "message")) if m.findtext(q(NS_CLIENT, "body")) == body])
+                c.events.clear()
+            marked = any(m.find(q(NS_CARBONS, "private")) is not None for got in seen for m in got)
+            print("%s to %s: receiver %d %d, sender's other %d%s" % (name, where, *map(len, seen), ", marked" if marked else ""), flush=True)
+    for c in (a, a2, b, b2):
+        c.s.close()
+
+
+def lastitem(host, port, jid, password, rounds):
+    """One item of the account's node published three times without waiting, ROUNDS times: how often the third is not what a
+    read gives, in the same session and in a new one."""
+    wrong = {"the same session": 0, "a new session": 0}
+    for n in range(int(rounds)):
+        c, node = Session(host, port, jid, password), "urn:test:last:%d" % time.time_ns()
+        for i in (1, 2, 3):
+            c.s.write("<iq type='set' id='li%d'><pubsub xmlns='%s'><publish node=%s><item id='x'><v xmlns='urn:test'>%d</v></item>"
+                      "</publish></pubsub></iq>" % (i, NS_PUBSUB, quoteattr(node), i))
+        for name in wrong:
+            r = c.ask("<pubsub xmlns='%s'><items node=%s/></pubsub>" % (NS_PUBSUB, quoteattr(node)))
+            wrong[name] += [v.text for v in r.iter("{urn:test}v")] != ["3"]
+            c.s.close()
+            c = Session(host, port, jid, password)
+        c.s.close()
+    print("%s rounds, wrong in the same session: %d, in a new one: %d" % (rounds, *wrong.values()), flush=True)
 
 
 def stubcomp(hosts, port, name, secret, seconds):
@@ -4370,10 +4447,262 @@ def wrongs(host, port, jid, password, count):
     print("right password: %s" % attempt(password), flush=True)
 
 
+# --- rooms as other clients make them, and messages at the moment of a login (tests/openfire.sh)
+
+# Gajim 2.1's settings for a private room (get_default_muc_config): it sets those the server's form offers, and no other
+GAJIM_ROOM = {"muc#roomconfig_allowinvites": "1", "muc#roomconfig_allowpm": "anyone", "muc#roomconfig_changesubject": "0",
+              "muc#roomconfig_enablelogging": "0", "muc#roomconfig_membersonly": "1", "muc#roomconfig_moderatedroom": "0",
+              "muc#roomconfig_passwordprotectedroom": "0", "muc#roomconfig_persistentroom": "1", "muc#roomconfig_publicroom": "0",
+              "muc#roomconfig_whois": "moderators", "allow_voice_requests": "0", "public_list": "0", "mam": "1",
+              "{http://prosody.im/protocol/muc}roomconfig_allowmemberinvites": "0", "muc#roomconfig_enablearchiving": "1"}
+
+
+def foreignroom(host, port, jid, password, other, other_password, room_jid, kind):
+    """A room made as another client makes it, spoken in at once, then read by OTHER (a member) and by its archive:
+    `dino` never touches the settings; `gajim` sends the server's form back with its own; `noarchive` turns the archive off."""
+    c = Session(host, port, jid, password)
+    me = join(c.s, room_jid, "maker")
+    print("made: %s" % " ".join(sorted(st.get("code") for st in me.iter("{%s#user}status" % NS_MUC))), flush=True)
+    if kind != "dino":
+        form = c.ask("<query xmlns='%s#owner'/>" % NS_MUC, "get", room_jid).find(".//{jabber:x:data}x")
+        ours = GAJIM_ROOM if kind == "gajim" else {"muc#roomconfig_enablearchiving": "0", "muc#roomconfig_enablelogging": "0"}
+        fields = ""
+        for f in form.iter("{jabber:x:data}field"):
+            var, values = f.get("var"), [v.text or "" for v in f.iter("{jabber:x:data}value")]
+            if var:
+                values = [ours[var]] if var in ours else values
+                fields += "<field var=%s>%s</field>" % (quoteattr(var), "".join("<value>%s</value>" % escape(v) for v in values))
+        print("configured: %s" % outcome(c.ask("<query xmlns='%s#owner'><x xmlns='jabber:x:data' type='submit'>%s</x></query>"
+                                               % (NS_MUC, fields), "set", room_jid)), flush=True)
+        c.ask("<query xmlns='%s#admin'><item affiliation='member' jid=%s/></query>" % (NS_MUC, quoteattr(other)), "set", room_jid)
+    c.s.write("<message to=%s type='groupchat' id='fr1'><body>first words</body></message>" % quoteattr(room_jid))
+    c.drain(1)
+    o = Session(host, port, other, other_password)
+    try:
+        join(o.s, room_jid, "other")
+        print("other: joined", flush=True)
+        r = o.ask("<query xmlns='%s' queryid='fr'><set xmlns='http://jabber.org/protocol/rsm'><max>20</max></set></query>" % NS_MAM,
+                  "set", room_jid)
+        for el in o.events:
+            m = el.find("%s/%s/%s" % (q(NS_MAM, "result"), q(NS_FORWARD, "forwarded"), q(NS_CLIENT, "message")))
+            if m is not None and m.findtext(q(NS_CLIENT, "body")):
+                print("archived %s" % message_line(m), flush=True)
+        info = o.ask("<query xmlns='http://jabber.org/protocol/disco#info'/>", to=room_jid)
+        print("names an archive: %s" % ("yes" if any(f.get("var") == NS_MAM for f in info.iter("{http://jabber.org/protocol/disco#info}feature"))
+                                        else "no"), flush=True)
+        fin = r.find(q(NS_MAM, "fin"))
+        print("archive: %s, complete: %s" % (outcome(r), fin.get("complete") if fin is not None else "?"), flush=True)
+    except RuntimeError as e:
+        print("other: %s" % e, flush=True)
+    o.s.close()
+    c.s.close()
+
+
+def numbers(events, tag):
+    """The numbers of the messages `TAG n` among EVENTS, in the order they came."""
+    out = []
+    for el in events:
+        body = (el.findtext(q(NS_CLIENT, "body")) or "") if el.tag == q(NS_CLIENT, "message") else ""
+        if body.startswith(tag + " "):
+            out.append(int(body.split()[1]))
+    return out
+
+
+def come_online(c, priority=None):
+    c.s.write("<presence>%s</presence>" % ("" if priority is None else "<priority>%d</priority>" % priority))
+
+
+def chat(c, to, tag, ns, pad=0):
+    c.s.write("".join("<message to=%s type='chat' id='%s-%d'><body>%s %d%s</body></message>"
+                      % (quoteattr(to), tag, n, tag, n, " " + "x" * pad if pad else "") for n in ns))
+
+
+def stored(host, port, jid, password):
+    """How many messages the server keeps for JID, asked as XEP-0013 has it (and with no presence nothing is handed over)."""
+    c = Session(host, port, jid, password)
+    r = c.ask("<query xmlns='http://jabber.org/protocol/disco#info' node='http://jabber.org/protocol/offline'/>", to=jid)
+    c.s.close()
+    return next((int(v.text) for f in r.iter("{jabber:x:data}field") if f.get("var") == "number_of_messages"
+                 for v in f.iter("{jabber:x:data}value")), None)
+
+
+def late(host, port, jid, password, sender, sender_password, rounds, before=0):
+    """ROUNDS times: BEFORE messages wait for JID, who comes online while SENDER writes four more at that very moment."""
+    s = Session(host, port, sender, sender_password)
+    come_online(s)
+    s.drain(1)
+    first = next_login = lost = kept = twice = disorder = 0
+    rounds, before = int(rounds), int(before)
+    for i in range(rounds):
+        tag = "late%d-%d" % (i, before)
+        if before:
+            chat(s, jid, tag, range(before), 400)
+            s.ask("<ping xmlns='urn:xmpp:ping'/>")
+        want = set(range(before + 4))
+        r = Session(host, port, jid, password)
+        come_online(r)
+        for n in range(before, before + 4):
+            chat(s, jid, tag, [n])
+            time.sleep((i % 5) * 0.003)
+        end = time.time() + (6 if before < 100 else 20)
+        while time.time() < end and set(numbers(r.events, tag)) != want:
+            r.drain(0.2)
+        r.drain(0.3)
+        r.s.close()
+        got = numbers(r.events, tag)
+        again = Session(host, port, jid, password)
+        come_online(again)
+        again.drain(1)
+        after = numbers(again.events, tag)
+        gone = want - set(got) - set(after)
+        if gone:
+            again.events.clear()
+            again.ask("<query xmlns='%s'><set xmlns='http://jabber.org/protocol/rsm'><max>500</max><before/></set></query>" % NS_MAM, "set", jid)
+            kept += len(gone & set(numbers([m for el in again.events for m in el.iter(q(NS_CLIENT, "message")) if m is not el], tag)))
+        again.s.close()
+        first += len(set(got))
+        next_login += len(set(after) - set(got))
+        lost += len(gone)
+        twice += len(got + after) - len(set(got + after))
+        disorder += sum(a > b for a, b in zip(got, got[1:]))
+        s.drain(0)
+    s.s.close()
+    print("late: %d written, %d at once, %d at the next login, %d lost, %d twice, %d out of order"
+          % (rounds * (before + 4), first, next_login, lost, twice, disorder), flush=True)
+    if lost:
+        print("of the lost, in the archive: %d" % kept, flush=True)
+
+
+def handover(host, port, jid, password, sender, sender_password, many=1000):
+    """Who gets what waits for JID: nobody with a negative priority; a client that asks for it itself (XEP-0013) is not sent
+    it; two devices that come at once share it; a device cut off while it is handed over gets the rest as it resumes; MANY."""
+    s = Session(host, port, sender, sender_password)
+    come_online(s)
+
+    def leave(tag, n):
+        time.sleep(1)   # the server has seen the last session's end
+        chat(s, jid, tag, range(n), 100)
+        s.ask("<ping xmlns='urn:xmpp:ping'/>")
+
+    leave("neg", 3)
+    c = Session(host, port, jid, password)
+    come_online(c, -1)
+    c.drain(1.5)
+    print("negative priority: got %d, kept %s" % (len(numbers(c.events, "neg")), stored(host, port, jid, password)), flush=True)
+    come_online(c, 0)
+    c.drain(1.5)
+    print("then zero: got %s" % numbers(c.events, "neg"), flush=True)
+    c.s.close()
+
+    leave("own", 3)
+    c = Session(host, port, jid, password)
+    n = next(v.text for f in c.ask("<query xmlns='http://jabber.org/protocol/disco#info' node='http://jabber.org/protocol/offline'/>", to=jid)
+             .iter("{jabber:x:data}field") if f.get("var") == "number_of_messages" for v in f.iter("{jabber:x:data}value"))
+    print("asks for them itself: %s wait" % n, flush=True)
+    come_online(c)
+    c.drain(1)
+    chat(s, jid, "live", [0])
+    c.drain(1.5)
+    print("asks for them itself: sent %d of the store, live %d, kept %s" % (
+        len(numbers(c.events, "own")), len(numbers(c.events, "live")), stored(host, port, jid, password)), flush=True)
+    c.s.close()
+    time.sleep(1)
+    c = Session(host, port, jid, password)
+    come_online(c)
+    c.drain(1.5)
+    print("the next one: got %s" % numbers(c.events, "own"), flush=True)
+    c.s.close()
+
+    twice = lost = 0
+    for i in range(10):
+        tag = "two%d" % i
+        leave(tag, 20)
+        a, b = Session(host, port, jid, password), Session(host, port, jid, password)
+        come_online(a)
+        come_online(b)
+        a.drain(1)
+        b.drain(0.5)
+        both = numbers(a.events, tag) + numbers(b.events, tag)
+        twice += len(both) - len(set(both))
+        lost += 20 - len(set(both))
+        a.s.close()
+        b.s.close()
+    print("two devices at once: 200 waited, %d lost, %d twice" % (lost, twice), flush=True)
+
+    leave("cut", 300)
+    def device(**extra):
+        c = Session.__new__(Session)
+        c.s, ok = sasl2_password(host, port, jid, password, "6d1f1c1e-0c4b-4a55-9e0a-2f8f0f6b7a11", **extra)
+        c.jid, c.domain, c.events, c.n = jid, jid.split("@")[1], [], 0
+        return c, ok
+
+    c, ok = device(bind_extra="<enable xmlns='%s' resume='true'/>" % NS_SM)
+    previd = ok.find(".//" + q(NS_SM, "enabled")).get("id")
+    come_online(c)
+    c.s.sock.close()
+    time.sleep(2)
+    d, ok = device(inline="<resume xmlns='%s' previd=%s h='0'/>" % (NS_SM, quoteattr(previd)))
+    resumed = ok.find(".//" + q(NS_SM, "resumed")) is not None
+    if not resumed:
+        come_online(d)
+    d.drain(4)
+    got = numbers(d.events, "cut")
+    print("cut off, then %s: got %d of 300, %d twice, in order %s, kept %s" % ("resumed" if resumed else "a new session",
+          len(set(got)), len(got) - len(set(got)), yes(got == sorted(got) or None), stored(host, port, jid, password)), flush=True)
+    d.s.close()
+
+    # a device that reads nothing: a megabyte handed over to it, six more on the way; it holds up nobody's messages to another
+    leave("full", 700)
+    chat(s, jid, "full", range(700, 701), 100)
+    dead = Session(host, port, jid, password)
+    come_online(dead)
+    time.sleep(0.5)
+    for n in range(12):
+        chat(s, jid, "flood", range(n * 100, n * 100 + 100), 5000)
+    c = Session(host, port, jid, password)
+    start = time.time()
+    come_online(c)
+    other = Session(host, port, sender, sender_password)
+    chat(other, jid, "past", [0])
+    while not numbers(c.events[-1:], "past"):
+        el = c.s.read(20)
+        if el is None:
+            break
+        c.events.append(el)
+    print("beside a device that reads nothing: %s after %.2f s" % (numbers(c.events[-1:], "past") or "nothing", time.time() - start), flush=True)
+    dead.s.sock.close()
+    other.s.close()
+    c.drain(3)
+    c.s.close()
+    time.sleep(1)
+    c = Session(host, port, jid, password)
+    come_online(c)
+    c.drain(3)
+    c.s.close()
+
+    many = int(many)
+    leave("many", many)
+    c = Session(host, port, jid, password)
+    start = time.time()
+    come_online(c)
+    while len(numbers(c.events[-1:], "many")) == 0 or numbers(c.events[-1:], "many")[0] != many - 1:
+        el = c.s.read(30)
+        if el is None:
+            break
+        c.events.append(el)
+    got = numbers(c.events, "many")
+    print("%d waited: got %d, %d twice, in order %s, in %.2f s, kept %s" % (many, len(set(got)), len(got) - len(set(got)),
+          yes(got == sorted(got) or None), time.time() - start, stored(host, port, jid, password)), flush=True)
+    c.s.close()
+    s.s.close()
+
+
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "mechs" and len(args) >= 5:
         mechs(args[0], int(args[1]), *args[2:])
+    elif cmd in ("foreignroom", "late", "handover", "forgedid", "private", "lastitem") and len(args) in (5, 6, 7, 8):
+        globals()[cmd](args[0], int(args[1]), *args[2:])
     elif cmd == "openlist" and len(args) == 6:
         openlist(args[0], int(args[1]), *args[2:])
     elif cmd == "offer" and len(args) in (3, 4):

@@ -11,6 +11,7 @@
 #                  bound), MUX, TACKYGRAM and DELTAGRAM; MATRIGRAM when it is on;
 #                  UPLOAD_QUOTA (1G) and MESSAGE_QUOTA (128M) when they are not that,
 #                  UPLOAD_DELETE when it is 0
+#                  TELEGRAM_BOOKMARKS with TACKYGRAM=1 (openfire_bookmarks)
 #   openfire.env   0600: the secrets Openfire reads (rewritten from
 #                  secrets.env, where they are kept): beside the parts',
 #                  the password of the account admin, the admin API's
@@ -43,6 +44,16 @@ openfire_secret() { # openfire_secret NAME: its value in secrets.env, made once
     sed -n "s/^OPENFIRE_$1=//p" "$state/secrets.env"
 }
 
+# Whether the Telegram gateway is granted the users' room bookmarks. Not up to tackygram 0.6, which takes Openfire's refusal of
+# a publish for a success and loses its groups; without the grant a newer one only sends invitations. So a tag that says no
+# version (latest) counts as old; a digest alone, or an image of this machine (localhost/, no registry), as new
+openfire_bookmarks() {
+    last=${1%%@*}; last=${last##*/}
+    case $last in *:*) tag=${last#*:} ;; *) tag= ;; esac
+    case $tag in 0.[0-6]|0.[0-6][.-]*|v0.[0-6]|v0.[0-6][.-]*) echo 0; return ;; [0-9]*|v[0-9]*) echo 1; return ;; esac
+    case $1 in localhost/*) echo 1 ;; */*@*) [ -n "$tag" ] && echo 0 || echo 1 ;; */*) echo 0 ;; *) echo 1 ;; esac
+}
+
 openfire_settings() {
     names=$(cert_names)
     printf '%s\n' '# make env: this deployment, SERVER=openfire (rewritten by every make env)' \
@@ -58,6 +69,7 @@ openfire_settings() {
         echo "MESSAGE_QUOTA=$message_quota" >> "$state/settings.env.tmp"
     # the deployment's own reserved names, in place of the plugin's list
     [ -z "$reserved" ] || echo "RESERVED_NAMES=$reserved" >> "$state/settings.env.tmp"
+    [ "${TACKYGRAM:-0}" = 0 ] || echo "TELEGRAM_BOOKMARKS=$(openfire_bookmarks "$TACKYGRAM_IMAGE")" >> "$state/settings.env.tmp"
     [ "${MATRIGRAM:-0}" = 0 ] || echo "MATRIGRAM=1" >> "$state/settings.env.tmp"
     # the rooms on a part (Setup.java: no service of Openfire's own, the component named conference)
     [ "$rooms" = muc ] || echo "ROOMS=$rooms" >> "$state/settings.env.tmp"

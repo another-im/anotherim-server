@@ -589,7 +589,7 @@ class DeciderTest {
         ann.comes(BOB, jmi("propose", "c1"));
         ann.pass(61_000);
         assertEquals(1, ann.decider.parked(), "the call");
-        ann.pass(60_000);
+        ann.pass(61_000);
         assertEquals(0, ann.decider.parked());
         ann.away.clear();
         ann.pass(1_000);

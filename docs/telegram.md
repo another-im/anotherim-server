@@ -35,7 +35,13 @@ nothing.
 
 | | ejabberd | Prosody | Openfire |
 |---|---|---|---|
-| groups | appear by themselves | appear by themselves | as invitations, each to be accepted, until tackygram 0.7 is stable |
+| groups | appear by themselves | appear by themselves | as invitations, each to be accepted, with tackygram 0.6; by themselves from 0.7 on |
+
+On Openfire `make env` tells the version by the image's tag. A tag that says
+none, such as `latest`, is taken for 0.6: a newer gateway then sends
+invitations. An image given by its digest alone, or one of this machine
+(`localhost/...`), is taken for 0.7 or newer: give 0.6 by its tag, or its
+groups are lost without a word.
 
 On Prosody with tackygram 0.6, somebody whom a user has refused as a contact can
 see that user online again after the gateway's next change to the contact list.

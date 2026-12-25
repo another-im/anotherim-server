@@ -13,6 +13,7 @@ import org.xmpp.forms.FormField;
 
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 
@@ -39,6 +40,30 @@ final class Summary {
         return bytes(summary).length <= PLAIN_MAX ? summary : of("wake", summary.getString("account"));
     }
 
+    /**
+     * A sealed wake's JSON, always this long: what follows it is spaces, inside the box, since the box's length would
+     * tell the push service which of them say that somebody is mentioned.
+     */
+    static final int SEALED_SIZE = 1024;
+
+    /** That, the room's name cut to fit it, the room left out if that is not enough; null when it cannot be. */
+    static byte[] sealed(JSONObject summary) {
+        while (bytes(summary).length > SEALED_SIZE) {
+            String name = summary.optString("name", null);
+            if (name == null && summary.remove("chat") == null) {
+                return null;
+            }
+            if (name != null) {
+                summary.remove("name");
+                summary.putOpt("name", Event.capped(name, name.codePointCount(0, name.length()) - 1));
+            }
+        }
+        byte[] json = bytes(summary);
+        byte[] padded = Arrays.copyOf(json, SEALED_SIZE);
+        Arrays.fill(padded, json.length, SEALED_SIZE, (byte) ' ');
+        return padded;
+    }
+
     private static byte[] bytes(JSONObject summary) {
         return summary.toString().getBytes(StandardCharsets.UTF_8);
     }
@@ -53,10 +78,11 @@ final class Summary {
         Element form = DocumentHelper.createElement(QName.get("x", Registration.DATA));
         form.addAttribute("type", "submit");
         field(form, "FORM_TYPE", "urn:xmpp:push:summary").addAttribute("type", "hidden");
-        JSONObject told = r.key == null ? summary : fitted(summary);
+        boolean wake = summary.getString("kind").equals("sealed");
+        JSONObject told = r.key == null || wake ? summary : fitted(summary);
         String kind = told.getString("kind");
         if (r.key != null) {
-            field(form, "apushEncrypted", Base64.getEncoder().encodeToString(Seal.seal(r.key, bytes(told))));
+            field(form, "apushEncrypted", Base64.getEncoder().encodeToString(Seal.seal(r.key, wake ? sealed(told) : bytes(told))));
         }
         switch (kind) {
             case "message" -> {
@@ -69,6 +95,10 @@ final class Summary {
                 if (r.key == null) {
                     field(form, "last-message-body", "New message");
                 }
+            }
+            case "sealed" -> {
+                field(form, "apushKind", "wake");
+                field(form, "apushSealed", told.getBoolean("any") ? "any" : "1");
             }
             // meant to be seen, and no kind of its own: to a device without a key it is what a stock module sends for a
             // message, and apushd treats it so (shown, one in ten seconds)

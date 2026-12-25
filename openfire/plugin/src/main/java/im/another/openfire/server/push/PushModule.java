@@ -6,17 +6,23 @@ package im.another.openfire.server.push;
 
 import im.another.openfire.server.Module;
 import org.jivesoftware.database.DbConnectionManager;
+import org.jivesoftware.openfire.OfflineMessageStrategy;
 import org.jivesoftware.openfire.XMPPServer;
 import org.jivesoftware.openfire.component.ExternalComponentManager;
 import org.jivesoftware.openfire.event.UserEventDispatcher;
 import org.jivesoftware.openfire.event.UserEventListener;
 import org.jivesoftware.openfire.interceptor.InterceptorManager;
+import org.jivesoftware.openfire.muc.MUCEventDispatcher;
 import org.jivesoftware.openfire.user.User;
+import org.dom4j.Element;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * Push (XEP-0357): what mod_apush does on anotherim-server's ejabberd, for
@@ -35,8 +41,11 @@ public final class PushModule implements Module {
     private OpenfireServer server;
     private RegistrationStore store;
     private Lanes lanes;
+    private Seats seats;
     private Taps taps;
     private PushIqHandler handler;
+    /** In place of the taps, the seats and every decision, for a deployment without our push service. */
+    private StockPush stock;
     private final UserEventListener users = new UserEventListener() {
         @Override
         public void userCreated(User user, Map<String, Object> params) {
@@ -45,8 +54,12 @@ public final class PushModule implements Module {
         @Override
         public void userDeleting(User user, Map<String, Object> params) {
             String name = user.getUsername();
-            if (store.knows(name) && !lanes.submit(name, d -> store.deleteAll(name))) {
+            Runnable gone = () -> {
                 store.deleteAll(name);
+                seats.leave(name);
+            };
+            if (store.knows(name) && !lanes.submit(name, d -> gone.run())) {
+                gone.run();
             }
         }
 
@@ -69,29 +82,84 @@ public final class PushModule implements Module {
         }
         store = new RegistrationStore(DbConnectionManager::getConnection);
         store.open();
-        server = new OpenfireServer(unacked());
-        lanes = new Lanes(() -> new Decider(server, store), Settings::current);
+        boolean plain = Settings.plain();
+        server = new OpenfireServer(plain ? null : unacked());
+        server.plain(plain);
+        lanes = new Lanes(() -> new Decider(server, store).plain(plain), Settings::current);
         server.lanes(lanes);
-        taps = new Taps(server, store, lanes);
-        handler = new PushIqHandler(server, lanes);
+        seats = new Seats(Seats.table(), store::knows,
+            (user, resource) -> store.of(user).stream().anyMatch(r -> r.apush && r.resource.equals(resource)),
+            (user, task) -> lanes.submit(user, d -> task.run()), this::inRoom);
+        seats.open();
+        server.seats(seats);
+        handler = new PushIqHandler(server, lanes, plain);
 
         // the sessions there already: a plugin may be loaded at any time
         for (String user : store.known()) {
             xmpp.getSessionManager().getSessions(user).forEach(s -> lanes.submit(user, d -> store.of(user).stream()
                 .filter(r -> r.resource.equals(s.getAddress().getResource()))
-                .forEach(r -> server.registered(user, r.resource, true))));
+                .forEach(r -> {
+                    server.registered(user, r.resource, true);
+                    if (r.apush && !plain) {
+                        server.seat(user, r.resource);
+                    }
+                })));
         }
+        if (plain) {
+            lanes.start();
+            stock = new StockPush(server, store, (user, task) -> {
+                if (store.knows(user)) {
+                    lanes.submit(user, d -> task.run());
+                }
+            }, xmpp.getIQRouter()::route);
+            UserEventDispatcher.addListener(users);
+            InterceptorManager.getInstance().addInterceptor(stock);
+            OfflineMessageStrategy.addListener(stock);
+            xmpp.getIQRouter().addHandler(handler);
+            xmpp.getIQDiscoInfoHandler().addUserFeaturesProvider(handler);
+            Log.info("Push is the plain one, for any App Server: this deployment has no push service of ours. {} accounts registered", store.known().size());
+            return;
+        }
+        taps = new Taps(server, store, lanes);
         server.look();
         lanes.start();
-        lanes.every(server::look, 1, 1);
-        lanes.every(this::sweep, 60, 60);
+        lanes.every(server::look, 60);
+        lanes.every(server::lookForActive, 1);
+        lanes.every(this::sweep, 3600);
         UserEventDispatcher.addListener(users);
         InterceptorManager.getInstance().addInterceptor(taps);
+        MUCEventDispatcher.addListener(seats);
         xmpp.getIQRouter().addHandler(handler);
         xmpp.getIQDiscoInfoHandler().addUserFeaturesProvider(handler);
         Xml.SEALED_SIGNALS.forEach(xmpp.getIQDiscoInfoHandler()::addServerFeature);
         Advice.lines(server.domain(), ExternalComponentManager.canAccess("push")).forEach(Log::warn);
         Log.info("Push is on: {}, {} accounts registered", Settings.current(), store.known().size());
+    }
+
+    /** A message in a room of Openfire's own, for the devices that were in it. Under the room's lock: the work is the lanes'. */
+    private void inRoom(Set<Seats.Seat> of, Element message) {
+        long now = server.now();
+        long wall = server.wall();
+        // the same event for all: a room's message says nothing that depends on whose it is; read once, by the first lane
+        Supplier<Event> event = new Supplier<>() {
+            private Event read;
+            private boolean isRead;
+
+            @Override
+            public synchronized Event get() {
+                if (!isRead) {
+                    isRead = true;
+                    read = Event.of(message, "", server.domain(), server.notRooms(), server.stamps(), now, wall);
+                }
+                return read;
+            }
+        };
+        lanes.each(of, Seats.Seat::username, (d, user, seats) -> {
+            Event e = event.get();
+            if (e != null) {
+                d.inRoom(user, seats.stream().map(Seats.Seat::resource).collect(Collectors.toSet()), e);
+            }
+        });
     }
 
     private static UnackedQueue unacked() {
@@ -115,6 +183,13 @@ public final class PushModule implements Module {
         if (taps != null) {
             InterceptorManager.getInstance().removeInterceptor(taps);
         }
+        if (stock != null) {
+            InterceptorManager.getInstance().removeInterceptor(stock);
+            OfflineMessageStrategy.removeListener(stock);
+        }
+        if (seats != null) {
+            MUCEventDispatcher.removeListener(seats);
+        }
         UserEventDispatcher.removeListener(users);
         if (lanes != null) {
             lanes.stop();
@@ -124,6 +199,7 @@ public final class PushModule implements Module {
         }
         handler = null;
         taps = null;
+        stock = null;
         lanes = null;
         server = null;
     }

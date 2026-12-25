@@ -32,7 +32,7 @@ what people have instead.
 | reserved names | yes | community module, look-alikes too | our plugin |
 | **Messages** | | | |
 | archive, offline messages, carbons, blocking | yes | yes | yes; the archive by the Monitoring plugin, patched |
-| bookmarks | yes | yes | our app's work; a client that knows only XEP-0402's own options keeps one, not a second |
+| bookmarks | yes | yes | yes, with our patch |
 | resuming a session (XEP-0198) for five minutes; 24 hours with push | yes | yes | yes, held by our plugin |
 | rooms with an archive | yes | yes | yes |
 | moderation in rooms (XEP-0425) | yes | community module | our plugin |
@@ -43,7 +43,7 @@ what people have instead.
 | our apps: who wrote, sealed; mutes; calls ring and stop | our module | our module | our plugin |
 | other servers' accounts (`PUBLIC_PUSH=1`) | yes | yes | not tested |
 | **Parts** | | | |
-| Telegram | yes | yes | yes; groups come as invitations, each to be accepted, until tackygram 0.7 is stable |
+| Telegram | yes | yes | yes; with tackygram 0.6 groups come as invitations, each to be accepted |
 | MUX with voice | yes | yes | yes |
 | MUX's guests from a link | our module | our module | our plugin; a guest inside a MUX room is not tested |
 | **Files and calls** | | | |
@@ -85,13 +85,11 @@ XEP-0402 bookmarks, XEP-0425 moderation, XEP-0449 stickers, XEP-0494 devices.
 
 ## What else differs on Openfire
 
-- Its own rooms ring a phone only while the phone's session lives or is held:
-  for some four to six minutes after the phone falls silent (read in the code,
-  not measured).
+- Its own rooms ring a phone whose app is closed for the rooms the person has
+  bookmarked to be entered by itself, as our apps and others do.
 - While apushd is away the latest message of each chat is held for two
   minutes, a call for one (seen in unit tests alone).
 - Leave the guests' proof of work on. With `ANONYMOUS_POW=0` or
   `POW_DIFFICULTY=0` guests of apps on libtacky 1.5.0-rc1 or older cannot log
   in.
-- Rooms made in Dino and Gajim need a hand: [openfire.md](openfire.md).
 - Give the uploads a disk of their own ([uploads.md](uploads.md)).

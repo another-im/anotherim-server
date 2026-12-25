@@ -121,6 +121,13 @@ menv SERVER=openfire REGISTRATION_TIMEOUT=infinity POW_DIFFICULTY=2 >/dev/null
 menv >/dev/null
 check "a make env without SERVER keeps openfire and its settings" \
     eval 'grep -qx SERVER=openfire "$state/compose.env" && grep -qx REGISTRATION_TIMEOUT=infinity "$state/settings.env"'
+# the users' bookmarks are the Telegram gateway's from tackygram 0.7 on, known by the image's tag
+out=$(for i in x.test/tackygram:0.6 x.test/tackygram:0.6.6 localhost/tackygram:0.6.5-review x.test/tackygram:0.7.0-rc2 x.test:5000/tackygram:0.10 \
+        x.test/tackygram@sha256:0000000000000000000000000000000000000000000000000000000000000000 localhost/mine x.test/tackygram:latest x.test/tackygram; do
+    menv TACKYGRAM=1 TG_API_ID=1 TG_API_HASH=x TACKYGRAM_IMAGE=$i >/dev/null; echo "$i $(sed -n 's/^TELEGRAM_BOOKMARKS=//p' "$state/settings.env")"; done | sed 's/^[^ ]*tackygram//')
+menv TACKYGRAM=0 TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" >/dev/null
+check "make env: bookmarks for a Telegram gateway from 0.7 on, or by a digest or a local name ($(xargs <<<"$out" | tr -d '\n' | cut -c1-200))" \
+    [ "$(awk '{print $NF}' <<<"$out" | xargs)" = "0 0 0 1 1 1 1 0 0" ]
 python3 - "$state/apushd/settings.json" <<'PY'
 import json, sys
 s = json.load(open(sys.argv[1]))
@@ -236,6 +243,15 @@ check "messages each way, carbons, the archive in pages" \
 out=$(c stanzaid bob@$DOMAIN secret-bob ann@$DOMAIN secret-ann "with an id")
 show
 check "a message carries the id its archive has (XEP-0359)" has "live: yes" "archive: once, the same id"
+out=$(c forgedid ann@$DOMAIN secret-ann bob@$DOMAIN secret-bob)
+show
+check "on every device's copy too, and a forged one is taken off" \
+    has "the receiver: the archive's id" "its other device: the archive's id" "the sender's other device: the archive's id"
+out=$(c private ann@$DOMAIN secret-ann bob@$DOMAIN secret-bob)
+show
+patched 17-private-carbons "a message marked as private is on one device of the receiver's and on no other" \
+    has "plain to one device: receiver 1 1, sender's other 1" "private to one device: receiver 1 0, sender's other 0, marked" \
+        "private to the account: receiver 1 0, sender's other 0, marked" "no-copy to one device: receiver 1 0, sender's other 0"
 room=room@conference.$DOMAIN
 out=$(c ownroom ann@$DOMAIN secret-ann $room ann "hello room")
 show
@@ -254,6 +270,30 @@ show
 burst=("60 messages written at once come back from the archive once each, in the order sent, to a person and in a room" \
     eval 'matches "^burst: 60 sent, 60 back in [0-9]* pages, in order$" && matches "^burst in a room: 60 sent, 60 back in [0-9]* pages, in order$"')
 if [ -n "$patches" ]; then check "${burst[@]}"; else xfail "the Monitoring plugin has no 03-page-order" "${burst[@]}"; fi
+# rooms as other clients make them: Dino never sends the settings, Gajim turns "public logging" off
+for u in dina dino gail late1 late2; do octl register $u secret-$u >/dev/null; done
+out=$(c foreignroom dina@$DOMAIN secret-dina dino@$DOMAIN secret-dino byd@conference.$DOMAIN dino)
+show
+patched 08-open-new-rooms "a room made as Dino makes it is told to be new, open to others at once, and archived" \
+    eval 'matches "^made: .*201" && has "other: joined" "archived first words"'
+out=$(c foreignroom gail@$DOMAIN secret-gail dino@$DOMAIN secret-dino byg@conference.$DOMAIN gajim)
+show
+patched 10-room-archiving-field "one made as Gajim makes it, for members, keeps its history" \
+    has "configured: result" "other: joined" "archived first words" "archive: result, complete: true"
+out=$(c foreignroom gail@$DOMAIN secret-gail dino@$DOMAIN secret-dino byn@conference.$DOMAIN noarchive)
+show
+complete=("one without an archive says so at once" eval 'has "other: joined" "archive: result, complete: true" && ! matches "^archived"')
+if [ -n "$patches" ]; then check "${complete[@]}"; else xfail "the Monitoring plugin has no 05-complete" "${complete[@]}"; fi
+patched 18-archive-feature "and names no archive" has "names an archive: no"
+# messages at the very moment their receiver signs in, with nothing and with much waiting
+out=$(c late late1@$DOMAIN secret-late1 late2@$DOMAIN secret-late2 20
+      c late late1@$DOMAIN secret-late1 late2@$DOMAIN secret-late2 5 60)
+show
+patched 09-offline-race "what is written as somebody signs in comes at once, once, in order" \
+    eval '[ "$(grep -c "at once, 0 at the next login, 0 lost, 0 twice, 0 out of order$" <<<"$out")" = 2 ]'
+out=$(c lastitem ann@$DOMAIN secret-ann 15)
+show
+patched 19-publish-order "of three writes of one item at once the last one stays" has "15 rounds, wrong in the same session: 0, in a new one: 0"
 # ann's node keeps one item; bob's, of the same name, ten. What is over the
 # limit goes when Openfire stops
 out=$(c pepput bob@$DOMAIN secret-bob urn:test:bookmarks 10 one two three
@@ -261,8 +301,8 @@ out=$(c pepput bob@$DOMAIN secret-bob urn:test:bookmarks 10 one two three
 check "personal nodes take items" eval '[ "$(grep -c ": result$" <<<"$out")" = 6 ]'
 out=$(c bookmark bob@$DOMAIN secret-bob one@example.org two@example.org)
 show
-xfail "Openfire has no pubsub#send_last_published_item, and takes it for a precondition that is not met" \
-    "bookmarks with XEP-0402's own publish-options" has "bookmark one@example.org: result" "bookmark two@example.org: result"
+patched 11-send-last-item "bookmarks with XEP-0402's own publish-options" \
+    has "bookmark one@example.org: result" "bookmark two@example.org: result"
 out=$(client upload1 localhost 5223 ann@$DOMAIN secret-ann httpfileupload.$DOMAIN http://localhost:5445 2>&1 || true)
 show
 check "an upload's URLs are under UPLOAD_URL" matches "^get https://upload.$DOMAIN:443/httpfileupload/"
@@ -319,12 +359,15 @@ out=$(client component localhost 5347 push.$DOMAIN wrong
 check "a component with a wrong secret, a part that is off, an unknown name: refused" eval '! matches "handshake: ok"'
 compose stop apushd >/dev/null 2>&1
 msg() { echo "<message type='chat' from='$1' to='ann@$DOMAIN'><body>$2</body></message>"; }
-out=$(client comptry localhost 5347 push.$DOMAIN "$(secret PUSH_SECRET)" "$(msg push.$DOMAIN "from its name")" "$(msg x@push.$DOMAIN "from its user")"
+out=$(client comptry localhost 5347 push.$DOMAIN "$(secret PUSH_SECRET)" "$(msg push.$DOMAIN "from its name")" "$(msg x@push.$DOMAIN "from its user")" \
+          "$(msg x@push.$DOMAIN "to be kept" | sed "s|</message>|<store xmlns='urn:xmpp:hints'/></message>|")"
       client comptry localhost 5347 push.$DOMAIN "$(secret PUSH_SECRET)" "$(msg other.$DOMAIN "another sender")") || true
 show
 compose start apushd >/dev/null 2>&1
 out=$(c recv ann@$DOMAIN secret-ann 3)
 check "a component's messages from its own domain arrive" eval 'matches "from its name" && matches "from its user"'
+kept=("what a component's user writes is in the archive once, what the component itself says is not" eval 'matches "^archived x@.*to be kept" && [ "$(grep -c "^archived x@.*from its user" <<<"$out")" = 1 ] && ! matches "^archived.*from its name"')
+if [ -n "$patches" ]; then check "${kept[@]}"; else xfail "the Monitoring plugin has no 07-component-chat" "${kept[@]}"; fi
 patched sender-check "and no others (the sender check)" eval '! matches "another sender"'
 out=$(c turn ann@$DOMAIN secret-ann turn)     # the service turn, a container of its own
 show
@@ -457,7 +500,7 @@ case " ${parts[*]:-} " in *" MUX=1 "*)
         property plugin.anotherim.guests.max-sessions 1000
         property plugin.anotherim.guests.max-logins 1000
         c anonhold $DOMAIN 1 45 > "$state/unload" & a=$!
-        sleep 8
+        wait_for 60 grep -q '^held' "$state/unload" || true
         compose exec -T openfire rm /opt/openfire/plugins/anotherim.jar
         wait $a || true
         out=$(cat "$state/unload"; c anon $DOMAIN nopow; c offer $DOMAIN)
@@ -483,6 +526,9 @@ case " ${parts[*]:-} " in *" TACKYGRAM=1 "*)
         show
         check "it acts for the users in what it was granted, no more, and a component without a grant not at all (XEP-0356)" \
             eval 'matches "^ok " && ! matches "FAIL\|Traceback"'
+        bookmarks=$(sed -n 's/^TELEGRAM_BOOKMARKS=//p' "$state/settings.env")
+        check "the rooms' bookmarks are in its grant from tackygram 0.7 on ($TACKYGRAM_IMAGE: $bookmarks)" [ "$bookmarks" = "$(sql "SELECT count(*)
+            FROM ofProperty WHERE name = 'plugin.privilege.grant.telegram.$DOMAIN' AND propValue LIKE '%; iq both http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1'")" ]
         client grants localhost 5347 telegram.$DOMAIN "$(secret TELEGRAM_SECRET)" 25 > "$state/grants" 2>&1 & a=$!
         told() { [ "$(grep -c '^grant:' "$state/grants")" = "$1" ]; }
         wait_for 15 told 1 || true

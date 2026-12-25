@@ -83,6 +83,7 @@ public class Setup {
         try (Connection db = database()) {
             db.setAutoCommit(false);
             if (version(db, "openfire") < 0) firstStart(db);
+            itemIds(db);
             settings(db);
             quota(db);
             password(db, "admin", need("ADMIN_PASSWORD"));
@@ -115,6 +116,9 @@ public class Setup {
         boolean guests = mux && Files.exists(HOME.resolve("plugins/anotherim.jar"));
         if (mux && !guests) say("the image has no plugin of ours: the rooms take no guests");
         env.put("GUESTS", Boolean.toString(guests));
+        String apushd = env.getOrDefault("APUSHD", "1");
+        if (!apushd.equals("0") && !apushd.equals("1")) throw new IllegalStateException("APUSHD is 0 or 1, not '" + apushd + "'");
+        env.put("PLAIN_PUSH", Boolean.toString(apushd.equals("0")));
         env.put("GUEST_MECH", guests ? ",ANONYMOUS" : "");
         env.put("GUEST_SERVICES", "conference." + domain + (mux && !roomsAreMux() ? ",mux." + domain : ""));
         URI url = URI.create(need("UPLOAD_URL"));
@@ -203,6 +207,21 @@ public class Setup {
         String now = String.format("%015d", System.currentTimeMillis());
         run(db, "UPDATE ofUser SET plainPassword = NULL, encryptedPassword = NULL, email = ?, creationDate = ?, modificationDate = ? "
             + "WHERE username = 'admin'", "admin@" + need("XMPP_DOMAIN"), now, now);
+    }
+
+    /**
+     * A bookmark's item is named by the room's address, which may be longer than the 100 characters Openfire keeps: 600 here,
+     * and the property beside it (openfire.properties). Not the 3071 bytes an address may have: a row of the index holds
+     * about 2700. PostgreSQL widens a column without touching its rows; an older image works with the wider one.
+     */
+    static void itemIds(Connection db) throws SQLException {
+        try (Statement s = db.createStatement(); ResultSet r = s.executeQuery("SELECT atttypmod - 4 FROM pg_attribute "
+                + "WHERE attrelid = 'ofPubsubItem'::regclass AND attname = 'id'")) {
+            if (!r.next() || r.getInt(1) >= 600 || r.getInt(1) < 0) return;
+        }
+        // waits for whatever holds the table, a running pg_dump for one
+        say("the names of personal nodes' items get 600 characters; this waits while a backup of the database runs");
+        script(db, "ALTER TABLE ofPubsubItem ALTER COLUMN id TYPE VARCHAR(600)");
     }
 
     static void settings(Connection db) throws Exception {
@@ -296,13 +315,14 @@ public class Setup {
         // The gateways act for the users (XEP-0356, the plugin privilege): their contacts and their messages from the other
         // network's own apps; for Telegram the block list, for Delta Chat the users' presence and the rooms' bookmarks.
         // deltagram 0.0.6 loses the bookmarks here, a later one is needed: Openfire has no pubsub#send_last_published_item and
-        // refuses a publish that asks for it. tackygram 0.6 takes that refusal for a success, so they are not granted to it,
-        // and its groups come as invitations; the same entry is to be added with 0.7.
+        // refuses a publish that asks for it. tackygram 0.7 then leaves it out; 0.6 takes that refusal for a success and would
+        // lose its groups, so to it they are not granted (TELEGRAM_BOOKMARKS, env.sh), and its groups come as invitations.
         // deltagram's companion ("Translate for my OpenPGP client") publishes the user's key too, in a node named after it,
         // urn:xmpp:openpgp:0:public-keys:<fingerprint>, which no list of nodes can name: it needs "iq both
         // http://jabber.org/protocol/pubsub" whole, in place of the bookmarks' entry, once a deltagram has the command again.
         // matrix. (matrigram) is a component like any other and is granted nothing.
-        grant(db, "telegram", parts, "roster both nopush; message outgoing; iq both urn:xmpp:blocking");
+        grant(db, "telegram", parts, "roster both nopush; message outgoing; iq both urn:xmpp:blocking"
+            + ("1".equals(env.get("TELEGRAM_BOOKMARKS")) ? "; iq both http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1" : ""));
         grant(db, "delta", parts, "roster both nopush; message outgoing; presence roster; "
             + "iq both http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1");
     }

@@ -56,6 +56,8 @@ Other clients (Conversations, Monal) use their own push services through the
 server's stock XEP-0357 push. **Not tried: a real push to a phone with somebody
 else's client**, on any server.
 
+Rooms that ring for mentions while they are encrypted need apushd 0.6.
+
 Rooms and push differ between the servers: [servers.md](servers.md). Every rule
 and option is in the modules' own pages:
 [ejabberd](../ejabberd/modules/mod_apush/README.md),
@@ -78,7 +80,7 @@ open, unless they register at another push service.
 
 - `PUBLIC_PUSH=1` cannot stand beside it.
 - A push service of your own choice can take the name `push.<domain>`.
-- It works with ejabberd. With the other two `make env` says so if it does not.
+- It works with ejabberd and Openfire. With Prosody `make env` says that it does not yet.
 
 With apushd running, a client that names a push service elsewhere is pushed
 there too, as on any server.

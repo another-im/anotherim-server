@@ -1,0 +1,316 @@
+MUC: refuse a persistent room that can not be stored
+
+A persistent room of which the name, title, description or password is longer
+than the database allows could be created or configured, but storing it
+failed, which was visible in the log only. The room, or the change, was gone
+after a restart. Such a room is now not created, and such a configuration is
+not applied: the owner obtains a not-acceptable error. A room that is not
+persistent is not affected.
+
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandler.java b/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandler.java
+index 6e2b66b..3d32a19 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandler.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/IQOwnerHandler.java
+@@ -190,6 +190,19 @@ public class IQOwnerHandler {
+         }
+     }
+ 
++    private static String getFirstValue(@Nonnull final DataForm form, @Nonnull final String variable)
++    {
++        final FormField field = form.getField(variable);
++        return field == null ? null : field.getFirstValue();
++    }
++
++    private static void checkLength(@Nonnull final String what, @Nullable final String value, final int maximum) throws NotAcceptableException
++    {
++        if (value != null && value.length() > maximum) {
++            throw new NotAcceptableException("The " + what + " can have at most " + maximum + " characters.");
++        }
++    }
++
+     /**
+      * Processes the completed form sent by an owner of the room. This will modify the room's
+      * configuration as well as the list of owners and admins.
+@@ -207,6 +220,15 @@ public class IQOwnerHandler {
+         List<String> values;
+         FormField field;
+ 
++        // Do not change anything when the result can not be stored.
++        field = completedForm.getField("muc#roomconfig_persistentroom");
++        if (field == null ? room.isPersistent() : parseFirstValueAsBoolean( field, true )) {
++            checkLength("name of a persistent room", room.getName(), MUCPersistenceManager.MAX_ROOM_NAME_LENGTH);
++            checkLength("title of a persistent room", getFirstValue(completedForm, "muc#roomconfig_roomname"), MUCPersistenceManager.MAX_ROOM_TITLE_LENGTH);
++            checkLength("description of a persistent room", getFirstValue(completedForm, "muc#roomconfig_roomdesc"), MUCPersistenceManager.MAX_ROOM_DESCRIPTION_LENGTH);
++            checkLength("password of a persistent room", getFirstValue(completedForm, "muc#roomconfig_roomsecret"), MUCPersistenceManager.MAX_ROOM_PASSWORD_LENGTH);
++        }
++
+         // Get the new list of admins
+         field = completedForm.getField("muc#roomconfig_roomadmins");
+         boolean adminsSent = field != null;
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/MUCPersistenceManager.java b/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/MUCPersistenceManager.java
+index bc64ae4..6f93f78 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/MUCPersistenceManager.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/MUCPersistenceManager.java
+@@ -63,6 +63,12 @@ import static org.jivesoftware.openfire.muc.spi.FMUCMode.MasterMaster;
+  */
+ public class MUCPersistenceManager {
+ 
++    // The size (in characters) of the columns of a room in the database.
++    static final int MAX_ROOM_NAME_LENGTH = 50;
++    static final int MAX_ROOM_TITLE_LENGTH = 255;
++    static final int MAX_ROOM_DESCRIPTION_LENGTH = 255;
++    static final int MAX_ROOM_PASSWORD_LENGTH = 50;
++
+     private static final Logger Log = LoggerFactory.getLogger(MUCPersistenceManager.class);
+     
+     // property name for optional number of days to limit persistent MUC history during reload (OF-764)
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/MultiUserChatServiceImpl.java b/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/MultiUserChatServiceImpl.java
+index d4aea1c..ba53233 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/MultiUserChatServiceImpl.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/muc/spi/MultiUserChatServiceImpl.java
+@@ -1178,8 +1178,8 @@ public class MultiUserChatServiceImpl implements Component, MultiUserChatService
+             }
+             catch ( NotAcceptableException e )
+             {
+-                Log.debug("Unable to process IQ stanza: room requires a password, but none was supplied.", e);
+-                sendErrorPacket(packet, PacketError.Condition.not_acceptable, "Room requires a password, but none was supplied.");
++                Log.debug("Unable to process IQ stanza: the request is not acceptable.", e);
++                sendErrorPacket(packet, PacketError.Condition.not_acceptable, e.getMessage() != null ? e.getMessage() : "Room requires a password, but none was supplied.");
+             }
+             catch ( ForbiddenException e )
+             {
+@@ -1343,6 +1343,11 @@ public class MultiUserChatServiceImpl implements Component, MultiUserChatService
+         }
+ 
+         if (room == null) {
++            if (roomName.length() > MUCPersistenceManager.MAX_ROOM_NAME_LENGTH && MUCPersistenceManager.getBooleanProperty(chatServiceName, "room.persistent", false)) {
++                Log.debug("Request from '{}' to join room '{}' rejected: the name is too long for a persistent room", packet.getFrom(), roomName);
++                sendErrorPacket(packet, PacketError.Condition.not_acceptable, "The name of a persistent room can have at most " + MUCPersistenceManager.MAX_ROOM_NAME_LENGTH + " characters.");
++                return null;
++            }
+             try {
+                 // Create the room
+                 room = getChatRoom(roomName, packet.getFrom());
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/muc/spi/MultiUserChatServiceRoomNameLengthTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/muc/spi/MultiUserChatServiceRoomNameLengthTest.java
+new file mode 100644
+index 0000000..2c49d26
+--- /dev/null
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/muc/spi/MultiUserChatServiceRoomNameLengthTest.java
+@@ -0,0 +1,217 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.jivesoftware.openfire.muc.spi;
++
++import org.jivesoftware.Fixtures;
++import org.jivesoftware.database.ConnectionProvider;
++import org.jivesoftware.database.DbConnectionManager;
++import org.jivesoftware.openfire.PacketRouter;
++import org.jivesoftware.openfire.RoutingTable;
++import org.jivesoftware.openfire.XMPPServer;
++import org.jivesoftware.openfire.cluster.NodeID;
++import org.jivesoftware.openfire.muc.MUCRoom;
++import org.jivesoftware.openfire.muc.NotAcceptableException;
++import org.jivesoftware.openfire.muc.MultiUserChatManager;
++import org.jivesoftware.util.cache.CacheFactory;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.BeforeAll;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++import org.mockito.ArgumentCaptor;
++import org.xmpp.forms.DataForm;
++import org.xmpp.packet.IQ;
++import org.xmpp.packet.JID;
++import org.xmpp.packet.Packet;
++import org.xmpp.packet.PacketError;
++import org.xmpp.packet.Presence;
++
++import java.nio.file.Files;
++import java.nio.file.Path;
++import java.nio.file.Paths;
++import java.sql.Connection;
++import java.sql.DriverManager;
++import java.sql.Statement;
++import java.util.List;
++import java.util.UUID;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.ArgumentMatchers.anyString;
++import static org.mockito.Mockito.*;
++
++/**
++ * Verifies that {@link MultiUserChatServiceImpl} does not create a room that can not be stored.
++ */
++public class MultiUserChatServiceRoomNameLengthTest
++{
++    private static final Path SCHEMA = Paths.get("..", "distribution", "src", "database", "openfire_hsqldb.sql");
++
++    private static final JID CREATOR = new JID("creator", Fixtures.XMPP_DOMAIN, "res");
++
++    private Connection database;
++    private ConnectionProvider originalConnectionProvider;
++    private PacketRouter packetRouter;
++    private MultiUserChatServiceImpl service;
++
++    @BeforeAll
++    public static void setUpClass() throws Exception
++    {
++        Fixtures.reconfigureOpenfireHome();
++        Fixtures.disableDatabasePersistence();
++    }
++
++    @BeforeEach
++    public void setUp() throws Exception
++    {
++        CacheFactory.initialize();
++        final String url = "jdbc:hsqldb:mem:" + UUID.randomUUID();
++        database = DriverManager.getConnection(url, "sa", "");
++        try (final Statement statement = database.createStatement()) {
++            for (final String sql : Files.readString(SCHEMA).replaceAll("(?m)^//.*$", "").split(";")) {
++                if (!sql.isBlank()) {
++                    statement.execute(sql);
++                }
++            }
++        }
++        final ConnectionProvider connectionProvider = mock(ConnectionProvider.class);
++        when(connectionProvider.getConnection()).thenAnswer(invocation -> DriverManager.getConnection(url, "sa", ""));
++        originalConnectionProvider = DbConnectionManager.getConnectionProvider();
++        DbConnectionManager.setConnectionProvider(connectionProvider);
++
++        final XMPPServer xmppServer = Fixtures.mockXMPPServer();
++        doReturn(NodeID.getInstance("unit-test".getBytes())).when(xmppServer).getNodeID();
++        packetRouter = mock(PacketRouter.class);
++        doReturn(packetRouter).when(xmppServer).getPacketRouter();
++        doReturn(mock(RoutingTable.class)).when(xmppServer).getRoutingTable();
++        final MultiUserChatManager manager = mock(MultiUserChatManager.class);
++        doReturn(manager).when(xmppServer).getMultiUserChatManager();
++        //noinspection deprecation
++        XMPPServer.setInstance(xmppServer);
++
++        MultiUserChatManager.MASTER_KEY.setValue("unit-test"); // Used to generate occupant IDs.
++
++        // Every test uses a service of its own, as properties and rooms are cached by the name of the service.
++        service = new MultiUserChatServiceImpl(1L, "conference" + System.nanoTime(), "test", false);
++        doReturn(service).when(manager).getMultiUserChatService(anyString());
++        doReturn(service).when(manager).getMultiUserChatService(any(JID.class));
++        service.enableService(true, false);
++    }
++
++    @AfterEach
++    public void tearDown() throws Exception
++    {
++        DbConnectionManager.setConnectionProvider(originalConnectionProvider);
++        try (final Statement statement = database.createStatement()) {
++            statement.execute("SHUTDOWN");
++        }
++        database.close();
++        //noinspection deprecation
++        XMPPServer.setInstance(null);
++        Fixtures.clearExistingProperties();
++    }
++
++    /**
++     * Asserts that a room of which the name is too long to be stored is refused when rooms are persistent.
++     */
++    @Test
++    public void testPersistentRoomWithLongNameIsRefused() throws Exception
++    {
++        MUCPersistenceManager.setLocalProperty(service.getServiceName(), "room.persistent", "true");
++
++        join(CREATOR, "r".repeat(51));
++        assertEquals(PacketError.Condition.not_acceptable, lastPresenceTo(CREATOR).getError().getCondition());
++        assertNull(service.getChatRoom("r".repeat(51)));
++
++        join(CREATOR, "r".repeat(50));
++        assertNull(lastPresenceTo(CREATOR).getError());
++        assertNotNull(service.getChatRoom("r".repeat(50)));
++    }
++
++    /**
++     * Asserts that a room that is not persistent can have a long name, until it is configured to be persistent.
++     */
++    @Test
++    public void testTemporaryRoomCanHaveLongNameUntilItIsPersistent() throws Exception
++    {
++        final String name = "r".repeat(51);
++        join(CREATOR, name);
++        final MUCRoom room = service.getChatRoom(name);
++        assertNotNull(room);
++
++        configure(room, "muc#roomconfig_persistentroom", "0", "muc#roomconfig_roomdesc", "d".repeat(256));
++        assertThrows(NotAcceptableException.class, () -> configure(room, "muc#roomconfig_persistentroom", "1", "muc#roomconfig_roomdesc", "short"));
++        assertFalse(room.isPersistent());
++    }
++
++    /**
++     * Asserts that a title, description or password that can not be stored is refused, without changing the room.
++     */
++    @Test
++    public void testConfigurationThatCannotBeStoredIsRefused() throws Exception
++    {
++        MUCPersistenceManager.setLocalProperty(service.getServiceName(), "room.persistent", "true");
++        join(CREATOR, "room");
++        final MUCRoom room = service.getChatRoom("room");
++        configure(room, "muc#roomconfig_roomname", "t".repeat(255), "muc#roomconfig_roomdesc", "d".repeat(255));
++
++        for (final String[] tooLong : new String[][] {{"muc#roomconfig_roomname", "t".repeat(256)}, {"muc#roomconfig_roomdesc", "d".repeat(256)}, {"muc#roomconfig_roomsecret", "p".repeat(51)}}) {
++            assertThrows(NotAcceptableException.class, () -> configure(room, "muc#roomconfig_moderatedroom", "1", tooLong[0], tooLong[1]), tooLong[0]);
++        }
++        assertFalse(room.isModerated());
++        assertEquals(255, room.getNaturalLanguageName().length());
++        assertEquals(255, room.getDescription().length());
++    }
++
++    private static void configure(final MUCRoom room, final String... variablesAndValues) throws Exception
++    {
++        final DataForm form = new DataForm(DataForm.Type.submit);
++        for (int i = 0; i < variablesAndValues.length; i += 2) {
++            form.addField(variablesAndValues[i], null, null).addValue(variablesAndValues[i + 1]);
++        }
++        final IQ request = new IQ(IQ.Type.set);
++        request.setFrom(CREATOR);
++        request.setTo(room.getJID());
++        request.setChildElement("query", "http://jabber.org/protocol/muc#owner").add(form.getElement());
++        room.getIQOwnerHandler().handleIQ(request, room.getOccupantByFullJID(CREATOR));
++    }
++
++    private void join(final JID user, final String room)
++    {
++        final Presence presence = new Presence();
++        presence.setFrom(user);
++        presence.setTo(new JID(room, service.getServiceDomain(), user.getNode()));
++        presence.addChildElement("x", "http://jabber.org/protocol/muc");
++        service.processPacket(presence);
++    }
++
++    private Presence lastPresenceTo(final JID user)
++    {
++        final ArgumentCaptor<Packet> captor = ArgumentCaptor.forClass(Packet.class);
++        verify(packetRouter, atLeast(0)).route(captor.capture());
++        final ArgumentCaptor<Presence> presences = ArgumentCaptor.forClass(Presence.class);
++        verify(packetRouter, atLeast(0)).route(presences.capture());
++        Presence result = null;
++        for (final List<? extends Packet> packets : List.of(captor.getAllValues(), presences.getAllValues())) {
++            for (final Packet packet : packets) {
++                if (packet instanceof Presence && user.equals(packet.getTo())) {
++                    result = (Presence) packet;
++                }
++            }
++        }
++        assertNotNull(result, "A presence should have been sent to " + user);
++        return result;
++    }
++}

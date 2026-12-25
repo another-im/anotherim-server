@@ -1,0 +1,170 @@
+Archive what a component asks to be stored for a local user
+
+What is sent by a component of the server is not archived, unless the
+component identifies itself as a gateway. A component that sends something
+that is to be found in the archive of a user, such as the notification of a
+mention in a chat room (XEP-0452), had no means to have that stored. A message
+to a local user that has the 'store' hint of XEP-0334 is now archived, whoever
+sends it.
+
+diff --git a/src/java/org/jivesoftware/openfire/archive/ConversationManager.java b/src/java/org/jivesoftware/openfire/archive/ConversationManager.java
+index b8f32df..7dc236b 100644
+--- a/src/java/org/jivesoftware/openfire/archive/ConversationManager.java
++++ b/src/java/org/jivesoftware/openfire/archive/ConversationManager.java
+@@ -981,11 +981,28 @@ public class ConversationManager implements ComponentEventListener{
+     boolean isConversation(Message message) {
+         if (Message.Type.normal == message.getType() || Message.Type.chat == message.getType()) {
+             // TODO: how should conversations with components on other servers be handled?
+-            return isConversationJID(message.getFrom()) && isConversationJID(message.getTo());
++            return isConversationJID(message.getTo())
++                && (isConversationJID(message.getFrom()) || isToBeStoredForLocalUser(message));
+         }
+         return false;
+     }
+ 
++    /**
++     * Returns true if the message is addressed to a local user, and explicitly asks to be stored (by means of the 'store'
++     * hint of XEP-0334).
++     *
++     * What is sent by the components of this server is not part of a conversation, unless the component is a gateway. A
++     * component that sends something that is meant to be found in the archive of a user, such as a notification of being
++     * mentioned in a chat room (XEP-0452), uses the hint to express that.
++     *
++     * @param message the message to analyze.
++     * @return true if the message is to be stored in the archive of its recipient.
++     */
++    private static boolean isToBeStoredForLocalUser(Message message) {
++        return message.getFrom() != null && XMPPServer.getInstance().isLocal(message.getTo())
++            && message.getChildElement("store", "urn:xmpp:hints") != null;
++    }
++
+     /**
+      * Returns true if the specified JID should be recorded in a conversation.
+      *
+diff --git a/src/test/java/org/jivesoftware/openfire/archive/ConversationManagerTest.java b/src/test/java/org/jivesoftware/openfire/archive/ConversationManagerTest.java
+new file mode 100644
+index 0000000..8c8e262
+--- /dev/null
++++ b/src/test/java/org/jivesoftware/openfire/archive/ConversationManagerTest.java
+@@ -0,0 +1,121 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.jivesoftware.openfire.archive;
++
++import org.dom4j.DocumentHelper;
++import org.jivesoftware.openfire.XMPPServer;
++import org.jivesoftware.openfire.XMPPServerInfo;
++import org.jivesoftware.openfire.container.PluginManager;
++import org.jivesoftware.openfire.reporting.util.TaskEngine;
++import org.junit.After;
++import org.junit.Before;
++import org.junit.Test;
++import org.xmpp.packet.IQ;
++import org.xmpp.packet.JID;
++import org.xmpp.packet.Message;
++
++import static org.junit.Assert.assertFalse;
++import static org.junit.Assert.assertTrue;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.Mockito.mock;
++import static org.mockito.Mockito.when;
++
++/**
++ * Verifies which messages are processed by {@link ConversationManager}.
++ */
++public class ConversationManagerTest
++{
++    private static final String STORE = "<store xmlns='urn:xmpp:hints'/>";
++    private static final String MENTION = "<mentions xmlns='urn:xmpp:mmn:0'/>";
++
++    private ConversationManager conversationManager;
++
++    @Before
++    public void setUp()
++    {
++        final XMPPServerInfo serverInfo = mock(XMPPServerInfo.class);
++        when(serverInfo.getXMPPDomain()).thenReturn("example.org");
++        final XMPPServer server = mock(XMPPServer.class);
++        when(server.getServerInfo()).thenReturn(serverInfo);
++        final PluginManager pluginManager = mock(PluginManager.class);
++        when(server.getPluginManager()).thenReturn(pluginManager);
++        when(server.isLocal(any())).thenAnswer(invocation -> "example.org".equals(invocation.<JID>getArgument(0).getDomain()));
++        XMPPServer.setInstance(server);
++        conversationManager = new ConversationManager(mock(TaskEngine.class));
++    }
++
++    @After
++    public void tearDown()
++    {
++        XMPPServer.setInstance(null);
++    }
++
++    private boolean isConversation(final String from, final String to, final String type, final String content) throws Exception
++    {
++        return conversationManager.isConversation(new Message(DocumentHelper.parseText(
++            "<message from='" + from + "' to='" + to + "'" + (type == null ? "" : " type='" + type + "'") + ">" + content + "</message>").getRootElement()));
++    }
++
++    /**
++     * Messages between users, local or not, are part of a conversation.
++     */
++    @Test
++    public void testMessagesBetweenUsers() throws Exception
++    {
++        assertTrue(isConversation("romeo@example.org/a", "juliet@example.org", "chat", ""));
++        assertTrue(isConversation("romeo@example.com/a", "juliet@example.org", "chat", ""));
++        assertTrue(isConversation("juliet@example.org/a", "romeo@example.com", null, ""));
++    }
++
++    /**
++     * What a component of the server sends is not part of a conversation, unless it asks for it to be stored.
++     */
++    @Test
++    public void testMessagesOfComponent() throws Exception
++    {
++        assertFalse(isConversation("room@rooms.example.org", "juliet@example.org", null, MENTION));
++        assertFalse(isConversation("room@rooms.example.org", "juliet@example.org", null, "<body>Hello!</body>"));
++        assertTrue(isConversation("room@rooms.example.org", "juliet@example.org", null, MENTION + STORE));
++        assertTrue(isConversation("room@rooms.example.org", "juliet@example.org", "chat", "<body>Hello!</body>" + STORE));
++        assertTrue(isConversation("rooms.example.org", "juliet@example.org", null, MENTION + STORE));
++    }
++
++    /**
++     * The hint does not apply to what is not addressed to a local user.
++     */
++    @Test
++    public void testHintIsForLocalUsersOnly() throws Exception
++    {
++        assertFalse(isConversation("room@rooms.example.org", "user@other.example.org", null, STORE));
++        assertFalse(isConversation("room@rooms.example.org", "example.org", null, STORE));
++        assertFalse(isConversation("juliet@example.org/a", "room@rooms.example.org", null, STORE));
++        assertFalse(isConversation("room@rooms.example.org/nick", "juliet@example.org", "groupchat", STORE));
++    }
++
++    /**
++     * What a gateway sends is part of a conversation.
++     */
++    @Test
++    public void testMessagesOfGateway() throws Exception
++    {
++        final IQ info = new IQ(IQ.Type.result);
++        info.setFrom("gateway.example.org");
++        info.setChildElement("query", "http://jabber.org/protocol/disco#info").addElement("identity").addAttribute("category", "gateway");
++        conversationManager.componentInfoReceived(info);
++
++        assertTrue(isConversation("user@gateway.example.org", "juliet@example.org", "chat", ""));
++    }
++}

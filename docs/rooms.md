@@ -81,7 +81,8 @@ make env DOMAIN=<domain> IP=<address> ROOMS=mux      # before the first make up
 | a member who joined MUX its own way, as our apps do | always, signed in or not |
 | who joined MUX with an ordinary client | while their session lives or is held, not after signing out |
 | the server's own rooms on ejabberd | our apps always, unless the room's owner forbids subscriptions; others while their session lives or is held |
-| the server's own rooms on Prosody and Openfire | while the session lives or is held ([servers.md](servers.md)) |
+| the server's own rooms on Prosody | while the session lives or is held ([servers.md](servers.md)) |
+| the server's own rooms on Openfire | the same, and after it for rooms bookmarked to be entered by itself |
 
 On ejabberd and Prosody, a member who joined MUX its own way and asked for
 mentions only is rung when a message names them, also after signing out. Up to

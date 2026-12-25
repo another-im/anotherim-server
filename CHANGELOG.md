@@ -44,8 +44,8 @@ takes this line.
   else at most once a minute. `mod_apush`'s new option `apush_sealed_window` (60 seconds; 0 turns it off). See
   [docs/push.md](docs/push.md).
 - **Our push service can be left out:** `APUSHD=0`, at any time. The server's stock push goes on, for whatever push service
-  a client names, and another one can take the name `push.<domain>`. Keys and registrations stay for `APUSHD=1`.
-  ([docs/push.md](docs/push.md#without-our-push-service)). With ejabberd.
+  a client names, and another one can take the name `push.<domain>`. Keys and registrations stay for `APUSHD=1`
+  ([docs/push.md](docs/push.md#without-our-push-service)). With ejabberd and Openfire.
 - **A limit on the size and structure of a message.** One from a client, another server or a component that is larger than
   256 KiB, has more than 4096 elements or is nested deeper than 64 levels is refused to its sender (`policy-violation`)
   before it is stored or passed on. A presence past it is dropped; what is published to a node is held to twice the
@@ -92,6 +92,35 @@ takes this line.
 - Prosody's limit of 1 GiB a day is gone. It held a gateway's files too; now nothing does, on any server.
 - ejabberd: an upload begins within 10 minutes of being asked for, not 5 hours; it may take as long as it takes. A new
   option of `mod_http_upload`, `slot_timeout` (`ejabberd/patches/ejabberd-http-upload-slot-timeout.patch`).
+
+### Openfire
+
+- **No message is late, lost or doubled at a login.** Of 160 messages written at the moment their receiver signed in 25 to
+  29 came only at the next login. With 300 messages waiting, 15 of 1,520 were never handed over, all in the archive; and
+  two devices that signed in together got every waiting message twice. Now all come at once, once, in order (measured on
+  PostgreSQL; patch 09).
+- **Its own rooms go on ringing** a phone whose app is closed, if the person has the room bookmarked to be entered by
+  itself. Before, they fell silent some minutes after the phone did. This is for another.im's apps; a registration of
+  another client is pushed as before. A room one was banned from or has left does not ring.
+- **A room only the desktop knows does not ring the phone** (another.im's apps): it has to be bookmarked or on one of the
+  phone's own lists. Before, looking into a large room on the desktop rang the phone for every line.
+- **A mention in an encrypted room on "mentions only" rings a closed app**, as on ejabberd: see [docs/push.md](docs/push.md).
+  It needs apushd 0.6.
+- **Rooms made in Dino and Gajim work without a hand:** a new room is open at once, and Gajim's keep their history.
+- Bookmarks as XEP-0402 has them: the second one was refused.
+- What a person shares with one named contact, that contact can read. Openfire had shut out the very one who was named. Who was
+  named before must be named again.
+- A mention in a MUX room is in the person's archive too.
+- A request to a name nobody has is answered with an error. The gateways waited in vain.
+- A message its sender marked as private (Carbons) goes to one device of each side, not to all.
+- A chat with somebody at a component is in the archive, whether or not the component calls itself a gateway.
+- A bookmark for a room with an address over 100 characters was lost, and took with it the bookmarks
+  written just before. Up to 600 characters are kept now, and a longer one is refused.
+- Of several changes a client sends at once to one item (a read mark, a bookmark), the last one stays. Any could before.
+- A bookmark is taken on nodes made by an older release too; no client needs to change the node first.
+- A room whose name has more than 50 characters before the `@` is refused. Before, it was gone after a restart.
+- A picture somebody has taken away is gone from the vCard too.
+- With tackygram 0.7 Telegram's groups appear by themselves; with 0.6 they come as invitations, as before.
 
 ## 20261225.1 — 2026-12-25
 

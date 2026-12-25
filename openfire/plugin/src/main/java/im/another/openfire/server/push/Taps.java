@@ -54,6 +54,8 @@ final class Taps implements PacketInterceptor {
                     } else {
                         pastInactivity(m, client);
                     }
+                } else if (processed && client != null && packet instanceof Presence p && store.knows(client.getAddress().getNode())) {
+                    server.told(client.getAddress().getNode(), client.getAddress().getResource(), p);
                 }
             } else if (packet instanceof Message m) {
                 if (processed) {
@@ -65,6 +67,9 @@ final class Taps implements PacketInterceptor {
                 if (client != null && store.knows(client.getAddress().getNode())) {
                     request(iq, client);
                 }
+            } else if (processed && client != null && packet instanceof IQ iq && iq.getType() == IQ.Type.set
+                && store.knows(client.getAddress().getNode())) {
+                changed(iq, client.getAddress().getNode());
             } else if (!processed && packet instanceof Presence p) {
                 presence(p, client);
             }
@@ -94,7 +99,7 @@ final class Taps implements PacketInterceptor {
 
     private Event event(Message m, String username) {
         return Event.of(m.getElement(), username + "@" + server.domain(), server.domain(), notRooms, server.stamps(),
-            server.now());
+            server.now(), server.wall());
     }
 
     /** A message was routed, whoever took it: the caller's word, and the devices with no session. */
@@ -112,7 +117,8 @@ final class Taps implements PacketInterceptor {
         }
         Event e = event(m, user);
         if (e != null) {
-            lanes.submit(user, d -> d.arrived(user, e));
+            // to a session in the room, or to the account
+            lanes.submit(user, m.getType() == Message.Type.groupchat ? d -> d.stands(user, e) : d -> d.arrived(user, e));
         }
     }
 
@@ -128,7 +134,7 @@ final class Taps implements PacketInterceptor {
             lanes.submit(user, d -> d.queued(user, resource, e, true));
             return;
         }
-        if (e.kind() == Event.Kind.OTHER) {
+        if (e.kind() == Event.Kind.OTHER && !(e.encrypted() && "1".equals(e.any()))) {
             return;
         }
         Settings settings = Settings.current();
@@ -137,7 +143,8 @@ final class Taps implements PacketInterceptor {
         if (copy != null) {
             lanes.later(user, wait, d -> {
                 // a session that ended since has its messages routed again
-                if (server.holds(s, copy) && server.session(user, resource) == s) {
+                if (server.holds(s, copy) && server.session(user, resource) == s
+                    && (e.kind() != Event.Kind.OTHER || d.wantsSealed(user, resource))) {
                     boolean held = s.isDetached();
                     if (!held) {
                         server.track(s).away = copy;
@@ -195,10 +202,23 @@ final class Taps implements PacketInterceptor {
         }
     }
 
+    /** The user's bookmarks changed: a room left for good is asked about anew. */
+    private void changed(IQ iq, String user) {
+        Element pubsub = Xml.child(iq.getElement(), "pubsub", Xml.PUBSUB);
+        if (pubsub != null && pubsub.elements().stream().anyMatch(e -> Xml.BOOKMARKS.equals(e.attributeValue("node")))) {
+            lanes.submit(user, d -> d.bookmarked(user));
+        }
+    }
+
     private void presence(Presence p, LocalClientSession client) {
         if (client != null && (p.getType() == Presence.Type.subscribed || p.getType() == Presence.Type.unsubscribed)
             && p.getTo() != null) {
             answered(client, Jids.key(p.getTo()));
+        }
+        String room = client != null && p.getTo() != null && p.getType() == null && Xml.has(p.getElement(), "x", Xml.MUC) ? Jids.key(p.getTo()) : null;
+        if (room != null && store.knows(client.getAddress().getNode())) {
+            String name = client.getAddress().getNode();
+            lanes.submit(name, d -> d.enters(name, room));
         }
         String user = p.getType() == Presence.Type.subscribe && p.getFrom() != null ? user(p) : null;
         // the roster, as Openfire reads it here itself a moment later

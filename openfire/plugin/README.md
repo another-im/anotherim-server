@@ -35,9 +35,24 @@ registration:
 - a device with no session, one held for resumption, and one that has not
   acknowledged a message for 5 s (a call 2 s) are pushed;
 - a session with push is held a day for resumption, then its device is woken
-  and has two minutes; after a push it has Openfire's own time to come back;
+  and has two minutes; after a push that told something it has Openfire's own
+  time to come back. A silent wake, or a message that pushes nothing, does not
+  shorten the day;
 - while `push.<domain>` is not connected, the latest message of a chat waits
-  up to two minutes, a call up to one.
+  up to two minutes, a call up to one;
+- a desktop that merely stands in a room keeps nothing from the phone; one that
+  is used there does, for the grace period.
+
+A registration that also says `apushSealed` = 1 is woken for the encrypted
+messages of its mentions-only rooms, as mod_apush does it (its README, "The
+sealed wake"): whom they mention the server cannot read, the app decrypts and
+rings if it is named. One whose sender says that somebody is mentioned wakes
+it at once, others at once and then once per window. A device gets ten such
+wakes and one more in six minutes, at another server's App Server five and one
+in twelve; what is over that waits and is one wake. While `push.<domain>` is not
+connected such a message waits up to an hour, and what waited goes a few at a
+time once it is back. It takes apushd 0.6: an older one lets one wake in 15
+seconds through and drops the rest.
 
 Any other client's registration gets a push for each message its own session
 did not take. For one with a body that is what Ignite Realtime's
@@ -65,6 +80,7 @@ All `plugin.anotherim.push.*`, times in seconds, read as they are now.
 | `grace` | 120 | the grace period; 0 off |
 | `deferredMax` | 120 | a held message older than this is dropped |
 | `window` | 20 | a chat's window; 0 off |
+| `sealedWindow` | 60 | the sealed wake's window; 0 turns it off |
 | `unackedMessage`, `unackedCall` | 5, 2 | wait for an acknowledgement; 0 off |
 | `readPush` | true | read pushes |
 | `hold` | 86400 | how long a session with push is held |
@@ -87,17 +103,47 @@ acknowledged is off while it is not, and the log says so at start.
   (`../patches/90-sm-unacked-accessor.patch.proposed`, not applied). Where
   neither works the check is off, the log says so at start, and a frozen
   device is pushed once its connection ends.
-- A room of Openfire's own is pushed only while a session of the account is in
-  it, and Openfire ends the session of a phone that has fallen silent, for good,
-  after `xmpp.client.idle` (six minutes; four in our image). It is out of the
-  room then, and neither a message there nor a mention is pushed any more;
-  one-to-one messages and calls still are. A session whose connection ended
-  cleanly is held for resumption and stays in the room. (The held session
-  is measured: a room's message and a mention are pushed then. The end
-  after the idle time is by the code, not measured yet.) MUX's rooms are pushed all the time: MUX tells its members'
-  accounts itself, and this plugin reads its wrappers and other servers'.
+- Openfire's own rooms write to those who sit in them alone, and Openfire ends
+  the session of a phone that has fallen silent after `xmpp.client.idle` (six
+  minutes; four in our image). The plugin remembers which rooms a device with
+  one of another.im's registrations was in (the table `anotherim_seats`; on
+  another database than PostgreSQL until a restart) and goes on pushing for them,
+  by the registration's own rules, while the account has the room among its
+  bookmarks (XEP-0402) with `autojoin`, and the room lets it in. So too for a
+  phone whose session sleeps and that has not come into the room again. A ban
+  counts at once, a bookmark taken away by the account's own client too, another
+  change of it within a minute; after either the device has to come in once more.
+  At most 1000 rooms a device; the log says when there are more. MUX tells its
+  members' accounts itself, and this plugin reads its wrappers and other servers'.
+- A room rings a phone that was never in it only while another device of the
+  account stands there, and only if the room is among the bookmarks, with
+  `autojoin` or not, or on one of the registration's lists. A room of Openfire's
+  that is no bookmark falls silent for a phone when its session has ended and no
+  other device stands in it.
+- Silent still: a phone that connected and was frozen before it came into its
+  rooms. Its connection looks alive until `xmpp.client.idle` ends it, and until
+  then the rooms' messages ring nothing.
+- Who the user is in a room elsewhere the plugin learns from what the room tells
+  their session (status 110, and the occupant id beside it); where it has heard nothing, as
+  after a restart, from the nick on the registration's lists.
+- An old message a room sends at a join is known by the room's own delay, and in
+  the minute after the account entered the room by any delay: some servers' rooms
+  name the author there, or nobody. Later such a one is new: a client may date
+  what was written offline.
+- Stays different: a phone whose session sleeps and that has not come into its
+  rooms again hears nothing of a room elsewhere, or of a MUX, while a desktop
+  stands in it. That can last as long as the session is held, a day.
+- Other clients' registrations hear of a room as they did: through a session
+  that is in it.
 - A client that says it is active again (XEP-0352) does not start the grace
-  period by that: a plugin does not see it.
+  period by that: a plugin does not see it. A look each second finds the change
+  from inactive to active, and that ends a sealed wake's window; an app that
+  was started at the front and never said it was inactive is not noticed, its
+  window ends by itself.
+- Whether a room's message says anything to a device is decided before any
+  database is asked; that an account blocks nobody is kept a minute.
+- Several signed messages that waited for one session are one sealed wake, the
+  first one's; ejabberd takes the newest one's.
 - A read position (XEP-0490) or a marker is compared by the order the
   messages were pushed: Openfire's archive ids are UUIDs.
 - A one-to-one message has its archive id in the summary only with the

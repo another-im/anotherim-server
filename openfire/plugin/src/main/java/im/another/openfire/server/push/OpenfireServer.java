@@ -8,6 +8,7 @@ import im.another.openfire.server.common.Base;
 import org.dom4j.Element;
 import org.jivesoftware.openfire.SessionManager;
 import org.jivesoftware.openfire.XMPPServer;
+import org.jivesoftware.openfire.muc.Affiliation;
 import org.jivesoftware.openfire.muc.MUCOccupant;
 import org.jivesoftware.openfire.muc.MUCRoom;
 import org.jivesoftware.openfire.muc.MultiUserChatService;
@@ -29,13 +30,16 @@ import org.xmpp.packet.Message;
 import org.xmpp.packet.Packet;
 import org.xmpp.packet.Presence;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 /** Openfire, as the decisions see it. */
 final class OpenfireServer implements Server {
@@ -50,10 +54,14 @@ final class OpenfireServer implements Server {
     private final String domain = Jids.key(xmppDomain);
     private final byte[] secret = Settings.collapseSecret();
     private final Map<LocalClientSession, Track> tracks = Collections.synchronizedMap(new WeakHashMap<>());
+    private final Clock clock = new Clock(System::currentTimeMillis);
+    private final Occupants occupants = new Occupants();
     private final AtomicInteger waiting = new AtomicInteger();
     /** Null when Openfire does not show its queue. */
     private final UnackedQueue unacked;
     private volatile Lanes lanes;
+    private volatile Seats seats;
+    private volatile boolean plain;
     private volatile boolean stamps;
 
     OpenfireServer(UnackedQueue unacked) {
@@ -64,8 +72,21 @@ final class OpenfireServer implements Server {
         this.lanes = lanes;
     }
 
+    void plain(boolean plain) {
+        this.plain = plain;
+    }
+
+    void seats(Seats seats) {
+        this.seats = seats;
+    }
+
     @Override
     public long now() {
+        return clock.now();
+    }
+
+    @Override
+    public long wall() {
         return System.currentTimeMillis();
     }
 
@@ -92,6 +113,24 @@ final class OpenfireServer implements Server {
     void look() {
         stamps = server.getPluginManager().isLoaded("monitoring")
             && JiveGlobals.getBooleanProperty("conversation.messageArchiving", false);
+    }
+
+    /** No plugin sees a client's {@code <active/>}, so the change is looked for. */
+    void lookForActive() {
+        List<LocalClientSession> front = new ArrayList<>();
+        synchronized (tracks) {
+            tracks.forEach((s, t) -> {
+                boolean active = s.getCsiManager().isActive();
+                if (active && t.idle && !s.isDetached()) {
+                    front.add(s);
+                }
+                t.idle = !active;
+            });
+        }
+        for (LocalClientSession s : front) {
+            JID a = s.getAddress();
+            lanes.submit(a.getNode(), d -> d.inUse(a.getNode(), a.getResource()));
+        }
     }
 
     // ---- sessions ---------------------------------------------------------
@@ -137,6 +176,9 @@ final class OpenfireServer implements Server {
     @Override
     public void registered(String username, String resource, boolean has) {
         LocalClientSession s = session(username, resource);
+        if (!has) {
+            seats.leave(new Seats.Seat(username, resource));
+        }
         if (s != null && has) {
             track(s).registered = true;
         } else if (s != null) {
@@ -210,29 +252,85 @@ final class OpenfireServer implements Server {
         return item.getSubStatus() == RosterItem.SUB_TO || item.getSubStatus() == RosterItem.SUB_BOTH;
     }
 
-    private Element bookmark(String username, String room) {
+    /** The room's bookmark; null for none, or one that cannot be read. */
+    private Element conference(String username, String room) {
+        LeafNode node = bookmarks(username);
+        try {
+            PublishedItem item = node == null ? null : node.getPublishedItem(room);
+            return item == null ? null : item.getPayload();
+        } catch (RuntimeException e) {
+            Log.debug("No bookmark read", e);
+            return null;
+        }
+    }
+
+    /** The user's bookmarks; null when they have none yet or it cannot be told. */
+    private LeafNode bookmarks(String username) {
         try {
             PEPService pep = server.getIQPEPHandler().getServiceManager()
                 .getPEPService(new JID(username, xmppDomain, null, true), false);
-            if (pep != null && pep.getNode(Xml.BOOKMARKS) instanceof LeafNode node) {
-                PublishedItem item = node.getPublishedItem(room);
-                return item == null ? null : item.getPayload();
-            }
+            return pep != null && pep.getNode(Xml.BOOKMARKS) instanceof LeafNode node ? node : null;
         } catch (RuntimeException e) {
-            Log.debug("No bookmark read", e);
+            Log.debug("No bookmarks read", e);
+            return null;
         }
-        return null;
     }
 
     @Override
     public String bookmarkName(String username, String room) {
-        Element conference = bookmark(username, room);
+        Element conference = conference(username, room);
         return conference == null ? null : conference.attributeValue("name");
     }
 
     @Override
     public boolean isBookmarked(String username, String room) {
-        return bookmark(username, room) != null;
+        return conference(username, room) != null;
+    }
+
+    @Override
+    public Bookmark bookmark(String username, String room) {
+        if (bookmarks(username) == null) {
+            return Bookmark.UNKNOWN;
+        }
+        Element conference = conference(username, room);
+        return conference == null ? Bookmark.NONE
+            : Registration.isTrue(conference.attributeValue("autojoin")) ? Bookmark.ENTERED : Bookmark.KEPT;
+    }
+
+    @Override
+    public boolean letsIn(String username, String room) {
+        MUCRoom r = room(room);
+        if (r == null) {
+            return true;
+        }
+        Affiliation affiliation = r.getAffiliation(new JID(username, xmppDomain, null, true));
+        return affiliation != Affiliation.outcast && (affiliation != Affiliation.none || !r.isMembersOnly());
+    }
+
+    @Override
+    public Set<String> present(String room) {
+        MUCRoom r = room(room);
+        return r == null ? null : r.getOccupants().stream().map(MUCOccupant::getUserAddress)
+            .filter(a -> a != null && a.getNode() != null && xmppDomain.equals(a.getDomain()))
+            .map(a -> a.getNode() + "/" + a.getResource()).collect(Collectors.toSet());
+    }
+
+    @Override
+    public void seat(String username, String resource) {
+        LocalClientSession s = session(username, resource);
+        if (s == null) {
+            return;
+        }
+        Seats.Seat seat = new Seats.Seat(username, resource);
+        for (MultiUserChatService service : server.getMultiUserChatManager().getMultiUserChatServices()) {
+            service.getOccupantManager().roomNamesForAddress(s.getAddress())
+                .forEach(name -> seats.take(seat, new JID(name, service.getServiceDomain(), null, true).toString()));
+        }
+    }
+
+    @Override
+    public void unseat(String username, String room) {
+        seats.leave(username, room);
     }
 
     private MUCRoom room(String room) {
@@ -248,13 +346,28 @@ final class OpenfireServer implements Server {
     @Override
     public String occupantId(String room, String username) {
         MUCRoom r = room(room);
-        return r == null ? null : r.generateOccupantId(new JID(username, xmppDomain, null, true));
+        return r == null ? occupants.occupantId(room, username, now()) : r.generateOccupantId(new JID(username, xmppDomain, null, true));
+    }
+
+    @Override
+    public Set<String> ownNicks(String room, String username) {
+        return occupants.nicks(room, username, now());
+    }
+
+    /** A presence was sent to a user's session. */
+    void told(String username, String resource, Presence p) {
+        occupants.told(username, resource, p, now());
     }
 
     @Override
     public List<String> occupants(String room) {
         MUCRoom r = room(room);
         return r == null ? null : r.getOccupants().stream().limit(OCCUPANTS).map(MUCOccupant::getNickname).toList();
+    }
+
+    @Override
+    public boolean blocksAnybody(String username) {
+        return PrivacyListManager.getInstance().getDefaultPrivacyList(username) != null;
     }
 
     @Override
@@ -290,7 +403,8 @@ final class OpenfireServer implements Server {
     @Override
     public void publish(Registration r, Element form, boolean told) {
         IQ iq = publishIq(r, form, xmppDomain);
-        if (waiting.get() < ANSWERS) {
+        // without our push service a refusal costs no registration: another App Server may have the name for a while
+        if (!plain && waiting.get() < ANSWERS) {
             waiting.incrementAndGet();
             server.getIQRouter().addIQResultListener(iq.getID(), new Answer(r));
         }

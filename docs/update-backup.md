@@ -131,6 +131,17 @@ Openfire; on ejabberd also a volume, an empty and a cut dump, and "On a new host
 after everything was deleted, on the same machine. Not run: a second machine, a
 cluster, Docker.
 
+Openfire can also go back to 20261225.1 on the database as it is. Tell it first
+that nobody is a "member" of a personal node, a word the older image cannot
+read: without this, bookmarks, keys and pictures of whoever shared something
+with a named contact do not load there. The contact keeps his access:
+
+```sh
+$C stop openfire
+$C exec -T postgres psql -U openfire -d openfire \
+    -c "UPDATE ofPubsubAffiliation SET affiliation='none' WHERE affiliation='member'"
+```
+
 ## Updating
 
 ```sh

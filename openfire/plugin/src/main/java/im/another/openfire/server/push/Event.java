@@ -25,15 +25,20 @@ import java.util.function.Predicate;
  * @param nick     the sender's nick in a room
  * @param key      names the message, whichever way it comes
  * @param forwarded a XEP-0452 notification: the room says it mentions the user
- * @param history  a room's message with a delay: said earlier
  * @param body     whether it has a <body/> with text, whatever else it is
+ * @param history  a line the room sends at a join, by its own delay
+ * @param dated    one with any delay: some rooms name the author in their history, or nobody; and a client may date a line
+ *                 written offline
  * @param text     the body of a room's message, for the nick written in it
+ * @param encrypted a message to see that this server cannot read: OMEMO's, Megolm's
+ * @param any      the sender's word whether somebody is mentioned in it: "1", "0", or another value; null for none
  * @param at       when it came, unix ms
  */
 record Event(Kind kind, String from, String chat, String bare, String nick, boolean group, boolean privateChat,
              String id, String archiveId, String key, String name, boolean silent, boolean noPush, boolean caption,
-             boolean forwarded, boolean history, String occupantId, List<Mention> mentions, String replyTo,
-             boolean body, String text, String callId, List<String> media, long at) {
+             boolean forwarded, boolean history, boolean dated, String occupantId, List<Mention> mentions, String replyTo,
+             boolean body, String text, String callId, List<String> media, boolean encrypted, String any,
+             long at) {
 
     enum Kind {
         /** A XEP-0353 call. */
@@ -50,6 +55,8 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
     }
 
     static final int ID_MAX = 128;
+    /** What this server kept longer is no news: a desktop that signs in gets last night's rooms. */
+    private static final long KEPT_MAX = 300_000;
     static final int NAME_MAX = 128;
     static final int TEXT_MAX = 8192;
     static final int MENTIONS_MAX = 100;
@@ -61,10 +68,12 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
      * @param account  the account's key
      * @param domain   this server's
      * @param notRooms the domains whose JIDs are no rooms: this server's own and its pubsub service's
+     * @param now      when it came, by the clock the decisions compare by
+     * @param wall     the same by the computer's
      * @param stamped  whether this server gives one-to-one messages the account's archive id and takes off a forged one
      */
     static Event of(Element stanza, String account, String domain, Predicate<String> notRooms, boolean stamped,
-                    long now) {
+                    long now, long wall) {
         if ("error".equals(stanza.attributeValue("type"))) {
             return null;
         }
@@ -109,11 +118,26 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
         if (from == null || Jids.key(from).equals(account)) {
             return null;
         }
-        return read(msg, from, account, domain, msg == stanza, forwarded, stamped, now);
+        Event e = read(msg, from, account, domain, msg == stanza, forwarded, stamped, now, wall);
+        // a room's line in a wrapper that this server kept, for a session or one offline: it was decided when it came
+        Long kept = e == null || !e.group || msg == stanza ? null : kept(stanza, domain, now, wall);
+        return kept == null ? e : e.kept(kept, now - kept > KEPT_MAX);
+    }
+
+    /** When a message came by this server's own delay; null without one. */
+    private static Long kept(Element msg, String domain, long now, long wall) {
+        return msg.elements("delay").stream()
+            .filter(d -> d.getNamespaceURI().equals(Xml.DELAY) && domain.equals(Jids.key(d.attributeValue("from"))))
+            .map(d -> Math.min(now, stamp(d.attributeValue("stamp"), wall) + now - wall)).findFirst().orElse(null);
+    }
+
+    private Event kept(long since, boolean old) {
+        return new Event(kind, from, chat, bare, nick, group, privateChat, id, archiveId, key, name, silent, noPush,
+            caption, forwarded, history || old, dated, occupantId, mentions, replyTo, body, text, callId, media, encrypted, any, since);
     }
 
     private static Event read(Element msg, JID from, String account, String domain, boolean direct,
-                              boolean forwarded, boolean stamped, long now) {
+                              boolean forwarded, boolean stamped, long now, long wall) {
         String type = msg.attributeValue("type", "normal");
         boolean group = type.equals("groupchat");
         boolean priv = !group && from.getResource() != null && Xml.has(msg, "x", Xml.MUC_USER);
@@ -136,14 +160,14 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
         String archiveId = group ? archiveId(msg, bare) : stamped ? archiveId(msg, account) : null;
         Element body = Xml.own(msg, "body");
         String text = body == null ? "" : body.getText();
-        Element delay = Xml.child(msg, "delay", Xml.DELAY);
-        // a session that ended unresumed has its messages routed again, marked by this server
-        long at = delay == null || !domain.equals(Jids.key(delay.attributeValue("from"))) ? now
-            : Math.min(now, stamp(delay.attributeValue("stamp"), now));
+        // a session that ended unresumed has its messages routed again, marked by this server; but a room's message came
+        // now: a member may write any delay into it, and one of the future would be news once read
+        Long kept = group ? null : kept(msg, domain, now, wall);
+        long at = kept == null ? now : kept;
         Element occupant = Xml.child(msg, "occupant-id", Xml.OCCUPANT_ID);
         Element encrypted = msg.elements().stream().filter(e -> e.getName().equals("encrypted")).findFirst().orElse(null);
         String key = group && archiveId != null ? Bounded.key("s", bare, archiveId)
-            : Bounded.key("i", from.toString(), id != null ? id : "at " + at / 1000,
+            : Bounded.key("i", from.toString(), id != null ? id : group ? "" : "at " + at / 1000,
                 Integer.toHexString(Objects.hash(text, encrypted == null ? "" : encrypted.getStringValue(),
                     propose == null ? "" : propose.attributeValue("id"))));
         Element nick = Xml.child(msg, "nick", Xml.NICK);
@@ -154,16 +178,23 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
             group || priv ? from.getResource() : null, group, priv, shortId(id), archiveId, key,
             nick == null ? null : capped(nick.getText(), NAME_MAX),
             Xml.hasAny(msg, "silent", Xml.SILENT) || Xml.has(msg, "no-notify", Xml.XEP0334), noPush, isCaption(msg),
-            forwarded, group && delay != null && direct && !domain.equals(Jids.key(delay.attributeValue("from"))), occupant == null ? null : shortId(Xml.attr(occupant, "id")),
+            forwarded, group && direct && isDelayedBy(msg, bare),
+            group && direct && Xml.has(msg, "delay", Xml.DELAY), occupant == null ? null : shortId(Xml.attr(occupant, "id")),
             group ? mentions(msg) : List.of(), replyTo == null || replyTo.length() > 3071 ? null : replyTo, !text.isEmpty(),
             group && encrypted == null && !isUnreadable(msg) ? text.substring(0, Math.min(text.length(), TEXT_MAX)) : "",
-            propose == null ? null : shortId(Xml.attr(propose, "id")), media, at);
+            propose == null ? null : shortId(Xml.attr(propose, "id")), media,
+            isEncrypted(msg), shortId(Xml.attr(Xml.child(msg, "mention", Xml.HINTS), "any")), at);
+    }
+
+    /** Whether its key names it alone: by the room's archive id or its own. */
+    boolean isNamed() {
+        return !group || archiveId != null || id != null;
     }
 
     /** The event without what only its first decision needs. */
     Event slim() {
         return new Event(kind, from, chat, bare, nick, group, privateChat, id, archiveId, key, name, silent, noPush,
-            caption, forwarded, history, occupantId, List.of(), replyTo, body, "", callId, media, at);
+            caption, forwarded, history, dated, occupantId, List.of(), replyTo, body, "", callId, media, encrypted, any, at);
     }
 
     private static Element message(Element parent) {
@@ -195,6 +226,16 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
             || Xml.has(Xml.child(msg, "encrypted", Xml.OMEMO_LEGACY), "payload", Xml.OMEMO_LEGACY);
     }
 
+    /** Whether its content is encrypted, not a sealed signal's or a key's alone. */
+    static boolean isEncrypted(Element msg) {
+        Element body = Xml.own(msg, "body");
+        boolean told = body != null && !body.getText().isEmpty();
+        Element megolm = Xml.child(msg, "event", Xml.MEGOLM);
+        return Xml.has(Xml.child(msg, "encrypted", Xml.OMEMO_LEGACY), "payload", Xml.OMEMO_LEGACY)
+            || told && (Xml.has(msg, "encrypted", Xml.OMEMO)
+                || megolm != null && "m.room.encrypted".equals(megolm.attributeValue("type")));
+    }
+
     /** Archived, but no new thing to see: album sources, corrections, retractions, moderation, reactions. */
     static boolean isQuietKind(Element msg) {
         return Xml.has(msg, "attach-to", Xml.ATTACHING) && Xml.has(msg, "sources", Xml.SFS)
@@ -216,8 +257,13 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
             || e.getName().equals("thread");
     }
 
+    private static boolean isDelayedBy(Element msg, String room) {
+        return msg.elements("delay").stream()
+            .anyMatch(d -> d.getNamespaceURI().equals(Xml.DELAY) && room.equals(Jids.key(d.attributeValue("from"))));
+    }
+
     private static boolean isUnreadable(Element msg) {
-        return Xml.has(msg, "openpgp", "urn:xmpp:openpgp:0") || Xml.has(msg, "x", "jabber:x:encrypted");
+        return Xml.has(msg, "event", Xml.MEGOLM) || Xml.has(msg, "openpgp", "urn:xmpp:openpgp:0") || Xml.has(msg, "x", "jabber:x:encrypted");
     }
 
     private static String archiveId(Element msg, String archive) {

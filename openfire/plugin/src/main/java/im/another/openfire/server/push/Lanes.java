@@ -8,9 +8,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.PriorityQueue;
+import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -18,8 +23,8 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -67,7 +72,7 @@ final class Lanes {
             if (ticking.compareAndSet(false, true) && !submit(() -> {
                 ticking.set(false);
                 decider.settings(settings.get());
-                long now = System.currentTimeMillis();
+                long now = clockMs();
                 while (!checks.isEmpty() && checks.peek().due <= now) {
                     guarded(checks.poll().run);
                 }
@@ -85,8 +90,7 @@ final class Lanes {
         t.setDaemon(true);
         return t;
     });
-    private final AtomicLong lost = new AtomicLong();
-    private final AtomicLong saidAt = new AtomicLong();
+    private final Lost lost = new Lost(Log, "Too much to decide at once: {} stanzas were passed over");
 
     Lanes(Supplier<Decider> deciders, Supplier<Settings> settings) {
         this.settings = settings;
@@ -100,8 +104,8 @@ final class Lanes {
     }
 
     /** Runs a task now and then beside the lanes. */
-    void every(Runnable task, long firstMinutes, long minutes) {
-        clock.scheduleWithFixedDelay(() -> guarded(task), firstMinutes, minutes, TimeUnit.MINUTES);
+    void every(Runnable task, long seconds) {
+        clock.scheduleWithFixedDelay(() -> guarded(task), seconds, seconds, TimeUnit.SECONDS);
     }
 
     private Lane of(String username) {
@@ -113,33 +117,60 @@ final class Lanes {
         Lane lane = of(username);
         boolean taken = lane.submit(() -> task.accept(lane.decider));
         if (!taken) {
-            lost();
+            lost.one();
         }
         return taken;
     }
 
-    /** The same, delay ms from now. */
+    /**
+     * Has each account's Decider do something with what is the account's of a set, in one task a lane. The set may be a
+     * live one: it is sorted out on the lanes, the caller's thread only finds out which of them it concerns.
+     */
+    <T> void each(Collection<T> all, Function<T, String> username, Task<T> task) {
+        Set<Lane> concerned = new HashSet<>();
+        for (T t : all) {
+            if (concerned.add(of(username.apply(t))) && concerned.size() == lanes.size()) {
+                break;
+            }
+        }
+        for (Lane lane : concerned) {
+            if (!lane.submit(() -> {
+                Map<String, List<T>> own = new HashMap<>();
+                for (T t : all) {
+                    String user = username.apply(t);
+                    if (of(user) == lane) {
+                        own.computeIfAbsent(user, u -> new ArrayList<>()).add(t);
+                    }
+                }
+                own.forEach((user, its) -> guarded(() -> task.run(lane.decider, user, its)));
+            })) {
+                lost.one();
+            }
+        }
+    }
+
+    interface Task<T> {
+        void run(Decider decider, String username, List<T> its);
+    }
+
+    /** Has the account's Decider do something delay ms from now. */
     void later(String username, long delay, Consumer<Decider> task) {
         Lane lane = of(username);
-        long due = System.currentTimeMillis() + delay;
+        long due = clockMs() + delay;
         if (!lane.submit(() -> {
             if (lane.checks.size() < CHECKS) {
                 lane.checks.add(new Check(due, () -> task.accept(lane.decider)));
             } else {
-                lost();
+                lost.one();
             }
         })) {
-            lost();
+            lost.one();
         }
     }
 
-    private void lost() {
-        lost.incrementAndGet();
-        long now = System.currentTimeMillis();
-        long said = saidAt.get();
-        if (now - said > 60_000 && saidAt.compareAndSet(said, now)) {
-            Log.warn("Too much to decide at once: {} stanzas were passed over", lost.getAndSet(0));
-        }
+    /** Not the time of day: that may be set back. */
+    private static long clockMs() {
+        return System.nanoTime() / 1_000_000;
     }
 
     private static void guarded(Runnable task) {

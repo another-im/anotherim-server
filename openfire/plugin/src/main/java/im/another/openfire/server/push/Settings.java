@@ -10,17 +10,23 @@ import java.security.SecureRandom;
 import java.util.Base64;
 
 /** The module's properties, read as they are now; ejabberd's mod_apush has the same with the same defaults. */
-record Settings(long graceMs, long deferredMaxMs, long windowMs, long unackedMessageMs, long unackedCallMs,
+record Settings(long graceMs, long deferredMaxMs, long windowMs, long sealedWindowMs, long unackedMessageMs, long unackedCallMs,
                 boolean readPush, int maxRegistrations) {
     private static final String PREFIX = "plugin.anotherim.push.";
 
-    static final Settings DEFAULTS = new Settings(120_000, 120_000, 20_000, 5_000, 2_000, true, 20);
+    static final Settings DEFAULTS = new Settings(120_000, 120_000, 20_000, 60_000, 5_000, 2_000, true, 20);
 
     static Settings current() {
         return new Settings(seconds("grace", 120), seconds("deferredMax", 120), seconds("window", 20),
+            seconds("sealedWindow", 60),
             seconds("unackedMessage", 5), seconds("unackedCall", 2),
             JiveGlobals.getBooleanProperty(PREFIX + "readPush", true),
             Math.max(1, Math.min(100, JiveGlobals.getIntProperty(PREFIX + "maxRegistrations", 20))));
+    }
+
+    /** Whether the deployment runs without our push service: push is then the pushnotification plugin's. Read when the module starts. */
+    static boolean plain() {
+        return JiveGlobals.getBooleanProperty(PREFIX + "plain", false);
     }
 
     /** Whether Openfire asks for an acknowledgement of each stanza; else a healthy client may be silent for long. */

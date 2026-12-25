@@ -5,6 +5,7 @@
 package im.another.openfire.server.push;
 
 import java.util.List;
+import java.util.Set;
 
 /** What a registration makes of a message: mutes, mentions-only rooms, quiet chats. */
 final class Rules {
@@ -33,7 +34,7 @@ final class Rules {
             return false;
         }
         List<String> nicks = r.nicks(e.bare());
-        if (e.nick() != null && nicks.contains(e.nick()) || isOwn(e, account, server)) {
+        if (isOurs(r, e, account, server)) {
             return false;
         }
         if (e.forwarded() && (r.isMentionsOnly(e.bare()) || r.isQuiet(e.bare()) || server.isBookmarked(r.username, e.bare()))) {
@@ -60,6 +61,22 @@ final class Rules {
             && e.occupantId().equals(server.occupantId(e.bare(), account.substring(0, Math.max(0, account.indexOf('@')))));
     }
 
+    /**
+     * The same; where there is no occupant id to compare, by the nick the room gave a session of ours; where none is known
+     * to be there, by one the registration's lists have. A nick on a list may be somebody else's by now.
+     */
+    static boolean isOurs(Registration r, Event e, String account, Server server) {
+        if (!e.group()) {
+            return false;
+        }
+        String ours = e.occupantId() == null ? null : server.occupantId(e.bare(), r.username);
+        if (ours != null) {
+            return ours.equals(e.occupantId());
+        }
+        Set<String> nicks = server.ownNicks(e.bare(), r.username);
+        return e.nick() != null && (nicks == null ? r.nicks(e.bare()) : nicks).contains(e.nick());
+    }
+
     static Verdict filter(Registration r, Event e, boolean mention, String account, long nowSeconds) {
         // a room's private message is its own chat, never muted or quiet with the room
         if (!e.privateChat() && r.isMuted(e.bare(), nowSeconds)) {
@@ -75,6 +92,23 @@ final class Rules {
             return e.noPush() ? Verdict.NO_PUSH_HINT : Verdict.CAPTION;
         }
         return !e.privateChat() && r.isQuiet(e.bare()) ? Verdict.QUIET : Verdict.PUSH;
+    }
+
+    /**
+     * Whether the registration is woken for a room's line that this server cannot read: TRUE when its sender says that
+     * somebody is mentioned, FALSE when they say nothing, null for no wake. One that names the user in the clear is an
+     * ordinary mention, and not asked here.
+     */
+    static Boolean sealed(Registration r, Event e, String account, Server server, Settings settings, long nowSeconds) {
+        if (!r.sealed || r.key == null || r.callsOnly() || settings.sealedWindowMs() == 0 || !e.group() || !e.encrypted()
+            || !r.isMentionsOnly(e.bare()) || r.isMuted(e.bare(), nowSeconds)
+            || isOurs(r, e, account, server)) {
+            return null;
+        }
+        if ("1".equals(e.any())) {
+            return true;
+        }
+        return "0".equals(e.any()) || e.kind() != Event.Kind.MESSAGE || e.noPush() || e.caption() ? null : false;
     }
 
     /** A reply to the account, or in a room to a nick of ours there. */

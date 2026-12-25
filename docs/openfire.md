@@ -32,10 +32,25 @@ state/<domain>/compose.env exec openfire openfirectl ...`):
 
 ## Its own rooms with other clients
 
-- A room made in Dino is locked for others until its owner changes a setting in
-  the room's details.
-- A room made in Gajim keeps no history, since Gajim asks for that. Gajim then
-  shows "Fetching messages..." for ever.
+A new room is open to others at once, as on the other two servers. A client
+that wants it private sends its settings right after making it. A room keeps
+its history unless its owner turns archiving off.
+
+A room rings a phone whose app is closed while the person has it bookmarked to
+be entered by itself. This is for another.im's apps. Any other client is pushed
+for a room as before: while its session, or another device of the person's, is
+in it.
+
+What a person shared with one named contact on 20261225.1 or older, that
+contact cannot read: Openfire kept the one named as shut out. Naming the
+contact again mends it.
+
+Going back to 20261225.1 takes one command first:
+[update-backup.md](update-backup.md#restoring-the-database).
+
+Two things a client may ask for are missing: in a moderated room the request
+to speak (the owner or a moderator gives the voice), and the list of a personal
+node's items by service discovery (they are read by pubsub).
 
 ## Our plugins on an Openfire of your own
 

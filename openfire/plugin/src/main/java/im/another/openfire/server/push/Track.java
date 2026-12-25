@@ -30,6 +30,8 @@ final class Track implements TerminationDelegate {
     volatile Packet away;
     /** Whether it has a registration. */
     volatile boolean registered;
+    /** Whether its client said last that it is inactive (XEP-0352). */
+    volatile boolean idle;
     volatile long pushedAt;
     private volatile long wokenAt;
 

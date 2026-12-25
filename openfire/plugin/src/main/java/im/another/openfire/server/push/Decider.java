@@ -5,6 +5,7 @@
 package im.another.openfire.server.push;
 
 import im.another.openfire.server.push.Rules.Verdict;
+import im.another.openfire.server.push.Server.Bookmark;
 import im.another.openfire.server.push.Server.Device;
 import org.dom4j.Element;
 import org.json.JSONObject;
@@ -33,17 +34,23 @@ final class Decider {
     private static final Logger Log = LoggerFactory.getLogger(Decider.class);
 
     static final int PARKED_MAX = 2500;
-    private static final int STATES = 5000;
+    static final int STATES = 5000;
     private static final long HOUR = 3_600_000L;
     private static final long DAY = 24 * HOUR;
     /** How long a call pushed is remembered for its end. */
     static final long CALL_LIFE = 120_000;
     /** How long a call waits for an App Server that is away. */
     static final long CALL_HOLD = 60_000;
+    /** How long it is not asked again whether a room is among the user's bookmarks, and how long when it is not. */
+    static final long MARKED_FOR = 60_000;
+    private static final long UNMARKED_FOR = 5_000;
     /** How often what is held is looked at again: is the App Server back, the busy device gone. */
     static final long LOOK_EVERY = 1000;
     /** What an App Server that came back gets of the held at once, per tick and lane; apushd takes 512 at a time. */
     static final int PACE = 12;
+    /** How long after a join a line with anybody's delay is one of the room's history. */
+    private static final long ENTERING = 60_000;
+    private static final long NAMELESS = 10_000;
     private static final int PUSHED_MAX = 16;
     /** A registration's pushes, and an account's enables: so many at once, then one each so many ms. */
     private static final double BURST = 60;
@@ -94,14 +101,19 @@ final class Decider {
     private record Pushed(String archiveId, String id, long at) {
     }
 
+    private record Marked(Bookmark bookmark, long until) {
+    }
+
     private record Call(String caller, Set<String> registrations) {
     }
 
     private final Server server;
     private final Store store;
     private Settings settings = Settings.DEFAULTS;
+    /** Whether another App Server may have the name push.<domain>, for any client. */
+    private boolean plain;
 
-    private final Bounded<Boolean> seen = new Bounded<>(4 * STATES, DAY);
+    private final Bounded<Long> seen = new Bounded<>(4 * STATES, DAY);
     private final Bounded<Count> counts = new Bounded<>(STATES, 7 * DAY);
     private final Bounded<Long> readAt = new Bounded<>(STATES, 25 * HOUR);
     private final Bounded<Map<String, Long>> present = new Bounded<>(STATES, HOUR);
@@ -110,18 +122,38 @@ final class Decider {
     private final Bounded<Boolean> sent = new Bounded<>(STATES, HOUR);
     private final Bounded<Call> calls = new Bounded<>(1000, CALL_LIFE);
     private final Bounded<Boolean> ended = new Bounded<>(STATES, CALL_LIFE);
+    /** An account's rooms. */
+    private final Bounded<Map<String, Marked>> marked = new Bounded<>(STATES, HOUR);
+    private final Bounded<Boolean> blocking = new Bounded<>(STATES, MARKED_FOR);
+    /** The rooms an account's sessions came into just now. */
+    private final Bounded<Boolean> entered = new Bounded<>(STATES, ENTERING);
     private final Bounded<Boolean> asked = new Bounded<>(STATES, DAY);
     private final Bounded<double[]> rates = new Bounded<>(STATES, HOUR);
     private final Map<String, Slot> parked = new LinkedHashMap<>();
+    final SealedWakes sealed;
     private long looked;
+    /** The last room's message looked at, and who was in the room. */
+    private Event spoken;
+    private Set<String> there;
 
     Decider(Server server, Store store) {
         this.server = server;
         this.store = store;
+        sealed = new SealedWakes(this, server);
+    }
+
+    /** For a deployment without our push service (StockPush). */
+    Decider plain(boolean plain) {
+        this.plain = plain;
+        return this;
     }
 
     void settings(Settings now) {
         settings = now;
+    }
+
+    Settings settings() {
+        return settings;
     }
 
     private String account(String username) {
@@ -146,10 +178,10 @@ final class Decider {
             && (jid.getNode() != null || !domain.equals("push." + ours) && !server.isComponent(domain))) {
             return "an address of this server is no App Server";
         }
-        if (domain.equals("push." + ours) && !Registration.isApush(form)) {
+        if (domain.equals("push." + ours) && !Registration.isApush(form) && !plain) {
             return "this push service takes apush registrations only";
         }
-        long now = server.now();
+        long now = server.wall();
         List<Registration> all = store.of(username);
         String id = Registration.id(username, jid.toString(), node);
         Registration old = all.stream().filter(o -> o.id.equals(id)).findFirst().orElse(null);
@@ -182,6 +214,10 @@ final class Decider {
             }
         }
         server.registered(username, resource, true);
+        if (r.apush) {
+            server.seat(username, resource);
+        }
+        sealed.connected(username, resource);
         return null;
     }
 
@@ -199,6 +235,7 @@ final class Decider {
     void drop(Registration r) {
         store.delete(r);
         parked.values().removeIf(s -> s.r.id.equals(r.id));
+        sealed.drop(r);
         left(r.username, r.resource);
     }
 
@@ -212,7 +249,7 @@ final class Decider {
         return store.of(username).stream().filter(r -> r.resource.equals(resource)).toList();
     }
 
-    private Registration now(Registration r) {
+    Registration now(Registration r) {
         return store.of(r.username).stream().filter(o -> o.id.equals(r.id)).findFirst().orElse(null);
     }
 
@@ -241,7 +278,7 @@ final class Decider {
 
     /** A message to the account was routed: for its devices that have no session. */
     void arrived(String username, Event e) {
-        if (e.history() || isEcho(username, e)) {
+        if (isOld(username, e) || isEcho(username, e)) {
             return;
         }
         Boolean blocked = null;
@@ -257,14 +294,157 @@ final class Decider {
     }
 
     /**
+     * A room's message to a session of the account that is in the room: for its devices that have no session. That
+     * another device merely stands there silences nothing. A room that the device's app does not know does not ring it:
+     * one that is no bookmark and on none of the registration's lists.
+     */
+    void stands(String username, Event e) {
+        if (isOld(username, e) || isEcho(username, e)) {
+            return;
+        }
+        for (Registration r : List.copyOf(store.of(username))) {
+            if (server.device(username, r.resource) != Device.NONE) {
+                continue;
+            }
+            if (!r.apush) {
+                if (!blocks(username, e)) {
+                    consider(r, e);
+                }
+            } else if (wants(r, e) && (r.names(e.bare()) || isKept(bookmark(username, e.bare()))) && !blocks(username, e)) {
+                consider(r, e);
+            }
+        }
+    }
+
+    /**
+     * A message in a room of this server's that devices of the account, another.im's, were in: for those the room does
+     * not write to, with no session, or with one that sleeps and has not come into the room again. The registration's
+     * own rules come first, then what is in memory, then what may ask the database.
+     */
+    void inRoom(String username, Set<String> resources, Event e) {
+        if (isEcho(username, e)) {
+            return;
+        }
+        for (Registration r : List.copyOf(store.of(username))) {
+            if (!r.apush || !resources.contains(r.resource) || !wants(r, e)) {
+                continue;
+            }
+            Device device = server.device(username, r.resource);
+            if (device == Device.ACTIVE || device != Device.NONE && presentAt(e).contains(username + "/" + r.resource)) {
+                continue;
+            }
+            Bookmark bookmark = server.letsIn(username, e.bare()) ? bookmark(username, e.bare()) : Bookmark.NONE;
+            if (bookmark == Bookmark.ENTERED) {
+                if (!blocks(username, e)) {
+                    consider(r, e);
+                }
+            } else if (bookmark != Bookmark.UNKNOWN) { // shut out, or left for good: until a device comes in again
+                server.unseat(username, e.bare());
+                return;
+            }
+        }
+    }
+
+    /** Whether the message is new for the registration and says something to it. No database is asked. */
+    private boolean wants(Registration r, Event e) {
+        if (e.kind() == Event.Kind.CALL || r.callsOnly() || isSeen(r, e, server.now())) {
+            return false;
+        }
+        String account = account(r.username);
+        if (Rules.isOurs(r, e, account, server)) {
+            return false;
+        }
+        long now = server.wall() / 1000;
+        return e.kind() == Event.Kind.MESSAGE && (Rules.filter(r, e, false, account, now).goes
+                || Rules.filter(r, e, Rules.mentions(r, e, account, server), account, now).goes)
+            || Rules.sealed(r, e, account, server, settings, now) != null;
+    }
+
+    private Set<String> presentAt(Event e) {
+        if (spoken != e) {
+            Set<String> in = server.present(e.bare());
+            there = in == null ? Set.of() : in;
+            spoken = e;
+        }
+        return there;
+    }
+
+    private Bookmark bookmark(String username, String room) {
+        long now = server.now();
+        Map<String, Marked> rooms = marked.get(username, now);
+        Marked m = rooms == null ? null : rooms.get(room);
+        if (m == null || m.until <= now) {
+            Bookmark b = server.bookmark(username, room);
+            m = new Marked(b, now + (b == Bookmark.ENTERED ? MARKED_FOR : UNMARKED_FOR));
+            rooms = rooms == null || rooms.size() >= Seats.ROOMS_MAX ? new HashMap<>() : rooms;
+            rooms.put(room, m);
+            marked.put(username, rooms, now);
+        }
+        return m.bookmark;
+    }
+
+    private static boolean isKept(Bookmark b) {
+        return b == Bookmark.ENTERED || b == Bookmark.KEPT;
+    }
+
+    /** The user changed their bookmarks. */
+    void bookmarked(String username) {
+        marked.remove(username, server.now());
+    }
+
+    /** Whether the user blocks the sender; that they block nobody is kept a minute, since Openfire asks its database for it. */
+    private boolean blocks(String username, Event e) {
+        long now = server.now();
+        Boolean any = blocking.get(username, now);
+        if (any == null) {
+            any = server.blocksAnybody(username);
+            blocking.put(username, any, now);
+        }
+        return any && server.isBlocked(username, e.from(), false);
+    }
+
+    /**
+     * Whether the user is still of the room of a message that waited: it does not shut them out, and a session is there or
+     * their app knows the room still.
+     */
+    boolean isStillOf(Registration r, Event e) {
+        if (!e.group()) {
+            return true;
+        }
+        if (!server.letsIn(r.username, e.bare())) {
+            return false;
+        }
+        Set<String> in = server.present(e.bare());
+        if (in == null || r.names(e.bare()) || in.stream().anyMatch(o -> o.startsWith(r.username + "/"))) {
+            return true;
+        }
+        return bookmark(r.username, e.bare()) != Bookmark.NONE;
+    }
+
+    /**
      * A message is queued for the account's session at the resource, which is
      * held for resumption, or connected and does not acknowledge: that is a
      * push to another.im's apps alone.
      */
     void queued(String username, String resource, Event e, boolean held) {
         if (!isEcho(username, e)) {
-            at(username, resource).stream().filter(r -> held || r.apush).forEach(r -> consider(r, e));
+            at(username, resource).stream().filter(r -> r.apush ? !isOld(username, e) : held).forEach(r -> consider(r, e));
         }
+    }
+
+    /** Whether a registration at the resource asks for the sealed wake. */
+    boolean wantsSealed(String username, String resource) {
+        return at(username, resource).stream().anyMatch(r -> r.sealed);
+    }
+
+    /** A session of the user's goes into a room. */
+    void enters(String username, String room) {
+        entered.put(Bounded.key(username, room), true, server.now());
+    }
+
+    /** A line of a room's history, sent at a join. */
+    private boolean isOld(String username, Event e) {
+        return e.history() || e.dated() && entered.get(Bounded.key(username, e.bare()), server.now()) != null;
     }
 
     /** The user's own message back from the room. */
@@ -274,22 +454,32 @@ final class Decider {
             || Rules.isOwn(e, account, server));
     }
 
+    /** Decided already. A room's message with no name of its own is known by its text, and so for a moment only. */
+    private boolean isSeen(Registration r, Event e, long now) {
+        Long at = seen.get(Bounded.key(r.id, e.key()), now);
+        return at != null && (e.isNamed() || now - at < NAMELESS);
+    }
+
     private void consider(Registration r, Event e) {
         long now = server.now();
-        String key = Bounded.key(r.id, e.key());
-        if (seen.get(key, now) != null) {
+        if (isSeen(r, e, now)) {
             return;
         }
-        seen.put(key, true, now);
+        seen.put(Bounded.key(r.id, e.key()), now, now);
         if (!r.apush) {
             another(r, e);
             return;
         }
         String account = account(r.username);
+        if (Rules.isOurs(r, e, account, server)) {
+            return;
+        }
         if (e.kind() == Event.Kind.CALL) {
             call(r, account, e, Mode.NOW);
         } else if (e.kind() == Event.Kind.MESSAGE && !r.callsOnly()) {
             message(r, account, e, Rules.mentions(r, e, account, server), Mode.NOW);
+        } else if (e.kind() == Event.Kind.OTHER) { // a change of a message: a wake for one signed, or nothing
+            sealed(r, account, e);
         }
     }
 
@@ -304,6 +494,14 @@ final class Decider {
         }
     }
 
+    /** An encrypted line of a mentions-only room: whom it mentions the device finds out. */
+    private void sealed(Registration r, String account, Event e) {
+        Boolean any = Rules.sealed(r, e, account, server, settings, server.wall() / 1000);
+        if (any != null) {
+            sealed.line(r, account, e, any);
+        }
+    }
+
     private void message(Registration r, String account, Event e, boolean mention, Mode mode) {
         long now = server.now();
         if (isReadSince(account, e.bare(), e.at())) {
@@ -312,9 +510,15 @@ final class Decider {
         if (mode != Mode.NOW && server.device(r.username, r.resource) == Device.ACTIVE) {
             return; // its app has it
         }
-        Verdict verdict = Rules.filter(r, e, mention, account, now / 1000);
+        if (mode != Mode.NOW && !isStillOf(r, e)) {
+            return;
+        }
+        Verdict verdict = Rules.filter(r, e, mention, account, server.wall() / 1000);
         if (!verdict.goes) {
             Log.debug("No push to {}: {}", r, verdict);
+            if (verdict == Verdict.NO_MENTION && mode == Mode.NOW) {
+                sealed(r, account, e);
+            }
             return;
         }
         String key = Bounded.key(r.id, e.chat());
@@ -350,11 +554,11 @@ final class Decider {
         }
         noticed.put(Bounded.key(account, e.chat(), r.id), true, now);
         note(account, e, now);
-        publish(r, message(r, account, e, verdict, count, now), true);
+        publish(r, message(r, account, e, verdict, count), true);
     }
 
-    private JSONObject message(Registration r, String account, Event e, Verdict verdict, int count, long now) {
-        JSONObject s = Summary.of("message", account).put("chat", e.chat()).put("count", count).put("t", now);
+    private JSONObject message(Registration r, String account, Event e, Verdict verdict, int count) {
+        JSONObject s = Summary.of("message", account).put("chat", e.chat()).put("count", count).put("t", server.wall());
         if (verdict == Verdict.MENTION) {
             s.put("mention", true);
         }
@@ -417,7 +621,7 @@ final class Decider {
         return true;
     }
 
-    private void publish(Registration r, JSONObject summary, boolean told) {
+    void publish(Registration r, JSONObject summary, boolean told) {
         try {
             server.publish(r, Summary.form(r, summary, server.collapseSecret()), told);
         } catch (GeneralSecurityException e) {
@@ -478,13 +682,13 @@ final class Decider {
         return null;
     }
 
-    private boolean isReadSince(String account, String chat, long at) {
+    boolean isReadSince(String account, String chat, long at) {
         Long read = readAt.get(Bounded.key(account, chat), server.now());
         return read != null && read > at;
     }
 
     /** How long the user being in the chat on another device, still there and answering, holds a push. */
-    private long busyMs(String username, String account, String chat, String resource) {
+    long busyMs(String username, String account, String chat, String resource) {
         long now = server.now();
         Map<String, Long> at = present.get(Bounded.key(account, chat), now);
         long most = 0;
@@ -521,6 +725,7 @@ final class Decider {
             boolean counted = counts.remove(key, now) != null;
             readAt.put(key, now, now);
             parked.values().removeIf(s -> s.account.equals(account) && read.chat().equals(s.chat));
+            sealed.read(account, read.chat());
             if (counted) {
                 readPushes(username, account, resource, read.chat(), now);
             }
@@ -556,7 +761,7 @@ final class Decider {
                 && noticed.get(key, now) != null && server.device(username, r.resource) != Device.ACTIVE
                 && !server.isAway(r.serviceDomain())) {
                 noticed.remove(key, now);
-                publish(r, Summary.of("read", account).put("chat", chat).put("t", now), false);
+                publish(r, Summary.of("read", account).put("chat", chat).put("t", server.wall()), false);
             }
         }
     }
@@ -592,7 +797,7 @@ final class Decider {
             calls.put(key, c, now);
         }
         JSONObject s = Summary.of("call", account).put("chat", e.bare()).put("id", id == null ? "" : id)
-            .put("media", e.media()).put("t", now);
+            .put("media", e.media()).put("t", server.wall());
         publish(r, s.putOpt("name", name(r.username, e.bare(), e.name())), true);
     }
 
@@ -618,7 +823,7 @@ final class Decider {
                 && !(r.callsOnly() && server.device(username, r.resource) == Device.ACTIVE)
                 && !server.isAway(r.serviceDomain())) {
                 publish(r, Summary.of("callend", account).put("chat", c.caller).put("id", id).put("reason", reason)
-                    .put("t", now), false);
+                    .put("t", server.wall()), false);
             }
         }
     }
@@ -636,7 +841,7 @@ final class Decider {
         }
         for (Registration r : List.copyOf(store.of(username))) {
             if (r.apush && !r.callsOnly() && server.device(username, r.resource) != Device.ACTIVE
-                && !r.isMuted(requester, now / 1000) && busyMs(username, account, requester, r.resource) == 0
+                && !r.isMuted(requester, server.wall() / 1000) && busyMs(username, account, requester, r.resource) == 0
                 && !server.isAway(r.serviceDomain()) && allowed(r, false)) {
                 publish(r, Summary.of("subscribe", account).put("chat", requester)
                     .putOpt("name", name(username, requester, nick)).putOpt("status", status), true);
@@ -648,6 +853,11 @@ final class Decider {
     /** The user answered the request, or removed the contact: the next one is pushed again. */
     void answeredRequest(String username, String requester) {
         asked.remove(Bounded.key(account(username), requester), server.now());
+    }
+
+    /** The device's app came to the front (XEP-0352). */
+    void inUse(String username, String resource) {
+        sealed.inUse(username, resource);
     }
 
     // ---- time -------------------------------------------------------------
@@ -693,6 +903,7 @@ final class Decider {
         }
         due.keySet().forEach(parked::remove);
         due.values().stream().filter(s -> s.held != null).forEach(s -> release(s, now));
+        sealed.tick(now, look, Math.max(0, pace));
     }
 
     private void release(Slot s, long now) {
@@ -710,12 +921,12 @@ final class Decider {
     }
 
     private boolean isStale(Slot s, long now) {
-        return now - s.held.at() > (s.held.kind() == Event.Kind.CALL ? CALL_HOLD : settings.deferredMaxMs());
+        return now - s.held.at() > (s.held.kind() == Event.Kind.CALL ? CALL_HOLD
+            : settings.deferredMaxMs() + LOOK_EVERY); // one that came right after the typing waits the whole grace period
     }
 
     /** How many windows and held pushes there are. */
     int parked() {
-        return parked.size();
+        return parked.size() + sealed.size();
     }
-
 }

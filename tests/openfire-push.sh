@@ -13,6 +13,14 @@
 # phone signed out and to one whose session is held; a message with a body
 # does both. On an image without our plugin (PATCHES=0 PLUGIN=0) there is no
 # push at all, and the offline store alone is looked at.
+# Then a phone with no session while the account's desktop stands in the room,
+# or is online outside it: a line, a mention and an encrypted one that says
+# somebody is mentioned, each pushed once, one's own not at all; and a phone
+# whose session sleeps and that the room does not have any more. And a room's
+# line in a MUC/Sub wrapper that was kept for a person with nothing online:
+# pushed once as it comes, not again when a desktop signs in and gets it.
+# The sealed wake's rows need apushd 0.6: an older one lets one wake in 15
+# seconds through and drops the rest.
 # The prober is a stand-in under telegram.<domain>, the gateway's own
 # container not started. KEEP=1 leaves the project running.
 set -euo pipefail
@@ -64,12 +72,17 @@ check "apushd connected as push.$DOMAIN" connected
 plugins=$(compose exec -T openfire sh -c 'cd /opt/openfire/plugins; ls *.jar | sed s/.jar$//' | sort | xargs)
 echo "      plugins: $plugins"
 ours() { [[ " $plugins " = *" anotherim "* ]]; }
-for u in ann bob carol dave; do octl register $u secret-$u >/dev/null; done
+for u in ann bob carol dave erin frank; do octl register $u secret-$u >/dev/null; done
 pushes() { alog | grep -c 'demo push envelope' || true; }
 pushed() {  # pushed WHAT COMMAND...: $got, the envelopes at apushd the command brings
     local what=$1 n said; shift; n=$(pushes); said=$("$@" 2>&1 || true); sleep "${WAIT:-8}"; got=$(($(pushes) - n)); echo "      $what: $got at apushd"
     [ "$got" != 0 ] || sed 's/^/        said: /' <<<"$said" | cut -c1-300; }
 offline() { sql "SELECT count(*) FROM ofOffline WHERE username='$1'"; }
+# the envelopes, opened with the device's key; JAVA_IMAGE as in tests/openfire.sh
+JAVA_IMAGE=${JAVA_IMAGE:-$(sed -n 's/^FROM \(.*maven@[^ ]*\) AS build$/\1/p' "$root/openfire/Dockerfile")}
+PRIV=0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20
+envelopes() { alog | sed -n 's/.*msg="demo push envelope".*apushEncrypted="\{0,1\}\([^ "]*\).*/\1/p'; }
+opened() { envelopes | tail -"$1" | "$ENGINE" run --rm -i --network none --cpus 1 -v "$here/openfire-open.java:/Open.java:ro,z" "$JAVA_IMAGE" java /Open.java $PRIV 2>&1 || true; }
 F="pushModule=demo apushEncryptionPublicKey=$PUB apushCalls=also"
 R=pushroom@conference.$DOMAIN
 
@@ -95,7 +108,114 @@ push_round() {
     wait $maker 2>/dev/null || true
     echo "      the room's maker: $(xargs < "$state/maker.log" | cut -c1-200)"
 }
-if ours; then push_round "push"; else c fenable ann@$DOMAIN secret-ann push.$DOMAIN tok-ann offline $F | sed 's/^/      /'; fi
+sealed_line() { echo "<message to='$R' type='groupchat' id='$1'><body>[encrypted]</body><encrypted xmlns='urn:xmpp:omemo:2'><header sid='1'/><payload>eA==</payload></encrypted>${2:-}</message>"; }
+sign() { echo "<mention xmlns='https://ns.another.im/hints/0' any='$1'/>"; }
+says() { c roomraw dave@$DOMAIN secret-dave $R dave "$@"; }
+sealed_round() {  # the sealed wake: a phone on "mentions only", its session held in the room, and an encrypted room
+    octl api POST system/properties '{"key":"plugin.anotherim.push.sealedWindow","value":"12"}' >/dev/null
+    xmpp_client "container:$(compose ps -q openfire)" hold localhost 5223 bob@$DOMAIN secret-bob 90 \
+        "<presence to='$R/maker'><x xmlns='http://jabber.org/protocol/muc'/></presence>" > "$state/maker.log" 2>&1 & maker=$!
+    sleep 5
+    out=$(c fenable carol@$DOMAIN secret-carol push.$DOMAIN tok-carol hibernate join=$R/carol $F apushSealed=1 "apushMentionsOnly=$R carol"); show; sleep 3
+    WAIT=4 pushed "an encrypted line, its sender says somebody is mentioned" says "$(sealed_line s-one "$(sign 1)")"
+    out=$(opened 1); show
+    check "it wakes the phone, once, saying which line and room" eval '[ "$got" = 1 ] && matches "\"kind\":\"sealed\"" && matches "\"id\":\"s-one\"" && matches "\"any\":true" && matches "\"chat\":\"$R\""'
+    signed=$(envelopes | tail -1 | wc -c)
+    WAIT=4 pushed "a correction with the same" says "$(sealed_line s-edit "<replace xmlns='urn:xmpp:message-correct:0' id='s-one'/>$(sign 1)")"
+    check "a correction with the same wakes it too" [ "$got" = 1 ]
+    WAIT=4 pushed "one that says nobody is" says "$(sealed_line s-nobody "$(sign 0)")"
+    check "one that says nobody is: no wake" [ "$got" = 0 ]
+    # both wakes are looked at when the window is over, by the times in them: opening one may take longer than it lasts
+    WAIT=40 pushed "three with no word of it, till after the window's end" says "$(sealed_line s-first)" "$(sealed_line s-second)" "$(sealed_line s-third)"
+    out=$(opened 2); show
+    local first last; first=$(sed -n 1p <<<"$out") last=$(sed -n 2p <<<"$out")
+    t() { sed -n 's/.*"t":\([0-9]*\).*/\1/p' <<<"$1"; }
+    check "three with no word of it: one wake at once, naming no room, as long as the signed one" \
+        eval 'grep -q s-first <<<"$first" && grep -q "\"any\":false" <<<"$first" && ! grep -q chat <<<"$first" && [ "$(envelopes | tail -2 | head -1 | wc -c)" = "$signed" ]'
+    check "one more at the window's end, the newest line's, and no third" \
+        eval '[ "$got" = 2 ] && grep -q s-third <<<"$last" && [ $(($(t "$last") - $(t "$first"))) -ge 12000 ]'
+    wait $maker 2>/dev/null || true
+}
+sits() { grep -q "$1" <<<"$(octl api GET chatrooms/pushroom/participants 2>&1)"; }
+detach() { for p in xmpp.session.detach.timeout xmpp.server.session.detach.timeout; do
+    octl api POST system/properties "{\"key\":\"$p\",\"value\":\"$1\"}" >/dev/null; octl api PUT system/properties/$p "{\"key\":\"$p\",\"value\":\"$1\"}" >/dev/null 2>&1; done; }
+held_round() {  # a sleeping phone's session: 20 seconds in place of five minutes from a push that told something, else a day
+    detach 20000
+    c bookmark carol@$DOMAIN secret-carol $R >/dev/null
+    xmpp_client "container:$(compose ps -q openfire)" hold localhost 5223 bob@$DOMAIN secret-bob 220 \
+        "<presence to='$R/maker'><x xmlns='http://jabber.org/protocol/muc'/></presence>" > "$state/maker.log" 2>&1 & maker=$!
+    sleep 5
+    c fenable carol@$DOMAIN secret-carol push.$DOMAIN tok-carol hibernate join=$R/carol $F apushSealed=1 "apushMentionsOnly=$R carol" >/dev/null; sleep 3
+    pushed "an encrypted line that mentions nobody" says "$(sealed_line h-nobody "$(sign 0)")"
+    sleep 80
+    check "a line that woke nobody does not shorten the session of a sleeping phone: it is still in the room" eval '[ "$got" = 0 ] && sits carol'
+    pushed "one that mentions somebody" says "$(sealed_line h-one "$(sign 1)")"
+    check "a line that mentions somebody wakes it" [ "$got" = 1 ]
+    pushed "a message, which is told" c fsend bob@$DOMAIN secret-bob carol@$DOMAIN message
+    sleep 80
+    ! sits carol && is "after a push that told something the session ended, the phone is out of the room" || is "the session was still held 80 s after a push that told something"
+    pushed "one that mentions somebody, the session ended or not" says "$(sealed_line h-two "$(sign 1)")"
+    check "and still wakes it" [ "$got" = 1 ]
+    wait $maker 2>/dev/null || true; detach 300000
+}
+seat_round() {  # seat_round WHEN: dave's phone was in the room, bookmarked, and has no session any more
+    pushed "$1: a room's message, dave's phone signed out" c fmuc bob@$DOMAIN secret-bob $R bob groupchat
+    check "$1: a phone with no session is pushed for its bookmarked room" [ "$got" = 1 ]
+}
+raw_line() { echo "<message to='$R' type='groupchat' id='$1'>$2</message>"; }
+hers() { out=$(opened "$got"); show; [ "$(grep -c '"account":"erin@' <<<"$out")" = 1 ]; }     # carol's phone is woken for the last of them too
+three_lines() {  # three_lines WHERE ID: each a line of dave's, past the chat's window of 20 seconds; erin's phone has no session
+    pushed "$1: a line" says "$(raw_line "$2-plain" "<body>hello all</body>")"
+    check "$1: a room's line is pushed to the phone, once" hers; sleep 21
+    pushed "$1: a mention" says "$(raw_line "$2-names" "<body>erin: look</body><reference xmlns='urn:xmpp:reference:0' type='mention' begin='0' end='4' uri='xmpp:erin@$DOMAIN'/>")"
+    check "$1: and a mention, once" eval 'hers && matches "\"mention\":true"'; sleep 21
+    pushed "$1: an encrypted line that mentions somebody" says "$(sealed_line "$2-sealed" "$(sign 1)")"
+    check "$1: and an encrypted line, once" hers
+    WAIT=24 pushed "$1: after that" true
+    check "$1: none comes twice" [ "$got" = 0 ]
+}
+desk_round() {
+    c bookmark erin@$DOMAIN secret-erin $R | sed 's/^/      /'
+    xmpp_client "container:$(compose ps -q openfire)" hold localhost 5223 bob@$DOMAIN secret-bob 500 \
+        "<presence to='$R/maker'><x xmlns='http://jabber.org/protocol/muc'/></presence>" +400 \
+        "<iq type='set' id='kick' to='$R'><query xmlns='http://jabber.org/protocol/muc#admin'><item nick='erin' role='none'/></query></iq>" > "$state/maker.log" 2>&1 & maker=$!
+    local began=$SECONDS desk
+    sleep 5
+    out=$(c fenable erin@$DOMAIN secret-erin push.$DOMAIN tok-erin offline $F); show     # was never in the room
+    xmpp_client "container:$(compose ps -q openfire)" hold localhost 5223 erin@$DOMAIN secret-erin 160 \
+        "<presence to='$R/desk'><x xmlns='http://jabber.org/protocol/muc'><history maxstanzas='0'/></x></presence>" > "$state/desk.log" 2>&1 & desk=$!
+    sleep 5
+    three_lines "the desktop stands in the room" in
+    pushed "erin's own line" c roomraw erin@$DOMAIN secret-erin $R desk2 "$(raw_line own "<body>mine</body>")"
+    check "one's own line is not pushed" [ "$got" = 0 ]
+    wait $desk 2>/dev/null || true
+    out=$(c fenable erin@$DOMAIN secret-erin push.$DOMAIN tok-erin offline join=$R/erin $F); show
+    xmpp_client "container:$(compose ps -q openfire)" hold localhost 5223 erin@$DOMAIN secret-erin 140 > "$state/desk.log" 2>&1 & desk=$!
+    sleep 5
+    three_lines "the desktop is online outside the room" out
+    wait $desk 2>/dev/null || true
+    out=$(c fenable erin@$DOMAIN secret-erin push.$DOMAIN tok-erin hibernate join=$R/erin $F); show
+    echo "      the room's maker puts the phone out at 400 s, now it is $((SECONDS - began)) s"
+    check "the phone's session sleeps in the room" sits /erin
+    while [ $((SECONDS - began)) -lt 415 ]; do sleep 1; done
+    check "put out of the room, the session sleeps on" eval '! sits /erin && grep -q "erin@" <<<"$(octl api GET sessions/erin 2>&1)"'
+    pushed "a line then" says "$(raw_line kicked "<body>hello all</body>")"
+    check "a phone whose session sleeps is pushed for a room that does not have it any more, once" [ "$got" = 1 ]
+    wait $maker 2>/dev/null || true
+}
+if ours; then
+    push_round "push"; sealed_round; held_round; desk_round
+    c bookmark dave@$DOMAIN secret-dave $R | sed 's/^/      /'
+    out=$(c fenable dave@$DOMAIN secret-dave push.$DOMAIN tok-dave offline join=$R/dave $F); show; sleep 2
+    seat_round "signed out"
+    c raw dave@$DOMAIN secret-dave "<iq type='set' id='rt'><pubsub xmlns='http://jabber.org/protocol/pubsub'><retract node='urn:xmpp:bookmarks:1'><item id='$R'/></retract></pubsub></iq>" >/dev/null
+    sleep 3
+    pushed "the bookmark gone" c fmuc bob@$DOMAIN secret-bob $R bob groupchat
+    check "with the bookmark gone it is not" [ "$got" = 0 ]
+    # the seat went with the bookmark: with both back it rings again
+    c bookmark dave@$DOMAIN secret-dave $R >/dev/null
+    c fenable dave@$DOMAIN secret-dave push.$DOMAIN tok-dave offline join=$R/dave $F >/dev/null
+else c fenable ann@$DOMAIN secret-ann push.$DOMAIN tok-ann offline $F | sed 's/^/      /'; fi
 
 # --- the gateways' account probe
 probe() { out=$(comp "<iq type='get' id='p1' from='telegram.$DOMAIN' to='$1@$DOMAIN'><ping xmlns='urn:xmpp:ping'/></iq>" \
@@ -110,8 +230,7 @@ for who in ann carol; do
     [ "$(sql "SELECT count(*) FROM ofMessageArchive")" = "$a" ] && is "the probe ($state_) is not in the archive" || is "the probe ($state_) IS in the archive"
 done
 probe nobody; show
-matches '^got \(iq \(result\|error\)\|message error\)' && is "the probe to an address nobody has: $(grep '^got \(iq \(result\|error\)\|message error\)' <<<"$out" | xargs)" ||
-    is "the probe to an address nobody has: silence, for the ping and the message"
+check "the probe to an address nobody has: the ping is answered with an error" matches '^got iq error'
 o=$(offline ann) n=$(pushes)
 out=$(comp "<message type='chat' id='p3' from='probe@telegram.$DOMAIN' to='ann@$DOMAIN'><body>control</body></message>"); sleep "${WAIT:-8}"
 check "the control, the same message with a body, waits in the offline store" [ "$(offline ann)" -gt "$o" ]
@@ -119,12 +238,20 @@ check "the control, the same message with a body, waits in the offline store" [ 
 
 # --- the server started again
 if ours; then
+    c fenable frank@$DOMAIN secret-frank push.$DOMAIN tok-frank offline $F | sed 's/^/      /'
+    pushed "a wrapped room's line to frank, nothing of his online" comp "<message id='k1' from='talk@telegram.$DOMAIN' to='frank@$DOMAIN'><event xmlns='http://jabber.org/protocol/pubsub#event'><items node='urn:xmpp:mucsub:nodes:messages'><item id='k1'><message xmlns='jabber:client' type='groupchat' id='k1' from='talk@telegram.$DOMAIN/bob' to='frank@$DOMAIN'><body>last night</body></message></item></items></event></message>"
+    kept=$SECONDS
+    check "a wrapped room's line to a person with nothing online is pushed and kept" eval '[ "$got" = 1 ] && [ "$(offline frank)" = 1 ]'
     compose restart openfire >/dev/null 2>&1; wait_for 240 up || { compose logs --tail 40 openfire; exit 1; }
     compose restart apushd >/dev/null 2>&1 || true
     back() { [ "$(alog | grep -c msg=connected || true)" -ge 2 ]; }; wait_for 60 back || true
     pushed "after the restart, no new enable: a message to ann" c fsend bob@$DOMAIN secret-bob ann@$DOMAIN message
     check "after a restart the phone is still pushed, with no new enable" [ "$got" -ge 1 ]
+    sleep 2; seat_round "after a restart"
     push_round "after a restart"
+    while [ $((SECONDS - kept)) -lt 310 ]; do sleep 1; done     # past what is still news, and the restart has forgotten it
+    pushed "frank's desktop signs in" c fread frank@$DOMAIN secret-frank bob@$DOMAIN marker
+    check "a desktop that signs in gets the line, and the phone is not rung again" eval '[ "$got" = 0 ] && [ "$(offline frank)" = 0 ]'
 fi
 out=$(compose logs --no-log-prefix openfire 2>&1 | grep -E '^[0-9: -]* (ERROR|WARN)' | sed 's/^[0-9. :-]*//' | cut -c1-160 | sort | uniq -c | sort -rn | head -12 || true)
 echo "      the server's warnings and errors, by kind:"; show

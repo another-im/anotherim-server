@@ -49,12 +49,23 @@ final class Fakes implements Server, Store {
         }
     }
 
+    /** The computer's clock; what the decisions go by is now(). */
     long now = START;
+    private final Clock clock = new Clock(() -> now);
     final Map<String, Device> devices = new HashMap<>();
     final Map<String, String> roster = new HashMap<>();
     final Map<String, String> bookmarks = new HashMap<>();
     final Map<String, List<String>> occupants = new HashMap<>();
     final Set<String> blocked = new HashSet<>();
+    /** Her bookmarks where they are not to be entered by themselves. */
+    final Map<String, Bookmark> marks = new HashMap<>();
+    /** The rooms of this server's she is shut out of, and who is in them: "ann/phone". */
+    final Set<String> shut = new HashSet<>();
+    final Map<String, Set<String>> present = new HashMap<>();
+    final Occupants told = new Occupants();
+    final List<String> unseated = new ArrayList<>();
+    /** What was asked that may ask the database. */
+    final List<String> queries = new ArrayList<>();
     final Set<String> away = new HashSet<>();
     final Set<String> held = new HashSet<>();
     final List<Push> pushes = new ArrayList<>();
@@ -65,6 +76,11 @@ final class Fakes implements Server, Store {
 
     @Override
     public long now() {
+        return clock.now();
+    }
+
+    @Override
+    public long wall() {
         return now;
     }
 
@@ -94,8 +110,44 @@ final class Fakes implements Server, Store {
     }
 
     @Override
+    public Bookmark bookmark(String username, String room) {
+        queries.add("bookmark");
+        return marks.getOrDefault(room, Bookmark.ENTERED);
+    }
+
+    @Override
+    public boolean letsIn(String username, String room) {
+        return !shut.contains(room);
+    }
+
+    @Override
+    public Set<String> present(String room) {
+        return room.endsWith("@conference.example.com") ? present.getOrDefault(room, Set.of()) : null;
+    }
+
+    @Override
+    public void seat(String username, String resource) {
+    }
+
+    @Override
+    public void unseat(String username, String room) {
+        unseated.add(username + " " + room);
+    }
+
+    @Override
+    public boolean blocksAnybody(String username) {
+        queries.add("blocks");
+        return !blocked.isEmpty();
+    }
+
+    @Override
+    public Set<String> ownNicks(String room, String username) {
+        return told.nicks(room, username, now());
+    }
+
+    @Override
     public String occupantId(String room, String username) {
-        return room.equals(ROOM) ? "occupant-" + username : null;
+        return room.equals(ROOM) ? "occupant-" + username : told.occupantId(room, username, now());
     }
 
     @Override
@@ -240,7 +292,7 @@ final class Fakes implements Server, Store {
     }
 
     static Event event(Element stanza, long now) {
-        return Event.of(stanza, ANN, "example.com", d -> d.equals("example.com") || d.equals("pubsub.example.com"), false, now);
+        return Event.of(stanza, ANN, "example.com", d -> d.equals("example.com") || d.equals("pubsub.example.com"), false, now, now);
     }
 
     static Event chat(String from, String inner) {
@@ -257,7 +309,7 @@ final class Fakes implements Server, Store {
 
     /** A message comes, to ann's devices with no session. */
     void comes(String from, String inner) {
-        Event e = event(stanza(from, ANN, "chat", "m" + ++ids, inner), now);
+        Event e = event(stanza(from, ANN, "chat", "m" + ++ids, inner), now());
         if (e != null) {
             decider.arrived("ann", e);
         }
@@ -268,7 +320,7 @@ final class Fakes implements Server, Store {
     }
 
     void inRoom(String nick, String inner) {
-        decider.arrived("ann", event(stanza(ROOM + "/" + nick, ANN + "/x", "groupchat", "g" + ++ids, inner), now));
+        decider.arrived("ann", event(stanza(ROOM + "/" + nick, ANN + "/x", "groupchat", "g" + ++ids, inner), now()));
     }
 
     /** ann sends something from a device. */

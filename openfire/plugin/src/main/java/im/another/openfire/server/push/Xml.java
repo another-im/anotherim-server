@@ -17,6 +17,8 @@ final class Xml {
     static final String JMI = "urn:xmpp:jingle-message:0";
     static final String RTP = "urn:xmpp:jingle:apps:rtp:1";
     static final String OMEMO_LEGACY = "eu.siacs.conversations.axolotl";
+    static final String OMEMO = "urn:xmpp:omemo:2";
+    static final String MEGOLM = "https://ns.another.im/megolm/0";
     static final String MARKERS = "urn:xmpp:chat-markers:0";
     static final String MDS = "urn:xmpp:mds:displayed:0";
     static final String BOOKMARKS = "urn:xmpp:bookmarks:1";
@@ -35,6 +37,7 @@ final class Xml {
     static final String STANZAS = "urn:ietf:params:xml:ns:xmpp-stanzas";
     static final String PUBSUB = "http://jabber.org/protocol/pubsub";
     static final String PUBSUB_EVENT = "http://jabber.org/protocol/pubsub#event";
+    static final String MUC = "http://jabber.org/protocol/muc";
     static final String MUC_USER = "http://jabber.org/protocol/muc#user";
     static final String NICK = "http://jabber.org/protocol/nick";
     static final String STANZA_ID = "urn:xmpp:sid:0";
@@ -51,6 +54,7 @@ final class Xml {
     static final List<String> NO_PUSH = List.of(HINTS, "https://ns.another.im/push-hint/0");
     static final List<String> SEALED_SIGNALS =
         List.of(HINTS + "#sealed-signals", "https://ns.another.im/push/sealed-signals/0");
+    static final String SEALED_WAKE = "https://ns.another.im/push/sealed/0";
     static final String APUSH_FEATURE = "https://ns.another.im/push/apush/0";
 
     private Xml() {
