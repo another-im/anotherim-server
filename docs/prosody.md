@@ -45,11 +45,12 @@ make up  DOMAIN=<domain>
 
 Anybody then registers in an app, after a proof of work, as on ejabberd: one
 account an address in ten minutes (`REGISTRATION_TIMEOUT`), the difficulty is
-`POW_DIFFICULTY`. Our apps solve it by themselves. Gajim and Dino show a link to
+`POW_DIFFICULTY`. Our apps solve it by themselves. Gajim shows a link to
 `https://<domain>:5443/captcha/...`, whose page solves it; port 5443 must be
 open. Conversations needs an invitation. `OPEN_REGISTRATION=0` closes it again.
 Tried with libtacky, which our apps are built on, with test clients and in
-Chromium; not yet with Gajim and Dino themselves.
+Chromium. **Dino fails**: it answers on a new connection, and this release takes the
+answer only on the one that asked. Make the account for its users. Gajim: not tried.
 
 A room's owner can ask for the same proof before somebody joins:
 [rooms.md](rooms.md#a-room-behind-a-proof-of-work). That needs no setting.

@@ -65,7 +65,8 @@ removing accounts, restarting the server.
   addresses](certificates-dns-ports.md#the-clients-addresses).
 - **Conversations** cannot register openly: it has no proof of work, and says
   only "Registration failed". Send its users [an invitation](#an-invitation).
-- **Gajim, Dino and Psi** show a form whose first line is a link to a web page. The
+- **Gajim, Dino and Psi** show a form whose first line is a link to a web page (Dino
+  fails with it on Prosody and Openfire: [clients.md](clients.md)). The
   page solves the proof of work and shows an answer; paste it into the form.
   There are 120 seconds to finish it. The page is the server's own, on port 5443,
   and works without the internet.
@@ -95,8 +96,8 @@ The person installs Conversations, opens the link on the phone, or presses the
 QR code's sign on Conversations' first screen and scans it. Conversations says
 "You have been invited to chat.example.org", asks for a name, then shows a
 password, which can be changed there, and is in. Dino 0.5 and Psi 2.1 do nothing
-with such a link: there people register openly (ejabberd, Openfire, Prosody with
-`OPEN_REGISTRATION=1`), or you make the account.
+with such a link: there people register openly, where that works ([clients.md](clients.md)), or you
+make the account.
 
 With more domains: `./invite.sh chat.example.org b.example.org`, on ejabberd.
 
