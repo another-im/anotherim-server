@@ -41,7 +41,8 @@ modules:
 
 `enabled: false` is for a server whose App Server is another program (Monal's
 fpush at `push.<host>`, say). Nothing is decided, sealed or announced then.
-Two pushes are not sent, since each would cost its registration: one to an App
+Two pushes are not sent, since each would cost its registration with a stock
+`mod_push`: one to an App
 Server under a host of this server that is not connected, and one of another.im's
 own registrations at `push.<host>`. Such a registration at a foreign App Server
 is pushed the stock way, less its `apush*` fields: the account, the key and the
@@ -106,8 +107,9 @@ Server in a session that has one is kept by `mod_apush` (`db_type`,
 Mnesia) and answered by it, never reaching
 `mod_push`. Every push `mod_push` sends to the session's registration --
 pending, archive, offline, the keepalive's wake-up -- goes to it too,
-decided as a registration of its own (its calls, its window); a refusal
-other than `wait` drops it alone. A disable of its node is answered here.
+decided as a registration of its own (its calls, its window); a final
+refusal (`item-not-found`, `policy-violation`, `forbidden`, `not-acceptable`)
+drops it alone, as `mod_push` with our patch does its own. A disable of its node is answered here.
 Enabling the session's own again keeps it; the next session's enables
 make the pair again, in whichever order they come, and drop what the
 session before left. `mod_client_access` does not list it. The daily

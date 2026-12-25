@@ -89,6 +89,7 @@ call each check the `<what>: <outcome>` lines it prints):
   pepids HOST PORT JID PASSWORD NODE
   comptry HOST PORT NAME SECRET STANZA...
   compraw HOST PORT NAME SECRET SECONDS STANZA...
+  refuse HOST PORT NAME SECRET CONDITION TYPE
   fleet HOST PORT DOMAIN SECONDS USER,STATE,PUSHJID,NODE[,FIELD=VALUE...]...
   steady HOST PORT JID PASSWORD SECONDS
   s2splain HOST PORT DOMAIN FROM
@@ -3393,6 +3394,37 @@ def compraw(host, port, name, secret, seconds, *stanzas):
     comptry(host, port, name, secret, *stanzas, wait=float(seconds))
 
 
+def refuse(host, port, name, secret, condition, type_):
+    """The component NAME, an App Server in trouble: it answers the first
+    publish with an error of CONDITION and TYPE, and goes."""
+    sock = socket.create_connection((host, port), timeout=60)
+    sock.sendall(("<?xml version='1.0'?><stream:stream xmlns='jabber:component:accept' "
+                  "xmlns:stream='http://etherx.jabber.org/streams' to='%s'>" % name).encode())
+    buf = b""
+
+    def until(pattern):
+        nonlocal buf
+        while True:
+            found = re.search(pattern, buf, re.S)
+            if found:
+                return found
+            data = sock.recv(65536)
+            if not data:
+                raise RuntimeError("the server closed the stream: %r" % buf[-300:])
+            buf += data
+    ident = until(rb"<stream:stream[^>]*\bid=['\"]([^'\"]*)['\"][^>]*>").group(1)
+    sock.sendall(("<handshake>%s</handshake>" % hashlib.sha1(ident + secret.encode()).hexdigest()).encode())
+    until(rb"<handshake\s*/>|<handshake>\s*</handshake>")
+    print("ready", flush=True)
+    iq = ET.fromstring(until(rb"<iq\b(?:(?!</iq>).)*<publish\b.*?</iq>").group(0))
+    sock.sendall(("<iq type='error' id=%s from=%s to=%s><error type='%s'><%s xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"
+                  % (quoteattr(iq.get("id")), quoteattr(iq.get("to")), quoteattr(iq.get("from")), type_, condition)).encode())
+    time.sleep(1)
+    sock.sendall(b"</stream:stream>")
+    sock.close()
+    print("refused", flush=True)
+
+
 def fleet(host, port, domain, seconds, *phones):
     """Many phones at once: each USER (password secret-USER) logs in with
     stream management, enables push at PUSHJID, NODE (with a form when there
@@ -4783,7 +4815,7 @@ if __name__ == "__main__":
     elif cmd in ("cinvite", "pclients", "mammuc") and len(args) == (6 if cmd == "mammuc" else 4):
         globals()[cmd](args[0], int(args[1]), *args[2:])
     elif cmd in ("pepput", "comptry", "bookmark", "compraw", "fleet") and len(args) >= (7 if cmd == "pepput" else 5) or \
-            (cmd, len(args)) in (("pepids", 5), ("steady", 5), ("s2splain", 4), ("upload1", 6), ("ownroom", 7), ("stanzaid", 7), ("roomhistory", 6),
+            (cmd, len(args)) in (("refuse", 6), ("pepids", 5), ("steady", 5), ("s2splain", 4), ("upload1", 6), ("ownroom", 7), ("stanzaid", 7), ("roomhistory", 6),
                                  ("noproof", 5), ("firstblock", 6), ("moderate", 7), ("anonhold", 5), ("wsguest", 4), ("grants", 5)):
         globals()[cmd](args[0], int(args[1]), *args[2:])
     elif cmd == "s2s" and len(args) >= 6:

@@ -37,3 +37,5 @@ ejabberd-http-upload-slot-timeout.patch
 ejabberd-http-upload-delete.patch
 # not offered yet: branch feat/privilege-nodes of our clone
 ejabberd-privilege-nodes.patch
+# not offered yet
+ejabberd-push-final-errors.patch
