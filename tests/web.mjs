@@ -7,7 +7,9 @@
  * Each opens the page, types address and password into its own form, nothing
  * else, and is in; they add each other; ann writes to bob and he answers; with FILE (a picture) she
  * sends it and it is drawn at his side. Every address a page or a worker of
- * it asks for is noted: none may lie outside DOMAIN. A line a check, ok or
+ * it asks for is noted: none may lie outside DOMAIN. No error in the console
+ * but the client's own log lines below that level. A picture taken out of a
+ * draft is deleted on the server. A line a check, ok or
  * FAIL; the exit code is 1 after a FAIL.
  */
 import { spawn } from 'node:child_process';
@@ -41,23 +43,29 @@ async function person(name) {
         browser.stderr.setEncoding('utf8').on('data', (c) => { b += c; const m = b.match(/DevTools listening on (ws:\S+)/); if (m) { clearTimeout(t); ok(m[1]); } }); });
     const ws = new WebSocket(at);
     await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = () => no(new Error('no browser')); });
-    let n = 0; const waiting = new Map(), asked = new Set(); let loaded = () => {};
+    let n = 0; const waiting = new Map(), asked = new Set(), errors = [], puts = new Map(), urls = new Map(), answers = []; let loaded = () => {};
     const send = (method, params = {}, sessionId, ms = 60_000) => new Promise((ok, no) => { const id = ++n; const t = setTimeout(() => no(new Error(method + ' did not answer')), ms); waiting.set(id, [ok, no, t]); ws.send(s({ id, method, params, sessionId })); });
     const watch = (id) => send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, id).catch(() => 0);
     ws.onmessage = (ev) => { const m = JSON.parse(ev.data);
         if (m.id) { const [ok, no, t] = waiting.get(m.id) ?? []; waiting.delete(m.id); clearTimeout(t); if (ok) m.error ? no(new Error(m.error.message)) : ok(m.result); return; }
         if (m.method === 'Network.requestWillBeSent') asked.add(m.params.request.url);
+        if (m.method === 'Network.requestWillBeSent' && m.params.request.method === 'PUT') puts.set(m.params.requestId, m.params.request.url);
+        if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
+        if (m.method === 'Runtime.consoleAPICalled' && ['error', 'assert'].includes(m.params.type)) errors.push(m.params.args.map((x) => x.value ?? x.description).join(' '));
+        if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') errors.push(m.params.entry.text + ' ' + (m.params.entry.url ?? ''));
+        if (m.method === 'Network.requestWillBeSent') urls.set(m.params.requestId, m.params.request.method + ' ' + m.params.request.url);
+        if (m.method === 'Network.responseReceivedExtraInfo') answers.push([m.params.requestId, m.params.statusCode]);
         if (m.method === 'Network.webSocketCreated') asked.add(m.params.url);
         if (m.method === 'Page.loadEventFired') loaded();
         // a worker of the page: listened to from its first step on
-        if (m.method === 'Target.attachedToTarget' && m.params.waitingForDebugger) { const w = m.params.sessionId; for (const [c, p] of [['Network.enable', {}], ['Runtime.runIfWaitingForDebugger', {}]]) send(c, p, w).catch(() => 0); void watch(w); } };
+        if (m.method === 'Target.attachedToTarget' && m.params.waitingForDebugger) { const w = m.params.sessionId; for (const [c, p] of [['Network.enable', {}], ['Runtime.enable', {}], ['Log.enable', {}], ['Runtime.runIfWaitingForDebugger', {}]]) send(c, p, w).catch(() => 0); void watch(w); } };
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
-    for (const d of ['Page', 'Runtime', 'Network', 'DOM']) await send(d + '.enable', {}, sessionId);
+    for (const d of ['Page', 'Runtime', 'Log', 'Network', 'DOM']) await send(d + '.enable', {}, sessionId);
     await watch(sessionId);
     const run = async (body, ms = 90_000, returnByValue = true) => { const r = await send('Runtime.evaluate', { awaitPromise: true, returnByValue, userGesture: true, expression: `(async () => { ${HELPERS}\n${body} })()` }, sessionId, ms + 10_000);
         if (r.exceptionDetails) throw new Error(`${name}: ` + (r.exceptionDetails.exception?.description ?? r.exceptionDetails.text).split('\n    at ')[0]); return returnByValue ? r.result.value : r.result; };
-    return { name, asked, run, send: (m, p) => send(m, p, sessionId), close: () => browser.kill('SIGKILL'),
+    return { name, asked, errors, puts, answered: (what) => answers.filter(([id]) => urls.get(id) === what).map(([, c]) => c), run, send: (m, p) => send(m, p, sessionId), close: () => browser.kill('SIGKILL'),
         go: async (to) => { const done = new Promise((r) => { loaded = r; }); await send('Page.navigate', { url: to }, sessionId); await done; },
         shot: async (x) => { if (shots) await writeFile(join(shots, `${name}-${x}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' }, sessionId)).data, 'base64')); } };
 }
@@ -98,6 +106,30 @@ if (inB) {
         await b.shot('4-picture');
     });
 }
+if (inB) {
+    const errors = people.flatMap((p) => p.errors.filter((e) => !/^\[\S+ \S+ (warning|notice|info|debug)\]/.test(e)).map((e) => p.name + ': ' + String(e).slice(0, 300)));
+    check("no error in the pages' console", !errors.length, [...new Set(errors)].join(' | '));
+}
+if (inB && file) await step('a file taken out of a draft is gone from the server', async () => {
+    // the page waits ten minutes with it: here two seconds
+    await a.run(`const real = window.setTimeout; window.setTimeout = (f, ms, ...r) => real(f, ms === 600000 ? 2000 : ms, ...r); await open(${s(bob)}); return 1;`);
+    const had = a.puts.size;
+    const input = await a.run(`return all('input[type=file]').find((e) => e.multiple);`, 10_000, false);
+    await a.send('DOM.setFileInputFiles', { files: [file], objectId: input.objectId });
+    for (let i = 0; i < 90 && a.puts.size === had; i++) await new Promise((r) => setTimeout(r, 1000));
+    if (a.puts.size === had) throw new Error('nothing went up for the draft');
+    await new Promise((r) => setTimeout(r, 5000));
+    await a.shot('5-draft');
+    const at = [...a.puts.values()].at(-1).replace(/\?.*/, '');
+    // the status off the wire: an answer without the CORS header is none to the page
+    const there = async () => { await a.run(`await fetch(${s(at)}, { cache: 'no-store' }).catch(() => 0); return 1;`); await new Promise((r) => setTimeout(r, 300)); return a.answered('GET ' + at).at(-1); };
+    const before = await there();
+    await a.run(`(await until(() => all('button').find((x) => /^Remove/.test(x.getAttribute('aria-label') || x.title || '') && x.getClientRects().length), 5000, 'the cross')).click(); return 1;`);
+    let after = before;
+    for (let i = 0; i < 30 && after === before; i++) { await new Promise((r) => setTimeout(r, 1000)); after = await there(); }
+    console.log(`      the draft's file: ${before}, then ${after}`);
+    if (before !== 200 || ![404, 410].includes(after)) throw new Error(`${before}, then ${after}`);
+});
 const hosts = [...new Set([...a.asked, ...b.asked].filter((u) => /^(https?|wss?):/.test(u)).map((u) => new URL(u).host))].sort();
 console.log('      asked: ' + hosts.join(' '));
 check('the pages asked nobody but the deployment', hosts.length > 0 && hosts.every((h) => { const n = h.replace(/:\d+$/, ''); return n === domain || n.endsWith('.' + domain); }), hosts.join(' '));

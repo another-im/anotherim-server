@@ -11,8 +11,9 @@
 # docs/uploads.md, their names and certificate paths changed. Checked: ann and
 # bob open https://web.<domain>/, type address and password into the page and
 # are in: it finds the server by itself; a message each way; a picture sent and
-# shown; every address the pages ask for is the deployment's, and there is no
-# internet for any of it (the networks are `internal`); without the block for
+# shown; no error in the pages' console; a file taken out of a draft is gone
+# from the server (web client 0.11-rc2 on); every address the pages ask for is
+# the deployment's, and there is no internet for any of it (the networks are `internal`); without the block for
 # https://<domain> the page does not get in, as docs/web.md says; killed, the
 # web client comes back by itself; turned off and on, the server's container
 # is the same. KEEP=1 leaves the project, SHOTS=DIR
@@ -115,7 +116,7 @@ check "the rig's network has no way out ($out)" [ "$out" = "no way out" ]
 out=$(browser /f/picture.png) || true
 echo "$out"
 check "two people in the web client: in, a message each way, a picture, and nobody asked but the deployment" \
-    eval '[ "$(grep -c "^ok" <<<"$out")" = 6 ] && ! grep -q "^FAIL" <<<"$out"'
+    eval '[ "$(grep -c "^ok" <<<"$out")" = 8 ] && ! grep -q "^FAIL" <<<"$out"'
 
 # without the block for https://<domain>
 sed -i 's|location /.well-known/host-meta|location /not-there|' "$state/front/nginx.conf"
