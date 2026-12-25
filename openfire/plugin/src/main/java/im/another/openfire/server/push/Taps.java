@@ -137,7 +137,8 @@ final class Taps implements PacketInterceptor {
         if (copy != null) {
             lanes.later(user, wait, d -> {
                 // a session that ended since has its messages routed again
-                if (server.holds(s, copy) && server.session(user, resource) == s) {
+                if (server.holds(s, copy) && server.session(user, resource) == s
+                    && (e.kind() != Event.Kind.OTHER || d.wantsSealed(user, resource))) {
                     boolean held = s.isDetached();
                     if (!held) {
                         server.track(s).away = copy;

@@ -275,6 +275,11 @@ final class Decider {
         }
     }
 
+    /** Whether a registration at the resource asks for the sealed wake. */
+    boolean wantsSealed(String username, String resource) {
+        return at(username, resource).stream().anyMatch(r -> r.sealed);
+    }
+
     /** The user's own message back from the room. */
     private boolean isEcho(String username, Event e) {
         String account = account(username);

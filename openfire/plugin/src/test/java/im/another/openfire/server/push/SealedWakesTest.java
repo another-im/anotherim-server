@@ -425,6 +425,65 @@ class SealedWakesTest {
     }
 
     @Test
+    void aRoomTheUserIsInHoldsNoOtherRoomsLine() {
+        String other = "work@conference.example.com";
+        assertNull(ann.decider.enable("ann", "phone", PUSH, "tok", twoRooms(other)));
+        ann.devices.put("laptop", Device.ACTIVE);
+        ann.sends("laptop", ROOM, body("I am here"));
+        ann.pass(1_000);
+        line(ROOM, "bob", OMEMO2 + sign("1"));
+        line(ROOM, "bob", OMEMO2);
+        line(other, "bob", OMEMO2 + sign("1"));
+        line(other, "bob", OMEMO2);
+        assertEquals(List.of("signed g3", "unknown g4"), went());
+        ann.pass(119_000);
+        assertEquals(List.of("signed g1", "unknown g2"), went());
+    }
+
+    @Test
+    void aLoudPushThatWaitsHoldsNoSealedLine() {
+        ann.devices.put("phone", Device.HELD);
+        ann.devices.put("laptop", Device.ACTIVE);
+        ann.sends("laptop", "carol@example.com", body("I am here"));
+        Event loud = event(stanza("carol@example.com/x", ANN, "chat", "c1", body("hi")), ann.now + 1);
+        Event sealed = event(stanza(ROOM + "/bob", ANN, "groupchat", "r1", OMEMO2 + sign("1")), ann.now + 1);
+        ann.pass(1_000);
+        ann.decider.queued("ann", "phone", loud, true);
+        ann.decider.queued("ann", "phone", sealed, true);
+        assertEquals(List.of("signed r1"), went());
+        ann.pass(120_000);
+        assertEquals(List.of("message"), went());
+    }
+
+    @Test
+    void anAccountHasSoManyWindows() {
+        for (int i = 0; i < 30; i++) {
+            assertNull(ann.decider.enable("ann", "d" + i, PUSH, "n" + i, Fakes.form("apushSealed=1",
+                "apushEncryptionPublicKey=" + Fakes.deviceKey(), "apushMentionsOnly=" + ROOM + " ann")));
+            ann.now += 1000;
+        }
+        ann.away.add(PUSH);
+        line(OMEMO2);
+        line(OMEMO2 + sign("1"));
+        assertEquals(SealedWakes.ACCOUNT_MAX, ann.decider.parked());
+        ann.decider.disable("ann", PUSH, null);
+        assertEquals(0, ann.decider.parked());
+    }
+
+    @Test
+    void aClockSetBackHoldsNothingForLonger() {
+        for (int i = 0; i < 11; i++) {
+            line(OMEMO2 + sign("1"));
+        }
+        assertEquals(10, went().size());
+        ann.decider.inUse("ann", "phone");
+        ann.now -= 3_600_000;
+        line(OMEMO2 + sign("1"));
+        ann.pass(OURS + 1_000);
+        assertEquals(1, went().size());
+    }
+
+    @Test
     void whileTheAppServerIsAwayItWaits() {
         ann.away.add(PUSH);
         line(OMEMO2 + sign("1"));
