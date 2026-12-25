@@ -9,6 +9,7 @@
 -include("mod_roster.hrl").
 -include("mod_muc_room.hrl").
 
+-define(CRASHES, apush_tests_crashes).
 -define(HOST, <<"example.com">>).
 -define(NOGRACE, <<"nograce.example">>).
 -define(THROTTLE, <<"throttle.example">>).
@@ -943,7 +944,7 @@ small_things() ->
 ejabberd_test_() ->
     {setup, fun start_ejabberd/0, fun stop_ejabberd/1,
      fun(_) ->
-	     [{timeout, 30, {Name, fun() -> fresh(), F() end}}
+	     [{timeout, 30, {Name, fun() -> whole(F) end}}
 	      || {Name, F} <- [{"the module's options and life", fun lifecycle/0},
 			       {"enable, bound and stored by mod_push", fun enable_flow/0},
 			       {"a message, named from the roster, counted", fun message_flow/0},
@@ -1055,6 +1056,22 @@ start_ejabberd() ->
 
 stop_ejabberd(Dir) ->
     test_runner:stop_ejabberd(Dir).
+
+%% A test, and no hook crashed in it: ejabberd_hooks logs a crash and goes on
+%% without the hook, so a test may be green with it.
+whole(F) ->
+    fresh(),
+    persistent_term:put(?CRASHES, []),
+    _ = logger:remove_handler(?CRASHES),
+    ok = logger:add_handler(?CRASHES, ?MODULE, #{level => error}),
+    try F() after logger:remove_handler(?CRASHES) end,
+    ?assertEqual([], persistent_term:get(?CRASHES)).
+
+%% The logger's handler of whole/1: which hook, whose, and why.
+log(#{msg := {"Hook " ++ _, [Hook, Module, Function, _Arity, Why | _]}}, _) ->
+    persistent_term:put(?CRASHES, [{Hook, Module, Function, iolist_to_binary(io_lib:format("~ts", [Why]))} | persistent_term:get(?CRASHES)]);
+log(_, _) ->
+    ok.
 
 %% Each test from no activity and no counts, as if the user had not been
 %% seen: what one test's user wrote must not hold the next test's pushes.
@@ -1762,6 +1779,7 @@ pending() ->
 			   Other -> Other
 		       end,
 		  State0 = #{push_enabled => true, push_session_id => Id, mgmt_queue => Q,
+			     push_resume_timeout => undefined, push_wake_on_timeout => false,
 			     jid => j(<<"ann@example.com/pending">>), lserver => ?HOST},
 		  State = case get(apush_test_done) of
 			      undefined -> State0;
@@ -2226,7 +2244,8 @@ away_queue() ->
 				   p1_queue:new(), lists:enumerate(Pkts)),
 		   ejabberd_hooks:run_fold(c2s_session_pending, ?HOST,
 					   More#{jid => j(?A_PHONE), lserver => ?HOST, push_enabled => true,
-						 push_session_id => ID, mgmt_queue => Q}, []),
+						 push_session_id => ID, mgmt_queue => Q,
+						 push_resume_timeout => undefined, push_wake_on_timeout => false}, []),
 		   back(?HOST)
 	   end,
     [Got] = Pend([msg(?BOB, <<"a">>), call(<<"q1">>)], #{}),
@@ -2705,7 +2724,8 @@ sealed_pending() ->
 		   with_apushd(?HOST, fun() ->
 		       ejabberd_hooks:run_fold(c2s_session_pending, ?HOST,
 					       #{jid => j(?PHONE), lserver => ?HOST, push_enabled => true,
-						 push_session_id => ID, mgmt_queue => Q}, []),
+						 push_session_id => ID, mgmt_queue => Q,
+						 push_resume_timeout => undefined, push_wake_on_timeout => false}, []),
 		       ids(collect(), Priv)
 		   end)
 	   end,
@@ -2765,7 +2785,8 @@ sealed_beside() ->
 				   p1_queue:new(), lists:enumerate(Pkts)),
 		   ejabberd_hooks:run_fold(c2s_session_pending, ?THROTTLE,
 					   #{jid => j(?T_PHONE), lserver => ?THROTTLE, push_enabled => true,
-					     push_session_id => ID, mgmt_queue => Q}, []),
+					     push_session_id => ID, mgmt_queue => Q,
+						 push_resume_timeout => undefined, push_wake_on_timeout => false}, []),
 		   ?assertEqual(undefined, get(apush_beside)),
 		   ids(collect(), Priv)
 	   end,
@@ -2815,7 +2836,8 @@ sealed_rooms_apart() ->
 queued(ID, Pkts) ->
     Q = lists:foldl(fun({N, P}, A) -> p1_queue:in({N, erlang:timestamp(), P}, A) end, p1_queue:new(), lists:enumerate(Pkts)),
     ejabberd_hooks:run_fold(c2s_session_pending, ?THROTTLE,
-			    #{jid => j(?T_PHONE), lserver => ?THROTTLE, push_enabled => true, push_session_id => ID, mgmt_queue => Q}, []).
+			    #{jid => j(?T_PHONE), lserver => ?THROTTLE, push_enabled => true, push_session_id => ID, mgmt_queue => Q,
+						 push_resume_timeout => undefined, push_wake_on_timeout => false}, []).
 
 %% (review F, A to C) One queue, a line of a room where nobody is and then
 %% one of a room the user is in on the laptop: the second is only held, the
@@ -3566,7 +3588,8 @@ room_line_own_asleep() ->
 		     with_apushd(?HOST, fun() ->
 			 ejabberd_hooks:run_fold(c2s_session_pending, ?HOST,
 						 More#{jid => j(?PHONE), lserver => ?HOST, push_enabled => true,
-						       push_session_id => ID, mgmt_queue => Q}, []),
+						       push_session_id => ID, mgmt_queue => Q,
+						 push_resume_timeout => undefined, push_wake_on_timeout => false}, []),
 			 ids(collect(), Priv)
 		     end)
 	     end,
@@ -4434,7 +4457,7 @@ reads(Pub) ->
 pend(Full, ID) ->
     #jid{lserver = S} = From = j(Full),
     ejabberd_hooks:run_fold(c2s_session_pending, S,
-			    #{jid => From, lserver => S, push_enabled => true, push_session_id => ID,
+			    #{jid => From, lserver => S, push_enabled => true, push_resume_timeout => undefined, push_session_id => ID,
 			      mgmt_queue => p1_queue:new()}, []),
     ok.
 
@@ -4712,7 +4735,7 @@ late_push_after_read() ->
 				      p1_queue:new(), lists:enumerate(Stanzas)),
 		      with_apushd(?HOST, fun() ->
 			  ejabberd_hooks:run_fold(c2s_session_pending, ?HOST,
-						  #{push_enabled => true, push_session_id => ID, mgmt_queue => Q,
+						  #{push_enabled => true, push_resume_timeout => undefined, push_session_id => ID, mgmt_queue => Q,
 						    jid => j(Full), lserver => ?HOST}, []),
 			  collect()
 		      end)
