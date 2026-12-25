@@ -55,6 +55,8 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
     }
 
     static final int ID_MAX = 128;
+    /** What this server kept longer is no news: a desktop that signs in gets last night's rooms. */
+    private static final long KEPT_MAX = 300_000;
     static final int NAME_MAX = 128;
     static final int TEXT_MAX = 8192;
     static final int MENTIONS_MAX = 100;
@@ -116,7 +118,22 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
         if (from == null || Jids.key(from).equals(account)) {
             return null;
         }
-        return read(msg, from, account, domain, msg == stanza, forwarded, stamped, now, wall);
+        Event e = read(msg, from, account, domain, msg == stanza, forwarded, stamped, now, wall);
+        // a room's line in a wrapper that this server kept, for a session or one offline: it was decided when it came
+        Long kept = e == null || !e.group || msg == stanza ? null : kept(stanza, domain, now, wall);
+        return kept == null ? e : e.kept(kept, now - kept > KEPT_MAX);
+    }
+
+    /** When a message came by this server's own delay; null without one. */
+    private static Long kept(Element msg, String domain, long now, long wall) {
+        return msg.elements("delay").stream()
+            .filter(d -> d.getNamespaceURI().equals(Xml.DELAY) && domain.equals(Jids.key(d.attributeValue("from"))))
+            .map(d -> Math.min(now, stamp(d.attributeValue("stamp"), wall) + now - wall)).findFirst().orElse(null);
+    }
+
+    private Event kept(long since, boolean old) {
+        return new Event(kind, from, chat, bare, nick, group, privateChat, id, archiveId, key, name, silent, noPush,
+            caption, forwarded, history || old, dated, occupantId, mentions, replyTo, body, text, callId, media, encrypted, any, since);
     }
 
     private static Event read(Element msg, JID from, String account, String domain, boolean direct,
@@ -143,11 +160,10 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
         String archiveId = group ? archiveId(msg, bare) : stamped ? archiveId(msg, account) : null;
         Element body = Xml.own(msg, "body");
         String text = body == null ? "" : body.getText();
-        Element delay = Xml.child(msg, "delay", Xml.DELAY);
-        // a session that ended unresumed has its messages routed again, marked by this server
-        // but a room's message came now: a member may write any delay into it, and one of the future would be news once read
-        long at = group || delay == null || !domain.equals(Jids.key(delay.attributeValue("from"))) ? now
-            : Math.min(now, stamp(delay.attributeValue("stamp"), wall) + now - wall);
+        // a session that ended unresumed has its messages routed again, marked by this server; but a room's message came
+        // now: a member may write any delay into it, and one of the future would be news once read
+        Long kept = group ? null : kept(msg, domain, now, wall);
+        long at = kept == null ? now : kept;
         Element occupant = Xml.child(msg, "occupant-id", Xml.OCCUPANT_ID);
         Element encrypted = msg.elements().stream().filter(e -> e.getName().equals("encrypted")).findFirst().orElse(null);
         String key = group && archiveId != null ? Bounded.key("s", bare, archiveId)

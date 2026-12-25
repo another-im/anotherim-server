@@ -394,6 +394,53 @@ class SeatsTest {
         assertNull(ann.told.nicks(away, "ann", ann.now()));
     }
 
+    private void wrapped(String id, long keptMs) {
+        String delay = keptMs == 0 ? "" : "<delay xmlns='urn:xmpp:delay' from='example.com' stamp='"
+            + java.time.Instant.ofEpochMilli(ann.now - keptMs) + "'/>";
+        ann.decider.arrived("ann", event(stanza(Fakes.MUX_ROOM, ANN, "normal", "w" + id,
+            "<event xmlns='http://jabber.org/protocol/pubsub#event'><items node='urn:xmpp:mucsub:nodes:messages'><item id='i'>"
+            + "<message xmlns='jabber:client' type='groupchat' id='" + id + "' from='" + Fakes.MUX_ROOM + "/bob'>" + body("hi")
+            + "</message></item></items></event>" + delay), ann.now()));
+    }
+
+    @Test
+    void lastNightsRoomsThatWereKeptForADesktopRingNothing() {
+        wrapped("m1", 8 * 3_600_000);
+        assertEquals(List.of(), ann.pushed());
+        wrapped("m2", 10_000); // a session ended a moment ago with it
+        assertEquals(1, ann.pushed().size());
+        ann.pass(30_000);
+        ann.reads("laptop", Fakes.MUX_ROOM);
+        wrapped("m3", 10_000); // read since
+        assertEquals(List.of(), ann.pushed());
+        wrapped("m4", 0);
+        assertEquals(1, ann.pushed().size());
+    }
+
+    @Test
+    void aPhoneThatIsThereIsNotPushedWhetherItHasEnabledOrResumedYet() {
+        ann.devices.put("phone", Device.HELD); // its queue decides
+        stands(ROOM, "l1", "bob", body("hi"));
+        ann.devices.put("phone", Device.ACTIVE); // resumed; or signed in anew at the same resource, no enable yet
+        stands(ROOM, "l2", "bob", body("hi"));
+        inRoom("bob", "l2", body("hi"));
+        wrapped("l3", 0);
+        assertEquals(List.of(), ann.pushed());
+    }
+
+    @Test
+    void whatIsKnownOfRoomsIsBounded() {
+        for (int i = 0; i < 20_100; i++) {
+            ann.told.told("ann", "laptop", self("r" + i + "@rooms.elsewhere.example", "ann", "", ""), ann.now());
+        }
+        assertNull(ann.told.nicks("r0@rooms.elsewhere.example", "ann", ann.now()));
+        for (int i = 0; i < 200; i++) {
+            ann.told.told("ann", "d" + i, self("r20000@rooms.elsewhere.example", "n" + i, "", ""), ann.now());
+        }
+        assertEquals(100, ann.told.nicks("r20000@rooms.elsewhere.example", "ann", ann.now()).size());
+        assertNull(ann.told.nicks("r20000@rooms.elsewhere.example", "ann", ann.now() + 86_400_001));
+    }
+
     @Test
     void aLineRightAfterTheTypingIsNotTooOldAtTheEndOfTheGracePeriod() {
         ann.devices.put("laptop", Device.ACTIVE);
