@@ -22,15 +22,15 @@ Switched on by name:
   empty: none ([docs/push.md](docs/push.md#which-push-service))
 - `MODE=cluster`: several ejabberd hosts for one domain
 
-**Not available yet, coming in the next release:**
+**Not in it yet:**
 
 - **SIP**: telephone calls to and from ordinary numbers, by FreeSWITCH
 - **Matrix**: chats, rooms and calls with people on Matrix servers
 - **Delta Chat**: chats with Delta Chat users, and a mail server for your domain
-- also Nextcloud, one sign-in for all of it (SSO), and moving accounts from
-  another server
+- also Nextcloud, one sign-in for all of it (SSO), S3 for uploads, and moving
+  accounts from another server
 
-More: [docs/not-yet.md](docs/not-yet.md). Leave their switches alone until then.
+More: [docs/not-yet.md](docs/not-yet.md). Leave their switches alone.
 
 ## The shortest way to a running server
 
@@ -131,7 +131,7 @@ cannot be changed after the first `make up`: they decide where data lies.
 | `ROOMS` | `muc`: the server's rooms; `mux`: MUX in their place (*fixed*) | `muc` |
 | `MUX`, `TACKYGRAM`, `WEB`, `NTFY` | 1 or 0, at any time | 0 |
 | `PUSH_SERVICE` | `apushd`, `fpush` or empty, at any time | `apushd` |
-| `SIP`, `MATRIGRAM`, `DELTAGRAM` | not available yet: the next release | - |
+| `SIP`, `MATRIGRAM`, `DELTAGRAM` | not available yet | - |
 | `MORE_DOMAINS` | more domains on one ejabberd | none |
 | `SQL_HOST` | a PostgreSQL of your own (*fixed*) | a bundled one |
 | `MODE` | `single` or `cluster` (*fixed*) | `single` |

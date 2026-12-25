@@ -3,4 +3,4 @@
 title=telephone calls (SIP)
 switch=SIP
 order=60
-planned=telephone calls (SIP) come with the next release (docs/not-yet.md)
+planned=telephone calls (SIP) are not in anotherim-server yet (docs/not-yet.md)

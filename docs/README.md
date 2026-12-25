@@ -22,7 +22,7 @@ Start with the [README](../README.md).
 - [web.md](web.md): the web client in the browser, and its proxy
 - [guests.md](guests.md): people without an account in a room
 - [telegram.md](telegram.md): the Telegram gateway
-- [not-yet.md](not-yet.md): telephone calls, Delta Chat and Matrix, which come with the next release
+- [not-yet.md](not-yet.md): telephone calls, Delta Chat and Matrix, which are not in it yet
 - [cluster.md](cluster.md): several ejabberd hosts for one domain
 - [move-from-package.md](move-from-package.md): from ProcessOne's ejabberd package to the image
 

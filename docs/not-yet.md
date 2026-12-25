@@ -1,6 +1,6 @@
 # Not yet: telephone calls, Delta Chat, Matrix
 
-They come with the next release. Leave their switches alone until then.
+They are not in anotherim-server yet. Leave their switches alone.
 
 ## Telephone calls (SIP)
 
@@ -16,7 +16,7 @@ a telephone company of your choice.
 
 ## Delta Chat and Matrix
 
-Neither gateway is in this release. `make env` answers `DELTAGRAM=1`,
+Neither gateway is in it yet. `make env` answers `DELTAGRAM=1`,
 `MATRIGRAM=1` and the words `imap` and `matrix` of `PROTOCOLS` with "not
 available yet", unless you name an image of your own (`DELTAGRAM_IMAGE=`,
 `MATRIGRAM_IMAGE=`). Without them no mail runs and no Matrix server is
