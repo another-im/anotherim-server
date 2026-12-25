@@ -119,7 +119,7 @@ final class Decider {
     Decider(Server server, Store store) {
         this.server = server;
         this.store = store;
-        sealed = new SealedWakes(this, server);
+        sealed = new SealedWakes(this, server, store);
     }
 
     void settings(Settings now) {

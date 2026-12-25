@@ -62,14 +62,18 @@ final class SealedWakes {
 
     private final Decider decider;
     private final Server server;
+    private final Store store;
     private final Map<String, Slot> slots = new LinkedHashMap<>();
     /** When all of a registration's wakes are back. */
     private final Bounded<Long> brakes = new Bounded<>(Decider.STATES, BRAKE_LIFE);
+    /** The wakes in a row before a window that ended with no wake while what it held still waits. */
+    private final Bounded<Integer> rows = new Bounded<>(Decider.STATES, BRAKE_LIFE);
     private final Bounded<Long> woken = new Bounded<>(Decider.STATES, BRAKE_LIFE);
 
-    SealedWakes(Decider decider, Server server) {
+    SealedWakes(Decider decider, Server server, Store store) {
         this.decider = decider;
         this.server = server;
+        this.store = store;
     }
 
     /**
@@ -80,7 +84,7 @@ final class SealedWakes {
     void line(Registration r, String account, Event e, boolean any) {
         long now = server.now();
         Long last = woken.get(r.id, now);
-        if (last != null && last >= e.at() && now - e.at() >= 1000) {
+        if (last != null && last > e.at() && now - e.at() >= 1000) {
             return; // it waited in a session's queue, and the wake that went since fetches it
         }
         go(r, account, e, any, now);
@@ -107,8 +111,13 @@ final class SealedWakes {
             }
             return;
         }
-        if (!any && open(key, new Slot(r, account, false, false, 1, now + length(1))) == null) {
-            return; // no window, no wake: a room's every line must not make one
+        if (!any) {
+            Integer before = rows.get(r.id, now);
+            int row = before == null ? 1 : before + 1;
+            if (open(key, new Slot(r, account, false, false, row, now + length(row))) == null) {
+                return; // no window, no wake: a room's every line must not make one
+            }
+            rows.remove(r.id, now);
         }
         wake(r, account, e, any, now);
     }
@@ -148,6 +157,8 @@ final class SealedWakes {
         long every = every(r);
         brakes.put(r.id, back(r, now) + every, now);
         woken.put(r.id, now, now);
+        // an older line of the room is told with this one
+        slots.values().stream().filter(s -> s.r.id.equals(r.id)).forEach(s -> s.held.remove(e.bare()));
         JSONObject s = Summary.of("sealed", account).put("any", any).put("t", now).putOpt("id", e.id());
         if (any) {
             s.put("chat", e.bare());
@@ -207,6 +218,7 @@ final class SealedWakes {
     /** The app came to the front there: no row of wakes any more. */
     void inUse(String username, String resource) {
         slots.values().removeIf(s -> s.r.username.equals(username) && s.r.resource.equals(resource));
+        store.of(username).stream().filter(r -> r.resource.equals(resource)).forEach(r -> rows.remove(r.id, server.now()));
     }
 
     void drop(Registration r) {
@@ -256,6 +268,9 @@ final class SealedWakes {
         }
         s.held.values().removeIf(e -> isHeldByGrace(r, s.account, e, s.any, now));
         if (s.held.isEmpty()) {
+            if (!s.any) {
+                rows.put(r.id, s.row, now);
+            }
             return false;
         }
         Event newest = null;

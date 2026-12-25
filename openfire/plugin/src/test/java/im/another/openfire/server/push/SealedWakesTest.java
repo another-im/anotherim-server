@@ -275,8 +275,11 @@ class SealedWakesTest {
         line(OMEMO2);
         line(OMEMO2 + sign("1"));
         assertEquals(List.of("unknown g1", "signed g3"), went());
-        ann.pass(60_000);
-        assertEquals(List.of("unknown g2"), went());
+        line(OMEMO2);
+        ann.pass(59_000);
+        assertEquals(List.of(), went());
+        ann.pass(1_000);
+        assertEquals(List.of("unknown g4"), went()); // g2 was told with g3
     }
 
     @Test
@@ -347,13 +350,14 @@ class SealedWakesTest {
 
     @Test
     void linesWithNoSignLeaveHalfToTheSigned() {
+        assertNull(ann.decider.enable("ann", "phone", PUSH, "tok", twoRooms("work@conference.example.com")));
         for (int i = 0; i < 5; i++) {
             line(OMEMO2 + sign("1"));
         }
         assertEquals(5, went().size());
         line(OMEMO2);
         assertEquals(List.of(), went());
-        line(OMEMO2 + sign("1"));
+        line("work@conference.example.com", "bob", OMEMO2 + sign("1"));
         assertEquals(List.of("signed g7"), went());
         ann.pass(2 * OURS + 1000);
         assertEquals(List.of("unknown g6"), went());
@@ -437,7 +441,111 @@ class SealedWakesTest {
         line(other, "bob", OMEMO2);
         assertEquals(List.of("signed g3", "unknown g4"), went());
         ann.pass(119_000);
-        assertEquals(List.of("signed g1", "unknown g2"), went());
+        assertEquals(List.of("signed g1"), went()); // g2 is told with it
+    }
+
+    @Test
+    void anOlderLineIsHeldNoMoreWhenANewerOneOfItsRoomGoes() {
+        ann.devices.put("laptop", Device.ACTIVE);
+        ann.sends("laptop", ROOM, body("I am here"));
+        ann.pass(1_000);
+        line(OMEMO2 + sign("1"));
+        ann.devices.put("laptop", Device.NONE);
+        line(OMEMO2 + sign("1"));
+        assertEquals(List.of("signed g2"), went());
+        ann.pass(300_000);
+        assertEquals(List.of(), went());
+    }
+
+    @Test
+    void theRowOfTenGoesOnAfterAWindowWithNoWake() {
+        String other = "work@conference.example.com";
+        assertNull(ann.decider.enable("ann", "phone", PUSH, "tok", twoRooms(other)));
+        ann.decider.settings(new Settings(120_000, 120_000, 20_000, 400_000, 5_000, 2_000, true, 20));
+        line(OMEMO2);
+        for (int i = 0; i < 9; i++) {
+            line(OMEMO2);
+            ann.pass(400_000);
+        }
+        assertEquals(10, went().size());
+        ann.pass(550_000);
+        line(ROOM, "bob", OMEMO2);
+        ann.devices.put("laptop", Device.ACTIVE);
+        ann.sends("laptop", ROOM, "<composing xmlns='http://jabber.org/protocol/chatstates'/>");
+        line(ROOM, "bob", OMEMO2);
+        ann.pass(50_000);
+        assertEquals(List.of(), went());
+        line(other, "bob", OMEMO2);
+        assertEquals(1, went().size());
+        line(other, "bob", OMEMO2);
+        ann.pass(599_000);
+        assertEquals(0, went().stream().filter(w -> !w.contains(" g")).count());
+        assertEquals(0, ann.pushes.size());
+        ann.pass(1_000);
+        assertEquals(1, went().size());
+    }
+
+    /** Any order of what can happen: every line that wants a wake, its room not read after it, has one at last; none has two. */
+    @Test
+    void anyOrderOfLinesReadsAndQueues() {
+        String other = "work@conference.example.com";
+        List<String> rooms = List.of(ROOM, other);
+        for (int run = 1; run <= 400; run++) {
+            java.util.Random random = new java.util.Random(run);
+            ann = new Fakes();
+            ids = 0;
+            assertNull(ann.decider.enable("ann", "phone", PUSH, "tok", twoRooms(other)));
+            java.util.Map<String, Integer> untold = new java.util.LinkedHashMap<>(); // a line's id: its step
+            java.util.Map<String, String> roomOf = new java.util.HashMap<>();
+            List<String> told = new java.util.ArrayList<>();
+            StringBuilder steps = new StringBuilder();
+            for (int step = 0; step < 6; step++) {
+                ann.pass(random.nextInt(3) * 1_000);
+                String room = rooms.get(random.nextInt(2));
+                int what = step == 5 ? 10 : random.nextInt(10);
+                if (what < 6) {
+                    ann.devices.put("phone", what < 2 ? Device.NONE : Device.HELD);
+                    List<Event> lines = new java.util.ArrayList<>();
+                    for (int i = what < 2 ? 0 : random.nextInt(4); i >= 0; i--) {
+                        room = rooms.get(random.nextInt(2));
+                        String id = "g" + ++ids;
+                        boolean signed = random.nextInt(3) > 0;
+                        lines.add(event(stanza(room + "/bob", ANN, "groupchat", id, OMEMO2 + (signed ? sign("1") : "")), ann.now));
+                        roomOf.put(id, room);
+                        untold.put(id, step);
+                        steps.append(id).append(signed ? " signed " : " ").append(room, 0, 4).append(what < 2 ? "; " : " queued; ");
+                    }
+                    if (what < 2) {
+                        lines.forEach(e -> ann.decider.arrived("ann", e));
+                    } else {
+                        ann.pass(random.nextInt(2) * 5_000);
+                        lines.forEach(e -> ann.decider.queued("ann", "phone", e, true));
+                    }
+                } else if (what == 6 || what == 7) {
+                    steps.append("busy ").append(room, 0, 4).append("; ");
+                    ann.devices.put("laptop", Device.ACTIVE);
+                    ann.sends("laptop", room, body("here"));
+                    String busy = room;
+                    untold.keySet().removeIf(id -> roomOf.get(id).equals(busy)); // writing reads it
+                } else if (what == 8) {
+                    steps.append("the laptop goes; ");
+                    ann.devices.put("laptop", Device.NONE);
+                } else if (what == 9) {
+                    steps.append("a window; ");
+                    ann.pass(60_000);
+                } else {
+                    ann.devices.put("laptop", Device.NONE);
+                    ann.pass(12 * OURS);
+                }
+                for (Push p : ann.pushes) {
+                    told.add(p.summary().getString("id"));
+                    untold.clear(); // the phone fetches all there is
+                }
+                ann.pushes.clear();
+            }
+            assertEquals(Set.of(), untold.keySet(), "run " + run + ": " + steps);
+            assertEquals(told.size(), Set.copyOf(told).size(), "run " + run + ": " + steps);
+        }
     }
 
     @Test
