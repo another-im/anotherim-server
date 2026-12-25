@@ -26,12 +26,15 @@ import java.util.Set;
  * Refuses a message past the bounds where it comes in, from a client, another server or an external component; those
  * two have a margin. Its sender gets policy-violation with nothing of the message in it; an error is dropped without an
  * answer. The same holds for a presence, which is dropped (Openfire tells a client of its own), and, with twice the
- * elements and any size, for an iq that publishes to a node, since it becomes a message to others.
+ * elements and any size, for an iq that publishes to a node, since it becomes a message to others. Any other iq is held
+ * to the depth alone; an answer of a client's that is past it goes on emptied, as an error, since Openfire would answer
+ * its refusal, and one from elsewhere is dropped.
  *
  * What the server makes itself (its rooms' messages, personal events, archive results) is not looked at. What an
  * archive elsewhere sends to who asked it (XEP-0313) is not refused: a result, alone or with hints not to keep it, from
  * an address without a resource to a session that is there, or to one of another server. Past a bound it is passed on
- * with no-store and no-copy (XEP-0334), so that it is kept nowhere and copied to nobody.
+ * with no-store and no-copy (XEP-0334), so that it is kept nowhere and copied to nobody. Its depth is held to the bound
+ * all the same.
  */
 class Gate implements PacketInterceptor {
     private static final Logger Log = LoggerFactory.getLogger(Gate.class);
@@ -53,18 +56,16 @@ class Gate implements PacketInterceptor {
         if (!incoming || processed) {
             return;
         }
-        boolean publish = packet instanceof IQ iq && iq.getType() == IQ.Type.set && publishes(iq.getElement());
-        if (!publish && packet instanceof IQ) {
-            return;
-        }
         Source source = source(packet.getFrom());
         if (source == Source.OURS) {
             return;
         }
+        Bounds bounds = source == Source.CLIENT ? Bounds.current() : Bounds.current().withMargin();
         String past;
+        boolean deep = true;
         try {
-            Bounds bounds = source == Source.CLIENT ? Bounds.current() : Bounds.current().withMargin();
-            past = publish ? bounds.pastPublishing(packet.getElement()) : bounds.past(packet.getElement());
+            past = past(packet, bounds);
+            deep = past != null && bounds.tooDeep(packet.getElement());
         } catch (RuntimeException | StackOverflowError e) {
             // caught here: Openfire would log the stanza with it, and let it through
             past = "it cannot be read (" + e.getClass().getSimpleName() + ")";
@@ -72,7 +73,7 @@ class Gate implements PacketInterceptor {
         if (past == null) {
             return;
         }
-        if (source == Source.ELSEWHERE && packet instanceof Message message && isArchiveResult(message)) {
+        if (!deep && source == Source.ELSEWHERE && packet instanceof Message message && isArchiveResult(message)) {
             for (String hint : List.of("no-store", "no-copy")) {
                 if (message.getElement().element(QName.get(hint, HINTS)) == null) {
                     message.getElement().addElement(hint, HINTS);
@@ -81,7 +82,22 @@ class Gate implements PacketInterceptor {
             return;
         }
         log(packet, past);
+        if (session != null && packet instanceof IQ iq && iq.isResponse()) {
+            iq.getElement().clearContent();
+            iq.setError(error());
+            return;
+        }
         throw refusal(packet, session);
+    }
+
+    private static String past(Packet packet, Bounds bounds) {
+        if (!(packet instanceof IQ iq)) {
+            return bounds.past(packet.getElement());
+        }
+        if (iq.getType() == IQ.Type.set && publishes(iq.getElement())) {
+            return bounds.pastPublishing(iq.getElement());
+        }
+        return bounds.tooDeep(iq.getElement()) ? "nested too deeply" : null;
     }
 
     private void log(Packet packet, String past) {
@@ -179,9 +195,9 @@ class Gate implements PacketInterceptor {
         }
         refusal.setRejectionError(error());
         if (packet instanceof IQ iq) {
-            if (session == null) {
+            if (session == null && !iq.isResponse()) {
                 XMPPServer.getInstance().getIQRouter().route(addressed(new IQ(IQ.Type.error), iq));
-            } else if (iq.getChildElement() != null) {
+            } else if (session != null && iq.getChildElement() != null) {
                 iq.getChildElement().clearContent(); // Openfire's answer repeats it
             }
         }

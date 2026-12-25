@@ -119,8 +119,9 @@ message is too large"), and nobody else gets it. 0 is no limit.
   subscription too. What is published to a node (an avatar, bookmarks, a
   sticker pack) is held to the levels and to twice the elements, not to the
   bytes.
-- Not held to it: any other request (iq), files, and what is in an archive
-  already.
+- Any other request or answer (iq), and what an archive sends to who asked it,
+  is held to the levels alone.
+- Not held to it: files, and what is in an archive already.
 - The connection stays, unless its own limit is reached first. On ejabberd and
   Prosody that is the same 262144 bytes for a client, for all it sends:
   `max_stanza_size` of the listeners on 5222 and 5223, `c2s_stanza_size_limit`.

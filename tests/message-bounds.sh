@@ -22,8 +22,11 @@
 # event without a body passes, and what an archive sends to who asked it, with
 # a hint not to keep it; what only looks like them does not, and is in no
 # archive. An iq that publishes is held to twice the elements and to the
-# depth, any other to nothing. A request for a subscription over the limit reaches nobody,
-# there or signing in later, and its sender is not told.
+# depth, any other, and what an archive sends, to the depth alone (a client's
+# answer over it goes on emptied, as an error, on Openfire). On ejabberd a
+# stanza that cannot be decoded ends the stream when it is nested too deeply.
+# A request for a subscription over the limit reaches nobody, there or signing
+# in later, and its sender is not told.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -147,11 +150,12 @@ fi
 # the component is the push service's name: apushd leaves it to the test
 compose stop apushd >/dev/null 2>&1
 secret=$(sed -n 's/.*"componentKey": *"\([^"]*\)".*/\1/p' "$state/apushd/settings.json" 2>/dev/null || "$ENGINE" unshare sed -n 's/.*"componentKey": *"\([^"]*\)".*/\1/p' "$state/apushd/settings.json")
-out=$(timeout 900 "$ENGINE" run --rm --cpus 0.5 --network "container:$(compose ps -q $SERVER)" -v "$here/xmpp-client.py:/t/xmpp-client.py:ro,z" \
+out=$(timeout 900 "$ENGINE" run --rm --cpus 0.5 $([ $SERVER != ejabberd ] || echo -e UNDECODED=1) --network "container:$(compose ps -q $SERVER)" -v "$here/xmpp-client.py:/t/xmpp-client.py:ro,z" \
     -v "$here/message-bounds.py:/t/message-bounds.py:ro,z" "$PYTHON_IMAGE" python3 /t/message-bounds.py localhost 5223 $DOMAIN $PEER $PEER push.$DOMAIN "$secret" ${MUX_IMAGE:+mux.$DOMAIN} 2>&1 | tee "$RIG/client.log" || true)
 sed 's/^/      /' <<<"$out"
 
 no="not delivered, modify policy-violation"
+deep="not delivered, the sender is told nothing"
 for way in client server component room room-server; do
     for kind in elements depth size; do
         check "$way: a message just under the limit ($kind) arrives" has "$way $kind under: delivered"
@@ -163,11 +167,21 @@ check "one with a body does not" has "event-body: $no"
 check "an event as large as a pack of 512 stickers arrives" has "event-pack: delivered"
 check "one of more than twice the elements of a message does not" has "event-many: $no"
 check "what an archive sends to who asked it arrives, not to be kept" has "result: delivered, not to be kept"
-for w in resource bare absent away store subject beside; do check "what only looks like it does not ($w)" has "result-$w: $no"; done
+for w in resource bare absent away store subject deep beside; do check "what only looks like it does not ($w)" has "result-$w: $no"; done
 for k in elements depth; do
     check "an iq that publishes just under the limit ($k) is taken, one just over it is not" has "publish $k: under result, over modify policy-violation"
 done
-check "any other iq is not looked at" has "another iq: result"
+check "any other iq may have as many elements as it likes" has "another iq: result"
+for w in "client 64" "server 72" "component 72"; do
+    n=${w#* } w=${w% *}
+    check "$w: an iq to a user nested as deep as it may be arrives" has "iq $w get $n: delivered, the sender is told nothing"
+    check "$w: one deeper does not, and the sender is told" has "iq $w get $((n + 1)): not delivered, the sender is told policy-violation"
+    check "$w: an answer as deep is dropped, and nobody is told" has "iq $w result $((n + 1)): $([ $SERVER/$w != openfire/client ] && echo "$deep" || echo "delivered as an error, the sender is told nothing")"
+done
+if [ $SERVER = ejabberd ]; then
+    check "a stanza that cannot be decoded is answered" has "undecoded 64: answered"
+    check "and nested too deeply it ends the stream" has "undecoded 65: the stream ends"
+fi
 check "a request for a subscription over the limit does not reach who is there, and nobody is told" \
     has "asks bob: there-small; the sender is told nothing"
 check "nor who signs in later" has "asks dan: small"

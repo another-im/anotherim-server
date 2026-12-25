@@ -163,7 +163,9 @@ else gets it, and it is not archived. Another server and a component may send a
 little more (4096 bytes, 64 elements, 8 levels). A presence is held to the same
 and dropped; what is published to a node, and the event it becomes, is held to
 the levels and to twice the elements. A vCard counts as
-published. Not held to it: any other iq, and what another server's archive sends to who asked it.
+published. Any other iq,
+and what another server's archive sends to who asked it, is held to the levels
+alone.
 
 The connection stays, unless Prosody's own `c2s_stanza_size_limit` is reached
 first, which is for every stanza and the same 256 KiB by default.

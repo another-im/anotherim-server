@@ -52,6 +52,11 @@ record Bounds(int size, int elements, int published, int depth) {
         return new Count(published, null).past(iq, 1);
     }
 
+    /** Whether STANZA is nested too deeply, whatever else it is. */
+    boolean tooDeep(Element stanza) {
+        return new Count(0, null).past(stanza, 1) != null;
+    }
+
     /** The pubsub event a message is about, or null. */
     private static Element event(Element stanza) {
         if (!"message".equals(stanza.getName()) || isPlain(stanza) || carbon(stanza) != null) {

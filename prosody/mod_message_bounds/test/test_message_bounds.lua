@@ -164,6 +164,7 @@ eq("to another server", others(result(to("eve@other.test/r"))), "no_store");
 eq("to a resource that is not there", others(result(to("bob@" .. HOST .. "/nobody"))), "refused");
 eq("to somebody who is away", others(result(to("dan@" .. HOST .. "/phone"))), "refused");
 eq("to an occupant of a room here", others(result(to("hall@" .. ROOMS .. "/bob"))), "refused");
+eq("nested too deeply, whoever asked", others(result(nil, deep(69))) .. " " .. others(result(nil, deep(70))), "pass refused");
 eq("one within the bounds", others(result(nil, many(100))), "pass");
 eq("from a client", judge(result()), "refused");
 eq("to nobody who asked", others(result(function (m) m.attr.to = "bob@" .. HOST end)), "refused");
@@ -199,6 +200,14 @@ eq("a component's as the user", others(st.iq({ type = "set", id = "i1", from = "
 ask(HOST .. " iq/bare", server, iq("set", "publish", many(8300)));
 eq("its answer", sent[1] and table.concat({ sent[1].name, sent[1].attr.type, sent[1].attr.to, sent[1].attr.id, #sent[1].tags,
 	table.concat({ sent[1]:get_error() }, " ", 1, 3) }, " "), "iq error ann@peer.test/p i1 1 modify policy-violation The message is too large");
+-- any other iq: the depth alone; an answer to a request, none to an answer
+for _, type in ipairs({ "get", "set", "result", "error" }) do
+	local function plain(n) return st.iq({ type = type, id = "i1", from = "ann@peer.test/p", to = "bob@" .. HOST .. "/phone" }):add_child(deep(n - 1)) end
+	eq("an iq, " .. type .. ", of 64 levels", judge(plain(64)) .. " " .. judge(plain(65)), "pass refused");
+	eq("others: of 72", others(plain(72)) .. " " .. others(plain(73)), "pass refused");
+	eq("its sender is told", #sent, (type == "get" or type == "set") and 1 or 0);
+end
+eq("an iq of any number of elements", judge(st.iq({ type = "get", id = "i1", from = "a@b", to = "bob@" .. HOST }):add_child(other(8300))), "pass");
 for _, type in ipairs({ "subscribe", "available" }) do
 	local function presence(payload)
 		return st.presence({ type = type ~= "available" and type or nil, from = "eve@peer.test", to = "bob@" .. HOST }):add_child(payload);

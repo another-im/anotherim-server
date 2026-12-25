@@ -13,7 +13,8 @@
 --   * an iq that publishes to a node (XEP-0060, a component's as the user by
 --     XEP-0356 too), which becomes a message to others: its depth and twice
 --     the elements and attributes (a sticker pack), not its size. A vCard
---     (XEP-0054) is one: Prosody publishes it.
+--     (XEP-0054) is one: Prosody publishes it;
+--   * any other iq: its depth alone. None is answered but a get or a set.
 --
 -- It is looked at where it comes in, before the archive, the offline store,
 -- carbons, push, the roster and the rooms, on every host, components too.
@@ -35,7 +36,8 @@
 -- component) is not refused: a <result/>, alone or with hints not to keep it,
 -- from an address without a resource to a session that is there, or to one of
 -- another server. Past a bound it is passed on with <no-store/> and <no-copy/>
--- (XEP-0334), so that it is kept nowhere and copied to nobody.
+-- (XEP-0334), so that it is kept nowhere and copied to nobody. Its depth is
+-- held to the bound all the same.
 module:set_global();
 
 local st = require "prosody.util.stanza";
@@ -159,9 +161,10 @@ end
 -- true: refused, and Prosody goes no further with it
 local function check(event, max)
 	local origin, stanza = event.origin, event.stanza;
-	local publish = stanza.name == "iq";
-	if publish and not (stanza.attr.type == "set" and publishes(stanza)) then return end
-	local n, why = count(stanza, publish and max.published or max.elements, max.depth, 1, 0, 0);
+	local type, is_iq = stanza.attr.type, stanza.name == "iq";
+	local elements = max.elements;
+	if is_iq then elements = type == "set" and publishes(stanza) and max.published or math.huge end
+	local n, why = count(stanza, elements, max.depth, 1, 0, 0);
 	local _, pubsub_event;
 	if not n and stanza.name == "message" then _, pubsub_event = content(stanza) end
 	if pubsub_event then
@@ -173,10 +176,10 @@ local function check(event, max)
 		if n then n, why = count(stanza, max.published, max.depth, 1, 0, 0) end
 	end
 	if n then
-		if publish or max.size == math.huge or fits(stanza, max.size) then return end
+		if is_iq or max.size == math.huge or fits(stanza, max.size) then return end
 		why = "too large";
 	end
-	if max == others and is_archive_result(stanza) then
+	if max == others and is_archive_result(stanza) and count(stanza, math.huge, max.depth, 1, 0, 0) then
 		for _, hint in ipairs({ "no-store", "no-copy" }) do
 			if not stanza:get_child(hint, "urn:xmpp:hints") then
 				stanza:reset():add_direct_child(st.stanza(hint, { xmlns = "urn:xmpp:hints" }));
@@ -185,7 +188,7 @@ local function check(event, max)
 		return;
 	end
 	log_refusal(stanza, why);
-	if stanza.name ~= "presence" and stanza.attr.type ~= "error" then
+	if stanza.name ~= "presence" and type ~= "error" and not (is_iq and type == "result") then
 		-- not <not-acceptable/>, which a room answers who is not in it (XEP-0045)
 		origin.send(st.error_reply(stanza, "modify", "policy-violation", "The message is too large"));
 	end

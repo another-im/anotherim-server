@@ -11,7 +11,8 @@
 %%%   - a <presence/>, which is dropped without an answer;
 %%%   - an iq that publishes to a node (XEP-0060, a component's as the user by
 %%%     XEP-0356 too), which becomes a message to others: its depth and
-%%%     twice the elements and attributes (a sticker pack), not its size.
+%%%     twice the elements and attributes (a sticker pack), not its size;
+%%%   - any other iq: its depth alone. None is answered but a get or a set.
 %%%
 %%% It is looked at where it comes in (user_send_packet, s2s_receive_packet,
 %%% component_send_packet), before the archive, the offline store, carbons,
@@ -36,11 +37,20 @@
 %%% it, from an address without a resource to a session that is there, or to
 %%% one of another server. Past a bound it is passed on with <no-store/> and
 %%% <no-copy/> (XEP-0334), so that it is kept nowhere and copied to nobody.
+%%% Its depth is held to the bound all the same.
+%%%
+%%% These hooks come before every other one, since another module's refusal
+%%% may repeat the stanza. A stanza that cannot be decoded, or comes before
+%%% the session, reaches none of them, and ejabberd may answer it with all
+%%% that is in it: nested too deeply it ends the stream instead, with
+%%% <policy-violation/> (c2s_handle_recv, s2s_in_handle_recv,
+%%% s2s_out_handle_recv; a component's stream has no such hook).
 -module(mod_message_bounds).
 -behaviour(gen_mod).
 
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
 -export([user_send_packet/1, s2s_receive_packet/1, component_send_packet/1]).
+-export([c2s_handle_recv/3, s2s_in_handle_recv/3, s2s_out_handle_recv/3]).
 
 -include_lib("xmpp/include/xmpp.hrl").
 -include("logger.hrl").
@@ -50,6 +60,7 @@
 -endif.
 
 -define(TEXT, <<"The message is too large">>).
+-define(TOO_DEEP, <<"nested too deeply">>).
 %% The margin of another server and of a component.
 -define(MORE_SIZE, 4096).
 -define(MORE_ELEMENTS, 64).
@@ -62,9 +73,12 @@
 %%--------------------------------------------------------------------
 start(_Host, _Opts) ->
     persistent_term:get(?MODULE, none) /= none orelse persistent_term:put(?MODULE, counters:new(2, [])),
-    {ok, [{hook, user_send_packet, user_send_packet, 1},	% after mod_guests' fence (0)
-	  {hook, s2s_receive_packet, s2s_receive_packet, 1},
-	  {hook, component_send_packet, component_send_packet, 1, global}]}.
+    {ok, [{hook, user_send_packet, user_send_packet, -1},	% before mod_guests' fence (0)
+	  {hook, s2s_receive_packet, s2s_receive_packet, -1},
+	  {hook, component_send_packet, component_send_packet, -1, global},
+	  {hook, c2s_handle_recv, c2s_handle_recv, -1},
+	  {hook, s2s_in_handle_recv, s2s_in_handle_recv, -1},
+	  {hook, s2s_out_handle_recv, s2s_out_handle_recv, -1}]}.
 
 stop(_Host) ->
     ok.
@@ -112,6 +126,27 @@ component_send_packet({Pkt, State} = Acc) when ?is_stanza(Pkt) ->
 component_send_packet(Acc) ->
     Acc.
 
+c2s_handle_recv(#{lserver := Host} = State, El, Pkt) ->
+    recv(Host, client, El, Pkt, State, fun(Err) -> ejabberd_c2s:send(State, Err) end).
+
+s2s_in_handle_recv(#{server_host := Host} = State, El, Pkt) ->
+    recv(Host, server, El, Pkt, State, fun(Err) -> ejabberd_s2s_in:send(State, Err) end).
+
+s2s_out_handle_recv(#{server_host := Host} = State, El, Pkt) ->
+    recv(Host, server, El, Pkt, State, fun(Err) -> ejabberd_s2s_out:send(State, Err) end).
+
+recv(Host, Source, El, Pkt, State, Send) ->
+    case is_tuple(Pkt) andalso element(1, Pkt) == error orelse maps:get(stream_state, State, undefined) /= established of
+	true -> undecoded(Host, Source, El, State, Send);
+	false -> State
+    end.
+
+undecoded(Host, Source, El, State, Send) ->
+    case gen_mod:is_loaded(Host, ?MODULE) andalso xmpp:is_stanza(El) andalso too_deep(El, bounds(Host, Source)) of
+	true -> {stop, Send(xmpp:serr_policy_violation(?TEXT, ejabberd_option:language(Host)))};
+	false -> State
+    end.
+
 judge(Host, Source, {Pkt, State}, Send) ->
     case verdict(Host, Source, Pkt) of
 	{pass, Pkt1} -> {Pkt1, State};
@@ -132,22 +167,27 @@ verdict(Host, Source, Pkt) ->
 	    {pass, Pkt};
 	Kind ->
 	    El = xmpp:encode(Pkt),
-	    case check(Kind, El, bounds(Host, Source)) of
+	    Bounds = bounds(Host, Source),
+	    case check(Kind, El, Bounds) of
 		ok ->
 		    {pass, Pkt};
 		Why ->
-		    case Source /= client andalso is_archive_result(Pkt, El) of
+		    case Source /= client andalso is_archive_result(Pkt, El) andalso not too_deep(El, Bounds) of
 			true -> {pass, not_kept(Pkt)};
 			false -> log(Pkt, Why), refused
 		    end
 	    end
     end.
 
-%% What a stanza is held to, or false: nothing.
+%% What a stanza is held to.
 kind(#message{}) -> message;
 kind(#presence{}) -> presence;
-kind(#iq{type = set, sub_els = [_ | _]} = IQ) -> publishes(xmpp:encode(IQ)) andalso publish;
-kind(_) -> false.
+kind(#iq{type = set} = IQ) ->
+    case publishes(xmpp:encode(IQ)) of
+	true -> publish;
+	false -> iq
+    end;
+kind(#iq{}) -> iq.
 
 publishes(#xmlel{children = Els}) ->
     lists:any(fun(#xmlel{name = <<"pubsub">>, children = C}) -> lists:keymember(<<"publish">>, #xmlel.name, C);
@@ -194,11 +234,13 @@ to(To) -> jid:encode(To).
 bound(0, _More) -> infinity;
 bound(N, More) -> N + More.
 
-%% None to an error and to a presence; else one with nothing of the stanza
+%% None to an error, to an iq's answer and to a presence; else one with nothing of the stanza
 %% but its id.
 answer(#message{type = error}, _Send, State) ->
     State;
 answer(#presence{}, _Send, State) ->
+    State;
+answer(#iq{type = Type}, _Send, State) when Type == result; Type == error ->
     State;
 answer(#message{id = Id, from = From, to = To, lang = Lang}, Send, _State) ->
     Send(#message{type = error, id = Id, from = answers(From, To), to = From, sub_els = error_els(Lang)});
@@ -224,7 +266,7 @@ not_kept(#message{sub_els = Els} = Msg) ->
 check(Kind, El, [Size, Elements, Depth]) ->
     try structure(Kind, El, Elements, Depth) of
 	_ ->
-	    case Size == infinity orelse Kind == publish orelse size_of(El) =< Size
+	    case Size == infinity orelse Kind == publish orelse Kind == iq orelse size_of(El) =< Size
 		orelse Kind == message andalso fits(El, Size) of
 		true -> ok;
 		false -> <<"too large">>
@@ -232,7 +274,7 @@ check(Kind, El, [Size, Elements, Depth]) ->
     catch throw:Why -> Why
     end.
 
-structure(_Kind, El, infinity, Depth) ->
+structure(Kind, El, Elements, Depth) when Kind == iq; Elements == infinity ->
     count(El, infinity, Depth);
 structure(publish, El, {Most, More}, Depth) ->
     count(El, 2 * Most + More, Depth);
@@ -248,12 +290,15 @@ structure(Kind, El, {Most, More}, Depth) ->
 	    end
     end.
 
+too_deep(El, [_, _, Depth]) ->
+    try count(El, infinity, Depth) of _ -> false catch throw:?TOO_DEEP -> true end.
+
 count(El, Elements, Depth) ->
     count([El], 1, {0, 0}, Elements, Depth).
 
 count([#xmlel{attrs = Attrs, children = Els} | T], Level, {N, A}, Elements, Depth) ->
     A1 = A + length(Attrs),
-    if Level > Depth -> throw(<<"nested too deeply">>);
+    if Level > Depth -> throw(?TOO_DEEP);
        N >= Elements -> throw(<<"too many elements">>);
        A1 > Elements -> throw(<<"too many attributes">>);
        true -> count(T, Level, count(Els, Level + 1, {N + 1, A1}, Elements, Depth), Elements, Depth)

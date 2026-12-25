@@ -27,6 +27,8 @@ ejabberd_test_() ->
 			       {"an archive's result", fun archive/0},
 			       {"another server and a component have a margin", fun margin/0},
 			       {"an iq that publishes", fun publish/0},
+			       {"any other iq", fun iq/0},
+			       {"a stanza that cannot be decoded", fun undecoded/0},
 			       {"presence", fun presence/0},
 			       {"attributes", fun attributes/0},
 			       {"the log", fun log/0},
@@ -94,7 +96,10 @@ options() ->
 		 [gen_mod:get_module_opt(?HOST, mod_message_bounds, O) || O <- [max_size, max_elements, max_depth]]),
     ?assertEqual([], mod_message_bounds:depends(?HOST, #{})),
     ?assertEqual(ok, mod_message_bounds:reload(?HOST, #{}, #{})),
-    ?assertEqual(ok, mod_message_bounds:stop(<<"nohost.example">>)).
+    ?assertEqual(ok, mod_message_bounds:stop(<<"nohost.example">>)),
+    %% before every other hook: another's refusal may repeat the stanza
+    {ok, Hooks} = mod_message_bounds:start(?HOST, #{}),
+    [?assert(element(4, H) < 0) || H <- Hooks].
 
 size() ->
     ?assertEqual(pass, judge(padded(262144))),
@@ -205,6 +210,10 @@ archive() ->
 	      Msg#message{body = xmpp:mk_text(<<"b">>)},
 	      Msg#message{sub_els = [el(<<"result">>, ?NS_MAM_2, []), el(<<"a">>, (many(4200))#message.sub_els)]}]],
     ?assertEqual(refused, way(user_send_packet, Msg)),
+    %% but for the depth: message, result, forwarded and the message in it
+    Deep = fun(N) -> Msg#message{sub_els = [Result([xmpp:encode(deep(N - 3), ?NS_CLIENT)])]} end,
+    ?assertEqual(pass, others(Deep(72))),
+    ?assertEqual(refused, others(Deep(73))),
     ejabberd_sm:close_session(SID, <<"bob">>, ?HOST, <<"phone">>),
     ?assertEqual(refused, others(Msg)).
 
@@ -246,6 +255,52 @@ publish() ->
     ?assertMatch(#iq{type = error, id = <<"i1">>, to = Peer}, Err),
     ?assertMatch(#stanza_error{type = modify, reason = 'policy-violation'}, xmpp:get_error(Err)),
     ?assertMatch([_], (xmpp:encode(Err))#xmlel.children).
+
+%% The depth alone, of every type; an answer to a request, none to an answer.
+iq() ->
+    ejabberd_router:register_route(<<"peer.example">>, ?HOST),
+    Peer = jid:make(<<"eve">>, <<"peer.example">>, <<"r">>),
+    IQ = fun(Type, Levels) ->
+		 [#xmlel{children = [Els]}] = [xmpp:encode(deep(Levels))],
+		 #iq{type = Type, id = <<"i1">>, from = Peer, to = jid:make(<<"bob">>, ?HOST, <<"phone">>), sub_els = [Els]}
+	 end,
+    [begin
+	 M = IQ(Type, 64),
+	 ?assertEqual({pass, M}, mod_message_bounds:verdict(?HOST, client, M)),
+	 ?assertEqual(refused, mod_message_bounds:verdict(?HOST, client, IQ(Type, 65))),
+	 ?assertEqual(pass, others(IQ(Type, 72))),
+	 {stop, {drop, st}} = mod_message_bounds:s2s_receive_packet({IQ(Type, 73), st}),
+	 Err = receive {route, E} -> E after 200 -> none end,
+	 case lists:member(Type, [get, set]) of
+	     true ->
+		 ?assertMatch(#iq{type = error, id = <<"i1">>, to = Peer}, Err),
+		 ?assertMatch(#stanza_error{type = modify, reason = 'policy-violation'}, xmpp:get_error(Err)),
+		 ?assertMatch([_], (xmpp:encode(Err))#xmlel.children);
+	     false ->
+		 ?assertEqual(none, Err)
+	 end
+     end || Type <- [get, set, result, error]],
+    ejabberd_router:unregister_route(<<"peer.example">>),
+    ?assertEqual(pass, judge((IQ(get, 3))#iq{from = jid:make(<<"ann">>, ?HOST), sub_els = [el(<<"q">>, <<"test">>, (many(8300))#message.sub_els)]})).
+
+%% ejabberd answers it with all that is in it before any packet's hook: past
+%% the depth the stream ends instead (a send of a test's state is a badarg).
+undecoded() ->
+    El = fun(N) -> (xmpp:encode(deep(N)))#xmlel{name = <<"iq">>} end,
+    C2S = #{lserver => ?HOST, owner => none, stream_state => established}, S2S = (maps:remove(lserver, C2S))#{server_host => ?HOST},
+    [begin
+	 ?assertEqual(State, mod_message_bounds:Hook(State, El(Most), {error, why})),
+	 ?assertEqual(State, mod_message_bounds:Hook(State, El(Most + 1), #iq{type = get})),
+	 ?assertEqual(State, mod_message_bounds:Hook(State, (El(Most + 1))#xmlel{name = <<"other">>}, {error, why})),
+	 ?assertError(_, mod_message_bounds:Hook(State, El(Most + 1), {error, why})),
+	 %% nor is a packet's hook asked before the session
+	 Before = State#{stream_state => wait_for_bind},
+	 ?assertEqual(Before, mod_message_bounds:Hook(Before, El(Most), #iq{type = get})),
+	 ?assertError(_, mod_message_bounds:Hook(Before, El(Most + 1), #iq{type = get}))
+     end || {Hook, State, Most} <- [{c2s_handle_recv, C2S, 64}, {s2s_in_handle_recv, S2S, 72}, {s2s_out_handle_recv, S2S, 72}]],
+    Sent = mod_message_bounds:undecoded(?HOST, client, El(65), st, fun(Err) -> {sent, Err} end),
+    ?assertMatch({stop, {sent, #stream_error{reason = 'policy-violation'}}}, Sent),
+    ?assertEqual(st, mod_message_bounds:undecoded(<<"nohost.example">>, client, El(65), st, fun(Err) -> Err end)).
 
 %% The same bounds, and nobody is told.
 presence() ->

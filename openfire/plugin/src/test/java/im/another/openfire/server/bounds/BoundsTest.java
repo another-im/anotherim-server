@@ -282,6 +282,10 @@ class BoundsTest {
         assertNull(passedOn(room, bob, result + result));
         assertNull(passedOn(room, bob, "<result xmlns='urn:xmpp:mam:2'/>" + LARGE));
         assertNull(passedOn("ann@home.test/phone", bob, result));
+        // but for the depth: message, result, forwarded and what is in it
+        String open = "<result xmlns='urn:xmpp:mam:2' id='1'><forwarded xmlns='urn:xmpp:forward:0'>", close = "</forwarded></result>";
+        assertEquals(0, hints(passedOn(room, bob, open + "<a>".repeat(69) + "</a>".repeat(69) + close)));
+        assertNull(passedOn(room, bob, open + "<a>".repeat(70) + "</a>".repeat(70) + close));
     }
 
     private static IQ publish(String type, String name, String from, String payload) {
@@ -328,6 +332,42 @@ class BoundsTest {
         assertEquals("eve@peer.test/x", error.getTo().toString());
         assertEquals(1, error.getElement().elements().size());
         assertRefusal(error);
+    }
+
+    private static IQ iq(String type, String from, int levels) {
+        return new IQ(xml("<iq type='" + type + "' id='i1' from='" + from + "' to='bob@home.test/phone'>"
+            + "<a xmlns='test'>" + "<a>".repeat(levels - 2) + "</a>".repeat(levels - 1) + "</iq>"));
+    }
+
+    /** The depth alone; an answer to a request, none to an answer. */
+    @Test
+    void anyOtherIq() {
+        for (String type : new String[] {"get", "set", "result", "error"}) {
+            boolean request = type.endsWith("et");
+            clearInvocations(iqs);
+            assertTrue(taken(iq(type, "ann@home.test/phone", 64), null));
+            assertFalse(taken(iq(type, "ann@home.test/gone", 65), null));
+            verify(iqs, times(request ? 1 : 0)).route(any(IQ.class));
+            assertTrue(taken(iq(type, "eve@peer.test/x", 72), null));
+            assertFalse(taken(iq(type, "eve@peer.test/x", 73), null));
+            verify(iqs, times(request ? 2 : 0)).route(any(IQ.class));
+        }
+        assertTrue(taken(new IQ(xml("<iq type='get' id='i1' from='ann@home.test/phone'><q xmlns='test'>" + "<a/>".repeat(8300) + "</q></iq>")), null));
+    }
+
+    /** Openfire answers whatever a client's iq is refused for, an answer too: that one goes on as an error, emptied. */
+    @Test
+    void aClientsAnswerOverTheDepth() {
+        LocalClientSession session = mock(LocalClientSession.class);
+        for (String type : new String[] {"result", "error"}) {
+            IQ iq = iq(type, "ann@home.test/phone", 65);
+            assertTrue(taken(iq, session));
+            assertEquals(IQ.Type.error, iq.getType());
+            assertEquals(1, iq.getElement().elements().size());
+            assertRefusal(iq);
+        }
+        assertFalse(taken(iq("get", "ann@home.test/phone", 65), session));
+        verifyNoInteractions(iqs, session);
     }
 
     @Test

@@ -209,6 +209,7 @@ def main(host, port, domain, peerhost, peer, component, secret, mux=None):
             ("result-bare", room_, bare, result % "result-bare"), ("result-absent", room_, bare + "/nobody", result % "result-absent"),
             ("result-away", room_, "dan@" + domain + "/phone", result % "result-away"), ("result-store", room_, full, result % "result-store" + store),
             ("result-subject", room_, full, result % "result-subject" + "<subject>s</subject>"),
+            ("result-deep", room_, full, "<result xmlns='urn:xmpp:mam:2' id='1'>" + "<a>" * 71 + "</a>" * 71 + "</result>"),
             ("result-beside", component, bare, "<result xmlns='urn:xmpp:mam:2'/>" + many + store)):
         comp.sock.sendall(("<message from='%s' to='%s' type='chat' id='%s'>%s</message>" % (from_, to, name, xml)).encode())
         comp.sock.sendall(("<message from='%s' to='%s' type='headline' id='%s-after'><body>after</body></message>" % (component, full, name)).encode())
@@ -229,6 +230,49 @@ def main(host, port, domain, peerhost, peer, component, secret, mux=None):
         say("publish %s: under %s, over %s" % (kind, publish(kind, amounts[0]), publish(kind, amounts[1])))
     r = ann.ask("<query xmlns='jabber:iq:private'><b xmlns='urn:test:private'>%s</b></query>" % many, "set", "ann@" + domain)
     say("another iq: %s" % x.outcome(r))
+
+    # and to its depth: one between two users, from each way in; an answer over it is dropped, and nobody is told
+    def iq(type_, id_, levels, from_=""):
+        return ("<iq to='%s' type='%s' id='%s'%s><a xmlns='urn:test'>%s</a></iq>"
+                % (full, type_, id_, " from='%s'" % from_ if from_ else "", "<a>" * (levels - 2) + "</a>" * (levels - 2)))
+    for way, sender, most in (("client", ann, 64), ("server", eve, 72), ("component", comp, 72)):
+        for type_, levels in (("get", most), ("get", most + 1), ("result", most + 1)):
+            id_ = "iq-%s-%s-%d" % (way, type_, levels)
+            if sender is comp:
+                comp.sock.sendall(iq(type_, id_, levels, "x@%s/r" % component).encode())
+                comp.sock.sendall(small(full, "chat", id_ + "-after").replace(" id=", " from='x@%s/r' id=" % component).encode())
+            else:
+                sender.s.write(iq(type_, id_, levels))
+                sender.s.write(small(full, "chat", id_ + "-after"))
+            came, deadline = False, time.time() + WAIT     # read by hand: wait() answers an iq and drops it
+            while time.time() < deadline:
+                el = bob.events.pop(0) if bob.events else bob.s.read(1)
+                if el is None:
+                    continue
+                if el.get("id") == id_:
+                    came = "delivered" if el.get("type") == type_ else "delivered as an error"
+                if el.findtext(CLIENT + "body") == id_ + "-after":
+                    break
+            told = "nothing"
+            if sender is comp:
+                el = comp.wait(lambda el: el.tag.endswith("}iq") and el.get("id") == id_, 2)
+            else:
+                sender.drain(2)
+                el = next((e for e in sender.events if e.tag == CLIENT + "iq" and e.get("id") == id_), None)
+                sender.events = [e for e in sender.events if e is not el]
+            if el is not None:
+                told = " ".join(c.tag.split("}")[1] for e in el if e.tag.endswith("}error") for c in e if not c.tag.endswith("}text"))
+            say("iq %s %s %d: %s, the sender is told %s" % (way, type_, levels, came or "not delivered", told))
+    if os.environ.get("UNDECODED"):     # a type there is none of: ejabberd answers with all of it, unless it is nested too deeply
+        other = User(host, port, "ann@" + domain)
+        for levels in (64, 65):
+            other.s.write(iq("bogus", "undecoded", levels))
+            try:
+                other.drain(3)
+                got = "answered" if any(e.get("id") == "undecoded" for e in other.events) else "nothing"
+            except EOFError:
+                got = "the stream ends"
+            say("undecoded %d: %s" % (levels, got))
 
     # a presence: a stranger's request for a subscription, which waits for dan
     for name, xml in (("small", "<status>hello</status>"), ("over", many)):

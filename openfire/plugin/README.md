@@ -241,8 +241,8 @@ A limit on the size and structure of a message, as
 another server or an external component that is past a bound is refused to its sender with `policy-violation`, before the
 archive, the offline store, carbons, push and the rooms. Another server and a component have a margin (4096 bytes, 64
 elements, 8 levels). A presence is held to the same and dropped; a client is told of its own. An iq that publishes to a
-node, and the pubsub event it becomes, is held to the depth and to twice the elements, any other iq to nothing. The size of MUC/Sub's event and of a carbon is that of the message inside, and what an archive elsewhere sends to
-who asked it passes, marked not to be kept.
+node, and the pubsub event it becomes, is held to the depth and to twice the elements, any other iq to the depth alone. The size of MUC/Sub's event and of a carbon is that of the message inside, and what an archive elsewhere sends to
+who asked it is held to the depth alone and marked not to be kept.
 
 The connection stays, unless Openfire's own `xmpp.parser.buffer.size` (1 MiB) is reached, which is for every stanza. A
 message that Openfire routes again, since its receiver did not acknowledge it, is looked at again with the delay Openfire

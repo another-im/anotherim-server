@@ -571,11 +571,12 @@ bytes, 64 elements, 8 levels). A presence is held to the same and dropped; what
 is published to a node, and the event it becomes, is held to the levels and to
 twice the elements.
 
-Not held to it: any other iq, and
-what another server'"'"'s archive sends to who asked it.
+Any other iq, and what another server'"'"'s archive sends to who asked it, is
+held to the levels alone.
 
 The stream stays, unless its own limit is reached first: a listener'"'"'s
-max_stanza_size, which is for every stanza. From a client the smaller of the
+max_stanza_size, which is for every stanza. (One nested too deeply that
+ejabberd cannot decode ends it too.) From a client the smaller of the
 two is what holds.
 
 In /opt/ejabberd/conf/ejabberd.yml, under modules:
