@@ -290,6 +290,9 @@ out=$(c late late1@$DOMAIN secret-late1 late2@$DOMAIN secret-late2 20
 show
 patched 09-offline-race "what is written as somebody signs in comes at once, once, in order" \
     eval '[ "$(grep -c "at once, 0 at the next login, 0 lost, 0 twice, 0 out of order$" <<<"$out")" = 2 ]'
+out=$(c lastitem ann@$DOMAIN secret-ann 15)
+show
+patched 19-publish-order "of three writes of one item at once the last one stays" has "wrong in the same session: 0, in a new one: 0"
 # ann's node keeps one item; bob's, of the same name, ten. What is over the
 # limit goes when Openfire stops
 out=$(c pepput bob@$DOMAIN secret-bob urn:test:bookmarks 10 one two three

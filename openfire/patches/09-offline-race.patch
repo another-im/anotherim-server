@@ -222,10 +222,10 @@ index 8802e68..e1b2a4c 100644
          // Update the cached size if it exists.
          sizeCache.remove(username);
 diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/OfflineMessageStrategy.java b/xmppserver/src/main/java/org/jivesoftware/openfire/OfflineMessageStrategy.java
-index a379500..31e1e41 100644
+index a379500..20ec666 100644
 --- a/xmppserver/src/main/java/org/jivesoftware/openfire/OfflineMessageStrategy.java
 +++ b/xmppserver/src/main/java/org/jivesoftware/openfire/OfflineMessageStrategy.java
-@@ -16,15 +16,20 @@
+@@ -16,15 +16,21 @@
  
  package org.jivesoftware.openfire;
  
@@ -243,10 +243,11 @@ index a379500..31e1e41 100644
  import org.jivesoftware.openfire.privacy.PrivacyList;
  import org.jivesoftware.openfire.privacy.PrivacyListManager;
 +import org.jivesoftware.openfire.session.ClientSession;
++import org.jivesoftware.openfire.session.LocalClientSession;
  import org.jivesoftware.openfire.user.UserManager;
  import org.jivesoftware.util.JiveGlobals;
  import org.slf4j.Logger;
-@@ -77,6 +82,17 @@ public class OfflineMessageStrategy extends BasicModule implements ServerFeature
+@@ -77,6 +83,17 @@ public class OfflineMessageStrategy extends BasicModule implements ServerFeature
      }
  
      public void storeOffline(Message message) {
@@ -264,7 +265,7 @@ index a379500..31e1e41 100644
          if (message != null) {
              // Do nothing if the message was sent to the server itself, an anonymous user or a non-existent user
              // Also ignore message carbons
-@@ -144,11 +160,11 @@ public class OfflineMessageStrategy extends BasicModule implements ServerFeature
+@@ -144,11 +161,11 @@ public class OfflineMessageStrategy extends BasicModule implements ServerFeature
                  bounce(message);
                  break;
              case store:
@@ -278,7 +279,7 @@ index a379500..31e1e41 100644
                  }
                  else {
                      Log.debug( "Unable to store, as user is over storage quota. Bouncing message instead: " + message.toXML() );
-@@ -157,7 +173,7 @@ public class OfflineMessageStrategy extends BasicModule implements ServerFeature
+@@ -157,7 +174,7 @@ public class OfflineMessageStrategy extends BasicModule implements ServerFeature
                  break;
              case store_and_drop:
                  if (underQuota(message)) {
@@ -287,7 +288,7 @@ index a379500..31e1e41 100644
                  } else {
                      Log.debug( "Unable to store, as user is over storage quota. Silently dropping message: " + message.toXML() );
                  }
-@@ -169,6 +185,82 @@ public class OfflineMessageStrategy extends BasicModule implements ServerFeature
+@@ -169,6 +186,82 @@ public class OfflineMessageStrategy extends BasicModule implements ServerFeature
          }
      }
  
@@ -312,7 +313,7 @@ index a379500..31e1e41 100644
 +    /**
 +     * Provides the sessions of a user that messages are routed to at the moment that it is invoked, for use with
 +     * {@link #storeOffline(Message, Supplier)}: those that are available, with a non-negative priority. A session that is
-+     * closed, but still has a route, is not included.
++     * closed, but still has a route, is not included, unless it is waiting to be resumed: it keeps what it is given.
 +     *
 +     * @param recipient the user.
 +     * @return a provider of sessions.
@@ -323,7 +324,7 @@ index a379500..31e1e41 100644
 +            final Collection<ClientSession> result = new ArrayList<>();
 +            for (JID address : routingTable.getRoutes(recipient.asBareJID(), null)) {
 +                final ClientSession session = routingTable.getClientRoute(address);
-+                if (session != null && session.isInitialized() && !session.isClosed() && session.getPresence().getPriority() >= 0) {
++                if (session != null && session.isInitialized() && (!session.isClosed() || (session instanceof LocalClientSession local && local.isDetached())) && session.getPresence().getPriority() >= 0) {
 +                    result.add(session);
 +                }
 +            }
@@ -346,8 +347,8 @@ index a379500..31e1e41 100644
 +        // The amount of attempts is limited, as messages can be stored continuously.
 +        int withoutProgress = 0;
 +        for (int attempt = 0; attempt < 10 && !session.isInitialized(); attempt++) {
-+            if (session.isClosed()) {
-+                // What is stored is for another session.
++            if (session.isClosed() && !(session instanceof LocalClientSession local && (local.isDetached() || local.getStreamManager().getResume()))) {
++                // What is stored is for another session. One that can be resumed needs to be initialized: it is not after it is resumed.
 +                return;
 +            }
 +            withoutProgress = deliverStoredMessages(session) == 0 ? withoutProgress + 1 : 0;
@@ -370,7 +371,7 @@ index a379500..31e1e41 100644
      /**
       * Registers a listener to receive events.
       *
-@@ -194,8 +286,20 @@ public class OfflineMessageStrategy extends BasicModule implements ServerFeature
+@@ -194,8 +287,20 @@ public class OfflineMessageStrategy extends BasicModule implements ServerFeature
          return quota > messageStore.getSize(message.getTo().getNode()) + message.toXML().length();
      }
  
@@ -495,10 +496,10 @@ index e7fc805..c5cefba 100644
       * Flag that indicates if the session was available ever.
 diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/OfflineMessageRaceTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/OfflineMessageRaceTest.java
 new file mode 100644
-index 0000000..453542b
+index 0000000..f1a397b
 --- /dev/null
 +++ b/xmppserver/src/test/java/org/jivesoftware/openfire/OfflineMessageRaceTest.java
-@@ -0,0 +1,380 @@
+@@ -0,0 +1,423 @@
 +/*
 + * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
 + *
@@ -522,6 +523,7 @@ index 0000000..453542b
 +import org.jivesoftware.openfire.handler.PresenceUpdateHandler;
 +import org.jivesoftware.openfire.nio.OfflinePacketDeliverer;
 +import org.jivesoftware.openfire.session.LocalClientSession;
++import org.jivesoftware.openfire.streammanagement.AnsweringStreamManager;
 +import org.jivesoftware.openfire.user.UserManager;
 +import org.jivesoftware.util.JiveGlobals;
 +import org.jivesoftware.util.cache.CacheFactory;
@@ -661,6 +663,7 @@ index 0000000..453542b
 +        when(session.getAddress()).thenReturn(USER);
 +        when(session.getPresence()).thenReturn(new Presence());
 +        when(session.canFloodOfflineMessages()).thenReturn(true);
++        when(session.getStreamManager()).thenReturn(mock(AnsweringStreamManager.class));
 +        when(session.isInitialized()).thenAnswer(invocation -> initialized.get());
 +        doAnswer(invocation -> {
 +            initialized.set(invocation.getArgument(0));
@@ -778,6 +781,47 @@ index 0000000..453542b
 +        assertEquals(List.of("1"), delivered);
 +        assertEquals(1, stored.size(), "The message should be kept for another session.");
 +        assertFalse(initialized.get());
++    }
++
++    /**
++     * Asserts that a session that is closed, but that can be resumed, becomes initialized: otherwise, it would not obtain messages
++     * that are sent to the bare JID of its user after it is resumed.
++     */
++    @Test
++    public void testClosedSessionThatCanBeResumedIsInitialized() throws Exception
++    {
++        // Setup test fixture.
++        final AnsweringStreamManager streamManager = mock(AnsweringStreamManager.class);
++        when(streamManager.getResume()).thenReturn(true);
++        when(session.getStreamManager()).thenReturn(streamManager);
++        when(session.isClosed()).thenReturn(true);
++        stored.add(offlineMessage("1"));
++
++        // Execute system under test.
++        messageStrategy.initialize(session);
++
++        // Verify results.
++        assertTrue(initialized.get());
++        assertEquals(List.of("1"), delivered);
++    }
++
++    /**
++     * Asserts that a message is given to a session that waits to be resumed, instead of being stored.
++     */
++    @Test
++    public void testMessageForDetachedSessionIsNotStored() throws Exception
++    {
++        // Setup test fixture.
++        initialized.set(true);
++        when(session.isClosed()).thenReturn(true);
++        when(session.isDetached()).thenReturn(true);
++
++        // Execute system under test.
++        new OfflinePacketDeliverer().deliver(message("1"));
++
++        // Verify results.
++        assertEquals(List.of("1"), delivered);
++        assertEquals(0, stored.size());
 +    }
 +
 +    /**

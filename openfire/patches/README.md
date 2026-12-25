@@ -25,6 +25,7 @@ each one changes.
 | `16-room-field-lengths` | refuses a kept room whose name (50 characters before the `@`), title, description (255) or password (50) is too long for the database | it was made, worked, and was gone after a restart, its owner with it | no ticket found | the same |
 | `17-private-carbons` | a message marked `<private/>`, or `<no-copy/>` to one device, is copied to no other device | the mark was taken out before it was looked for, so everybody's other devices had a copy. It stays in the message now, which may be routed twice | no ticket found | the same |
 | `18-archive-feature` | a room without an archive does not name one | clients asked for a history that never came | no ticket found | the same |
+| `19-publish-order` | carries out what one person asks of personal nodes in the order it came; past 1,000 waiting a request is refused | of three writes of one item at once any could be the one that stayed, for good: seen in 26 rounds of 30 on the released image. Read marks and bookmarks live on it | no ticket found | the same |
 | `20-loginlimit-exempt-hosts` | neither counts nor refuses sign-ins from the hosts named in `xmpp.auth.loginlimit.exemptHosts` | a part that asks about everybody's password from its one address, such as the mail server of `DELTAGRAM=1`; without it a stranger who guesses there shuts others out | no ticket; not looked for | the first release with a way to exempt an address |
 
 A request to an account's bare address, a ping for one, is answered with a result, to a stranger from another server too, and

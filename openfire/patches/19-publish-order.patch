@@ -1,0 +1,483 @@
+PubSub: process the requests of an entity in order
+
+Each request to publish an item was processed by a thread of its own. When an
+entity published several items at about the same time, these were processed in
+any order: of the items with the same identifier, another one than the last
+could remain. The requests of an entity are now processed one by one, in the
+order in which these were received, while requests of other entities do not
+wait for these. A request that follows on a publication, such as one to
+retrieve items, is processed after it. When 1000 requests of an entity are
+waiting, another one is refused with a resource-constraint error.
+
+Changes to the items of a node could be written to the database by two threads
+at the same time, in any order, and an item could be read from the database
+while a change to it was being written. Changes to a node are now written in
+the order in which these were made, and a reader waits for a change that is
+being written.
+
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/CachingPubsubPersistenceProvider.java b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/CachingPubsubPersistenceProvider.java
+index 275fe8a..02bc971 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/CachingPubsubPersistenceProvider.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/CachingPubsubPersistenceProvider.java
+@@ -16,6 +16,7 @@
+ package org.jivesoftware.openfire.pubsub;
+ 
+ import com.google.common.annotations.VisibleForTesting;
++import com.google.common.util.concurrent.Striped;
+ import org.jivesoftware.openfire.cluster.ClusterManager;
+ import org.jivesoftware.openfire.pep.PEPService;
+ import org.jivesoftware.openfire.pubsub.cluster.FlushTask;
+@@ -96,6 +97,11 @@ public class CachingPubsubPersistenceProvider implements PubSubPersistenceProvid
+      */
+     private final Random prng = new Random();
+ 
++    /**
++     * Guards the writing of pending items of a node to the delegate.
++     */
++    private final Striped<Lock> flushLocks = Striped.lock(64);
++
+     /**
+      * Queue that holds the (wrapped) items that need to be added to the database.
+      */
+@@ -551,6 +557,19 @@ public class CachingPubsubPersistenceProvider implements PubSubPersistenceProvid
+         // TODO: figure out if it's required to first flush pending nodes, cluster-wide, synchronously, before flushing items.
+         flushPendingNode(nodeUniqueId);
+ 
++        // Changes to a node are written in the order in which these were made. This also has a thread that is about to read the
++        // items of the node wait for changes that are being written by another thread.
++        final Lock lock = flushLocks.get(nodeUniqueId);
++        lock.lock();
++        try {
++            writePendingItems(nodeUniqueId);
++        } finally {
++            lock.unlock();
++        }
++    }
++
++    private void writePendingItems( Node.UniqueIdentifier nodeUniqueId )
++    {
+         if (itemsToAdd.isEmpty() && itemsToDelete.isEmpty()) {
+             return;	 // nothing left to do for this cluster member.
+         }
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/LeafNode.java b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/LeafNode.java
+index 924c179..0a5b1bb 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/LeafNode.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/LeafNode.java
+@@ -297,30 +297,33 @@ public class LeafNode extends Node {
+             String itemID;
+             Element payload;
+             PublishedItem newItem;
+-            for (Element item : itemElements) {
+-                itemID = item.attributeValue("id");
+-                List<Element> entries = item.elements();
+-                payload = entries.isEmpty() ? null : entries.get(0);
++            // Have the last published item and the persistence provider agree on which item is the last one.
++            synchronized (this) {
++                for (Element item : itemElements) {
++                    itemID = item.attributeValue("id");
++                    List<Element> entries = item.elements();
++                    payload = entries.isEmpty() ? null : entries.get(0);
+                 
+-                // Make sure that the published item has a unique ID if NOT assigned by publisher
+-                if (itemID == null) {
+-                    itemID = UUID.randomUUID().toString();
+-                }
++                    // Make sure that the published item has a unique ID if NOT assigned by publisher
++                    if (itemID == null) {
++                        itemID = UUID.randomUUID().toString();
++                    }
+ 
+-                // Create a new published item
+-                newItem = new PublishedItem(this, publisher, itemID, new Date(CacheFactory.getClusterTime()));
+-                newItem.setPayload(payload);
+-                Log.trace("Created new PublishedItem instance with itemID {}", itemID);
+-
+-                // Add the new item to the list of published items
+-                newPublishedItems.add(newItem);
+-                setLastPublishedItem(newItem);
+-                // Add the new published item to the queue of items to add to the database. The
+-                // queue is going to be processed by another thread
+-                if (isPersistPublishedItems()) {
+-                    Log.trace("Adding PublishedItem in persistence provider as node is configured to persist published items");
+-                    XMPPServer.getInstance().getPubSubModule().getPersistenceProvider().savePublishedItem(newItem);
+-                }
++                    // Create a new published item
++                    newItem = new PublishedItem(this, publisher, itemID, new Date(CacheFactory.getClusterTime()));
++                    newItem.setPayload(payload);
++                    Log.trace("Created new PublishedItem instance with itemID {}", itemID);
++
++                    // Add the new item to the list of published items
++                    newPublishedItems.add(newItem);
++                    setLastPublishedItem(newItem);
++                    // Add the new published item to the queue of items to add to the database. The
++                    // queue is going to be processed by another thread
++                    if (isPersistPublishedItems()) {
++                        Log.trace("Adding PublishedItem in persistence provider as node is configured to persist published items");
++                        XMPPServer.getInstance().getPubSubModule().getPersistenceProvider().savePublishedItem(newItem);
++                    }
++            }
+             }
+         }
+ 
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java
+index 92cf3a9..a0dfb72 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java
+@@ -41,10 +41,12 @@ import org.xmpp.packet.*;
+ 
+ import javax.annotation.Nonnull;
+ import javax.annotation.Nullable;
++import javax.annotation.concurrent.GuardedBy;
+ import java.nio.charset.StandardCharsets;
+ import java.util.*;
+ import java.util.concurrent.ConcurrentHashMap;
+ import java.util.concurrent.Future;
++import java.util.concurrent.FutureTask;
+ 
+ /**
+  * A PubSubEngine is responsible for handling packets sent to a pub-sub service.
+@@ -88,6 +90,18 @@ public class PubSubEngine
+         this.router = router;
+     }
+ 
++    /**
++     * The maximum amount of requests of one entity that wait to be processed.
++     */
++    static final int MAX_PENDING_REQUESTS = 1000;
++
++    /**
++     * The requests of an entity that wait for an earlier request of that entity to be processed. An entity of which no request
++     * is being processed asynchronously has no entry.
++     */
++    @GuardedBy("pendingRequests")
++    final Map<JID, Queue<FutureTask<?>>> pendingRequests = new HashMap<>();
++
+     /**
+      * Handles IQ packets sent to the pubsub service. Requests of disco#info and disco#items
+      * are not being handled by the engine. Instead the service itself should handle disco packets.
+@@ -105,6 +119,56 @@ public class PubSubEngine
+         if (IQ.Type.error == iq.getType() || IQ.Type.result == iq.getType()) {
+             return new ImmediateFuture<>();
+         }
++        final Element childElement = iq.getChildElement();
++        final String namespace = childElement == null ? null : childElement.getNamespaceURI();
++        final boolean isPubSub = "http://jabber.org/protocol/pubsub".equals(namespace);
++        if (isPubSub || "http://jabber.org/protocol/pubsub#owner".equals(namespace)) {
++            // Complete these asynchronously, as UserManager::isRegisteredUser(JID) blocks, waiting for a result which may come in on this thread
++            final boolean isAsync = isPubSub && (childElement.element("publish") != null || childElement.element("create") != null);
++            synchronized (pendingRequests) {
++                final Queue<FutureTask<?>> pending = pendingRequests.get(iq.getFrom());
++                if (isAsync || pending != null) {
++                    // The requests of an entity are processed in the order in which these were received: the last item that it
++                    // publishes with a certain identifier should be the one that is kept.
++                    final FutureTask<?> task = new FutureTask<>(() -> execute(service, iq), null);
++                    if (pending != null && pending.size() >= MAX_PENDING_REQUESTS) {
++                        Log.warn("Refusing a request of '{}', as {} of its requests are waiting to be processed.", iq.getFrom(), pending.size());
++                        sendErrorPacket(iq, PacketError.Condition.resource_constraint, null);
++                        return new ImmediateFuture<>();
++                    }
++                    if (pending != null) {
++                        pending.add(task);
++                    } else {
++                        TaskEngine.getInstance().submit(() -> processPending(iq.getFrom(), task));
++                        pendingRequests.put(iq.getFrom(), new ArrayDeque<>());
++                    }
++                    return task;
++                }
++            }
++        }
++        return execute(service, iq);
++    }
++
++    /**
++     * Executes a task, followed by all tasks that were added for the same entity in the meantime.
++     *
++     * @param sender the entity that sent the requests that are processed.
++     * @param first the first task to execute.
++     */
++    private void processPending(final JID sender, final FutureTask<?> first) {
++        FutureTask<?> task = first;
++        while (task != null) {
++            task.run(); // Does not throw: an exception is available from the task.
++            synchronized (pendingRequests) {
++                task = pendingRequests.get(sender).poll();
++                if (task == null) {
++                    pendingRequests.remove(sender);
++                }
++            }
++        }
++    }
++
++    private Future<?> execute(final PubSubService service, final IQ iq) {
+         final Element childElement = iq.getChildElement();
+         String namespace = null;
+ 
+@@ -115,9 +179,8 @@ public class PubSubEngine
+             Element action = childElement.element("publish");
+             if (action != null) {
+                 // Entity publishes an item
+-                // Complete this asynchronously, as UserManager::isRegisteredUser(JID) blocks, waiting for a result which may come in on this thread
+-                final Element finalAction = action;
+-                return TaskEngine.getInstance().submit(() -> publishItemsToNode(service, iq, finalAction));
++                publishItemsToNode(service, iq, action);
++                return new ImmediateFuture<>();
+             }
+             action = childElement.element("subscribe");
+             if (action != null) {
+@@ -139,9 +202,8 @@ public class PubSubEngine
+             action = childElement.element("create");
+             if (action != null) {
+                 // Entity is requesting to create a new node
+-                final Element finalAction = action;
+-                // Complete this asynchronously, as UserManager::isRegisteredUser(JID) blocks, waiting for a result which may come in on this thread
+-                return TaskEngine.getInstance().submit(() -> createNode(service, iq, childElement, finalAction, getPublishOptions( iq )));
++                createNode(service, iq, childElement, action, getPublishOptions( iq ));
++                return new ImmediateFuture<>();
+             }
+             action = childElement.element("unsubscribe");
+             if (action != null) {
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/pubsub/PublishedItemOrderTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/pubsub/PublishedItemOrderTest.java
+new file mode 100644
+index 0000000..215741b
+--- /dev/null
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/pubsub/PublishedItemOrderTest.java
+@@ -0,0 +1,239 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.jivesoftware.openfire.pubsub;
++
++import org.dom4j.Element;
++import org.jivesoftware.Fixtures;
++import org.jivesoftware.database.ConnectionProvider;
++import org.jivesoftware.database.DbConnectionManager;
++import org.jivesoftware.openfire.PacketRouter;
++import org.jivesoftware.openfire.XMPPServer;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.BeforeAll;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++import org.mockito.ArgumentCaptor;
++import org.xmpp.packet.IQ;
++import org.xmpp.packet.JID;
++import org.xmpp.packet.PacketError;
++
++import java.nio.file.Files;
++import java.nio.file.Path;
++import java.nio.file.Paths;
++import java.sql.Connection;
++import java.sql.DriverManager;
++import java.sql.ResultSet;
++import java.sql.Statement;
++import java.util.ArrayList;
++import java.util.Date;
++import java.util.List;
++import java.util.UUID;
++import java.util.concurrent.CompletableFuture;
++import java.util.concurrent.CopyOnWriteArrayList;
++import java.util.concurrent.CountDownLatch;
++import java.util.concurrent.Future;
++import java.util.concurrent.TimeUnit;
++import java.util.concurrent.TimeoutException;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.Mockito.*;
++
++/**
++ * Verifies that of the items that are published with the same identifier, the last one is kept.
++ */
++public class PublishedItemOrderTest
++{
++    private static final Path SCHEMA = Paths.get("..", "distribution", "src", "database", "openfire_hsqldb.sql");
++
++    private static final JID OWNER = new JID("owner@example.org");
++
++    private Connection database;
++    private ConnectionProvider originalConnectionProvider;
++    private LeafNode node;
++
++    @BeforeAll
++    public static void setUpClass() throws Exception
++    {
++        Fixtures.reconfigureOpenfireHome();
++        Fixtures.disableDatabasePersistence();
++    }
++
++    @BeforeEach
++    public void setUp() throws Exception
++    {
++        final String url = "jdbc:hsqldb:mem:" + UUID.randomUUID();
++        database = DriverManager.getConnection(url, "sa", "");
++        try (final Statement statement = database.createStatement()) {
++            for (final String sql : Files.readString(SCHEMA).replaceAll("(?m)^//.*$", "").split(";")) {
++                if (!sql.isBlank()) {
++                    statement.execute(sql);
++                }
++            }
++        }
++        final ConnectionProvider connectionProvider = mock(ConnectionProvider.class);
++        when(connectionProvider.getConnection()).thenAnswer(invocation -> DriverManager.getConnection(url, "sa", ""));
++        originalConnectionProvider = DbConnectionManager.getConnectionProvider();
++        DbConnectionManager.setConnectionProvider(connectionProvider);
++
++        //noinspection deprecation
++        XMPPServer.setInstance(Fixtures.mockXMPPServer());
++        node = new LeafNode(new PubSubService.UniqueIdentifier("service"), null, "node", OWNER, new DefaultNodeConfiguration(true));
++    }
++
++    @AfterEach
++    public void tearDown() throws Exception
++    {
++        DbConnectionManager.setConnectionProvider(originalConnectionProvider);
++        try (final Statement statement = database.createStatement()) {
++            statement.execute("SHUTDOWN");
++        }
++        database.close();
++        //noinspection deprecation
++        XMPPServer.setInstance(null);
++        Fixtures.clearExistingProperties();
++    }
++
++    /**
++     * Asserts that requests of an entity are processed one by one, in the order in which these were received, while a request of
++     * another entity does not wait for these.
++     */
++    @Test
++    public void testRequestsAreProcessedInOrder() throws Exception
++    {
++        // Setup test fixture.
++        final CountDownLatch release = new CountDownLatch(1);
++        final List<String> processed = new CopyOnWriteArrayList<>();
++        final PubSubService service = mock(PubSubService.class);
++        when(service.getNode(any(String.class))).thenAnswer(invocation -> {
++            final String name = invocation.getArgument(0);
++            if (name.equals("first")) {
++                assertTrue(release.await(10, TimeUnit.SECONDS));
++            }
++            processed.add(name);
++            return null;
++        });
++        final PubSubEngine engine = new PubSubEngine(mock(PacketRouter.class));
++
++        // Execute system under test.
++        final List<Future<?>> results = new ArrayList<>();
++        results.add(engine.process(service, request("owner@example.org/res", "publish", "first")));
++        results.add(engine.process(service, request("owner@example.org/res", "publish", "second")));
++        results.add(engine.process(service, request("owner@example.org/res", "items", "third")));
++        results.add(engine.process(service, request("owner@example.org/res", "publish", "fourth")));
++        engine.process(service, request("other@example.org/res", "publish", "other")).get(10, TimeUnit.SECONDS);
++        assertEquals(List.of("other"), processed);
++        release.countDown();
++        for (final Future<?> result : results) {
++            result.get(10, TimeUnit.SECONDS);
++        }
++
++        // Verify results.
++        assertEquals(List.of("other", "first", "second", "third", "fourth"), processed);
++    }
++
++    /**
++     * Asserts that a request is refused when too many requests of the same entity are waiting, and that nothing is kept for an
++     * entity of which all requests were processed.
++     */
++    @Test
++    public void testAmountOfPendingRequestsIsLimited() throws Exception
++    {
++        // Setup test fixture.
++        final CountDownLatch release = new CountDownLatch(1);
++        final PubSubService service = mock(PubSubService.class);
++        when(service.getNode(any(String.class))).thenAnswer(invocation -> {
++            assertTrue(release.await(10, TimeUnit.SECONDS));
++            return null;
++        });
++        final PacketRouter router = mock(PacketRouter.class);
++        final PubSubEngine engine = new PubSubEngine(router);
++
++        // Execute system under test.
++        Future<?> last = null;
++        for (int i = 0; i <= PubSubEngine.MAX_PENDING_REQUESTS; i++) { // One is processed, the others wait.
++            last = engine.process(service, request("owner@example.org/res", "publish", "node"));
++        }
++        verify(router, never()).route(any(IQ.class));
++        engine.process(service, request("owner@example.org/res", "publish", "node"));
++
++        // Verify results.
++        final ArgumentCaptor<IQ> response = ArgumentCaptor.forClass(IQ.class);
++        verify(router).route(response.capture());
++        assertEquals(PacketError.Condition.resource_constraint, response.getValue().getError().getCondition());
++        release.countDown();
++        last.get(10, TimeUnit.SECONDS);
++        for (int i = 0; i < 100 && !engine.pendingRequests.isEmpty(); i++) {
++            Thread.sleep(20);
++        }
++        assertTrue(engine.pendingRequests.isEmpty());
++    }
++
++    /**
++     * Asserts that items are written to the database in the order in which these were published, also when an earlier item is
++     * still being written, and that a thread that reads items waits for that.
++     */
++    @Test
++    public void testChangesAreWrittenInOrder() throws Exception
++    {
++        // Setup test fixture.
++        final CountDownLatch writing = new CountDownLatch(1);
++        final CountDownLatch release = new CountDownLatch(1);
++        final List<String> written = new CopyOnWriteArrayList<>();
++        final PubSubPersistenceProvider delegate = mock(PubSubPersistenceProvider.class);
++        doAnswer(invocation -> {
++            final String payload = invocation.<List<PublishedItem>>getArgument(0).get(0).getPayloadXML();
++            if (payload.contains("first")) {
++                writing.countDown();
++                assertTrue(release.await(10, TimeUnit.SECONDS));
++            }
++            written.add(payload);
++            return null;
++        }).when(delegate).bulkPublishedItems(any(), any());
++        final CachingPubsubPersistenceProvider provider = new CachingPubsubPersistenceProvider();
++        provider.delegate = delegate;
++
++        // Execute system under test.
++        provider.savePublishedItem(item("<first/>"));
++        final CompletableFuture<Void> firstWrite = CompletableFuture.runAsync(() -> provider.flushPendingChanges(node.getUniqueIdentifier(), false));
++        assertTrue(writing.await(10, TimeUnit.SECONDS));
++        final CompletableFuture<Void> read = CompletableFuture.runAsync(() -> provider.flushPendingChanges(node.getUniqueIdentifier(), false));
++        assertThrows(TimeoutException.class, () -> read.get(200, TimeUnit.MILLISECONDS), "A reader should wait for the item to be written.");
++        provider.savePublishedItem(item("<second/>"));
++        final CompletableFuture<Void> secondWrite = CompletableFuture.runAsync(() -> provider.flushPendingChanges(node.getUniqueIdentifier(), false));
++        release.countDown();
++        CompletableFuture.allOf(firstWrite, read, secondWrite).get(10, TimeUnit.SECONDS);
++
++        // Verify results.
++        assertEquals(List.of("<first/>", "<second/>"), written);
++    }
++
++    private static IQ request(final String from, final String action, final String nodeID)
++    {
++        final IQ result = new IQ(action.equals("publish") ? IQ.Type.set : IQ.Type.get);
++        result.setFrom(new JID(from));
++        result.setTo(OWNER);
++        result.setChildElement("pubsub", "http://jabber.org/protocol/pubsub").addElement(action).addAttribute("node", nodeID);
++        return result;
++    }
++
++    private PublishedItem item(final String payload)
++    {
++        final PublishedItem result = new PublishedItem(node, OWNER, "id", new Date());
++        result.setPayloadXML(payload);
++        return result;
++    }
++}

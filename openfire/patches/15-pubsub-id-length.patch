@@ -98,7 +98,7 @@ index 94995cc..f3e5a10 100644
          finally
          {
 diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java
-index 60a30ed..4f1f6fd 100644
+index bf04371..92cf3a9 100644
 --- a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java
 +++ b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java
 @@ -30,6 +30,7 @@ import org.jivesoftware.openfire.pubsub.models.AccessModel;
@@ -138,7 +138,7 @@ index 60a30ed..4f1f6fd 100644
      private static final Logger Log = LoggerFactory.getLogger(PubSubEngine.class);
  
      private static final Interner<JID> userMutex = Interners.newWeakInterner();
-@@ -425,6 +448,13 @@ public class PubSubEngine
+@@ -426,6 +449,13 @@ public class PubSubEngine
                      return;
                  }
              }
@@ -152,7 +152,7 @@ index 60a30ed..4f1f6fd 100644
              items.add(item);
          }
  
-@@ -1319,6 +1349,10 @@ public class PubSubEngine
+@@ -1352,6 +1382,10 @@ public class PubSubEngine
              }
              while (service.getNode(newNodeID) != null);
          }

@@ -3755,6 +3755,24 @@ def private(host, port, jid, password, to, to_password):
         c.s.close()
 
 
+def lastitem(host, port, jid, password, rounds):
+    """One item of the account's node published three times without waiting, ROUNDS times: how often the third is not what a
+    read gives, in the same session and in a new one."""
+    wrong = {"the same session": 0, "a new session": 0}
+    for n in range(int(rounds)):
+        c, node = Session(host, port, jid, password), "urn:test:last:%d" % time.time_ns()
+        for i in (1, 2, 3):
+            c.s.write("<iq type='set' id='li%d'><pubsub xmlns='%s'><publish node=%s><item id='x'><v xmlns='urn:test'>%d</v></item>"
+                      "</publish></pubsub></iq>" % (i, NS_PUBSUB, quoteattr(node), i))
+        for name in wrong:
+            r = c.ask("<pubsub xmlns='%s'><items node=%s/></pubsub>" % (NS_PUBSUB, quoteattr(node)))
+            wrong[name] += [v.text for v in r.iter("{urn:test}v")] != ["3"]
+            c.s.close()
+            c = Session(host, port, jid, password)
+        c.s.close()
+    print("%s rounds, wrong in the same session: %d, in a new one: %d" % (rounds, *wrong.values()), flush=True)
+
+
 def stubcomp(hosts, port, name, secret, seconds):
     """A component NAME on the first of HOSTS (a,b,...) that takes it, its
     identity's name the host it is on; when the stream goes it connects
@@ -4406,7 +4424,7 @@ if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "mechs" and len(args) >= 5:
         mechs(args[0], int(args[1]), *args[2:])
-    elif cmd in ("foreignroom", "late", "handover", "forgedid", "private") and len(args) in (6, 7, 8):
+    elif cmd in ("foreignroom", "late", "handover", "forgedid", "private", "lastitem") and len(args) in (5, 6, 7, 8):
         globals()[cmd](args[0], int(args[1]), *args[2:])
     elif cmd == "openlist" and len(args) == 6:
         openlist(args[0], int(args[1]), *args[2:])

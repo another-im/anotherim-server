@@ -34,6 +34,8 @@ Openfire:
 - A chat with somebody at a component is in the archive, whether or not the component calls itself a gateway.
 - A bookmark for a room with an address over 100 characters was lost, and took with it the bookmarks
   written just before. Up to 600 characters are kept now, and a longer one is refused.
+- Of several changes a client sends at once to one item (a read mark, a bookmark), the last one stays. Any could before.
+- A bookmark is taken on nodes made by an older release too; no client needs to change the node first.
 - A room whose name has more than 50 characters before the `@` is refused. Before, it was gone after a restart.
 - A picture somebody has taken away is gone from the vCard too.
 - With tackygram 0.7 Telegram's groups appear by themselves; with 0.6 they come as invitations, as before.

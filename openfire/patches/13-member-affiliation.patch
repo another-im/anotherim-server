@@ -82,10 +82,10 @@ index f172159..2b4f753 100644
           * A user with no affiliation can susbcribe to the node.
           */
 diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java
-index f4773db..60a30ed 100644
+index 0709a05..bf04371 100644
 --- a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java
 +++ b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java
-@@ -1755,6 +1755,14 @@ public class PubSubEngine
+@@ -1788,6 +1788,14 @@ public class PubSubEngine
              return;
          }
  
@@ -100,7 +100,7 @@ index f4773db..60a30ed 100644
          IQ reply = IQ.createResultIQ(iq);
          Collection<JID> invalidAffiliates = new ArrayList<>();
  
-@@ -1785,8 +1793,11 @@ public class PubSubEngine
+@@ -1818,8 +1826,11 @@ public class PubSubEngine
              else if ("publisher".equals(newAffiliation)) {
                  node.addPublisher(owner);
              }
