@@ -1,8 +1,8 @@
-# Not built: mail hosting (mailboxes over IMAP) for the domain. Here so that
+# Not built: a mail server alone, with no XMPP server beside it. Here so that
 # asking for it is answered plainly; docs/components.md, "A part that is
-# planned".
-title=mail hosting (IMAP mailboxes)
-switch=MAILHOST
+# planned". The mail server itself is there, as a half of components/deltagram.
+title=mail alone (IMAP mailboxes, no XMPP server)
+switch=WITH_MAILHOST
 order=25
 serves=imap
-planned=mail hosting with IMAP mailboxes is not built; mail today is DELTAGRAM=1, the Delta Chat gateway
+planned=a mail server without an XMPP server is not built; with one, mailboxes are WITH_DELTAGRAM=yes (docs/deltagram.md)

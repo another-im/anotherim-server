@@ -6,16 +6,16 @@
 #     settings.json  rewritten: push.<domain>'s secret, the server, and
 #                    modules.json as it is
 #
-# FPUSH_KEYS=<directory> has modules.json and the key files; they are copied
+# PUSH_FPUSH_KEYS=<directory> has modules.json and the key files; they are copied
 # once, and again whenever it is given. Nothing of them is ever printed.
 
 fpush_names() { grep -oE '"[A-Za-z]*Path"[[:space:]]*:[[:space:]]*"[^"]*"' "$1" | sed 's/.*"\([^"]*\)"$/\1/'; }
 
 fpush_check() {
-    fpush_from=${FPUSH_KEYS:-$state/fpush}
+    fpush_from=${PUSH_FPUSH_KEYS:-$state/fpush}
     [ -f "$fpush_from/modules.json" ] || {
-        [ -z "${FPUSH_KEYS:-}" ] || die "FPUSH_KEYS=$FPUSH_KEYS: there is no modules.json in it (docs/push.md shows one)"
-        die "PUSH_SERVICE=fpush needs your app's keys: FPUSH_KEYS=<a directory with modules.json and the key files it names> (docs/push.md)"
+        [ -z "${PUSH_FPUSH_KEYS:-}" ] || die "PUSH_FPUSH_KEYS=$PUSH_FPUSH_KEYS: there is no modules.json in it (docs/push.md shows one)"
+        die "PUSH_SERVICE=fpush needs your app's keys: PUSH_FPUSH_KEYS=<a directory with modules.json and the key files it names> (docs/push.md)"
     }
     [ "$(tr -d ' \t\r\n' < "$fpush_from/modules.json" | head -c 2)" = '{"' ] && ! grep -q '"pushModules"\|"componentKey"' "$fpush_from/modules.json" ||
         die "$fpush_from/modules.json is fpush's \"pushModules\" block alone: {\"<name>\": {\"type\": \"apple\" or \"google\", ...}}. make env writes the rest of its settings"
@@ -31,10 +31,10 @@ fpush_check() {
 fpush_write() {
     dir=$state/fpush
     mkdir -p "$dir"
-    if [ -n "${FPUSH_KEYS:-}" ]; then
+    if [ -n "${PUSH_FPUSH_KEYS:-}" ]; then
         for f in modules.json $fpush_files; do
             f=${f#/etc/fpush/}
-            (umask 077; cat "$FPUSH_KEYS/$f" > "$dir/$f.tmp") && mv -f "$dir/$f.tmp" "$dir/$f"
+            (umask 077; cat "$PUSH_FPUSH_KEYS/$f" > "$dir/$f.tmp") && mv -f "$dir/$f.tmp" "$dir/$f"
         done
     fi
     (umask 077; {

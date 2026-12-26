@@ -25,7 +25,9 @@
 %%% hand with two commands (ejabberdctl or the admin API):
 %%%
 %%%   list_tombstones HOST          the names, with when each was deleted
-%%%   remove_tombstone USER HOST    the name may be registered again
+%%%   remove_tombstone USER HOST    the name may be registered again. Refused
+%%%                                 with `parts`: the server's free-name.sh
+%%%   remove_tombstone_parts_done USER HOST   the same once those are done
 %%%
 %%% The module, which sees every registration on a client's stream, also
 %%% keeps that stream alive under a ping (XEP-0199): once the client has
@@ -43,12 +45,15 @@
 %%% tombstone: on a host that takes anonymous logins too (mod_guests) it is
 %%% the rule for the accounts, since a guest is removed at every logout and
 %%% by the sweep, and a row per guest login would never stop growing.
+%%%
+%%% Copyright (c) 2026 Another Foundation MTÜ
+%%% SPDX-License-Identifier: MPL-2.0
 -module(mod_tombstones).
 -behaviour(gen_mod).
 
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
 -export([remove_user/2, check_register_user/4, c2s_unauthenticated_packet/2, c2s_filter_send/1]).
--export([list_tombstones/1, remove_tombstone/2]).
+-export([list_tombstones/1, remove_tombstone/2, remove_tombstone_parts_done/2]).
 
 -include_lib("xmpp/include/xmpp.hrl").
 -include("logger.hrl").
@@ -105,11 +110,13 @@ depends(_Host, _Opts) ->
 
 mod_opt_type(expire) -> econf:timeout(second, infinity);
 mod_opt_type(access) -> econf:acl();
+mod_opt_type(parts) -> econf:list(econf:binary());
 mod_opt_type(db_type) -> econf:db_type(?MODULE).
 
 mod_options(Host) ->
     [{expire, infinity},
      {access, all},
+     {parts, []},
      {db_type, ejabberd_config:default_db(Host, ?MODULE)}].
 
 mod_doc() ->
@@ -119,6 +126,9 @@ mod_doc() ->
 			  desc => "How long a deleted username stays taken. The default is 'infinity'."}},
 	       {access, #{value => "AccessName",
 			  desc => "Whose removal leaves a tombstone: the accounts alone on a host with anonymous logins. The default is 'all'."}},
+	       {parts, #{value => "[Name, ...]",
+			 desc => "Programs beside the server that keep things by an address and do not all hear of a deletion. "
+				 "With any, 'remove_tombstone' is refused, and 'remove_tombstone_parts_done' frees a name. The default is '[]'."}},
 	       {db_type, #{value => "mnesia | sql",
 			   desc => "Where the tombstones are kept: Mnesia or SQL (SQLite or PostgreSQL). "
 				   "The default is default_db's."}}]}.
@@ -273,7 +283,16 @@ commands() ->
 			result_desc = "The usernames and when they were deleted"},
      #ejabberd_commands{name = remove_tombstone, tags = [accounts],
 			desc = "Let a deleted username be registered again",
+			longdesc = "Refused while programs beside the server keep things by the address (the option parts).",
 			module = ?MODULE, function = remove_tombstone,
+			args = [{user, binary}, {host, binary}],
+			args_desc = ["Username", "Server name"],
+			args_example = [<<"alice">>, <<"example.com">>],
+			result = {res, restuple},
+			result_example = {ok, <<"Tombstone of alice@example.com removed">>}},
+     #ejabberd_commands{name = remove_tombstone_parts_done, tags = [accounts],
+			desc = "Let a deleted username be registered again, once the programs beside the server let go of it",
+			module = ?MODULE, function = remove_tombstone_parts_done,
 			args = [{user, binary}, {host, binary}],
 			args_desc = ["Username", "Server name"],
 			args_example = [<<"alice">>, <<"example.com">>],
@@ -297,6 +316,18 @@ list_tombstones(Host) ->
       end).
 
 remove_tombstone(User, Host) ->
+    with_host(
+      Host,
+      fun(LServer) ->
+	      case gen_mod:get_module_opt(LServer, ?MODULE, parts) of
+		  [] -> remove_tombstone_parts_done(User, LServer);
+		  Parts ->
+		      cmd_error(parts, "Not freed: ~ts may keep what was the old one's. On the host, with the deployment's domain: "
+				"./free-name.sh <domain> ~ts@~ts", [lists:join(<<", ">>, Parts), User, LServer])
+	      end
+      end).
+
+remove_tombstone_parts_done(User, Host) ->
     with_host(
       Host,
       fun(LServer) ->

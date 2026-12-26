@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.common;
 
@@ -48,14 +48,17 @@ public final class Worker {
 
     /** Runs what is queued for up to two seconds, then drops the rest. */
     public void stop() {
+        stop(2);
+    }
+
+    /** Runs what is queued for up to so many seconds, then drops the rest: how many tasks. */
+    public int stop(int seconds) {
         executor.shutdown();
         try {
-            if (!executor.awaitTermination(2, TimeUnit.SECONDS)) {
-                executor.shutdownNow();
-            }
+            return executor.awaitTermination(seconds, TimeUnit.SECONDS) ? 0 : executor.shutdownNow().size();
         } catch (InterruptedException e) {
-            executor.shutdownNow();
             Thread.currentThread().interrupt();
+            return executor.shutdownNow().size();
         }
     }
 

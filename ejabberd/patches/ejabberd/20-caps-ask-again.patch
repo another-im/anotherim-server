@@ -1,0 +1,132 @@
+Subject: `mod_caps` asks a client for its features again when the question was lost with its connection, or answered with an error
+Why: it was asked once in ten minutes for an address, whatever became of the question: an app that signed in twice within a
+  second after an update, or lost its line at that moment, got no pins, drafts or read marks from the other devices until it
+  signed in ten minutes later
+Upstream: not offered
+Applies-to: ejabberd 26.12
+
+mod_caps: ask for the features again when the question was lost
+
+The question for the features behind an unknown caps hash is marked in
+caps_requests_cache by the client's full JID and the hash, and is not asked
+again for BAD_HASH_LIFETIME, ten minutes. The mark was set when the question
+went out and stayed whatever came of it. When the client's stream ended
+before the answer, its next session under the same resource sent the same
+caps and was not asked: it got no PEP +notify events, and nothing asked
+again before it sent a presence after the ten minutes.
+
+The mark now has the session's SID too, so that each session of a user is
+asked for itself. And the mark is taken back when the question ends in an
+error or in no answer, for clients of other servers too: the next presence
+with these caps asks again. An answer whose hash is wrong keeps it.
+
+diff --git a/src/mod_caps.erl b/src/mod_caps.erl
+index 0abf3db..51b0d8e 100644
+--- a/src/mod_caps.erl
++++ b/src/mod_caps.erl
+@@ -131,11 +131,11 @@ user_send_packet({#presence{type = available,
+ 			    from = #jid{luser = U, lserver = LServer} = From,
+ 			    to = #jid{luser = U, lserver = LServer,
+ 				      lresource = <<"">>}} = Pkt,
+-		  #{jid := To} = State}) ->
++		  #{jid := To, sid := SID} = State}) ->
+     case read_caps(Pkt) of
+ 	nothing -> ok;
+ 	#caps{version = Version, exts = Exts} = Caps ->
+-	    feature_request(LServer, From, To, Caps, [Version | Exts])
++	    feature_request(LServer, From, To, SID, Caps, [Version | Exts])
+     end,
+     {Pkt, State};
+ user_send_packet(Acc) ->
+@@ -161,7 +161,8 @@ user_receive_packet({#presence{from = From, type = available} = Pkt,
+ 	   case read_caps(Pkt) of
+ 	     nothing -> ok;
+ 	     #caps{version = Version, exts = Exts} = Caps ->
+-		    feature_request(LServer, To, From, Caps, [Version | Exts])
++		    feature_request(LServer, To, From, undefined, Caps,
++				    [Version | Exts])
+ 	   end;
+        true -> ok
+     end,
+@@ -363,8 +364,8 @@ handle_cast(Msg, State) ->
+     ?WARNING_MSG("Unexpected cast: ~p", [Msg]),
+     {noreply, State}.
+ 
+-handle_info({iq_reply, IQReply, {Host, From, To, Caps, SubNodes}}, State) ->
+-    feature_response(IQReply, Host, From, To, Caps, SubNodes),
++handle_info({iq_reply, IQReply, {Host, From, To, SID, Caps, SubNodes}}, State) ->
++    feature_response(IQReply, Host, From, To, SID, Caps, SubNodes),
+     {noreply, State};
+ handle_info(Info, State) ->
+     ?WARNING_MSG("Unexpected info: ~p", [Info]),
+@@ -396,8 +397,11 @@ terminate(_Reason, State) ->
+ 
+ code_change(_OldVsn, State, _Extra) -> {ok, State}.
+ 
+--spec feature_request(binary(), jid(), jid(), caps(), [binary()]) -> any().
+-feature_request(Host, From, To, Caps,
++%% A client is asked once for each session (SID, undefined when it is not
++%% one of ours): a question lost with its stream is asked again in the next.
++-spec feature_request(binary(), jid(), jid(), ejabberd_sm:sid() | undefined,
++		      caps(), [binary()]) -> any().
++feature_request(Host, From, To, SID, Caps,
+ 		[SubNode | Tail] = SubNodes) ->
+     Node = Caps#caps.node,
+     NodePair = node_pair(Node, SubNode, Caps),
+@@ -411,10 +415,11 @@ feature_request(Host, From, To, Caps,
+ 	  end,
+     case Res of
+ 	{ok, Fs} when is_list(Fs) ->
+-	    feature_request(Host, From, To, Caps, Tail);
++	    feature_request(Host, From, To, SID, Caps, Tail);
+ 	_ ->
+ 	    LTo = jid:tolower(To),
+-	    case ets_cache:insert_new(caps_requests_cache, {LTo, NodePair}, ok) of
++	    case ets_cache:insert_new(caps_requests_cache,
++				      {LTo, SID, NodePair}, ok) of
+ 		true ->
+ 		    IQ = #iq{type = get,
+ 			     from = From,
+@@ -422,18 +427,19 @@ feature_request(Host, From, To, Caps,
+ 			     sub_els = [#disco_info{node = <<Node/binary, "#",
+ 							     SubNode/binary>>}]},
+ 		    ejabberd_router:route_iq(
+-		      IQ, {Host, From, To, Caps, SubNodes},
++		      IQ, {Host, From, To, SID, Caps, SubNodes},
+ 		      gen_mod:get_module_proc_check(Host, ?MODULE));
+ 		false ->
+ 		    ok
+ 	    end,
+-	    feature_request(Host, From, To, Caps, Tail)
++	    feature_request(Host, From, To, SID, Caps, Tail)
+     end;
+-feature_request(_Host, _From, _To, _Caps, []) -> ok.
++feature_request(_Host, _From, _To, _SID, _Caps, []) -> ok.
+ 
+--spec feature_response(iq(), binary(), jid(), jid(), caps(), [binary()]) -> any().
++-spec feature_response(iq() | timeout, binary(), jid(), jid(),
++		       ejabberd_sm:sid() | undefined, caps(), [binary()]) -> any().
+ feature_response(#iq{type = result, sub_els = [El]},
+-		 Host, From, To, Caps, [SubNode | SubNodes]) ->
++		 Host, From, To, SID, Caps, [SubNode | SubNodes]) ->
+     NodePair = node_pair(Caps#caps.node, SubNode, Caps),
+     try
+ 	DiscoInfo = xmpp:decode(El),
+@@ -458,10 +464,13 @@ feature_response(#iq{type = result, sub_els = [El]},
+     catch _:{xmpp_codec, _Why} ->
+ 	    ok
+     end,
+-    feature_request(Host, From, To, Caps, SubNodes);
+-feature_response(_IQResult, Host, From, To, Caps,
+-		 [_SubNode | SubNodes]) ->
+-    feature_request(Host, From, To, Caps, SubNodes).
++    feature_request(Host, From, To, SID, Caps, SubNodes);
++feature_response(_IQResult, Host, From, To, SID, Caps,
++		 [SubNode | SubNodes]) ->
++    %% An error or no answer at all: ask again when the caps come again
++    NodePair = node_pair(Caps#caps.node, SubNode, Caps),
++    ets_cache:delete(caps_requests_cache, {jid:tolower(To), SID, NodePair}),
++    feature_request(Host, From, To, SID, Caps, SubNodes).
+ 
+ -spec caps_read_fun(binary(), {binary(), binary()})
+       -> fun(() -> {ok, [binary()] | non_neg_integer()} | error).

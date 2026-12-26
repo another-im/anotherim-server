@@ -6,9 +6,10 @@
 #
 #   tests/update.sh [ejabberd|prosody|openfire]    OLD_IMAGE, IMAGE, APUSHD_IMAGE
 #
-# It begins with the tree of OLD_TREE, a tag or commit (202612.1, the first
-# release, unless given), in a directory of its own, and puts this one (what
-# is committed or in the index) in its place, as git checkout does. It ends
+# It begins with the tree of OLD_TREE, a tag or commit (202612.2, the release
+# before this one, unless given; OLD_IMAGE is to be the same release's), in a
+# directory of its own, and puts this one (what is committed or in the index)
+# in its place, as git checkout does. It ends
 # with the way back: that tree and OLD_IMAGE again. OLD_TREE= (empty): this
 # tree alone, the images change. SETTINGS="ROOMS=mux ..." are more settings of make env, for parts that
 # run; each is connected before and after.
@@ -25,7 +26,9 @@
 # does not exist: make env or make up ends with an error, nothing is taken
 # down for it, the server runs on and the day passes; then the new image
 # under a name that is on this machine alone, tagged :latest: it starts.
-# Last, with OLD_TREE 202612.1 and MUX_IMAGE on this machine: that release could
+# Openfire: over the way back and forward a deleted name stays refused, and one
+# deleted on the older release is cleared: whoever is given it finds nothing.
+# Last, with OLD_TREE=e51ab2411681 (202612.1) given and MUX_IMAGE on this machine: that release could
 # run MUX beside the server's rooms. This tree stops there and touches nothing;
 # ROOMS=muc given, the server's rooms go on, MUX is gone and its volume is there.
 # DOMAIN and COMPOSE_PROJECT_NAME place the run; KEEP=1 leaves it running.
@@ -41,7 +44,7 @@ project_free
 state=$root/state/$DOMAIN
 cd "$root"
 : "${OLD_IMAGE:?the older image of the server}" "${IMAGE:?}" "${APUSHD_IMAGE:?}"
-OLD_TREE=${OLD_TREE-202612.1}
+OLD_TREE=${OLD_TREE-3dfc3f50813d}   # 202612.2, by its commit: the tags of old releases go
 work=
 place() {   # place TREE: that tree's files in $work, in place of the ones there; the deployment's own (state/) stay
     (cd "$work" && { ls -A | grep -vx state || true; } | xargs -r rm -r --)
@@ -76,7 +79,7 @@ cleanup() {
 on_exit cleanup
 case $SERVER in
     ejabberd)
-        settings=(POW_DIFFICULTY=1 REGISTRATION_TIMEOUT=infinity)
+        settings=(REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1 REGISTRATION_INTERVAL=infinity)
         account() { compose exec -T ejabberd ejabberdctl register "$1" "$DOMAIN" "secret-$1" >/dev/null; }
         overlay() { printf 'services:\n  ejabberd: {ports: !reset []}\n' > "$state/rig.yaml"; echo "$state/rig.yaml"; } ;;
     prosody)
@@ -95,7 +98,7 @@ esac
 settings+=(${SETTINGS:-})
 started() { "$ENGINE" inspect -f '{{.State.StartedAt}}' "$(compose ps -q "${1:-$SERVER}" 2>/dev/null)" 2>/dev/null || true; }
 # the parts that run (apushd, and those of SETTINGS) are connected
-parts=1; case " ${SETTINGS:-} " in *" ROOMS=mux "*) parts=$((parts + 1)) ;; esac; case " ${SETTINGS:-} " in *" TACKYGRAM=1 "*) parts=$((parts + 1)) ;; esac
+parts=1; case " ${SETTINGS:-} " in *" ROOMS=mux "*) parts=$((parts + 1)) ;; esac; case " ${SETTINGS:-} " in *" WITH_TACKYGRAM=1 "*) parts=$((parts + 1)) ;; esac
 joined() { [ "$(links "$(compose ps -q "$SERVER")")" = $parts ]; }
 image() { "$ENGINE" inspect -f '{{.Config.Image}}' "$(compose ps -q "$SERVER" 2>/dev/null)" 2>/dev/null || true; }
 # (read whole, then looked at: piped into grep -q, which leaves at the first
@@ -116,6 +119,7 @@ day() {
     out=$(client xchat 5223 ann@$DOMAIN secret-ann bob@$DOMAIN secret-bob localhost localhost localhost 2>&1 || true)
     check "$1: a message each way, its carbon, the archive" \
         eval 'matches "^bob (localhost) got alice.s (localhost) message: yes" && matches "got its carbon: yes" && matches "archive with bob through localhost: a2b b2a"'
+    matches "archive with bob through localhost: a2b b2a" && ! grep -q ': no$' <<<"$out" || show
     out=$(c recv ann@$DOMAIN secret-ann 1; c mammuc bob@$DOMAIN secret-bob room@conference.$DOMAIN bob; c roster ann@$DOMAIN secret-ann)
     check "$1: the first day's message, the room's history and her contact are there" \
         eval 'matches "^archived bob@.*the first day" && matches "^archived room@.*hello room" && has "contact bob@$DOMAIN Bob"'
@@ -182,16 +186,38 @@ before=$(started)
 check "an image that is on this machine alone and called :latest: make up starts it" apply "$own"
 check "the server runs it, its container started anew" eval '[ "$(started)" != "$before" ] && [ "$(image)" = "$own" ]'
 day "on the image of this machine alone"
+octl() { compose exec -T openfire openfirectl "$@" 2>&1 </dev/null || true; }
 if [ -n "$work" ]; then
+    if [ $SERVER = openfire ]; then     # one deleted here, one on the older release below
+        account xena; octl unregister xena >/dev/null
+    fi
     place "$OLD_TREE"
     check "and back: that tree ($OLD_TREE) and its image, make env, make up: the server answers" apply "$OLD_IMAGE"
     day "back on the older tree"
+    if [ $SERVER = openfire ]; then
+        out=$(octl register xena secret-xena; echo; octl tombstones); show     # (the refusal may end without a line break)
+        check "back on the older tree: a name deleted on the new one is kept" eval 'has xena && ! matches "xena is registered"'
+        account zoe
+        out=$(c leaves zoe@$DOMAIN secret-zoe bob@$DOMAIN secret-bob "between zoe and bob"); show
+        check "back on the older tree: (zoe has an archive and data of her own, and is deleted)" \
+            eval 'matches "^archive: .*between zoe and bob" && [ "$(octl unregister zoe)" = "zoe is deleted" ]'
+    fi
     place "$new_tree"
     check "and forward once more" apply "$NEW_IMAGE"
     day "forward once more"
+    if [ $SERVER = openfire ]; then
+        out=$(octl free zoe; octl free xena); show
+        check "forward once more: both names may be given away" eval 'matches "^zoe may be registered again" && matches "^xena may be registered again"'
+        account zoe
+        out=$(c finds zoe@$DOMAIN secret-zoe bob@$DOMAIN); show
+        check "whoever has the name of one deleted on the older release finds nothing" \
+            has "arrives: []" "archive: []" "nodes: []" "items: []" "private: []" "blocked: []" "contacts: []"
+        out=$(c finds bob@$DOMAIN secret-bob bob@$DOMAIN)
+        check "and bob has what they wrote" matches "^archive: .*between zoe and bob"
+    fi
 fi
-MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4.0-rc2}
-if [ "$OLD_TREE" = 202612.1 ] && [ -z "${SETTINGS:-}" ] && "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1; then
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc3}
+if [ -n "$OLD_TREE" ] && [ "$(git -C "$root" rev-parse "$OLD_TREE^{commit}")" = e51ab2411681150aa3e9f09e25b588955921346a ] && [ -z "${SETTINGS:-}" ] && "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1; then
     place "$OLD_TREE"
     alone=("${settings[@]}") settings+=(MUX=1 MUX_IMAGE="$MUX_IMAGE") parts=2
     check "the older tree with MUX=1 beside the server's rooms: the server answers" apply "$OLD_IMAGE"

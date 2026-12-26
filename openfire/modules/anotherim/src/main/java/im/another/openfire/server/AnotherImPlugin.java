@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server;
 
@@ -12,6 +12,7 @@ import im.another.openfire.server.captcha.Challenges;
 import im.another.openfire.server.captcha.Page;
 import im.another.openfire.server.guests.GuestsModule;
 import im.another.openfire.server.moderation.ModerationModule;
+import im.another.openfire.server.mucsub.MucSubModule;
 import im.another.openfire.server.push.PushModule;
 import im.another.openfire.server.quota.QuotaModule;
 import im.another.openfire.server.quota.UploadsModule;
@@ -37,17 +38,22 @@ public class AnotherImPlugin implements Plugin {
         PushModule push = new PushModule();
         Challenges challenges = new Challenges();
         Page page = new Page(challenges);
+        CaptchaModule captcha = new CaptchaModule(challenges, page);
+        RegisterModule register = new RegisterModule(challenges, page::url);
+        UploadsModule uploads = new UploadsModule();
+        MucSubModule mucsub = new MucSubModule(captcha);
         return List.of(
             new BoundsModule(), // a message's size and structure
-            new TombstonesModule(), // accounts
-            new RegisterModule(challenges, page::url), // accounts
-            new CaptchaModule(challenges, page), // accounts
+            new TombstonesModule(List.of(push::forgetNow, mucsub::forget, register::forgetNow, uploads::forget)), // accounts
+            register, // accounts
+            captcha, // accounts
             new GuestsModule(), // accounts
             push, // push
+            mucsub, // rooms
             new AccessModule(PushRegistrations.of(push)), // accounts
             new ModerationModule(), // archive
             new QuotaModule(), // accounts
-            new UploadsModule() // accounts
+            uploads // accounts
         );
     }
 

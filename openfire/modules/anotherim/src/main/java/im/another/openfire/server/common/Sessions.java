@@ -1,9 +1,12 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.common;
 
+import org.dom4j.DocumentHelper;
+import org.dom4j.Element;
+import org.dom4j.QName;
 import org.jivesoftware.openfire.SessionManager;
 import org.jivesoftware.openfire.XMPPServer;
 import org.jivesoftware.openfire.session.ClientSession;
@@ -22,6 +25,8 @@ import java.util.TimerTask;
 public final class Sessions {
     private static final Logger Log = LoggerFactory.getLogger(Sessions.class);
 
+    private static final String STREAMS = "urn:ietf:params:xml:ns:xmpp-streams";
+
     private Sessions() {
     }
 
@@ -37,9 +42,25 @@ public final class Sessions {
      * Runs on Openfire's task threads: terminating routes presence.
      */
     public static void end(ClientSession session, StreamError.Condition condition, String text, Duration delay) {
+        end(session, new StreamError(condition, text), delay);
+    }
+
+    /** The same, by RFC 6120's `reset`, which the library does not know: the client is to log in anew. */
+    public static void reset(ClientSession session, String text, Duration delay) {
+        end(session, reset(text), delay);
+    }
+
+    static StreamError reset(String text) {
+        Element error = DocumentHelper.createElement(QName.get("error", "stream", "http://etherx.jabber.org/streams"));
+        error.addElement("reset", STREAMS);
+        error.addElement("text", STREAMS).setText(text);
+        return new StreamError(error);
+    }
+
+    private static void end(ClientSession session, StreamError error, Duration delay) {
         session.markNonResumable();
         later(delay, () -> {
-            session.close(new StreamError(condition, text));
+            session.close(error);
             terminateDetached(session);
         });
         later(delay.plusSeconds(2), () -> terminateDetached(session));

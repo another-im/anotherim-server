@@ -10,6 +10,7 @@
 # the offer right; an account that has no SHA-1 hash, as one from
 # before 202612.1, logs in as before and gets it with its next password.
 # MOUNT_CONFIG=1 runs this tree's ejabberd.yml on the image.
+# The same in a browser, over the WebSocket on 5443 (web_tokens in lib.sh).
 # Then: a password login gets a FAST token and the token logs in; a
 # session that logged in with the token may not change the password, one
 # that logged in with the password may; after the change only the new
@@ -31,8 +32,11 @@
 # through 5443's /files, a PUT of another size refused, CORS for any origin.
 # And mod_pubsub's last PEP items: a contact with a big roster coming online
 # gets them, an explicit subscriber too, both from the owner's bare JID.
+# And the name a user gave a contact stays.
+# And mod_caps: a client of a new version gets the last items, and is asked
+# again what it can do when its line was lost before.
 # And the Telegram gateway's own HTTPS listener as compose runs it
-# (TACKYGRAM=1): make env writes its port (5444), listener, certificate and
+# (WITH_TACKYGRAM=1): make env writes its port (5444), listener, certificate and
 # key paths and https://<domain>:5444/tg/ as its links' base, its plain
 # listener off; tls-sync.sh, with compose's two capabilities, copies the
 # server's certificate and key for it (state/<domain>/certs, then one in the
@@ -77,7 +81,7 @@ ctl register admin "$DOMAIN" secret-admin >/dev/null
 out=$(client webregister localhost 5223 "$DOMAIN" nobody2 secret-nobody 2>&1 || true)
 echo "$out" | grep instructions | sed 's/^/      /'
 check "the registration form's first instructions name the page that solves the proof of work" \
-    eval 'grep "^form instructions: " <<<"$out" | head -1 | grep -q "https://$DOMAIN:5443/captcha/"'
+    eval 'grep "^form instructions: " <<<"$out" | head -1 | grep "https://$DOMAIN:5443/captcha/" >/dev/null'
 
 # --- any standard client: RFC 6120's mandatory SCRAM-SHA-1 beside the stronger ones
 S="SCRAM-SHA-1 SCRAM-SHA-1-PLUS SCRAM-SHA-256 SCRAM-SHA-256-PLUS SCRAM-SHA-512 SCRAM-SHA-512-PLUS X-OAUTH2"
@@ -113,6 +117,22 @@ check "a password session may" has "password change from a password session: res
 check "the old password is refused" has "the old password: refused not-authorized"
 check "the new password works" has "the new password: accepted"
 check "the change ends the token too" has "the token after the change: refused not-authorized"
+
+# --- in a browser: the same over the WebSocket
+ctl register web "$DOMAIN" secret-web >/dev/null
+web_tokens /websocket "web@$DOMAIN" secret-web
+out=$(client mechs wss:/websocket@localhost 5443 "web@$DOMAIN" secret-web SCRAM-SHA-1 SCRAM-SHA-256 SCRAM-SHA-512 PLAIN 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+for m in SCRAM-SHA-1 SCRAM-SHA-256 SCRAM-SHA-512; do
+    check "the WebSocket takes $m, over SASL and SASL2" has "sasl $m: accepted" "sasl2 $m: accepted"
+done
+check "XEP-0474 there too" eval '[ "$(grep -c "^  h: the list as sent" <<<"$out")" = 6 ] && ! grep -q "ANOTHER" <<<"$out"'
+check "and PLAIN not, over both" eval 'grep -q "^sasl PLAIN: refused" <<<"$out" && grep -q "^sasl2 PLAIN: refused" <<<"$out"'
+out=$(client login wss:/websocket@localhost 5443 "web@$DOMAIN" secret-web new-secret-web 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "a token's session may not change the password there, and a new password ends the token" \
+    has "token login: bound" "password change from the token's session: error not-allowed" \
+        "password change from a password session: result" "the token after the change: refused not-authorized"
 
 out=$(client services localhost 5223 "admin@$DOMAIN" secret-admin 2>&1 || true)
 echo "$out" | sed 's/^/      /'
@@ -201,11 +221,31 @@ check "mod_pubsub: a contact (of 501) coming online gets the last PEP item, from
 check "mod_pubsub: an explicit subscriber gets the node's last item from the owner's bare JID" \
     has "fay subscribes to dora's open node: result" "fay gets the open node's last item as she comes online: yes from dora@$DOMAIN"
 
-# The gateway's HTTPS: make env TACKYGRAM=1, the certificate's copy, a
+# --- the name a user gave a contact (ejabberd/patches/ejabberd/26-roster-name.patch), in PostgreSQL
+ctl add_rosteritem fay "$DOMAIN" dora "$DOMAIN" Dora friends to >/dev/null
+ctl add_rosteritem fay "$DOMAIN" eli "$DOMAIN" Eli friends both >/dev/null
+for w in "dora subscribe" "eli unsubscribe"; do
+    client raw localhost 5223 "${w% *}@$DOMAIN" "secret-${w% *}" \
+        "<presence to='fay@$DOMAIN' type='${w#* }'><nick xmlns='http://jabber.org/protocol/nick'>Mom</nick></presence>" >/dev/null
+done
+out=$(sql "SELECT jid, nick, subscription, ask FROM rosterusers WHERE username = 'fay' ORDER BY jid"); echo "$out" | sed 's/^/      /'
+check "contacts keep the names fay gave them; what they asked for is done" \
+    [ "$out" = "dora@$DOMAIN|Dora|T|I
+eli@$DOMAIN|Eli|T|N" ]
+
+# --- what a client wants to have (XEP-0115): mod_caps
+out=$(client capslost localhost 5223 "admin@$DOMAIN" secret-admin 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "the first client of a new version gets the last items of the nodes it follows" \
+    has "the first of a version, an item from before: asked yes, item yes"
+check "one that lost its line before it was asked is asked when it is there again, and gets what is new" \
+    has "its line lost, and there again: asked yes, item yes" "its line lost with stream management, and there again: asked yes, item yes"
+
+# The gateway's HTTPS: make env WITH_TACKYGRAM=1, the certificate's copy, a
 # stand-in on the port
-make_env TACKYGRAM=1 TACKYGRAM_IMAGE=unused IMAGE="$IMAGE"
+make_env WITH_TACKYGRAM=1 TACKYGRAM_IMAGE=unused IMAGE="$IMAGE"
 tgenv() { sed -n "s/^$1=//p" "$state/tackygram/env"; }
-check "make env gives the gateway its HTTPS port, 5444" grep -qx "TACKYGRAM_HTTPS_PORT=5444" "$state/compose.env"
+check "make env gives the gateway its HTTPS port, 5444" grep -qx "TELEGRAM_HTTPS_PORT=5444" "$state/compose.env"
 check "and its listener, certificate, key and links' base" \
     [ "$(tgenv TACKYGRAM_HTTPS_LISTEN) $(tgenv TACKYGRAM_TLS_CERT) $(tgenv TACKYGRAM_TLS_KEY) $(tgenv TACKYGRAM_PROXY_URL)" = \
       ":5444 /run/tls/cert.pem /run/tls/key.pem https://$DOMAIN:5444/tg/" ]

@@ -1,4 +1,4 @@
--- Copyright (C) 2026 Paavel A. SPDX-License-Identifier: MIT
+-- Copyright (c) 2026 Another Foundation MTÜ. SPDX-License-Identifier: MPL-2.0
 -- One storage quota per account over what the server keeps for it, as
 -- anotherim-server's ejabberd has it (ejabberd/modules/mod_account_quota,
 -- its README says why so): PEP (the vCard and the avatar are there),
@@ -6,8 +6,11 @@
 -- what is stored. And another for the files it sent, on an upload service
 -- that names this module too (uploads.lib.lua).
 --
--- * Every hour an account past account_quota (134217728, 128 MiB) loses its
---   oldest archived messages until it is within it; nothing else is deleted.
+-- * Every hour an account whose archive is past account_quota (134217728,
+--   128 MiB) loses its oldest archived messages until the archive is within it,
+--   and the same for what waits in the offline store and is not archived. Each
+--   is held to the limit by itself: no history goes to make room for anything
+--   else. Nothing else is deleted.
 -- * A PEP publish that would take what cannot be trimmed (PEP and private
 --   storage) past it is refused, resource-constraint, unless it does not
 --   grow the account.
@@ -20,11 +23,14 @@
 -- anotherim-server's servers have:
 --
 --   prosodyctl shell quota get ann@<domain>
---   prosodyctl shell quota set ann@<domain> uploads 5G
+--   prosodyctl shell quota set ann@<domain> files 5G
 --   prosodyctl shell quota set ann@<domain> messages 64M yes
---   prosodyctl shell quota reset ann@<domain> uploads
+--   prosodyctl shell quota reset ann@<domain> files        (all: both)
 --   prosodyctl shell quota list <domain>
 --   prosodyctl shell quota files ann@<domain> [DAYS [yes]]
+--
+-- `uploads` is what `files` was called in 202612.1 and .2, and is in the
+-- storage still: understood, and beside it in the JSON, until 2027.02.
 --
 -- The last word yes: a limit on messages below what is there, which deletes
 -- the oldest within the hour, is set; the files older than DAYS are deleted
@@ -85,6 +91,18 @@ function limit(what, user)
 	local own, err = own_limits(user);
 	if err then module:log("warn", "The limits of %s@%s cannot be read, the default holds: %s", user, host, err) end
 	return own and own[what] or defaults[what];
+end
+
+-- for the upload service (uploads.lib.lua): USER's own limit on files, nil when it
+-- has none, false when that cannot be read; and whether the storage answers for USER
+function own_files(user)
+	local own = own_limits(user);
+	if not own then return false end
+	return own.uploads;
+end
+function answers(user)
+	local stored, err = own_store:get(user);
+	return stored ~= nil or not err;
 end
 
 -- (its limits go with a deleted account, as all in the storage does)
@@ -223,22 +241,26 @@ local function trim(user)
 		return 0, 0;
 	end
 	local u = usage(user);
-	local over, messages, bytes = u and u.total - (own.messages or defaults.messages) or 0, 0, 0;
-	while over > 0 do
-		local page = rows([[SELECT "sort_id", OCTET_LENGTH("value") FROM "prosodyarchive"
-			WHERE "host"=? AND "user"=? AND "store"='archive' ORDER BY "sort_id" LIMIT ]] .. PAGE, host, user);
-		if not page or #page == 0 then break end
-		local last;
-		for _, row in ipairs(page) do
-			last = row[1];
-			over, messages, bytes = over - tonumber(row[2]), messages + 1, bytes + tonumber(row[2]);
-			if over <= 0 then break end
+	if not u then return 0, 0 end
+	local most, messages, bytes = own.messages or defaults.messages, 0, 0;
+	for store, kept_now in pairs { archive = u.mam, offline = u.offline } do
+		local over = kept_now - most;
+		while over > 0 do
+			local page = rows([[SELECT "sort_id", OCTET_LENGTH("value") FROM "prosodyarchive"
+				WHERE "host"=? AND "user"=? AND "store"=? ORDER BY "sort_id" LIMIT ]] .. PAGE, host, user, store);
+			if not page or #page == 0 then break end
+			local last;
+			for _, row in ipairs(page) do
+				last = row[1];
+				over, messages, bytes = over - tonumber(row[2]), messages + 1, bytes + tonumber(row[2]);
+				if over <= 0 then break end
+			end
+			local e = engine();
+			if not e:transaction(function ()
+				e:delete([[DELETE FROM "prosodyarchive" WHERE "host"=? AND "user"=? AND "store"=? AND "sort_id"<=?]],
+					host, user, store, last);
+			end) then break end
 		end
-		local e = engine();
-		if not e:transaction(function ()
-			e:delete([[DELETE FROM "prosodyarchive" WHERE "host"=? AND "user"=? AND "store"='archive' AND "sort_id"<=?]],
-				host, user, last);
-		end) then break end
 	end
 	return messages, bytes;
 end
@@ -252,12 +274,10 @@ local function trim_all()
 		if own and own.messages and own.messages < least then least = own.messages end
 	end
 	if least == unlimited then return 0, 0, 0 end
-	-- the archive and the rest by account, in one pass; who may be over
-	local big = rows([[SELECT "user" FROM (
-		SELECT "user", OCTET_LENGTH("value") AS n FROM "prosodyarchive" WHERE "host"=?
-			AND ("store" IN ('archive', 'offline') OR "store" LIKE 'pep!_%' ESCAPE '!')
-		UNION ALL SELECT "user", OCTET_LENGTH("value") FROM "prosody" WHERE "host"=? AND "store"='private') AS x
-		WHERE "user"<>'' GROUP BY "user" HAVING SUM(n)>?]], host, host, least) or {};
+	-- who may be over
+	local big = rows([[SELECT DISTINCT "user" FROM (SELECT "user", "store" FROM "prosodyarchive" WHERE "host"=?
+		AND "store" IN ('archive', 'offline') AND "user"<>'' GROUP BY "user", "store"
+		HAVING SUM(OCTET_LENGTH("value"))>?) AS x]], host, least) or {};
 	local accounts, messages, bytes = 0, 0, 0;
 	for _, row in ipairs(big) do
 		local m, b = trim(row[1]);
@@ -298,7 +318,7 @@ module:add_item("shell-command", {
 local function uploads()
 	for name, other in pairs(prosody.hosts) do
 		local quota = other.modules and other.modules.account_quota;
-		if name ~= host and quota and quota.accounts_of == host then return quota end
+		if name ~= host and quota and rawget(quota, "accounts_of") == host then return quota end
 	end
 end
 
@@ -346,9 +366,19 @@ local function show(user)
 		rest, err = usage(user);
 		if not rest then return nil, err end
 	end
+	-- with other programs that have files of the account, files is the sum and its parts
+	local most, is_own = limit("uploads", user), own.uploads ~= nil;
+	local others, sum;
+	if files and files.board then others, sum = files.board.others(user .. "@" .. host) end
+	local all = { "limit", most, "own", is_own, "used", bytes + (sum or 0) };
+	if others then
+		all[7], all[8] = "chats", bytes;
+		for _, other in ipairs(others) do all[#all + 1] = other[1]; all[#all + 1] = other[2] end
+	end
 	return object { "account", user .. "@" .. host;
-		"uploads", { "limit", limit("uploads", user), "own", own.uploads ~= nil, "used", bytes };
-		"messages", { "limit", limit("messages", user), "own", own.messages ~= nil, "used", rest.total } };
+		"files", all;
+		"messages", { "limit", limit("messages", user), "own", own.messages ~= nil, "used", rest.total };
+		"uploads", { "limit", most, "own", is_own, "used", bytes } };
 end
 
 -- BYTES may be WHAT's limit: one on messages below what is there deletes
@@ -356,9 +386,16 @@ local function confirmed(user, what, bytes, word)
 	if what ~= "messages" or word == "yes" or bytes == unlimited or not measured then return true end
 	local u, err = usage(user);
 	if not u then return nil, err end
-	if u.total <= bytes then return true end
+	local most = math.max(u.mam, u.offline);
+	if most <= bytes then return true end
 	return nil, ("%s@%s keeps %s, and a limit of %s DELETES the oldest messages past it within the hour, for good."
-		.. " Nothing is changed; to do it, end the command with yes (quota.sh: --yes)"):format(user, host, human(u.total), human(bytes));
+		.. " Nothing is changed; to do it, end the command with yes (quota.sh: --yes)"):format(user, host, human(most), human(bytes));
+end
+
+-- other programs that keep its files are told its limit
+local function told(user)
+	local files = uploads();
+	if files then files.told(user .. "@" .. host) end
 end
 
 local function changed(user, what, bytes, limit_then, word)
@@ -366,6 +403,7 @@ local function changed(user, what, bytes, limit_then, word)
 	if not ok then return nil, err end
 	ok, err = set_own(user, what, bytes);
 	if not ok then return nil, err or "the limit cannot be written" end
+	told(user);
 	return show(user);
 end
 
@@ -386,40 +424,69 @@ local function command(name, desc, args, f, gone_too)
 	});
 end
 local WHAT, WORD = { name = "what"; type = "string" }, { name = "yes"; type = "string"; optional = true };
-local function known(what) return defaults[what] and true or nil, ("`uploads` or `messages`, not `%s`"):format(tostring(what)) end
+-- the storage's word for WHAT
+local function known(what)
+	if what == "files" then return "uploads" end
+	return defaults[what] and what or nil, ("`files` or `messages`, not `%s`"):format(tostring(what));
+end
 
 command("get", "An account's limits and what it uses, as JSON", {}, show);
-command("set", "Give an account a limit of its own: uploads or messages, a size (5G) or unlimited",
+command("set", "Give an account a limit of its own: files or messages, a size (5G) or unlimited",
 	{ WHAT, { name = "limit"; type = "string" }, WORD }, function (user, what, text, word)
-		local ok, err = known(what);
-		if not ok then return nil, err end
-		local bytes;
+		local err, bytes;
+		what, err = known(what);
+		if not what then return nil, err end
 		bytes, err = parse(what, text);
 		if not bytes then return nil, err end
 		return changed(user, what, bytes, bytes, word);
 	end);
-command("reset", "Give an account the default limit again: uploads or messages", { WHAT, WORD }, function (user, what, word)
-	local ok, err = known(what);
-	if not ok then return nil, err end
+command("reset", "Give an account the default limit again: files, messages or all", { WHAT, WORD }, function (user, what, word)
+	local ok, err;
+	if what == "all" then   -- one refused for the messages changes nothing
+		ok, err = confirmed(user, "messages", defaults.messages, word);
+		if ok then ok, err = set_own(user, "uploads", nil) end
+		if not ok then return nil, err or "the limit cannot be written" end
+		what = "messages";
+	end
+	what, err = known(what);
+	if not what then return nil, err end
 	return changed(user, what, nil, defaults[what], word);
 end);
-command("files", "An account's uploaded files by age; with DAYS those older, deleted with yes",
-	{ { name = "days"; type = "string"; optional = true }, WORD }, function (user, days, word)
-		local files, address = uploads(), user .. "@" .. host;
-		if not files then return nil, "There is no upload service on " .. host .. " with account_quota in its modules_enabled" end
-		if not days then
-			local ages, err = files.ages(address);
-			if not ages then return nil, err end
-			local list = {};
-			for i, age in ipairs(ages) do list[i] = object { "older_than_days", age[1], "files", age[2], "bytes", age[3] } end
-			return object { "account", address, "files", { list = list } };
-		end
-		local n = tostring(days):match("^[1-9]%d?%d?%d?%d?$");
-		if not n then return nil, ("a number of days, 1 or more, not `%s`"):format(tostring(days)) end
-		local count, bytes = files.older(address, tonumber(n), word == "yes");
-		if not count then return nil, bytes end
-		return object { "account", address, "older_than_days", tonumber(n), "files", count, "bytes", bytes, "deleted", word == "yes" };
-	end, true);   -- (the files of an account that is gone stay)
+-- of an ADDRESS, or nobody's; LEAST: the days that may be asked for
+local function its_files(address, least, days, word)
+	local files = uploads();
+	if not files then return nil, "There is no upload service on " .. host .. " with account_quota in its modules_enabled" end
+	local account = address or unlimited;   -- (null)
+	address = address or files.NOBODY;
+	if not days then
+		local ages, err = files.ages(address);
+		if not ages then return nil, err end
+		local list = {};
+		for i, age in ipairs(ages) do list[i] = object { "older_than_days", age[1], "files", age[2], "bytes", age[3] } end
+		return object { "account", account, "files", { list = list } };
+	end
+	local n = tostring(days):match("^%d%d?%d?%d?%d?$");
+	if not n or tonumber(n) < least then return nil, ("a number of days, %d or more, not `%s`"):format(least, tostring(days)) end
+	local count, bytes = files.older(address, tonumber(n), word == "yes");
+	if not count then return nil, bytes end
+	return object { "account", account, "older_than_days", tonumber(n), "files", count, "bytes", bytes, "deleted", word == "yes" };
+end
+local DAYS = { name = "days"; type = "string"; optional = true };
+command("files", "An account's uploaded files by age; with DAYS those older, deleted with yes; a deleted one's too, 0 for all, until its name is freed",
+	{ DAYS, WORD }, function (user, ...)
+		return its_files(user .. "@" .. host, usermanager.user_exists(user, host) and 1 or 0, ...);
+	end, true);
+module:add_item("shell-command", {
+	section = "quota"; section_desc = "Storage quota of the accounts";
+	name = "nobodys_files"; desc = "The same for files whose account's name was freed";
+	args = { { name = "host"; type = "string" }, DAYS, WORD }; host_selector = "host";
+	handler = function (self, _, ...)
+		local text, err = its_files(nil, 1, ...);
+		if not text then return nil, err end
+		self.session.print(text);
+		return true, "done";
+	end;
+});
 module:add_item("shell-command", {
 	section = "quota"; section_desc = "Storage quota of the accounts";
 	name = "list"; desc = "The accounts with limits of their own, and the gateways' files, as JSON";
@@ -432,8 +499,9 @@ module:add_item("shell-command", {
 			local own, err = own_limits(user);
 			if not own then return nil, err end
 			local members = { "account", user .. "@" .. host };
-			for _, what in ipairs { "uploads", "messages" } do
-				if own[what] then members[#members + 1] = what; members[#members + 1] = own[what] end
+			for _, word in ipairs { "files", "messages", "uploads" } do
+				local limit = own[known(word)];
+				if limit then members[#members + 1] = word; members[#members + 1] = limit end
 			end
 			accounts[i] = object(members);
 		end

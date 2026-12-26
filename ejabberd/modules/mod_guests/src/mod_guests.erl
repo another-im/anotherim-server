@@ -52,6 +52,9 @@
 %%%   The users are found in mod_last's store (every session leaves its
 %%%   row there) and, on Mnesia, in the roster, private storage and
 %%%   vCard tables too.
+%%%
+%%% Copyright (c) 2026 Another Foundation MTÜ
+%%% SPDX-License-Identifier: MPL-2.0
 -module(mod_guests).
 -behaviour(gen_mod).
 -behaviour(gen_server).

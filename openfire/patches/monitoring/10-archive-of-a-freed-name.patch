@@ -1,0 +1,184 @@
+Subject: the archive of a freed name begins when the name was freed
+Why: a message of two people is one row and stays for the other when one of them is deleted; who has the name next is not to see it
+Upstream: not for upstream: it reads a table of our plugin
+Applies-to: Monitoring 2.8.1
+
+Have the archive of a name that had another owner begin when it was made available
+
+A message between two users is stored once, and is part of the archive of both.
+It remains when one of them is deleted. The plugin 'anotherim' keeps the names
+of deleted users from being used, until an administrator makes one available.
+It then writes down when it did. Who has the name since is not given messages
+from before that moment. Nothing changes for any other user.
+
+diff --git a/src/java/com/reucon/openfire/plugin/archive/impl/JdbcPersistenceManager.java b/src/java/com/reucon/openfire/plugin/archive/impl/JdbcPersistenceManager.java
+index 78df815..5098b07 100644
+--- a/src/java/com/reucon/openfire/plugin/archive/impl/JdbcPersistenceManager.java
++++ b/src/java/com/reucon/openfire/plugin/archive/impl/JdbcPersistenceManager.java
+@@ -71,6 +71,45 @@ public class JdbcPersistenceManager implements PersistenceManager {
+             + "INNER JOIN ofMessageArchive ON ofConParticipant.conversationID = ofMessageArchive.conversationID "
+             + "WHERE ofConversation.conversationID = ? ORDER BY ofConversation.startDate";
+ 
++    /**
++     * The moment since when an address belongs to the user that has it now, if it was that of another user before.
++     *
++     * The table is that of the plugin 'anotherim', which writes to it when the name of a deleted user is made available.
++     *
++     * @param owner The address of a user.
++     * @return A date, or null when the address did not have another owner.
++     * @throws DataRetrievalException when that can not be determined: the archive is not to be given then.
++     */
++    static Date getArchiveStart(final JID owner) throws DataRetrievalException {
++        if (DbConnectionManager.getDatabaseType() != DbConnectionManager.DatabaseType.postgresql) {
++            return null;
++        }
++        Connection con = null;
++        PreparedStatement pstmt = null;
++        ResultSet rs = null;
++        try {
++            con = DbConnectionManager.getConnection();
++            pstmt = con.prepareStatement("SELECT to_regclass('anotherim_archive_start') IS NOT NULL");
++            rs = pstmt.executeQuery();
++            if (!rs.next() || !rs.getBoolean(1)) {
++                return null;
++            }
++            DbConnectionManager.fastcloseStmt(rs, pstmt);
++            pstmt = con.prepareStatement("SELECT starts_at FROM anotherim_archive_start WHERE jid = ?");
++            pstmt.setString(1, owner.toBareJID());
++            rs = pstmt.executeQuery();
++            return rs.next() ? new Date(rs.getLong(1)) : null;
++        } catch (SQLException e) {
++            throw new DataRetrievalException("Unable to determine since when the archive belongs to its present owner.", e);
++        } finally {
++            DbConnectionManager.closeConnection(rs, pstmt, con);
++        }
++    }
++
++    static Date latest(final Date date, final Date other) {
++        return other == null || other.before(date) ? date : other;
++    }
++
+     public Date getAuditedStartDate(Date startDate) {
+         Duration maxRetrievable = ConversationManager.MAX_RETRIEVABLE.getValue();
+         Date result = startDate;
+@@ -295,6 +334,9 @@ public class JdbcPersistenceManager implements PersistenceManager {
+         // Limit history, if so configured.
+         startDate = getAuditedStartDate(startDate);
+ 
++        // The address of the owner can have been that of another user, that was deleted.
++        startDate = latest(startDate, getArchiveStart(owner));
++
+         final Long after;
+         final Long before;
+         // TODO re-enable search-by-index.
+diff --git a/src/test/java/com/reucon/openfire/plugin/archive/impl/ArchiveStartTest.java b/src/test/java/com/reucon/openfire/plugin/archive/impl/ArchiveStartTest.java
+new file mode 100644
+index 0000000..0cc26b8
+--- /dev/null
++++ b/src/test/java/com/reucon/openfire/plugin/archive/impl/ArchiveStartTest.java
+@@ -0,0 +1,105 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package com.reucon.openfire.plugin.archive.impl;
++
++import org.jivesoftware.database.DbConnectionManager;
++import org.junit.Test;
++import org.mockito.MockedStatic;
++import org.xmpp.packet.JID;
++
++import java.sql.Connection;
++import java.sql.PreparedStatement;
++import java.sql.ResultSet;
++import java.sql.SQLException;
++import java.util.Date;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertNull;
++import static org.junit.Assert.assertThrows;
++import static org.mockito.ArgumentMatchers.contains;
++import static org.mockito.Mockito.mock;
++import static org.mockito.Mockito.mockStatic;
++import static org.mockito.Mockito.verify;
++import static org.mockito.Mockito.when;
++
++/**
++ * Unit tests that verify from which moment on the message archive of a user is available to that user.
++ */
++public class ArchiveStartTest
++{
++    private static final JID JANE = new JID("jane@example.com/phone");
++
++    private static Date start(final DbConnectionManager.DatabaseType type, final boolean table, final Long value) throws Exception
++    {
++        final Connection connection = mock(Connection.class);
++        final PreparedStatement exists = mock(PreparedStatement.class);
++        final PreparedStatement select = mock(PreparedStatement.class);
++        final ResultSet existsResult = mock(ResultSet.class);
++        final ResultSet selectResult = mock(ResultSet.class);
++        when(connection.prepareStatement(contains("to_regclass"))).thenReturn(exists);
++        when(connection.prepareStatement(contains("starts_at"))).thenReturn(select);
++        when(exists.executeQuery()).thenReturn(existsResult);
++        when(select.executeQuery()).thenReturn(selectResult);
++        when(existsResult.next()).thenReturn(true);
++        when(existsResult.getBoolean(1)).thenReturn(table);
++        when(selectResult.next()).thenReturn(value != null);
++        when(selectResult.getLong(1)).thenReturn(value == null ? 0 : value);
++        try (final MockedStatic<DbConnectionManager> database = mockStatic(DbConnectionManager.class)) {
++            database.when(DbConnectionManager::getDatabaseType).thenReturn(type);
++            database.when(DbConnectionManager::getConnection).thenReturn(connection);
++            final Date result = JdbcPersistenceManager.getArchiveStart(JANE);
++            if (value != null) {
++                verify(select).setString(1, "jane@example.com");
++            }
++            return result;
++        }
++    }
++
++    @Test
++    public void testAddressThatWasAnothers() throws Exception
++    {
++        assertEquals(new Date(5000), start(DbConnectionManager.DatabaseType.postgresql, true, 5000L));
++    }
++
++    @Test
++    public void testAnyOtherAddress() throws Exception
++    {
++        assertNull(start(DbConnectionManager.DatabaseType.postgresql, true, null));
++        assertNull(start(DbConnectionManager.DatabaseType.postgresql, false, null));
++        assertNull(start(DbConnectionManager.DatabaseType.hsqldb, true, null));
++    }
++
++    /**
++     * Asserts that the archive is not given when it is not known whose it is.
++     */
++    @Test
++    public void testFailure() throws Exception
++    {
++        try (final MockedStatic<DbConnectionManager> database = mockStatic(DbConnectionManager.class)) {
++            database.when(DbConnectionManager::getDatabaseType).thenReturn(DbConnectionManager.DatabaseType.postgresql);
++            database.when(DbConnectionManager::getConnection).thenThrow(new SQLException());
++            assertThrows(DataRetrievalException.class, () -> JdbcPersistenceManager.getArchiveStart(JANE));
++        }
++    }
++
++    @Test
++    public void testLatest() throws Exception
++    {
++        assertEquals(new Date(5000), JdbcPersistenceManager.latest(new Date(0), new Date(5000)));
++        assertEquals(new Date(9000), JdbcPersistenceManager.latest(new Date(9000), new Date(5000)));
++        assertEquals(new Date(0), JdbcPersistenceManager.latest(new Date(0), null));
++    }
++}

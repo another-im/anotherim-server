@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Guests: anonymous logins on the domain itself (ROOMS=mux), end to end on the
+# Guests: anonymous logins on the domain itself (GUESTS_ENABLED=1), end to end on the
 # image with the environment `make env` writes, a real client and the
 # group rooms' component (MUX_IMAGE), whose rooms they are for.
 #
 #   tests/guests.sh [IMAGE]      `make test-guests`; IMAGE defaults to the Makefile's
 #
-# Checked: make env ROOMS=mux gives ejabberd the auth methods sql and
+# Checked: make env GUESTS_ENABLED=1 gives ejabberd the auth methods sql and
 # anonymous, make env without it sql alone, and a server run so offers no
 # ANONYMOUS. With it: ANONYMOUS offered beside SCRAM with the proof of work
-# (https://ns.another.im/pow/0, 1 digit: POW_DIFFICULTY=1's); a
+# (https://ns.another.im/pow/0, 1 digit: CAPTCHA_DIFFICULTY=1's); a
 # login with no answer or a wrong one refused not-authorized "proof of work
 # required", with the answer accepted; a guest gets a random user on the
 # domain, ejabberd's own random name, digits alone, 16 or more (the ACL
@@ -45,7 +45,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 IMAGE=${1:-${IMAGE:-localhost/anotherim-server:ejabberd}}
-MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4.0-rc2}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc3}
 DOMAIN=guests.test
 IP=192.0.2.9
 NAME=anotherim-server-guests-test-$$
@@ -98,7 +98,10 @@ out=$(client guest localhost 5223 $DOMAIN "ann@$DOMAIN" "lobby@conference.$DOMAI
 check "and the server offers no ANONYMOUS" grep -q "no ANONYMOUS (SASL1 SCRAM-SHA-1 " <<<"$out"
 
 menv ROOMS=mux
-check "make env ROOMS=mux: the accounts and anonymous logins" \
+check "make env ROOMS=mux: the accounts alone, and no web app for guests" \
+    eval 'grep -qxF "EJABBERD_MACRO_AUTH_METHOD=sql" "$state/settings.env" && grep -qx "MUX_WEB=" "$state/mux/env"'
+menv GUESTS_ENABLED=1
+check "make env GUESTS_ENABLED=1: the accounts and anonymous logins" \
     grep -qxF "EJABBERD_MACRO_AUTH_METHOD=[sql, anonymous]" "$state/settings.env"
 check "and the group rooms' guests' web app for mux -web (MUX_WEB)" \
     grep -qxF "MUX_WEB=https://web.$DOMAIN/" "$state/mux/env"
@@ -108,7 +111,7 @@ ctl register bob "$DOMAIN" secret-bob >/dev/null
 # -turn off: ejabberd's TURN has 3478 in this network namespace
 # a tmpfs for its store: the image's own volume is /var/lib/mux, and a
 # directory it cannot make is a usage error
-"$ENGINE" run -d --name "$NAME-mux" --network "container:$NAME" --env-file "$state/mux/env" \
+"$ENGINE" run -d --log-driver "$RIG_LOG" --name "$NAME-mux" --network "container:$NAME" --env-file "$state/mux/env" \
     --tmpfs /var/lib/mux:rw,mode=1777 "$MUX_IMAGE" -data /var/lib/mux -turn off >/dev/null
 joined() { "$ENGINE" logs "$NAME-mux" 2>&1 | grep "connected as conference.$DOMAIN" >/dev/null; }
 wait_for 30 joined || true
@@ -184,6 +187,12 @@ check "and no FAST nor SCRAM upgrade" eval 'has "fast offered: no" && has "upgra
 check "with the proof, a guest (16 or more digits) logs in and binds inline (Bind 2)" \
     eval 'has "anonymous2: accepted" && grep -qxE "guest: [0-9]{16,}@$DOMAIN/.+" <<<"$out" && has "bind2: bound" && has "roster: result"'
 check "it asked for a FAST token and a SCRAM upgrade and got neither" has "token: none"
+# the same over the WebSocket, where SASL2 is offered too
+out=$(client anon2 wss:/websocket@localhost 5443 $DOMAIN nopow 2>&1 || true)
+check "over the WebSocket: refused without the proof of work" \
+    has "anonymous2: refused not-authorized (proof of work required)"
+out=$(client anon2 wss:/websocket@localhost 5443 $DOMAIN pow 2>&1 || true)
+check "with it a guest gets in, without a token" has "pow offered: yes" "fast offered: no" "anonymous2: accepted" "token: none"
 client guest localhost 5223 $DOMAIN "ann@$DOMAIN" "lobby@conference.$DOMAIN" - 2 sasl2 >"$work/guest2.out" 2>&1 || true
 out=$(cat "$work/guest2.out")
 guest2=$(sed -n "s/^ready \([^@]*\)@$DOMAIN\$/\1/p" <<<"$out")
@@ -219,11 +228,12 @@ wait "$crash_pid" 2>/dev/null || true
 "$ENGINE" start "$NAME" >/dev/null
 wait_for 60 ctl status >/dev/null 2>&1 || true
 for _ in $(seq 30); do
-    "$ENGINE" logs "$NAME" 2>&1 | grep -q "Removed [0-9]* guests of $DOMAIN" && break
+    "$ENGINE" logs "$NAME" 2>&1 | grep "Removed [0-9]* guests of $DOMAIN" >/dev/null && break
     sleep 1
 done
 check "a guest killed with its server leaves rows ($before)" eval 'grep -qw rosterusers <<<"$before"'
-check "the next start sweeps them" eval '"$ENGINE" logs "$NAME" 2>&1 | grep -q "Removed 1 guests of $DOMAIN that a stop or crash left behind" && [ -z "$(rows "$crashed")" ]'
+check "the next start sweeps them" eval '"$ENGINE" logs "$NAME" 2>&1 | grep "Removed 1 guests of $DOMAIN that a stop or crash left behind" >/dev/null && [ -z "$(rows "$crashed")" ]'
+echo "      $("$ENGINE" logs "$NAME" 2>&1 | grep -o "Removed [0-9]* guests.*" | xargs); rows of the guest left: $(rows "$crashed")"
 check "and keeps the accounts" eval 'ctl check_account ann "$DOMAIN"'
 
 out=$(client login localhost 5223 "bob@$DOMAIN" secret-bob new-secret-bob 2>&1 || true)

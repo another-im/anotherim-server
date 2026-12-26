@@ -1,0 +1,21 @@
+# The ejabberd invite_no_wait_tests starts: one account an address in ten
+# minutes, a name and a password without a CAPTCHA, and invitations.
+hosts:
+  - example.com
+loglevel: warning
+default_db: mnesia
+listen: []
+registration_timeout: 10 minutes
+acl:
+  local:
+    user_regexp: ""
+  admin:
+    user: wait-boss@example.com
+access_rules:
+  invite:
+    allow: local
+modules:
+  mod_adhoc: {}
+  mod_register: {}
+  mod_invites:
+    access_create_account: invite

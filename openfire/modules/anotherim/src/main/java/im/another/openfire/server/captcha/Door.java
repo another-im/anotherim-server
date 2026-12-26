@@ -1,14 +1,13 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.captcha;
 
 import im.another.openfire.server.common.Hashcash;
+import im.another.openfire.server.common.Kicks;
 import org.dom4j.DocumentException;
 import org.dom4j.DocumentHelper;
-import org.dom4j.Element;
-import org.dom4j.QName;
 import org.jivesoftware.openfire.interceptor.PacketInterceptor;
 import org.jivesoftware.openfire.interceptor.PacketRejectedException;
 import org.jivesoftware.openfire.session.Session;
@@ -41,7 +40,6 @@ final class Door implements PacketInterceptor {
     static final String FAILED = "The CAPTCHA verification has failed";
     /** The longest join that is held, in characters of XML. */
     static final int MAX_JOIN = 4096;
-    private static final String MUC_USER = "http://jabber.org/protocol/muc#user";
     private static final Logger Log = LoggerFactory.getLogger(Door.class);
 
     private final Challenges challenges;
@@ -100,7 +98,7 @@ final class Door implements PacketInterceptor {
     private void look(Presence presence, Session session) throws PacketRejectedException {
         JID room = presence.getTo();
         JID user = presence.getFrom();
-        if (presence.getType() == Presence.Type.unavailable && chosen.contains(user.toBareJID()) && kicked(presence)) {
+        if (presence.getType() == Presence.Type.unavailable && chosen.contains(user.toBareJID()) && Kicks.isKick(presence)) {
             passes.kicked(user.toBareJID(), room.toBareJID(), clock.getAsLong()); // the other way round: the room writes
             return;
         }
@@ -125,22 +123,6 @@ final class Door implements PacketInterceptor {
             }
             default -> { }
         }
-    }
-
-    /** The room tells an occupant that somebody put him out. */
-    private static boolean kicked(Presence presence) {
-        Element x = presence.getElement().element(QName.get("x", MUC_USER));
-        Element item = x == null ? null : x.element("item");
-        if (item == null || item.element("actor") == null) {
-            return false; // Openfire puts out who no longer answers with the same code, and names nobody
-        }
-        boolean self = false;
-        boolean put = false;
-        for (Element status : x.elements("status")) {
-            self |= "110".equals(status.attributeValue("code"));
-            put |= "307".equals(status.attributeValue("code")) || "301".equals(status.attributeValue("code"));
-        }
-        return self && put;
     }
 
     private void refuse(Presence presence, Session session, PacketError.Condition condition, String text) throws PacketRejectedException {

@@ -1,4 +1,4 @@
-# The Telegram gateway (TACKYGRAM=1) with SERVER=prosody:
+# The Telegram gateway (WITH_TACKYGRAM=yes) with SERVER=prosody:
 # compose.tackygram.yaml's services, reaching Prosody.
 services:
   tackygram:

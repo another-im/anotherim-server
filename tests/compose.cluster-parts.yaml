@@ -34,6 +34,42 @@ services:
     cpus: 0.25
     mem_limit: 512m
     restart: unless-stopped
+  # the mail side: the gateway to any node, the mail server asking any node
+  # about a password. (On separate hosts it asks its own node by another name:
+  # compose.deltagram-cluster.yaml.)
+  mailhost:
+    image: ${MAILHOST_IMAGE:-localhost/none}
+    profiles: [mail]
+    env_file:
+      - path: ${STATE:?}/mailhost/env
+        required: false
+    environment: {XMPP_SERVER: "${PART_HOST:-nodes}:5222", XMPP_CA: /etc/mailhost/tls/fullchain.pem}
+    volumes:
+      - mail-run:/run/deltagram
+      - mailboxes:/srv/mail
+      - ${STATE:?}/mail-tls:/etc/mailhost/tls:ro,z
+    cpus: 0.5
+    mem_limit: 1g
+  deltagram:
+    image: ${DELTAGRAM_IMAGE:-localhost/none}
+    profiles: [mail]
+    depends_on: [mailhost]
+    command: ["-data", "/var/lib/deltagram", "-host", "${PART_HOST:-nodes}", "-port", "5351", "-engine-args", "-hostname mail.${DOMAIN:-parts3.test}"]
+    env_file:
+      - path: ${STATE:?}/deltagram/env
+        required: false
+    environment: {CREDENTIALS_DIRECTORY: /run/credentials}
+    volumes:
+      - mail-run:/run/deltagram
+      - deltagram:/var/lib/deltagram
+      - ${STATE:?}/deltagram/key:/run/credentials/gateway-key:ro,Z
+      - ${STATE:?}/deltagram/dkim.pem:/run/credentials/dkim-key:ro,Z
+    cpus: 0.25
+    mem_limit: 768m
+    restart: unless-stopped
 volumes:
   mux:
   tackygram:
+  mail-run:
+  mailboxes:
+  deltagram:

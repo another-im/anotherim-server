@@ -217,6 +217,19 @@ def register(domain, user):
     say(got == "result", "with the proof the account is made", got)
     got = reg_send(other, x, user + "2")
     say(got.startswith("not-allowed"), "one proof is good for one account", got)
+    first = stream(domain)      # as Dino 0.5 does
+    _, x = reg_form(first)
+    first.close()
+    time.sleep(1)
+    got = reg_send(stream(domain), x, user + "3")
+    say(got == "result", "the form taken on one stream, which is closed, and answered on another", got)
+    got = reg_send(stream(domain), x, user + "4")
+    say(got == "not-allowed: " + FAILED, "once", got)
+    first = stream(domain)
+    _, x = reg_form(first)
+    reg_send(stream(domain), x, user + "5", "nonsense")
+    got = reg_send(first, x, user + "5")
+    say(got == "not-allowed: " + FAILED, "and a wrong answer there uses it up for the first stream too", got)
 
 
 def rooms(domain, owner, one, two, three):

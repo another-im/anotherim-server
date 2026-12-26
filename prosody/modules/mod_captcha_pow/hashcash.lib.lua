@@ -1,6 +1,6 @@
--- Copyright (C) 2026 Paavel A. SPDX-License-Identifier: MIT
+-- Copyright (c) 2026 Another Foundation MTÜ. SPDX-License-Identifier: MPL-2.0
 -- The proof of work of registrations, rooms and guests (mod_captcha_pow,
--- mod_register_pow, mod_muc_captcha, mod_guests), ejabberd's captcha_pow: a
+-- mod_registration, mod_muc_captcha, mod_guests), ejabberd's captcha_pow: a
 -- text that begins with PREFIX, is at most 256 bytes, and whose SHA-256 in
 -- lowercase hex ends with LABEL, some random hex digits.
 local hashes = require "prosody.util.hashes";

@@ -1,0 +1,5 @@
+# compose.nextcloud.yaml's for SERVER=ejabberd: nothing published
+services:
+  ejabberd:
+    cpus: 0.3
+    ports: !reset []

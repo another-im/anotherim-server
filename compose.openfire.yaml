@@ -2,7 +2,7 @@
 # TURN server beside it, as compose.yaml is with ejabberd (which has its own
 # TURN). One compose project per domain, its variables in
 # state/<domain>/compose.env (make env writes it). CERTS_FROM is
-# state/<domain>/certs, or the volume acme with CERTS=acme
+# state/<domain>/certs, or the volume acme with TLS_CERTS=acme
 # (compose.openfire-acme.yaml).
 services:
   # Every service has a network of its own and finds the server by its name,
@@ -23,14 +23,15 @@ services:
       - "5443:5443"                   # the WebSocket, BOSH
       # XEP-0363 uploads, plain HTTP for the host's TLS proxy alone, which is
       # https://upload.<domain>/ (UPLOAD_URL; docs/uploads.md)
-      - "127.0.0.1:${UPLOAD_PORT:-5445}:5445"
+      # (with UPLOAD_STORE=s3 that port is components/s3uploads', and this one any that is free)
+      - "127.0.0.1:${UPLOAD_SERVER_PORT-${UPLOAD_PORT:-5445}}:5445"
     volumes:
       - openfire:/var/lib/openfire    # the uploaded files
       - ${CERTS_FROM:?}:/certs:ro,z
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     ulimits:
-      nofile: {soft: "${NOFILE:-524288}", hard: "${NOFILE:-524288}"}
+      nofile: {soft: "${SERVER_NOFILE:-524288}", hard: "${SERVER_NOFILE:-524288}"}
     # past the ten seconds' default: Openfire writes to the database what it
     # still holds in memory
     stop_grace_period: 30s

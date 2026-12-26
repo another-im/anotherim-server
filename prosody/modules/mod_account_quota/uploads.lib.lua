@@ -1,4 +1,4 @@
--- Copyright (C) 2026 Paavel A. SPDX-License-Identifier: MIT
+-- Copyright (c) 2026 Another Foundation MTÜ. SPDX-License-Identifier: MPL-2.0
 -- mod_account_quota on an upload service (a Component of Prosody's
 -- http_file_share, with account_quota in its modules_enabled): what each
 -- uploader has stored there, and a slot past the account's limit refused.
@@ -18,6 +18,9 @@
 -- account keeps Prosody from its other work. Prosody does one thing at a
 -- time, so two slots asked at once are given one after the other.
 --
+-- Where other programs keep files of the accounts too (Nextcloud), what they
+-- have counts with it, and they are told what is here: board.lib.lua.
+--
 -- Who uploaded a file deletes it, from any of their clients, by an IQ with
 -- its URL, as proposed for XEP-0363 in https://github.com/xsf/xeps/pull/1584
 -- (open: the text may still change), if upload_delete is true (off unless set).
@@ -27,6 +30,7 @@ local jid = require "prosody.util.jid";
 local st = require "prosody.util.stanza";
 local urldecode = require "prosody.util.http".urldecode;
 local lfs = require "lfs";
+local user_exists = require "prosody.core.usermanager".user_exists;
 local async = require "prosody.util.async";
 local ENOENT = require "prosody.util.pposix".ENOENT;
 local human = module:require "human";
@@ -43,6 +47,12 @@ accounts_of = parent;   -- for the module on that host, which shows and changes 
 local size_limit = module:get_option_integer("http_file_share_size_limit", 10 * 1024 * 1024, 0);
 local store = module:open_store("uploads", "archive");
 local known = require "prosody.util.cache".new(10000);   -- [jid]: what look() returns
+board = module:require "board"(module:get_option_string("quota_board", "/board"), module:get_option_integer("quota_board_most"))
+	or false;   -- no other program (nil would be no name of the module's, and Prosody warns of each look at one)
+local tell, tell_now;
+local function accounts()
+	return prosody.hosts[parent] and prosody.hosts[parent].modules.account_quota;
+end
 local clock = require "prosody.util.time".monotonic;
 
 local function path(slot)
@@ -187,8 +197,57 @@ local function remove(uploader, slots)
 	end
 	local ok, why = drop(over);
 	if not ok then module:log("error", "Files are deleted, their entries are not: %s", why) end
+	if have then if board and board.others(uploader) and accounts() then tell_now(uploader, have) end else tell(uploader) end
 	return gone;
 end
+
+-- A deleted account's files stay, for they are in other people's chats. While
+-- its name is shut they are under it, and the operator can delete them. Before
+-- somebody else may have the name they lose their owner: whoever is given it
+-- does not have them in their quota, nor may they delete them. They count for
+-- nobody and are listed under NOBODY, an address no account can have. An
+-- upload still under way too.
+NOBODY = "null";
+local SQL = [[UPDATE "prosodyarchive" SET "with"=? WHERE "host"=? AND "user"='' AND "store"='uploads' AND "with"=?]];
+local function disown(uploader)
+	local files, slots = 0, {};
+	local iter, err = store:find(nil, { with = uploader });
+	if not iter then return nil, tostring(err or "the store does not answer") end
+	for slot in iter do
+		slots[#slots + 1] = slot;
+		if type(there(path(slot))) == "table" then files = files + 1 end
+	end
+	known:set(uploader, nil);
+	known:set(NOBODY, nil);
+	if not slots[1] then return 0 end
+	-- all in one, where the storage is SQL: one by one each would wait for the disk
+	for _, engine in pairs(module:shared("/*/sql/connections")) do
+		local ok, why = engine:transaction(function () return engine:update(SQL, NOBODY, module.host, uploader) end);
+		if not ok then return nil, tostring(why) end
+		return files;
+	end
+	for _, slot in ipairs(slots) do
+		local ok, why = store:set(nil, slot, nil, nil, NOBODY);
+		if not ok then return nil, tostring(why) end
+	end
+	return files;
+end
+module:hook_global("user-deleted", function (event)
+	if event.host ~= parent then return end
+	known:set(event.username .. "@" .. event.host, nil);
+	local shut = prosody.hosts[parent] and prosody.hosts[parent].modules.tombstones;
+	if shut and shut.has_tombstone(event.username) then return end   -- else anybody may have the name now
+	local n, err = disown(event.username .. "@" .. event.host);
+	if not n then module:log("error", "The files of %s@%s, a deleted account, still have it as their owner: %s", event.username, event.host, err);
+	elseif n > 0 then module:log("info", "%d files of %s@%s, a deleted account, stay without an owner", n, event.username, event.host) end
+end, -5);   -- the tombstone is written
+-- when its name is freed (mod_tombstones_stored)
+module:hook_global("deleted-name-free", function (event)
+	if event.host ~= parent then return end
+	local n, err = disown(event.username .. "@" .. event.host);
+	if not n then event.failed = err;
+	elseif n > 0 then event.done[#event.done + 1] = ("the %d files it sent stay, and count for nobody"):format(n) end
+end);
 
 -- files, bytes older than DAYS; with DELETE they are gone, entries and all
 function older(uploader, days, delete)
@@ -265,8 +324,72 @@ local function look(uploader, have)
 		full = have and have.full or now, took = have and have.took or clock() - before };
 end
 
+-- the other programs are told what UPLOADER has here, by the files; not all of
+-- them when that took more than a thousandth of the time since the last time
+function tell(uploader)
+	if not (board and board.others(uploader) and accounts()) then return end
+	local user = jid.node(uploader);
+	if user and not user_exists(user, parent) then   -- nothing may be stored for one that is gone
+		if accounts().answers(user) then board.publish(uploader, 0, 0) end
+		return;
+	end
+	local have = known:get(uploader);
+	if have and os.time() - have.full < 1000 * have.took then have = look(uploader, have); else have = look(uploader) end
+	if not have then return end
+	known:set(uploader, have);
+	tell_now(uploader, have);
+end
+function tell_now(uploader, have)
+	board.publish(uploader, have.bytes, accounts().own_files(jid.node(uploader)));
+end
+told = tell;   -- for the module on the accounts' host
+
+if board then
+	-- Whom another program has anew is seen within a minute, and that a slot has
+	-- run out; every hour, and at the start, all are told again: a lost or a wrong number does not last, nor
+	-- does that of an account that is gone. One after the other, with room between
+	-- them for Prosody's other work.
+	local queue, last, busy = {}, -math.huge, false;
+	local deleted = {};   -- addresses, until the name is an account's again: Prosody does not say when one is made
+	local function work()
+		local address = table.remove(queue);
+		if address then
+			local ok, err = pcall(tell, address);
+			if not ok then module:log("error", "What %s has here is not told to the other programs: %s", address, err) end
+			return 0.005;
+		end
+		busy = false;
+	end
+	function look_round()   -- (its name for the tests)
+		if busy then return 60 end
+		local now = os.time();
+		local all = now - last >= FRESH;
+		queue = board.people(parent, all);
+		for address in pairs(deleted) do
+			if user_exists(jid.node(address), parent) then deleted[address] = nil; queue[#queue + 1] = address end
+		end
+		if not all then
+			for uploader, have in known:items() do
+				if have.open > 0 and board.others(uploader) then queue[#queue + 1] = uploader end
+			end
+		end
+		if all then last = now; board.round(now) end
+		if queue[1] then busy = true; module:add_timer(0, work) end
+		return 60;
+	end
+	module:add_timer(1, look_round);
+	module:hook_global("deleted-name-free", function (event)   -- somebody may get it now
+		local address = jid.join(event.username, parent);
+		if event.host == parent and board.others(address) then deleted[address] = true end
+	end, -10);
+	module:hook_global("user-deleted", function (event)
+		local address = jid.join(event.username, parent);
+		if event.host == parent and board.others(address) then deleted[address] = true; board.publish(address, 0, 0) end
+	end, -10);
+end
+
 -- whether a file of SIZE more fits LIMIT, or why not; one that cannot be told does
-local function fits(uploader, size, limit)
+local function fits_here(uploader, size, limit)
 	local function why(have)
 		return have and (have.bytes + size > limit and "full" or have.open >= OPEN and "many");
 	end
@@ -284,6 +407,32 @@ local function fits(uploader, size, limit)
 	return not no, no;
 end
 
+-- ... with what the others have: they are told of the slot first, and looked at
+-- once more then, so that of a slot and an upload elsewhere at the same moment
+-- one at least sees the other
+local function fits(uploader, size, limit)
+	local others, sum = nil, 0;
+	if board then others, sum = board.others(uploader) end
+	local ok, why = fits_here(uploader, size, limit - (sum or 0));
+	local have = known:get(uploader);
+	if ok and others and have then
+		tell_now(uploader, have);
+		others, sum = board.others(uploader);
+		if have.bytes + (sum or 0) > limit then
+			have.bytes, have.open = have.bytes - size, have.open - 1;
+			tell_now(uploader, have);
+			ok, why = false, "full";
+		end
+	end
+	if why ~= "full" then return ok, why end
+	local parts = "";
+	for _, other in ipairs(others or {}) do
+		if other[2] > 0 then parts = parts .. ", " .. (other[1] == "cloud" and "Nextcloud" or other[1]) .. " " .. human(other[2]) end
+	end
+	if parts ~= "" then parts = ": chats " .. human(have.bytes) .. parts end
+	return false, "full", "Your storage for files on this server is full (" .. human(limit) .. parts .. ")";
+end
+
 if module:get_option_string("http_file_share_base_url") then
 	module:log("error", "uploads are not limited: http_file_share_base_url keeps them on another server");
 	return;
@@ -294,8 +443,8 @@ end
 module:hook("iq-get/host/urn:xmpp:http:upload:0:request", function (event)
 	local stanza, origin = event.stanza, event.origin;
 	local user, host = jid.split(stanza.attr.from);
-	local accounts = prosody.hosts[parent] and prosody.hosts[parent].modules.account_quota;
-	local size = tonumber(stanza.tags[1].attr.size);
+	local accounts = accounts();
+	local size = math.tointeger(tonumber(stanza.tags[1].attr.size));   -- ("10.5" is http_file_share's to refuse)
 	if not accounts or host ~= parent or not user or not size or size < 0 or size > size_limit
 		or not module:may("http_file_share:upload", stanza.attr.from) then return end
 	local limit = accounts.limit("uploads", user);
@@ -307,12 +456,11 @@ module:hook("iq-get/host/urn:xmpp:http:upload:0:request", function (event)
 		origin.send(st.error_reply(stanza, "auth", "forbidden", "This account cannot send files on this server"));
 		return true;
 	end
-	local ok, why = fits(jid.join(user, host), size, limit);
+	local ok, why, full = fits(jid.join(user, host), size, limit);
 	if ok then return end
 	module:log("info", "An upload slot of %d bytes for %s@%s refused (%s): %d bytes are its limit", size, user, host, why, limit);
 	origin.send(st.error_reply(stanza, "wait", "resource-constraint", why == "many"
-		and "Too many files are announced and not sent yet, try again in some minutes"
-		or "Your storage for files on this server is full (" .. human(limit) .. ")"));
+		and "Too many files are announced and not sent yet, try again in some minutes" or full));
 	return true;
 end, 10);
 
@@ -351,4 +499,64 @@ if module:get_option_boolean("upload_delete", false) then module:hook("iq-set/ho
 	return true;
 end);
 module:add_feature(DELETE); end
+-- A file whose content went to a store (UPLOAD_STORE=s3, docs/uploads.md) lies
+-- here hollow, zeros but for its first page and a mark behind it: it is never
+-- given out for content, whatever the settings say, on whatever port it is
+-- asked. With upload_downloads = false (the store's program gives the files
+-- out) none is, since one may be made hollow while it is read. HEAD and PUT are
+-- answered as ever. The mark: components/s3uploads/proxy/files.go.
+local PAGE, MARK = 4096, "\0hollow, in S3\0\1";
+local downloads = module:get_option_boolean("upload_downloads", true);
+-- Nor is one with the mark taken in: nobody could be given it.
+-- false: hollow; nil: it cannot be told; a file that is not there is http_file_share's to answer
+function is_content(slot)
+	local name = path(slot);
+	local f = io.open(name, "rb");
+	if not f then return there(name) == nil or nil end
+	local at = f:seek("set", PAGE);
+	local bytes, err = f:read(#MARK);
+	f:close();
+	if at ~= PAGE or err then return nil end
+	return bytes ~= MARK;
+end
+-- Prosody reads 4096 bytes at once and waits about a millisecond in between: 35 s for 100 MiB, with this 5 s. Others
+-- wait a few milliseconds more meanwhile, about 30 (3 before) with twenty uploads at once. For the body of a file alone, once its slot is found good (http_file_share says true
+-- then, and has the rest come); a client's or a guest's own connection stays as it was, and this one is again after it.
+local function read_more(request, answer)
+	local conn = request.conn;
+	if not (conn and conn.set_mode) then return end
+	if answer == true and not request.read_before then
+		request.read_before = conn.read_size or 4096;
+		conn:set_mode(65536);
+	elseif answer ~= true and request.read_before then
+		conn:set_mode(request.read_before);
+		request.read_before = nil;
+	end
+end
+
+local share = module:depends("http_file_share");
+-- before http_file_share's own handler (0) and behind mod_http's, which gives every answer its CORS headers (1)
+for event in pairs(module:depends("http").apps.file_share or {}) do
+	if event:match("^GET .*/%*$") then
+		local base = #event:match("/.+$");
+		module:hook_object_event(require "prosody.net.http.server", event, function (e)
+			if e.request.method == "HEAD" then return end
+			local slot = e.request.path:sub(base):match("^[^/]+");   -- as http_file_share takes it
+			if downloads and (not slot or is_content(slot)) then return end
+			e.response.headers.retry_after = "60";
+			return 503;
+		end, 0.5);
+	elseif event:match("^PUT .*/%*$") then
+		local base = #event:match("/.+$");
+		module:hook_object_event(require "prosody.net.http.server", event, function (e)
+			local at = e.request.path:sub(base);
+			local answer = share.handle_upload(e, at);
+			read_more(e.request, answer);
+			local slot = at:match("^[^/]+");
+			if answer ~= 201 or is_content(slot) ~= false then return answer end
+			os.remove(path(slot));
+			return 403;
+		end, 0.5);
+	end
+end
 module:log("info", "ready: the uploads of %s's accounts are counted", parent);

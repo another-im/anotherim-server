@@ -16,8 +16,8 @@ and encrypted messages that have no body. These messages are now archived, as
 are other messages with the 'store' hint of XEP-0334. Chat states, event
 notifications and other messages without a body are still not archived.
 
-The text index, the conversation viewer and the XEP-0136 collections continue
-to show messages that have a body only.
+The text index and the conversation viewer continue to show messages that
+have a body only, and so do the XEP-0136 collections where these are offered.
 
 diff --git a/src/java/com/reucon/openfire/plugin/archive/impl/JdbcPersistenceManager.java b/src/java/com/reucon/openfire/plugin/archive/impl/JdbcPersistenceManager.java
 index ff48214..9a6afe3 100644

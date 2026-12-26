@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.push;
 
@@ -126,7 +126,7 @@ class SealedWakesOrderTest {
                     ann.decider.stands("ann", e);
                 }
                 if (!isIn || ways.nextBoolean()) {
-                    ann.decider.inRoom("ann", untold.keySet(), e);
+                    ann.decider.arrived("ann", e);
                 }
                 ann.decider.stands("ann", event(stanza(e.bare() + "/ann", ANN, "groupchat", "own" + e.id(), LINE + SIGNED), ann.now()));
                 look();

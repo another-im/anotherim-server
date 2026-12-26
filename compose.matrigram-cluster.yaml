@@ -1,0 +1,14 @@
+# The Matrix gateway in a cluster (CLUSTER_ENABLED=yes), in place of
+# compose.matrigram.yaml: the same one service, on the host with
+# CLUSTER_PARTS=yes, which goes on when this host's node stops. Its
+# config.json lists the private addresses of all the nodes (CLUSTER_NODES): it is
+# connected to one, and when that goes, to another.
+services:
+  matrigram:
+    extends: {file: compose.matrigram.yaml, service: matrigram}
+  matrigram-tls:
+    extends: {file: compose.matrigram.yaml, service: matrigram-tls}
+
+volumes:
+  matrigram:
+  matrigram-tls:

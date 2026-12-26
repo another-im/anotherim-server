@@ -22,6 +22,7 @@ trap 'stopping=1; [ -z "$pid" ] && exit 143; kill -TERM "$pid" 2>/dev/null' TERM
 umask 077
 mkdir -p uploads
 seen=$(signature)
+REGISTRATION_OWN=$(own-networks.sh); export REGISTRATION_OWN    # never REGISTRATION_LAN's
 setup & pid=$!
 wait "$pid" || exit 1
 

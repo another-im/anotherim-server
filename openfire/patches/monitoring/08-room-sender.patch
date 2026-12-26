@@ -1,0 +1,516 @@
+Subject: says in a room's archive who wrote each message, to those who may see it
+Why: who has left the room, or writes to it without being in it, was known by a nickname alone; an encrypted message
+  read from the archive could not be opened
+Upstream: not offered; no ticket found
+Applies-to: Monitoring 2.8.1
+
+Have the archive of a chat room identify the sender of a message
+
+The result of a query for the archive of a chat room did not identify the
+sender of a message, other than by its nickname in the room. The real address
+is now included, as XEP-0313 describes, also for messages that were archived
+before: it was always stored.
+
+XEP-0313, 5.1.2: "In the case of non-anonymous rooms or if the recipient of
+the MUC archive has the right to access the sender real JID at the time of the
+query, the archive message will use extended message information in an <x/>
+element qualified by the 'http://jabber.org/protocol/muc#user' namespace and
+containing an <item/> child with a 'jid' attribute specifying the occupant's
+full JID, as defined for non-anonymous room presence in Multi-User Chat
+(XEP-0045). The archiving entity MUST strip any pre-existing <x> element from
+MUC messages (as MUC rooms are not required to do this)."
+
+When the results are sent, the room as it is then decides who sees addresses:
+for a non-anonymous room those that are in it or have an affiliation with it,
+for a semi-anonymous room its moderators, owners and admins.
+
+An element that the sender of a message put in the place of this information
+is removed. So is the address that the room itself added to the message while
+it was non-anonymous (XEP-0045, 7.2.13). A notice of the room itself, such as
+that of a moderation, does not name the user that caused it.
+
+diff --git a/src/java/com/reucon/openfire/plugin/archive/impl/JdbcPersistenceManager.java b/src/java/com/reucon/openfire/plugin/archive/impl/JdbcPersistenceManager.java
+index 9a6afe3..78df815 100644
+--- a/src/java/com/reucon/openfire/plugin/archive/impl/JdbcPersistenceManager.java
++++ b/src/java/com/reucon/openfire/plugin/archive/impl/JdbcPersistenceManager.java
+@@ -631,7 +631,7 @@ public class JdbcPersistenceManager implements PersistenceManager {
+ 
+         final ArchivedMessage.Direction direction = ArchivedMessage.Direction.getDirection(owner, to);
+         final JID with = direction == Direction.from ? from : to;
+-        return new ArchivedMessage(id, sentDate, direction, with, body, stanza);
++        return new ArchivedMessage(id, sentDate, direction, with, body, stanza, from);
+     }
+ 
+     private static Long dateToMillis(Date date) {
+diff --git a/src/java/com/reucon/openfire/plugin/archive/impl/MucMamPersistenceManager.java b/src/java/com/reucon/openfire/plugin/archive/impl/MucMamPersistenceManager.java
+index 2f24d50..e8ce9ab 100644
+--- a/src/java/com/reucon/openfire/plugin/archive/impl/MucMamPersistenceManager.java
++++ b/src/java/com/reucon/openfire/plugin/archive/impl/MucMamPersistenceManager.java
+@@ -267,6 +267,10 @@ public class MucMamPersistenceManager implements PersistenceManager {
+             String nickname = rs.getString(2);
+             Date sentDate = new Date(Long.parseLong(rs.getString(3).trim()));
+             String subject = rs.getString(4);
++            if (!USE_OPENFIRE_TABLES.getValue()) {
++                senderJID = fullJID(senderJID, subject); // The query has the resource of the sender in this column.
++                subject = null;
++            }
+             String body = rs.getString(5);
+             String stanza = rs.getString(6);
+             long id = rs.getLong(7);
+@@ -286,6 +290,15 @@ public class MucMamPersistenceManager implements PersistenceManager {
+         }
+     }
+ 
++    /**
++     * The full address of a sender, of which the archive has the resource in a column of its own (older versions stored
++     * the full address in the other column).
++     */
++    static String fullJID( String jid, String resource )
++    {
++        return jid == null || jid.isEmpty() || jid.contains("/") || resource == null || resource.isEmpty() ? jid : jid + "/" + resource;
++    }
++
+     static protected ArchivedMessage asArchivedMessage(JID roomJID, String senderJID, String nickname, Date sentDate, String subject, String body, String stanza, long id) throws DocumentException {
+         final JID with;
+         if (nickname != null && nickname.trim().length() > 0) {
+@@ -296,7 +309,8 @@ public class MucMamPersistenceManager implements PersistenceManager {
+             with = roomJID;
+         }
+ 
+-        return new ArchivedMessage(id, sentDate, ArchivedMessage.Direction.from, with, body, stanza);
++        final JID sender = senderJID == null || senderJID.isEmpty() ? null : new JID(senderJID);
++        return new ArchivedMessage(id, sentDate, ArchivedMessage.Direction.from, with, body, stanza, sender);
+     }
+ 
+     static Long parseIdentifier( String value, MUCRoom room, boolean useStableID )
+diff --git a/src/java/com/reucon/openfire/plugin/archive/model/ArchivedMessage.java b/src/java/com/reucon/openfire/plugin/archive/model/ArchivedMessage.java
+index 18fea63..e4d0954 100644
+--- a/src/java/com/reucon/openfire/plugin/archive/model/ArchivedMessage.java
++++ b/src/java/com/reucon/openfire/plugin/archive/model/ArchivedMessage.java
+@@ -75,6 +75,9 @@ public class ArchivedMessage {
+     @Nonnull
+     private final JID with;
+ 
++    @Nullable
++    private final JID sender;
++
+     // Issue #373: Lazily populated with the value of #rawStanza
+     @Nullable
+     private Message stanza;
+@@ -84,6 +87,11 @@ public class ArchivedMessage {
+     private String rawStanza;
+ 
+     public ArchivedMessage(@Nullable final Long id, @Nonnull final Date time, @Nonnull final Direction direction, @Nonnull final JID with, @Nullable final String body, @Nullable final String stanza) throws DocumentException {
++        this(id, time, direction, with, body, stanza, null);
++    }
++
++    public ArchivedMessage(@Nullable final Long id, @Nonnull final Date time, @Nonnull final Direction direction, @Nonnull final JID with, @Nullable final String body, @Nullable final String stanza, @Nullable final JID sender) throws DocumentException {
++        this.sender = sender;
+         this.id = id;
+         this.time = time;
+         this.direction = direction;
+@@ -197,6 +205,17 @@ public class ArchivedMessage {
+         return with;
+     }
+ 
++    /**
++     * The address of the user that sent the message, as opposed to its address in a chat room. This is not to be
++     * disclosed to everyone that has access to the archive of a chat room.
++     *
++     * @return The address of the user that sent the message, if it is known.
++     */
++    @Nullable
++    public JID getSender() {
++        return sender;
++    }
++
+     /**
+      * The first stable and unique stanza-id value in the stanza that was set by owner of the message archive, if the
+      * stanza contains such a value.
+diff --git a/src/java/com/reucon/openfire/plugin/archive/xep0313/IQQueryHandler.java b/src/java/com/reucon/openfire/plugin/archive/xep0313/IQQueryHandler.java
+index db0f57c..be7facf 100644
+--- a/src/java/com/reucon/openfire/plugin/archive/xep0313/IQQueryHandler.java
++++ b/src/java/com/reucon/openfire/plugin/archive/xep0313/IQQueryHandler.java
+@@ -290,8 +290,13 @@ abstract public class IQQueryHandler extends AbstractIQHandler implements
+                 Collection<ArchivedMessage> archivedMessages = retrieveMessages(finalQueryRequest);
+                 Log.debug("Retrieved {} messages from archive.", archivedMessages.size());
+ 
++                // What the requestor is allowed to see is decided when the results are sent: retrieving them takes time.
++                final MultiUserChatService mucService = XMPPServer.getInstance().getMultiUserChatManager().getMultiUserChatService(finalQueryRequest.getArchive());
++                final MUCRoom mucRoom = mucService == null ? null : mucService.getChatRoom(finalQueryRequest.getArchive().getNode());
++                final boolean canSeeSenders = mucRoom != null && RoomMessageSender.canBeSeenBy(mucRoom, packet.getFrom());
++
+                 for(ArchivedMessage archivedMessage : archivedMessages) {
+-                    sendMessageResult(packet.getFrom(), finalQueryRequest, archivedMessage);
++                    sendMessageResult(packet.getFrom(), finalQueryRequest, archivedMessage, canSeeSenders);
+                 }
+ 
+                 sendEndQuery(packet, packet.getFrom(), finalQueryRequest);
+@@ -541,9 +546,10 @@ abstract public class IQQueryHandler extends AbstractIQHandler implements
+      * @param from to recieve message
+      * @param queryRequest Query request made by client
+      * @param archivedMessage Message to send to client
++     * @param canSeeSenders whether the client can see who sent the messages of a chat room
+      * @return
+      */
+-    private void sendMessageResult(JID from, QueryRequest queryRequest, ArchivedMessage archivedMessage) {
++    private void sendMessageResult(JID from, QueryRequest queryRequest, ArchivedMessage archivedMessage, boolean canSeeSenders) {
+         final Message stanza;
+         if ( archivedMessage.getStanza() != null ) {
+             stanza = archivedMessage.getStanza();
+@@ -579,6 +585,7 @@ abstract public class IQQueryHandler extends AbstractIQHandler implements
+             if (to != null) {
+                 rootElement.remove(to);
+             }
++            RoomMessageSender.set( rootElement, canSeeSenders ? archivedMessage.getSender() : null, queryRequest.getArchive() );
+         }
+         final Forwarded fwd = new Forwarded(rootElement, archivedMessage.getTime(), null);
+ 
+diff --git a/src/java/com/reucon/openfire/plugin/archive/xep0313/RoomMessageSender.java b/src/java/com/reucon/openfire/plugin/archive/xep0313/RoomMessageSender.java
+new file mode 100644
+index 0000000..b71433a
+--- /dev/null
++++ b/src/java/com/reucon/openfire/plugin/archive/xep0313/RoomMessageSender.java
+@@ -0,0 +1,87 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package com.reucon.openfire.plugin.archive.xep0313;
++
++import org.dom4j.Element;
++import org.dom4j.QName;
++import org.jivesoftware.openfire.muc.Affiliation;
++import org.jivesoftware.openfire.muc.MUCOccupant;
++import org.jivesoftware.openfire.muc.MUCRoom;
++import org.jivesoftware.openfire.muc.Role;
++import org.xmpp.packet.JID;
++
++import java.util.ArrayList;
++
++/**
++ * The real address of the user that sent a message to a chat room, and to whom the archive of the room tells it.
++ */
++final class RoomMessageSender
++{
++    private static final String MUC_USER = "http://jabber.org/protocol/muc#user";
++
++    private RoomMessageSender() {}
++
++    /**
++     * Whether the room, as it is now, lets an entity see the real addresses of its occupants: those of a non-anonymous
++     * room are seen by its occupants (and by those that have an affiliation with it, that can enter it), those of a
++     * semi-anonymous room by the moderators that are in it, and by its owners and admins, that are moderators once they
++     * enter it.
++     *
++     * @param room The room.
++     * @param requestor The full address of the entity that requests messages of the room.
++     * @return whether the entity can see real addresses.
++     */
++    static boolean canBeSeenBy(final MUCRoom room, final JID requestor) {
++        final MUCOccupant occupant = room.getOccupantByFullJID(requestor);
++        final Affiliation affiliation = room.getAffiliation(requestor.asBareJID());
++        if (affiliation == Affiliation.owner || affiliation == Affiliation.admin) {
++            return true;
++        }
++        if (!room.canAnyoneDiscoverJID()) {
++            return occupant != null && occupant.getRole() == Role.moderator;
++        }
++        return occupant != null || affiliation == Affiliation.member;
++    }
++
++    /**
++     * Has a message from the archive of a chat room say who sent it, as described in XEP-0313, section 5.1.2: in an 'x'
++     * element of which the archive is the only source. One that is in the message already was put there by its sender,
++     * and is removed.
++     *
++     * The address of the sender that the room itself added to the message (as described in XEP-0045, section 7.2.13) is
++     * removed too: the room can have been non-anonymous at the time, and it can not be told from a claim.
++     *
++     * A message that the room itself sent, such as the notice of a moderation, does not name the user that caused it.
++     *
++     * @param message The message as it is sent to the requestor.
++     * @param sender The address of the sender, null when it is not to be seen, or not known.
++     * @param room The address of the chat room.
++     */
++    static void set(final Element message, final JID sender, final JID room) {
++        new ArrayList<>(message.elements(QName.get("x", MUC_USER))).forEach(message::remove);
++        for (final Element addresses : new ArrayList<>(message.elements(QName.get("addresses", "http://jabber.org/protocol/address")))) {
++            new ArrayList<>(addresses.elements()).stream().filter(address -> "ofrom".equals(address.attributeValue(QName.get("type")))).forEach(addresses::remove);
++            if (addresses.elements().isEmpty()) {
++                message.remove(addresses);
++            }
++        }
++        final String from = message.attributeValue("from");
++        final boolean isByRoom = from != null && !from.contains("/");
++        if (sender != null && !isByRoom && !sender.asBareJID().equals(room.asBareJID())) {
++            message.addElement(QName.get("x", MUC_USER)).addElement("item").addAttribute("jid", sender.toString());
++        }
++    }
++}
+diff --git a/src/test/java/com/reucon/openfire/plugin/archive/impl/MucMamSenderTest.java b/src/test/java/com/reucon/openfire/plugin/archive/impl/MucMamSenderTest.java
+new file mode 100644
+index 0000000..dad7c9e
+--- /dev/null
++++ b/src/test/java/com/reucon/openfire/plugin/archive/impl/MucMamSenderTest.java
+@@ -0,0 +1,36 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package com.reucon.openfire.plugin.archive.impl;
++
++import org.junit.Test;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertNull;
++
++/**
++ * Unit tests that verify the address of a sender as {@link MucMamPersistenceManager} reads it from the database.
++ */
++public class MucMamSenderTest
++{
++    @Test
++    public void testFullAddress() throws Exception
++    {
++        assertEquals("jane@example.com/phone", MucMamPersistenceManager.fullJID("jane@example.com", "phone"));
++        assertEquals("jane@example.com/phone", MucMamPersistenceManager.fullJID("jane@example.com/phone", "phone"));
++        assertEquals("jane@example.com", MucMamPersistenceManager.fullJID("jane@example.com", null));
++        assertNull(MucMamPersistenceManager.fullJID(null, "phone"));
++    }
++}
+diff --git a/src/test/java/com/reucon/openfire/plugin/archive/xep0313/RoomMessageSenderTest.java b/src/test/java/com/reucon/openfire/plugin/archive/xep0313/RoomMessageSenderTest.java
+new file mode 100644
+index 0000000..29fb292
+--- /dev/null
++++ b/src/test/java/com/reucon/openfire/plugin/archive/xep0313/RoomMessageSenderTest.java
+@@ -0,0 +1,207 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package com.reucon.openfire.plugin.archive.xep0313;
++
++import org.dom4j.DocumentHelper;
++import org.dom4j.Element;
++import org.dom4j.QName;
++import org.jivesoftware.openfire.muc.Affiliation;
++import org.jivesoftware.openfire.muc.MUCOccupant;
++import org.jivesoftware.openfire.muc.MUCRoom;
++import org.jivesoftware.openfire.muc.Role;
++import org.junit.Before;
++import org.junit.Test;
++import org.xmpp.packet.JID;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertFalse;
++import static org.junit.Assert.assertTrue;
++import static org.mockito.Mockito.mock;
++import static org.mockito.Mockito.when;
++
++/**
++ * Unit tests that verify to whom {@link RoomMessageSender} tells who sent the messages of a chat room (XEP-0313, section 5.1.2).
++ */
++public class RoomMessageSenderTest
++{
++    private static final JID ROOM = new JID("room@conference.example.com");
++    private static final JID SENDER = new JID("jane@example.com/phone");
++    private static final JID REQUESTOR = new JID("john@example.com/desktop");
++    private static final String FORGED = "<x xmlns='http://jabber.org/protocol/muc#user'><item jid='mallory@example.org'/></x>";
++    private static final String BY_ROOM = "<addresses xmlns='http://jabber.org/protocol/address'><address type='ofrom' jid='jane@example.com/phone'/></addresses>";
++
++    private MUCRoom room;
++
++    @Before
++    public void setUp()
++    {
++        room = mock(MUCRoom.class);
++        when(room.getAffiliation(REQUESTOR.asBareJID())).thenReturn(Affiliation.none);
++    }
++
++    private void isIn(final Role role)
++    {
++        final MUCOccupant occupant = mock(MUCOccupant.class);
++        when(occupant.getRole()).thenReturn(role);
++        when(room.getOccupantByFullJID(REQUESTOR)).thenReturn(occupant);
++    }
++
++    private static Element message(final String children) throws Exception
++    {
++        return DocumentHelper.parseText("<message type='groupchat' from='" + ROOM + "/jane'><body>hello</body>" + children + "</message>").getRootElement();
++    }
++
++    /**
++     * Asserts that everyone in a non-anonymous room sees who sent a message.
++     */
++    @Test
++    public void testNonAnonymousOccupant() throws Exception
++    {
++        when(room.canAnyoneDiscoverJID()).thenReturn(true);
++        isIn(Role.visitor);
++        assertTrue(RoomMessageSender.canBeSeenBy(room, REQUESTOR));
++    }
++
++    /**
++     * Asserts that a member of a non-anonymous room that is not in it now sees who sent a message.
++     */
++    @Test
++    public void testNonAnonymousMemberThatIsNotInTheRoom() throws Exception
++    {
++        when(room.canAnyoneDiscoverJID()).thenReturn(true);
++        when(room.getAffiliation(REQUESTOR.asBareJID())).thenReturn(Affiliation.member);
++        assertTrue(RoomMessageSender.canBeSeenBy(room, REQUESTOR));
++    }
++
++    /**
++     * Asserts that a user that has nothing to do with a non-anonymous room does not see who sent a message, even when the
++     * messages can be requested by everyone.
++     */
++    @Test
++    public void testNonAnonymousStranger() throws Exception
++    {
++        when(room.canAnyoneDiscoverJID()).thenReturn(true);
++        assertFalse(RoomMessageSender.canBeSeenBy(room, REQUESTOR));
++        when(room.getAffiliation(REQUESTOR.asBareJID())).thenReturn(Affiliation.outcast);
++        assertFalse(RoomMessageSender.canBeSeenBy(room, REQUESTOR));
++    }
++
++    /**
++     * Asserts that of a semi-anonymous room its owners and admins see who sent a message, whether or not they are in it.
++     */
++    @Test
++    public void testSemiAnonymousOwner() throws Exception
++    {
++        when(room.getAffiliation(REQUESTOR.asBareJID())).thenReturn(Affiliation.owner);
++        assertTrue(RoomMessageSender.canBeSeenBy(room, REQUESTOR));
++        when(room.getAffiliation(REQUESTOR.asBareJID())).thenReturn(Affiliation.admin);
++        assertTrue(RoomMessageSender.canBeSeenBy(room, REQUESTOR));
++        when(room.getAffiliation(REQUESTOR.asBareJID())).thenReturn(Affiliation.outcast);
++        assertFalse(RoomMessageSender.canBeSeenBy(room, REQUESTOR));
++    }
++
++    /**
++     * Asserts that of others in a semi-anonymous room only the moderators that are in it see who sent a message.
++     */
++    @Test
++    public void testSemiAnonymous() throws Exception
++    {
++        when(room.getAffiliation(REQUESTOR.asBareJID())).thenReturn(Affiliation.member);
++        assertFalse(RoomMessageSender.canBeSeenBy(room, REQUESTOR));
++        isIn(Role.participant);
++        assertFalse(RoomMessageSender.canBeSeenBy(room, REQUESTOR));
++        isIn(Role.moderator);
++        assertTrue(RoomMessageSender.canBeSeenBy(room, REQUESTOR));
++    }
++
++    /**
++     * Asserts that what counts is the state of the room when the messages are requested: that of a moderator that no
++     * longer is one, and that of a room that no longer is non-anonymous.
++     */
++    @Test
++    public void testChanges() throws Exception
++    {
++        isIn(Role.moderator);
++        assertTrue(RoomMessageSender.canBeSeenBy(room, REQUESTOR));
++        isIn(Role.participant);
++        assertFalse(RoomMessageSender.canBeSeenBy(room, REQUESTOR));
++        when(room.canAnyoneDiscoverJID()).thenReturn(true);
++        assertTrue(RoomMessageSender.canBeSeenBy(room, REQUESTOR));
++        when(room.canAnyoneDiscoverJID()).thenReturn(false);
++        assertFalse(RoomMessageSender.canBeSeenBy(room, REQUESTOR));
++    }
++
++    /**
++     * Asserts that a message says who sent it, and that what its sender claimed is gone.
++     */
++    @Test
++    public void testSenderReplacesClaims() throws Exception
++    {
++        final Element message = message(FORGED + FORGED);
++        RoomMessageSender.set(message, SENDER, ROOM);
++        assertEquals(1, message.elements(QName.get("x", "http://jabber.org/protocol/muc#user")).size());
++        assertEquals(SENDER.toString(), message.element(QName.get("x", "http://jabber.org/protocol/muc#user")).element("item").attributeValue("jid"));
++        assertFalse(message.asXML().contains("mallory"));
++    }
++
++    /**
++     * Asserts that no address is left in a message when it is not to be seen: not a claimed one, nor the one that the
++     * room added when it was non-anonymous.
++     */
++    @Test
++    public void testNothingLeftWhenNotToBeSeen() throws Exception
++    {
++        final Element message = message(FORGED + BY_ROOM);
++        RoomMessageSender.set(message, null, ROOM);
++        assertEquals(message("").asXML(), message.asXML());
++    }
++
++    /**
++     * Asserts that a message has one statement of who sent it, and that other addresses in it stay.
++     */
++    @Test
++    public void testAddressesOfRoomAndSender() throws Exception
++    {
++        final String others = "<addresses xmlns='http://jabber.org/protocol/address'><address type='replyto' jid='list@example.com'/></addresses>";
++        final Element message = message(BY_ROOM.replace("jane", "mallory") + others.replace("<address ", "<address type='ofrom' jid='mallory@example.org'/><address "));
++        RoomMessageSender.set(message, SENDER, ROOM);
++        assertEquals(message(others + "<x xmlns='http://jabber.org/protocol/muc#user'><item jid='" + SENDER + "'/></x>").asXML(), message.asXML());
++    }
++
++    /**
++     * Asserts that a notice of the room, such as that of a moderation, does not name the moderator that caused it.
++     */
++    @Test
++    public void testNoticeOfRoom() throws Exception
++    {
++        final Element message = message("");
++        message.addAttribute("from", ROOM.toString());
++        final String before = message.asXML();
++        RoomMessageSender.set(message, SENDER, ROOM);
++        assertEquals(before, message.asXML());
++    }
++
++    /**
++     * Asserts that a message of the room itself does not name the room as its sender.
++     */
++    @Test
++    public void testMessageOfRoom() throws Exception
++    {
++        final Element message = message(FORGED);
++        RoomMessageSender.set(message, ROOM, ROOM);
++        assertEquals(message("").asXML(), message.asXML());
++    }
++}

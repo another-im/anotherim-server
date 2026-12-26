@@ -19,16 +19,16 @@
 # a network of its own with its env, the box's command (the public
 # address, TURN off, LiveKit's TURN on 3479, the certificate pair), the
 # volumes, the voice ports published on it and no other, the mux-tls
-# sidecar with the certificates (and the database volume with CERTS=acme);
+# sidecar with the certificates (and the database volume with TLS_CERTS=acme);
 # the voice signalling published as 127.0.0.1:7880 to the component's own
 # -voice-bind 0.0.0.0:7880, no relay service; with the component's image
 # (MUX_IMAGE), its box's LiveKit in a container of its own answering a
 # port published to the host's loopback with -voice-bind, and not without.
-# With TACKYGRAM=1 beside it: the gateway's calls on 50300-50399 by
+# With WITH_TACKYGRAM=1 beside it: the gateway's calls on 50300-50399 by
 # default and no UDP port published twice, a range overlapping the voice's
 # (given, or the old default kept from the gateway's env) or the TURN
 # relay's refused, and TACKYGRAM_TEST_DC=1 and other lines added by hand
-# to tackygram/env kept by the next make env (TACKYGRAM_TEST_DC= drops it).
+# to tackygram/env kept by the next make env (TELEGRAM_TEST_DC= drops it).
 # Live: the component logs connected as conference.<domain>, mux-tls copied the
 # certificate, the box started livekit-server. Exit status 0 when every
 # check holds.
@@ -83,15 +83,15 @@ check "compose.env names compose.mux.yaml, the image and the public address" \
     eval 'line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.mux.yaml &&
           line "$state/compose.env" "MUX_IMAGE=$MUX_IMAGE" && line "$state/compose.env" "MUX_PUBLIC_IP=$IP"'
 check "make env says so" grep -q "^make env: group rooms (MUX): conference.$DOMAIN" <<<"$out"
-menv CERTS=acme >/dev/null
+menv TLS_CERTS=acme >/dev/null
 check "a second make env keeps the secret" line "$env" "COMPONENT_SECRET=$mux_secret"
-check "with CERTS=acme the files come after acme's, the certificate overlay last" \
+check "with TLS_CERTS=acme the files come after acme's, the certificate overlay last" \
     line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.acme.yaml:compose.mux.yaml:compose.mux-acme.yaml
-# a make env given only the domain and address keeps CERTS and the parts
+# a make env given only the domain and address keeps TLS_CERTS and the parts
 menv >/dev/null
-check "and a make env given neither ROOMS nor CERTS keeps both" \
+check "and a make env given neither ROOMS nor TLS_CERTS keeps both" \
     line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.acme.yaml:compose.mux.yaml:compose.mux-acme.yaml
-menv CERTS=files >/dev/null
+menv TLS_CERTS=files >/dev/null
 
 zone=$(mdns)
 sed 's/^/      /' "$zone"
@@ -187,8 +187,8 @@ if "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1; then
 else
     echo "skip  live: the component's bind, no image $MUX_IMAGE"
 fi
-menv CERTS=acme >/dev/null
-check "with CERTS=acme mux-tls reads the database volume too" \
+menv TLS_CERTS=acme >/dev/null
+check "with TLS_CERTS=acme mux-tls reads the database volume too" \
     python -c 'import json,sys
 t=json.load(sys.stdin)["services"]["mux-tls"]
 tv={x["target"]: x for x in t["volumes"]}
@@ -200,29 +200,29 @@ assert tv["/database"]["type"] == "volume" and tv["/database"].get("read_only")'
 # beforehand, so make env hands nothing to the container's user.
 mkdir -p "$state/tackygram" && touch "$state/tackygram/key"
 tg=$state/tackygram/env
-out=$(menv TACKYGRAM=1 TACKYGRAM_IMAGE=unused)
-check "make env TACKYGRAM=1 beside it: the gateway's calls on 50300-50399 by default" \
-    eval 'line "$tg" TACKYGRAM_CALL_PORTS=50300-50399 && line "$state/compose.env" TACKYGRAM_CALL_PORTS=50300-50399'
+out=$(menv WITH_TACKYGRAM=1 TACKYGRAM_IMAGE=unused)
+check "make env WITH_TACKYGRAM=1 beside it: the gateway's calls on 50300-50399 by default" \
+    eval 'line "$tg" TACKYGRAM_CALL_PORTS=50300-50399 && line "$state/compose.env" TELEGRAM_CALL_PORTS=50300-50399'
 check "compose config then publishes no UDP port twice" \
     eval 'u=$(config | ports | grep /udp | cut -d: -f2); [ -n "$u" ] && [ -z "$(sort <<<"$u" | uniq -d)" ] && grep -qx 50300 <<<"$u"'
 tgsecret=$(sed -n "s/^EJABBERD_MACRO_TELEGRAM_COMPONENT={telegram\.$DOMAIN: {password: \([A-Za-z0-9]*\)}}\$/\1/p" "$state/secrets.env")
 check "the gateway on its own component listener (5350) with its own secret" \
     eval '[ -n "$tgsecret" ] && line "$tg" "COMPONENT_SECRET=$tgsecret" && python -c "import json,sys
 assert json.load(sys.stdin)[\"services\"][\"tackygram\"][\"command\"][-2:] == [\"-port\", \"5350\"]" <<<"$(config)"'
-out=$(menv TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_CALL_PORTS=50100-50199 || true)
-check "a range inside the voice's is refused" grep -q "TACKYGRAM_CALL_PORTS=50100-50199 overlaps the group rooms' voice" <<<"$out"
+out=$(menv WITH_TACKYGRAM=1 TACKYGRAM_IMAGE=unused TELEGRAM_CALL_PORTS=50100-50199 || true)
+check "a range inside the voice's is refused" grep -q "TELEGRAM_CALL_PORTS=50100-50199 overlaps the group rooms' voice" <<<"$out"
 sed -i 's/^TACKYGRAM_CALL_PORTS=.*/TACKYGRAM_CALL_PORTS=50000-50099/' "$tg"
-out=$(menv TACKYGRAM=1 TACKYGRAM_IMAGE=unused || true)
+out=$(menv WITH_TACKYGRAM=1 TACKYGRAM_IMAGE=unused || true)
 check "and so is the old default, kept from the gateway's env" \
-    eval 'grep -q "TACKYGRAM_CALL_PORTS=50000-50099 overlaps the group rooms" <<<"$out" && line "$tg" TACKYGRAM_CALL_PORTS=50000-50099'
+    eval 'grep -q "TELEGRAM_CALL_PORTS=50000-50099 overlaps the group rooms" <<<"$out" && line "$tg" TACKYGRAM_CALL_PORTS=50000-50099'
 check "and one over the TURN relay" \
-    grep -q "overlaps ejabberd's TURN relay" <<<"$(menv TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_CALL_PORTS=49100-49160 || true)"
+    grep -q "overlaps ejabberd's TURN relay" <<<"$(menv WITH_TACKYGRAM=1 TACKYGRAM_IMAGE=unused TELEGRAM_CALL_PORTS=49100-49160 || true)"
 check "and a range upside down" \
-    grep -q "TACKYGRAM_CALL_PORTS is a range" <<<"$(menv TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_CALL_PORTS=50399-50300 || true)"
-menv ROOMS=muc CONVERTED=1 TACKYGRAM=1 TACKYGRAM_IMAGE=unused >/dev/null
+    grep -q "TELEGRAM_CALL_PORTS is a range" <<<"$(menv WITH_TACKYGRAM=1 TACKYGRAM_IMAGE=unused TELEGRAM_CALL_PORTS=50399-50300 || true)"
+menv ROOMS=muc CONVERTED=1 WITH_TACKYGRAM=1 TACKYGRAM_IMAGE=unused >/dev/null
 check "without MUX the old default stands" line "$tg" TACKYGRAM_CALL_PORTS=50000-50099
 printf '%s\n' 'TACKYGRAM_TEST_DC=1' 'TACKYGRAM_LOG=debug' '# a note' "TACKYGRAM_EXTRA=a b='c'" >> "$tg"
-out=$(menv ROOMS=mux CONVERTED=1 TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_CALL_PORTS=50300-50399)
+out=$(menv ROOMS=mux CONVERTED=1 WITH_TACKYGRAM=1 TACKYGRAM_IMAGE=unused TELEGRAM_CALL_PORTS=50300-50399)
 check "a later make env keeps TACKYGRAM_TEST_DC=1 added by hand, once" \
     eval '[ "$(grep -c "^TACKYGRAM_TEST_DC=" "$tg")" = 1 ] && line "$tg" TACKYGRAM_TEST_DC=1'
 kept() { line "$tg" TACKYGRAM_LOG=debug && line "$tg" "TACKYGRAM_EXTRA=a b='c'" &&
@@ -231,28 +231,31 @@ check "and the other KEY=value lines as they were, once each" kept
 check "its own lines rewritten (the new range), the env still 0600" \
     eval 'line "$tg" TACKYGRAM_CALL_PORTS=50300-50399 && [ "$(stat -c %a "$tg")" = 600 ]'
 check "make env says the gateway is on Telegram's test servers" grep -q "telegram.$DOMAIN on Telegram's test servers" <<<"$out"
-menv TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_TEST_DC= >/dev/null
-check "TACKYGRAM_TEST_DC= at make env drops it, the other lines kept" \
+menv WITH_TACKYGRAM=1 TACKYGRAM_IMAGE=unused TELEGRAM_TEST_DC= >/dev/null
+check "TELEGRAM_TEST_DC= at make env drops it, the other lines kept" \
     eval '! grep -q "^TACKYGRAM_TEST_DC=" "$tg" && line "$tg" TACKYGRAM_LOG=debug'
-check "TACKYGRAM_TEST_DC=yes is refused" \
-    grep -q "TACKYGRAM_TEST_DC is 0 or 1" <<<"$(menv TACKYGRAM=1 TACKYGRAM_IMAGE=unused TACKYGRAM_TEST_DC=yes || true)"
+check "TELEGRAM_TEST_DC=yes is refused" \
+    grep -q "TELEGRAM_TEST_DC is yes or no" <<<"$(menv WITH_TACKYGRAM=1 TACKYGRAM_IMAGE=unused TELEGRAM_TEST_DC=perhaps || true)"
 
-menv TACKYGRAM=0 CERTS=files >/dev/null
-check "make env without ROOMS keeps it, TACKYGRAM=0 drops the gateway" \
+menv WITH_TACKYGRAM=0 TLS_CERTS=files >/dev/null
+check "make env without ROOMS keeps it, WITH_TACKYGRAM=0 drops the gateway" \
     eval 'grep -q "compose.mux.yaml" "$state/compose.env" && ! grep -q "compose.tackygram\|^TACKYGRAM_" "$state/compose.env"'
 menv ROOMS=muc CONVERTED=1 >/dev/null
 check "make env ROOMS=muc: no file, no image, no address" \
     eval '! grep -q "compose.mux.yaml\|^MUX_IMAGE=\|^MUX_PUBLIC_IP=" "$state/compose.env"'
-check "DELTAGRAM=yes is refused" grep -q "DELTAGRAM is 0 or 1" <<<"$(menv DELTAGRAM=yes || true)"
+check "WITH_DELTAGRAM=perhaps is refused" grep -q "WITH_DELTAGRAM is yes or no" <<<"$(menv WITH_DELTAGRAM=perhaps || true)"
 zone=$(mdns)
 check "make dns then lists no sfu" eval '! grep -q "^sfu " "$zone"'
 zone=$(mdns ROOMS=mux)
 check "make dns ROOMS=mux lists it all the same" grep -qE "^sfu +IN A +$IP\$" "$zone"
-check "and MUX=1 is refused there too" grep -q "MUX=1 is ROOMS=mux now" <<<"$(make -C "$root" --no-print-directory -s dns DOMAIN=$DOMAIN IP=$IP MUX=1 2>&1 || true)"
+check "and MUX=1 is refused there too" grep -q "MUX=yes is ROOMS=mux now" <<<"$(make -C "$root" --no-print-directory -s dns DOMAIN=$DOMAIN IP=$IP MUX=1 2>&1 || true)"
 
 make -C "$root" --no-print-directory -s certs-selfsigned DOMAIN=$DOMAIN >/dev/null
 check "make certs-selfsigned names conference.<domain>" \
-    eval 'openssl x509 -in "$state/certs/server.pem" -noout -checkhost "conference.$DOMAIN" | grep -q "does match"'
+    eval 'openssl x509 -in "$state/certs/server.pem" -noout -checkhost "conference.$DOMAIN" | grep "does match" >/dev/null'
+check "it is no CA itself, state/<domain>/ca.pem vouches for it, and that CA's key is not kept" \
+    eval 'openssl verify -x509_strict -purpose sslserver -verify_hostname "$DOMAIN" -CAfile "$state/ca.pem" "$state/certs/server.pem" >/dev/null 2>&1 &&
+          openssl x509 -in "$state/certs/server.pem" -noout -text | grep "CA:FALSE" >/dev/null && [ "$(cat "$state"/certs/* "$state"/ca* | grep -c "BEGIN.*PRIVATE KEY")" = 1 ]'
 check "and state/<domain> is 0700, the key no other host user's" [ "$(stat -c %a "$state")" = 700 ]
 
 # Live, with the component's image: the overlay up, the component

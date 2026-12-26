@@ -53,6 +53,8 @@ class Msg:
         self.kind, self.id, self.to, self.phase = kind, "%s-w%d-%d" % (kind, writer, n), to, phase
         self.acked, self.told, self.sent_at = [], {}, []     # attempts acked; attempt: error
         self.reflected, self.live, self.late, self.archived, self.own = False, set(), set(), [], 0
+        self.ids = {}                   # attempt: the archive's id of each copy there
+        self.came = {}                  # device, attempt: the stanza-id of each copy it was sent
 
 
 class Person(threading.Thread):
@@ -170,10 +172,14 @@ class Writer(Person):
         self.i, self.n, self.next = i, 0, 0
         self.outbox = []                # what waits: for the room to be joined, or to be sent again
         self.reflecting = {}            # room message sent: when, which attempt
+        self.back, self.heard_room = {}, {}     # room: when its last message to come back was sent, and came
         self.cycle = ["direct"] + list(rooms) + ["direct"] + list(rooms) + ["offline"]
 
     def write_next(self):
         kind = self.cycle[self.n % len(self.cycle)]
+        # no more into a room than it gives back: else what waits is sent again, and that waits too
+        if kind in rooms and len(self.reflecting) + len(self.outbox) >= 40:
+            kind = "direct"
         self.n += 1
         p = len(phases) - 1
         to = {"direct": "r%d@%s" % ((self.i + 1) % len(nodes) + 1, domain),
@@ -224,7 +230,9 @@ class Writer(Person):
             if self.unacked and now - self.unacked[0][1] > 10:
                 raise EOFError("no answer for 10 s")
             for i, (t, a) in list(self.reflecting.items()):
-                if now - t > 10:        # neither reflected nor refused: in the room or not?
+                # neither reflected nor refused, while a later one was, or the room says nothing: in the room or not?
+                r = msgs[i].to
+                if t < self.back.get(r, 0) - 2 or now - max(t, self.heard_room.get(r, 0)) > 10:
                     m = msgs[i]
                     del self.reflecting[i]
                     say(self.user, "no reflection of", i, "attempt", a)
@@ -257,7 +265,9 @@ class Writer(Person):
                         self.join(m.to)
             elif el.get("type") == "groupchat" and el.get("from") == "%s/%s" % (m.to, self.nicks.get(m.to)):
                 m.reflected = True
-                self.reflecting.pop(m.id, None)
+                self.heard_room[m.to] = time.time()
+                if m.id in self.reflecting:
+                    self.back[m.to] = max(self.back.get(m.to, 0), self.reflecting.pop(m.id)[0])
 
 
 class Receiver(Person):
@@ -311,9 +321,11 @@ class Receiver(Person):
                 say(self.dev, "not in", kind_of[r] + ":", c.outcome(el))
                 self.join(r)
         for body in el.iter(q(CL, "body")) if el.tag == q(CL, "message") and el.get("type") != "error" else ():
-            id_, _, _ = (body.text or "").partition(" ")
+            id_, _, a = (body.text or "").partition(" ")
             m = msgs.get(id_)
             if m is not None:
+                if m.kind == "direct" and el.find(q(CL, "body")) is body:       # no carbon
+                    m.came.setdefault((self.dev, a), []).append(next((i.get("id") for i in el.iter("{urn:xmpp:sid:0}stanza-id")), None))
                 late = next(el.iter("{urn:xmpp:delay}delay"), None) is not None
                 (m.late if late else m.live).add(self.dev)
                 if not late:
@@ -332,11 +344,14 @@ def session(user):
 
 def archive(user, of=None):
     s = session(user)
-    bodies, _ = c.mam_bodies(s, of or "%s@%s" % (user, domain), page=200)
+    ids = []
+    bodies, _ = c.mam_bodies(s, of or "%s@%s" % (user, domain), page=200, ids=ids, most=5000)
     s.s.close()
-    for b in bodies:
+    for b, i in zip(bodies, ids):
         id_, _, a = b.partition(" ")
         if id_ in msgs and a.isdigit():
+            if not user.startswith("w") or of:
+                msgs[id_].ids.setdefault(int(a), []).append(i)
             yield msgs[id_], int(a)
 
 
@@ -442,6 +457,15 @@ for kind, row in total.items():
 for kind in ["direct", "offline"]:
     ms = [m for m in msgs.values() if m.kind == kind]
     print("own archive of the writers: %s %d of %d" % (kind, sum(1 for m in ms if m.own), len(ms)))
+# twice in the archive: the writer sent it again on another stream, or the server had one attempt twice
+for kind in ["direct"] + list(rooms) + ["offline"]:
+    ms = [m for m in msgs.values() if m.kind == kind]
+    same = [i for m in ms for i in m.ids.values() if len(i) > 1]
+    print("twice %s: %d sent again by the writer, %d one attempt kept twice, %d of these with one id" % (
+        kind, sum(1 for m in ms if len(m.ids) > 1), len(same), sum(1 for i in same if len(set(i)) < len(i))))
+came = [i for m in msgs.values() for i in m.came.values() if len(i) > 1]
+print("one attempt sent twice to one device: %d, %d of these with one stanza-id" % (
+    len(came), sum(1 for i in came if None not in i and len(set(i)) < len(i))))
 told = {}
 for m in msgs.values():
     for e in m.told.values():

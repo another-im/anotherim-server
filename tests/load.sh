@@ -97,7 +97,7 @@ if [ "$NODES" = 1 ]; then
         -v "$root/ejabberd/sql:/anotherim-sql:ro,z" -v "$root/ejabberd/sql/init.sh:/docker-entrypoint-initdb.d/anotherim.sh:ro,z" \
         "$POSTGRES_IMAGE" postgres -c max_connections=200 >/dev/null
     wait_for 60 psql_in 'SELECT 1' >/dev/null 2>&1 || { echo "PostgreSQL did not start"; "$ENGINE" logs "$pg" | tail; exit 1; }
-    "$ENGINE" run -d --name "$NAME" --network "$NET" --env-file "$state/settings.env" --env-file "$state/secrets.env" \
+    "$ENGINE" run -d --log-driver "$RIG_LOG" --name "$NAME" --network "$NET" --env-file "$state/settings.env" --env-file "$state/secrets.env" \
         -e EJABBERD_MACRO_SQL_HOST="$pg" -v "$state/certs:/opt/ejabberd/conf/certs:ro,z" \
         --cpus 4 --memory 4g --ulimit nofile=262144:262144 ${SERVER_ARGS:-} "$IMAGE" >/dev/null
     server_up

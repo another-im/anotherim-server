@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Another Foundation MTÜ. SPDX-License-Identifier: MPL-2.0
 -- Opens apush-v2 envelopes as the device does, for tests/prosody.sh:
 --   lua5.4 open.lua PRIVATE_KEY_HEX < envelopes (base64, one a line)
 -- prints each summary's JSON on a line of its own, or "unopened".

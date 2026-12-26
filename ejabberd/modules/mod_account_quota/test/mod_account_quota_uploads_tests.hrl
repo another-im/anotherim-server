@@ -5,6 +5,9 @@
 %%% longer does, own limits up and down, the commands. Included by
 %%% mod_account_quota_uploads_tests (Mnesia) and ..._uploads_sql_tests (the
 %%% limits and the archive on SQL), which add store_down/0 and trimmed/0.
+%%%
+%%% Copyright (c) 2026 Another Foundation MTÜ
+%%% SPDX-License-Identifier: MPL-2.0
 
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("xmpp/include/xmpp.hrl").
@@ -105,6 +108,9 @@ server_test_() ->
 			       {"the database failing", fun store_down/0},
 			       {"directories by the account's name", fun names/0},
 			       {"no more than 200 slots open", fun open/0},
+			       {"the board: names and numbers", fun board_files/0},
+			       {"the board: one limit with another program", fun board/0},
+			       {"the board: its rounds", fun rounds/0},
 			       {"more domains: one limit and one sum at all their services", fun domains/0},
 			       {"no mod_http_upload", fun no_uploads/0}]]
      end}.
@@ -323,24 +329,29 @@ gateways() ->
 text(B) -> misc:json_decode(B).
 
 commands() ->
-    ?assertEqual(<<"{\"account\":\"mia@example.com\",\"uploads\":{\"limit\":1000,\"own\":false,\"used\":0},"
-		   "\"messages\":{\"limit\":2000,\"own\":false,\"used\":0}}">>, ?A:get(<<"mia">>, ?HOST)),
+    ?assertEqual(<<"{\"account\":\"mia@example.com\",\"files\":{\"limit\":1000,\"own\":false,\"used\":0},"
+		   "\"messages\":{\"limit\":2000,\"own\":false,\"used\":0},"
+		   "\"uploads\":{\"limit\":1000,\"own\":false,\"used\":0}}">>, ?A:get(<<"mia">>, ?HOST)),
     _ = send(<<"mia">>, 10),
-    ?assertMatch(#{<<"uploads">> := #{<<"limit">> := 5368709120, <<"own">> := true, <<"used">> := 10}},
-		 text(?A:set(<<"Mia">>, ?HOST, <<"uploads">>, <<"5G">>, <<"no">>))),
+    %% uploads: what files was called before, until 2027.02
+    [?assertMatch(#{<<"files">> := #{<<"limit">> := 5368709120, <<"own">> := true, <<"used">> := 10} = Same, <<"uploads">> := Same},
+		  text(?A:set(<<"Mia">>, ?HOST, Word, <<"5G">>, <<"no">>))) || Word <- [<<"uploads">>, <<"files">>]],
     ?assertMatch(#{<<"messages">> := #{<<"limit">> := null, <<"own">> := true}},
 		 text(?A:set(<<"mia">>, ?HOST, <<"messages">>, <<"unlimited">>, <<"no">>))),
-    ?assertMatch(#{<<"accounts">> := [#{<<"account">> := <<"mia@example.com">>, <<"uploads">> := 5368709120, <<"messages">> := null}],
+    ?assertMatch(#{<<"accounts">> := [#{<<"account">> := <<"mia@example.com">>, <<"files">> := 5368709120, <<"messages">> := null,
+				      <<"uploads">> := 5368709120}],
 		   <<"gateways">> := [#{<<"address">> := null, <<"files">> := 1, <<"bytes">> := 3},
 				      #{<<"address">> := ?GW, <<"files">> := 3, <<"bytes">> := 4500}]},
 		 text(?A:list(?HOST))),
-    ?assertMatch(#{<<"uploads">> := #{<<"limit">> := 1000, <<"own">> := false}},
-		 text(?A:reset(<<"mia">>, ?HOST, <<"uploads">>, <<"no">>))),
+    ?assertMatch(#{<<"files">> := #{<<"limit">> := 1000, <<"own">> := false}},
+		 text(?A:reset(<<"mia">>, ?HOST, <<"files">>, <<"no">>))),
     ?assertMatch(#{<<"messages">> := #{<<"limit">> := 2000, <<"own">> := false}},
 		 text(?A:reset(<<"mia">>, ?HOST, <<"messages">>, <<"no">>))),
     ?assertMatch({error, not_exists, 1, _}, ?A:set(<<"nobody">>, ?HOST, <<"uploads">>, <<"5G">>, <<"no">>)),
     ?assertMatch({error, not_exists, 1, _}, ?A:get(<<"nobody">>, ?HOST)),
-    ?assertMatch({error, invalid_what, 1, _}, ?A:set(<<"mia">>, ?HOST, <<"files">>, <<"5G">>, <<"no">>)),
+    ?assertMatch({error, invalid_what, 1, _}, ?A:set(<<"mia">>, ?HOST, <<"total">>, <<"5G">>, <<"no">>)),
+    ?assertMatch({error, invalid_what, 1, _}, ?A:set(<<"mia">>, ?HOST, <<"all">>, <<"5G">>, <<"no">>)),
+    ?assertMatch({error, invalid_what, 1, _}, ?A:reset(<<"mia">>, ?HOST, <<"total">>, <<"no">>)),
     ?assertMatch({error, invalid_limit, 1, _}, ?A:set(<<"mia">>, ?HOST, <<"uploads">>, <<"lots">>, <<"no">>)),
     ?assertMatch({error, invalid_limit, 1, _}, ?A:set(<<"mia">>, ?HOST, <<"messages">>, <<"0">>, <<"yes">>)),
     ?assertMatch({error, invalid_host, 1, _}, ?A:list(<<"elsewhere.example">>)),
@@ -389,7 +400,14 @@ messages() ->
     ?assertEqual({<<"limit">>, 9000}, lists:last(?M:account_quota_usage(U, ?HOST))),
     vcard(U, 3000),
     ?assertMatch({error, conflict, 1, _}, ?A:reset(U, ?HOST, <<"messages">>, <<"no">>)),
+    %% nor both at once: then neither goes
+    ok = ?L:set(uploads, U, ?HOST, 7000),
+    ?assertMatch({error, conflict, 1, _}, ?A:reset(U, ?HOST, <<"all">>, <<"no">>)),
+    ?assertEqual({ok, 7000}, ?L:own(uploads, U, ?HOST)),
     ?assertEqual(9000, ?M:limit(U, ?HOST)),
+    ?assertMatch(#{<<"files">> := #{<<"own">> := false}, <<"messages">> := #{<<"own">> := false}},
+		 text(?A:reset(U, ?HOST, <<"all">>, <<"yes">>))),
+    ?assertEqual({ok, #{}}, ?L:all(?HOST)),
     ?assertMatch(#{<<"messages">> := #{<<"limit">> := 1048576}}, text(?A:set(U, ?HOST, <<"messages">>, <<"1M">>, <<"no">>))),
     ?assertMatch(#{<<"messages">> := #{<<"limit">> := 2000}}, text(?A:reset(U, ?HOST, <<"messages">>, <<"yes">>))),
     ok = ?L:set(messages, U, ?HOST, infinity),
@@ -471,6 +489,228 @@ domains() ->
     ok = gen_mod:stop_module(<<"nouploads.example">>, ?M),
     ?assertMatch({'resource-constraint', _, _}, slot(Tom, ?HOST, 1001)),
     ?assertMatch([_ | _], slot(Tom, ?HOST, 1000)).
+
+%%--------------------------------------------------------------------
+%% The board
+%%--------------------------------------------------------------------
+-define(B, mod_account_quota_board).
+
+board_dir() -> gen_mod:get_module_opt(?HOST, ?M, board).
+on_board(P, Name) -> filename:join([board_dir(), <<"used">>, P, Name]).
+at_limit(Name) -> filename:join([board_dir(), <<"limit">>, Name]).
+says(File) -> case file:read_link(File) of {ok, L} -> list_to_binary(L); {error, enoent} -> missing end.
+say(File, Text) -> _ = file:delete(File), ok = file:make_symlink(Text, File).
+cloud(U, Text) -> say(on_board(<<"cloud">>, ?B:name(U, ?HOST)), Text).
+
+%% (it is there before ejabberd starts, but for this one)
+board_begin() ->
+    ok = ?B:start(?HOST, gen_mod:get_module_opts(?HOST, ?M)),
+    ?assertEqual([], ?B:others(<<"ann">>, ?HOST)),
+    [ok = filelib:ensure_path(D) || D <- [on_board(<<"chat">>, <<>>), on_board(<<"cloud">>, <<>>), at_limit(<<>>)]],
+    ok = ?B:start(?HOST, gen_mod:get_module_opts(?HOST, ?M)).
+
+%% One of ours stopped, so that a test makes its own rounds.
+quiet() -> ok = supervisor:terminate_child(ejabberd_gen_mod_sup, gen_mod:get_module_proc(?HOST, ?B)).
+
+board_files() ->
+    H = ?HOST,
+    N = <<"616e6e406578616d706c652e636f6d">>,
+    ?assertEqual(N, ?B:name(<<"ann">>, H)),
+    [?assertEqual({ok, U}, ?B:account(?B:name(U, H), H)) || U <- [<<"ann">>, <<"a.b_c-d">>, <<"йод"/utf8>>]],
+    %% another domain's, spelt otherwise, no address, no hex, not in small digits
+    Hex = fun(A) -> binary:encode_hex(A, lowercase) end,
+    [?assertEqual(error, ?B:account(W, H))
+     || W <- [?B:name(<<"ann">>, <<"names.example">>), Hex(<<"Ann@example.com">>), Hex(<<"ann@Example.com">>), Hex(<<"@example.com">>), Hex(<<"a/../b@example.com">>),
+	      Hex(<<"ann">>), Hex(<<"ann@b@example.com">>), Hex(<<"ann@example.com\n">>), Hex(<<255, "@example.com">>), <<>>, <<"round">>,
+	      <<"../", N/binary>>, <<$., N/binary>>, <<N/binary, "6">>, <<N/binary, "\n">>, string:uppercase(N)]],
+    Dir = list_to_binary("/tmp/board-" ++ os:getpid()),
+    ok = filelib:ensure_path(Dir),
+    F = filename:join(Dir, <<"f">>),
+    ?assertEqual(missing, ?B:number(F)),
+    [begin say(F, T), ?assertEqual({T, R}, {T, ?B:number(F)}) end
+     || {T, R} <- [{<<"0">>, 0}, {<<"700">>, 700}, {<<"9007199254740992">>, 1 bsl 53}, {<<"9007199254740993">>, unknown},
+		   {<<"700\n">>, unknown}, {<<"/etc/passwd">>, unknown}, {<<"йод"/utf8>>, unknown},  {<<"none">>, unknown}, {<<"-1">>, unknown}, {<<"1 ">>, unknown}, {<<"1\n\n">>, unknown}, {<<"1e3">>, unknown},
+		   {<<"0x1">>, unknown}, {<<"12345678901234567">>, unknown}, {binary:copy(<<"1">>, 1000), unknown}]],
+    %% nothing is opened: neither a file nor a pipe, which would wait
+    ok = file:delete(F),
+    ok = file:write_file(F, <<"5">>),
+    ?assertEqual(unknown, ?B:number(F)),
+    L = filename:join(Dir, <<"p">>),
+    [] = os:cmd("mkfifo " ++ binary_to_list(L)),
+    ?assertEqual(unknown, ?B:number(L)),
+    ?assertEqual([], ?B:others(binary:copy(<<"a">>, 200), H)),
+    ?assertEqual(unknown, ?B:number(Dir)),
+    ?assertEqual(unknown, ?B:number(<<F/binary, "/g">>)),
+    %% a target that is no text
+    _ = os:cmd("ln -s \"$(printf '\\377')\" " ++ binary_to_list(filename:join(Dir, <<"b">>))),
+    ?assertEqual(unknown, ?B:number(filename:join(Dir, <<"b">>))),
+    ok = file:del_dir_r(Dir).
+
+board() ->
+    board_begin(),
+    quiet(),
+    U = <<"kim">>,
+    Name = ?B:name(U, ?HOST),
+    Chat = on_board(<<"chat">>, Name),
+    timer:sleep(3100),
+    {_, Has} = used(U),
+    %% whom no other program has is not on it
+    _ = send(U, 10),
+    ?assertEqual(missing, says(Chat)),
+    %% nothing known is nothing counted, and it is told all the same
+    cloud(U, <<"a lot">>),
+    _ = send(U, 10),
+    ?assertEqual(integer_to_binary(Has + 20), says(Chat)),
+    ?assertEqual(missing, says(at_limit(Name))),
+    cloud(U, integer_to_binary(900 - Has)),
+    _ = send(U, 80),
+    Full = {'resource-constraint', wait, iolist_to_binary(io_lib:format("Your storage for files on this server is full (1000 bytes: chats ~B bytes, "
+									"Nextcloud ~B bytes)", [Has + 100, 900 - Has]))},
+    ?assertEqual(Full, slot(U, 1)),
+    ?assertEqual(integer_to_binary(Has + 100), says(Chat)),
+    %% a program nobody here has heard of joins by its directory
+    Voice = on_board(<<"voicemail">>, <<>>),
+    ok = filelib:ensure_path(Voice),
+    cloud(U, integer_to_binary(800 - Has)),
+    say(on_board(<<"voicemail">>, Name), <<"100">>),
+    {_, _, Three} = slot(U, 1),
+    ?assertMatch({_, _}, binary:match(Three, <<"bytes, voicemail 100 bytes)">>)),
+    ok = file:del_dir_r(Voice),
+    %% room is there as soon as the other has less
+    cloud(U, <<"0">>),
+    ?assertMatch([_ | _], slot(U, 1)),
+    %% the other took the room between the two looks: the slot is taken back
+    cloud(U, integer_to_binary(1000 - Has - 101)),
+    ?assertMatch({full, _, [{<<"cloud">>, _}]}, ?U:told({U, ?HOST}, 1, 999)),
+    ?assertEqual(integer_to_binary(Has + 100), says(Chat)),
+    %% own limits, as they are set
+    cloud(U, <<"70">>),
+    timer:sleep(3100),
+    #{<<"files">> := Files, <<"uploads">> := Uploads} = text(?A:set(U, ?HOST, <<"files">>, <<"5000">>, <<"no">>)),
+    Chats = Has + 100,
+    Both = Chats + 70,
+    ?assertEqual(#{<<"limit">> => 5000, <<"own">> => true, <<"used">> => Both, <<"chats">> => Chats, <<"cloud">> => 70}, Files),
+    ?assertEqual(#{<<"limit">> => 5000, <<"own">> => true, <<"used">> => Chats}, Uploads),
+    ?assertEqual(<<"5000">>, says(at_limit(Name))),
+    _ = ?A:set(U, ?HOST, <<"files">>, <<"unlimited">>, <<"no">>),
+    ?assertEqual(<<"none">>, says(at_limit(Name))),
+    _ = ?A:reset(U, ?HOST, <<"files">>, <<"no">>),
+    ?assertEqual(missing, says(at_limit(Name))),
+    %% what is deleted here makes room there
+    F = hd(filelib:wildcard(binary_to_list(root()) ++ "/" ++ binary_to_list(str:sha(<<"kim@example.com">>)) ++ "/*/*")),
+    Size = filelib:file_size(F),
+    ok = ?U:delete_file(?HOST, jid:make(U, ?HOST), filename:dirname(filename:dirname(list_to_binary(F))), filename:basename(filename:dirname(list_to_binary(F)))),
+    ok = file:delete(F),
+    ?assertEqual(integer_to_binary(Chats - Size), says(Chat)),
+    %% a number that cannot be written is said, and nobody waits for it
+    ok = file:delete(Chat),
+    ok = filelib:ensure_path(Chat),
+    ?assertEqual(ok, ?B:publish(U, ?HOST, 5)),
+    ok = file:del_dir(Chat).
+
+rounds() ->
+    H = ?HOST,
+    State = {state, H, board_dir(), 0, [], true},
+    Now = erlang:system_time(second),
+    [ok = file:delete(on_board(<<"cloud">>, N)) || N <- [?B:name(<<"kim">>, H)]],
+    _ = ejabberd_auth:try_register(<<"lea">>, H, <<"secret">>),
+    cloud(<<"lea">>, <<"5">>),
+    cloud(<<"nobody">>, <<"6">>),
+    {_, Mia} = used(<<"mia">>),
+    cloud(<<"mia">>, <<"7">>),
+    Chat = fun(U) -> says(on_board(<<"chat">>, ?B:name(U, H))) end,
+    Limit = fun(U) -> says(at_limit(?B:name(U, H))) end,
+    ok = ?L:set(uploads, <<"mia">>, H, 800),
+    S1 = ?B:tick(State, Now),
+    ?assertEqual({<<"0">>, missing}, {Chat(<<"lea">>), Limit(<<"lea">>)}),
+    ?assertEqual({integer_to_binary(Mia), <<"800">>}, {Chat(<<"mia">>), Limit(<<"mia">>)}),
+    %% no such account: nothing may be stored for it
+    ?assertEqual({<<"0">>, <<"0">>}, {Chat(<<"nobody">>), Limit(<<"nobody">>)}),
+    ?assert(filelib:is_regular(on_board(<<"chat">>, <<"round">>))),
+    %% within the hour: who is new and who is gone, no more
+    say(on_board(<<"chat">>, ?B:name(<<"mia">>, H)), <<"wrong">>),
+    ok = file:delete(on_board(<<"cloud">>, ?B:name(<<"nobody">>, H))),
+    cloud(<<"joe">>, <<"1">>),
+    S2 = ?B:tick(S1, Now + 60),
+    ?assertEqual(<<"wrong">>, Chat(<<"mia">>)),
+    ?assertEqual({missing, missing}, {Chat(<<"nobody">>), Limit(<<"nobody">>)}),
+    ?assertEqual(<<"1400">>, Chat(<<"joe">>)),
+    %% after it all is right again, a limit left behind too; and what came
+    %% without a limit is counted
+    ok = ?L:reset(uploads, <<"mia">>, H),
+    ok = ?L:set(uploads, <<"joe">>, H, infinity),
+    _ = send(<<"joe">>, 25),
+    S3 = ?B:tick(S2, Now + 3600),
+    ?assertEqual({integer_to_binary(Mia), missing}, {Chat(<<"mia">>), Limit(<<"mia">>)}),
+    ?assertEqual({<<"1425">>, <<"none">>}, {Chat(<<"joe">>), Limit(<<"joe">>)}),
+    ok = ?L:reset(uploads, <<"joe">>, H),
+    %% the others' names cannot be read, or are far too many: nobody goes, nobody comes, and whom we have is told of
+    Mias = on_board(<<"chat">>, ?B:name(<<"mia">>, H)),
+    Cloud = filename:join([board_dir(), <<"used">>, <<"cloud">>]),
+    Flood = [on_board(<<"cloud">>, integer_to_binary(I)) || I <- lists:seq(1, 13)],
+    [begin
+	 Spoil(),
+	 say(Mias, <<"wrong">>),
+	 S5 = ?B:tick(S3, Now + 7300),
+	 ?assertEqual({Then, missing}, {Chat(<<"mia">>), Chat(<<"zed">>)}),
+	 ?assertEqual(<<"0">>, Chat(<<"lea">>)),
+	 ?assertEqual(false, element(6, S5)),
+	 Mend(),
+	 ?assertEqual(true, element(6, ?B:tick(S5, Now + 10900))),
+	 ?assertEqual(integer_to_binary(Mia), Chat(<<"mia">>))
+     end || {Then, Spoil, Mend} <- [{integer_to_binary(Mia), fun() -> cloud(<<"zed">>, <<"1">>), [say(F, <<"1">>) || F <- Flood] end,
+			       fun() -> [ok = file:delete(F) || F <- [on_board(<<"cloud">>, ?B:name(<<"zed">>, H)) | Flood]] end},
+			      %% (nobody there to tell anything: as it was, and not deleted)
+			      {<<"wrong">>, fun() -> ok = file:rename(Cloud, <<Cloud/binary, "-away">>) end,
+			       fun() -> ok = file:rename(<<Cloud/binary, "-away">>, Cloud) end}]],
+    Used = filename:join(board_dir(), <<"used">>),
+    ok = file:rename(Used, <<Used/binary, "-away">>),
+    _ = ?B:tick(S3, Now + 3660),
+    ok = file:rename(<<Used/binary, "-away">>, Used),
+    ?assertEqual(integer_to_binary(Mia), Chat(<<"mia">>)),
+    %% another program silent for a day is said, once
+    ?assertEqual([], element(5, S3)),
+    %% a slot that ran out, within the minute; and a file taken away by hand, within the hour
+    _ = slot(<<"mia">>, 5),
+    ?assertEqual(integer_to_binary(Mia + 5), Chat(<<"mia">>)),
+    timer:sleep(3100),
+    S3a = ?B:tick(S3, Now + 3660),
+    ?assertEqual(integer_to_binary(Mia), Chat(<<"mia">>)),
+    [ok = file:delete(F) || F <- filelib:wildcard(binary_to_list(root()) ++ "/" ++ binary_to_list(str:sha(<<"joe@example.com">>)) ++ "/*/*")],
+    _ = ?B:tick(S3a, Now + 7200),
+    ?assertEqual(<<"0">>, Chat(<<"joe">>)),
+    S4 = ?B:tick(S3, Now + 90000),
+    ?assertEqual([<<"cloud">>], element(5, S4)),
+    ok = file:write_file(on_board(<<"cloud">>, <<"round">>), <<>>),
+    ok = file:change_time(on_board(<<"cloud">>, <<"round">>), calendar:system_time_to_local_time(Now + 90000, second)),
+    ?assertEqual([], element(5, ?B:tick(S4, Now + 94000))),
+    %% an account removed while the other program has its files
+    ok = ejabberd_auth:remove_user(<<"lea">>, H),
+    ?assertEqual({<<"0">>, <<"0">>}, {Chat(<<"lea">>), Limit(<<"lea">>)}),
+    %% ... and its name taken anew
+    ok = ejabberd_auth:try_register(<<"lea">>, H, <<"secret">>),
+    ?assertEqual({<<"0">>, missing}, {Chat(<<"lea">>), Limit(<<"lea">>)}),
+    %% the process itself: begins with a round, a moment after its start, and takes what is not its own
+    say(on_board(<<"chat">>, ?B:name(<<"mia">>, H)), <<"wrong">>),
+    Proc = gen_mod:get_module_proc(H, ?B),
+    {ok, _} = supervisor:restart_child(ejabberd_gen_mod_sup, Proc),
+    ok = gen_server:cast(Proc, hello),
+    Proc ! hello,
+    ok = gen_server:call(Proc, hello),
+    ?assertEqual(<<"wrong">>, Chat(<<"mia">>)),
+    timer:sleep(1500),
+    ok = gen_server:call(Proc, hello),
+    ?assertEqual(integer_to_binary(Mia), Chat(<<"mia">>)),
+    ?assertEqual({ok, state}, ?B:code_change(1, state, [])),
+    ?assertEqual(ok, ?B:terminate(shutdown, state)),
+    board_down(),
+    %% no directory to look into: nobody is there
+    ok = file:rename(board_dir(), <<(board_dir())/binary, "-away">>),
+    ?assertEqual([], ?B:others(<<"mia">>, H)),
+    ok = file:rename(<<(board_dir())/binary, "-away">>, board_dir()),
+    ok = ?B:stop(H),
+    ?assertEqual([], ?B:others(<<"mia">>, H)),
+    ok = file:del_dir_r(board_dir()).
 
 no_uploads() ->
     ?assertEqual({0, 0}, ?U:used(<<"ann">>, <<"nouploads.example">>)),

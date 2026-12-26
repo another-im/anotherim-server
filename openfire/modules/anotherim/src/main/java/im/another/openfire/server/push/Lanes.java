@@ -1,22 +1,18 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.push;
 
+import im.another.openfire.server.common.Lost;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.PriorityQueue;
-import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -25,7 +21,6 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
-import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -122,37 +117,6 @@ final class Lanes {
             lost.one();
         }
         return taken;
-    }
-
-    /**
-     * Has each account's Decider do something with what is the account's of a set, in one task a lane. The set may be a
-     * live one: it is sorted out on the lanes, the caller's thread only finds out which of them it concerns.
-     */
-    <T> void each(Collection<T> all, Function<T, String> username, Task<T> task) {
-        Set<Lane> concerned = new HashSet<>();
-        for (T t : all) {
-            if (concerned.add(of(username.apply(t))) && concerned.size() == lanes.size()) {
-                break;
-            }
-        }
-        for (Lane lane : concerned) {
-            if (!lane.submit(() -> {
-                Map<String, List<T>> own = new HashMap<>();
-                for (T t : all) {
-                    String user = username.apply(t);
-                    if (of(user) == lane) {
-                        own.computeIfAbsent(user, u -> new ArrayList<>()).add(t);
-                    }
-                }
-                own.forEach((user, its) -> guarded(() -> task.run(lane.decider, user, its)));
-            })) {
-                lost.one();
-            }
-        }
-    }
-
-    interface Task<T> {
-        void run(Decider decider, String username, List<T> its);
     }
 
     /** Has the account's Decider do something delay ms from now. */

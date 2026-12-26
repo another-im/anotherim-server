@@ -69,7 +69,7 @@ pg() {
         -e POSTGRES_DB=ejabberd -v "$root/ejabberd/sql:/sql:ro,z" "$@" "$PG_IMAGE" \
         -c shared_buffers=256MB -c max_wal_size=4GB >/dev/null
     # the init's own server answers before the real one starts: its log's second "ready"
-    wait_for 120 sh -c "$ENGINE logs $c 2>&1 | grep -c 'ready to accept connections' | grep -qv '^[01]\$'" \
+    wait_for 120 sh -c "$ENGINE logs $c 2>&1 | grep -c 'ready to accept connections' | grep -v '^[01]\$' >/dev/null" \
         || { echo "postgres did not start"; "$ENGINE" logs "$c" | tail; exit 1; }
 }
 # sql [-C CONTAINER] [-d DB] ARGS...: psql, unaligned, tuples only
@@ -98,7 +98,7 @@ pg_conf() {
 server() {
     pg_conf "$2"
     NAME=$base-$3
-    "$ENGINE" run -d --name "$NAME" --network "container:$1" "${cap[@]}" \
+    "$ENGINE" run -d --log-driver "$RIG_LOG" --name "$NAME" --network "container:$1" "${cap[@]}" \
         --env-file "$state/settings.env" --env-file "$state/secrets.env" \
         -e EJABBERD_MACRO_SQL_HOST=127.0.0.1 -e EJABBERD_MACRO_SQL_DATABASE="$2" \
         -e EJABBERD_MACRO_SQL_USER=ejabberd -e EJABBERD_MACRO_SQL_PASSWORD=pg-secret \
@@ -128,7 +128,7 @@ quota() {
     set_opt limit $((bytes / 2))
     out=$(ctl account_quota_cleanup_account "$u" "$DOMAIN"); echo "      $out"
     check "account_quota_cleanup_account trims $u's oldest messages, to the limit" \
-        sh -c "[ \"\$($ENGINE exec $NAME ejabberdctl account_quota_usage $u $DOMAIN | awk '\$1 == \"total\" { print \$2 }')\" -le $((bytes / 2)) ] && echo '$out' | grep -q ' [1-9][0-9]* archived messages'"
+        sh -c "[ \"\$($ENGINE exec $NAME ejabberdctl account_quota_usage $u $DOMAIN | awk '\$1 == \"total\" { print \$2 }')\" -le $((bytes / 2)) ] && echo '$out' | grep ' [1-9][0-9]* archived messages' >/dev/null"
 }
 
 make_env

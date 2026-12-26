@@ -10,15 +10,31 @@ federation=on off list
 knows=FEDERATION /opt/ejabberd/conf/ejabberd.yml S2S_ACCESS
 # ROOMS: its own rooms (muc), or the group rooms in their place (the entry point leaves mod_muc out)
 rooms=muc mux
-# MORE_DOMAINS: several domains on the one server
+# DOMAINS: several domains on the one server
 domains=many
-knows=MORE_DOMAINS /opt/ejabberd/conf/ejabberd.yml XMPP_DOMAINS
+knows=DOMAINS /opt/ejabberd/conf/ejabberd.yml XMPP_DOMAINS
 knows=ROOMS /usr/local/bin/ejabberd-entrypoint ROOMS
 knows=APUSHD /usr/local/bin/ejabberd-entrypoint APUSHD_ON
+knows=ADMIN_NAME /opt/ejabberd/conf/ejabberd.yml ADMIN_NAME
+knows=WITH_SIP /opt/ejabberd/conf/ejabberd.yml SIP_COMPONENT
+knows=AUTHENTICATION /usr/local/bin/ejabberd-entrypoint SSO_SERVER
+knows=LEGACY_SCRAM /opt/ejabberd/conf/ejabberd.yml SASL1_HIDDEN
+knows=ROOMS_AT /usr/local/bin/ejabberd-entrypoint ROOMS_AT
+knows=ROOMS_ALSO /usr/local/bin/ejabberd-entrypoint ROOMS_ALSO
+knows=UPLOAD_PATH /usr/local/bin/ejabberd-entrypoint UPLOAD_PATH
 knows=RESERVED_NAMES /opt/ejabberd/conf/ejabberd.yml RESERVED_NAMES
+knows=UPLOAD_STORE /opt/ejabberd/conf/ejabberd.yml UPLOAD_HANDLER
+# who may register: an older image would let people in by its own rule
+knows=- /opt/ejabberd/conf/ejabberd.yml REGISTRATION_WAYS
+# the mail side of WITH_DELTAGRAM=yes (compose.env has MAIL_ADMIN with it alone)
+knows=MAIL_ADMIN /opt/ejabberd/conf/ejabberd.yml global_routes: false, hosts: DELTA_COMPONENT
 # its own fixed choice (the file `choices` says how these lines read): the
 # directory a cluster's nodes share for the uploads
 fixed=UPLOAD_DIR compose.env value - the uploads that are there would be left behind in the other directory | there is no procedure for it yet: copy the directory, on every node the same path
+# and the addresses its rooms are at, where that is not conference.<domain> alone (ADDRESS=DOMAIN)
+rooms_named=yes
+fixed=ROOMS_AT compose.env value - the rooms at the address there is now would be left behind in the database, unreachable | there is no procedure for it yet
+fixed=ROOMS_ALSO compose.env list - the rooms at %s would be left behind in the database, unreachable | there is no procedure for it yet
 compose=compose.yaml
 compose_postgres=compose.postgres.yaml
 compose_cluster=compose.cluster.yaml

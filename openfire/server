@@ -11,10 +11,18 @@ federation=on
 # takes Openfire's own service out and names the component conference)
 rooms=muc mux
 knows=ROOMS /opt/setup/openfire.properties ROOMS
-knows=MATRIGRAM /opt/setup/openfire.properties MATRIGRAM
+knows=SIP /opt/setup/openfire.properties SIP
+knows=WITH_MATRIGRAM /opt/setup/openfire.properties MATRIGRAM
 knows=APUSHD /opt/setup/openfire.properties APUSHD
+knows=ADMIN_NAME /opt/setup/openfire.properties ADMIN_NAME
+knows=AUTHENTICATION /opt/setup/openfire.properties SSO_ADMIN
 knows=RESERVED_NAMES /opt/setup/openfire.properties RESERVED_NAMES
 knows=SIGN_IN_HOSTS /opt/setup/openfire.properties SIGN_IN_HOSTS
+knows=UPLOAD_STORE /opt/setup/openfire.properties DOWNLOADS
+# who may register: an older image would let people in by its own rule
+knows=- /opt/setup/openfire.properties REGISTER_BY
+# the mail side of WITH_DELTAGRAM=yes (compose.env has MAIL_ADMIN with it alone)
+knows=MAIL_ADMIN /opt/setup/openfire.properties SIGN_IN_HOSTS
 domains=one
 domains_why=Openfire serves one domain by design
 compose=compose.openfire.yaml

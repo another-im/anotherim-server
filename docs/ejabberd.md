@@ -10,8 +10,9 @@ Each is a folder of `ejabberd/modules/`.
 | module | what it does |
 |---|---|
 | `mod_apush` | what a phone is rung for, sealed to it |
-| `mod_account_quota` | 128 MiB of messages an account, 1 GiB of files, or its own limits |
+| `mod_account_quota` | the limits on an account's messages and files, for everybody or for one |
 | `mod_message_bounds` | a limit on the size and structure of a message |
+| `mod_registration` | who may register in an app: `REGISTRATION` |
 | `mod_client_access` | the user's devices, listed and ended (XEP-0494) |
 | `mod_guests` | what an anonymous guest may do |
 | `mod_tombstones` | a deleted name is never registered again |

@@ -1,0 +1,12 @@
+# RustFS (https://rustfs.com, Apache-2.0), an S3 store beside the server: one
+# for every part that keeps files (stores= in its description). It has no
+# switch of its own: it is there when such a part is on and no S3_ENDPOINT
+# names a store elsewhere. docs/store.md; docs/components.md describes the keys.
+title=the store of the files (RustFS)
+switch=RUSTFS
+said=a part that keeps files
+order=90
+compose_ejabberd=components/rustfs/compose.yaml
+compose_prosody=components/rustfs/compose.yaml
+compose_openfire=components/rustfs/compose.yaml
+domains=all

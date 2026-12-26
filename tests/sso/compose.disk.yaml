@@ -1,0 +1,8 @@
+services:
+  nextcloud:
+    ports: !reset []
+    cpus: 2
+  proxy:
+    networks: {nextcloud: {}}
+networks:
+  nextcloud: {internal: true}

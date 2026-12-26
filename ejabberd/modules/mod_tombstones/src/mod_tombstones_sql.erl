@@ -6,6 +6,9 @@
 %%% The server_host column is there with either schema (empty with the
 %%% single-host one, whose queries never name it); deleted_at is in
 %%% seconds.
+%%%
+%%% Copyright (c) 2026 Another Foundation MTÜ
+%%% SPDX-License-Identifier: MPL-2.0
 -module(mod_tombstones_sql).
 
 -export([init/2, store/3, lookup/2, delete/2, list/1]).

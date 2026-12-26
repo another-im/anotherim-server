@@ -502,13 +502,14 @@ itself):
 
 ```json
 {"v": 2, "kind": "subscribe", "account": "ann@example.org",
- "chat": "carol@example.net", "name": "Carol", "status": "Hi, it's Carol from work"}
+ "chat": "carol@example.net", "name": "carol@example.net", "claimed": "Carol",
+ "status": "Hi, it's Carol from work"}
 ```
 
 - `chat`: the requester's bare JID.
-- `name`: the user's roster name for the requester (`mod_roster` takes
-  the request's XEP-0172 `<nick/>` for it), else that nick; absent when
-  there is none.
+- `name` and `claimed`: as a message's (below). The request's XEP-0172
+  `<nick/>` is `claimed`: `mod_roster` writes it into the roster item it
+  keeps for the unanswered request, and that item gives no name.
 - `status`: the request's `<status/>` text, at most 200 characters; absent
   when there is none.
 
@@ -647,9 +648,22 @@ A JSON summary sealed to the device's key:
   sent again later rings nothing. A summary without `t` is from an older
   server.
 
-- `name`: the user's roster name for the contact, else the sender's
-  XEP-0172 nick; for a room, its name in the user's bookmarks (XEP-0402),
-  and `nick` the occupant's. Absent when there is none.
+- `name`: the user's roster name for the contact, else the sender's bare
+  address (`chat`; past 128 characters the end of its local part is cut,
+  not the domain). A sender has no say in it once the user has named them;
+  one whose request the user accepted without giving a name is in the roster
+  under the nick of the request. The same for a call, a subscription request
+  and a gateway's contact. For a room, its name in the
+  user's bookmarks (XEP-0402), absent when there is none, and `nick` the
+  occupant's.
+- `claimed`: only where the roster has no name: the one the sender gives
+  themselves (the stanza's XEP-0172 `<nick/>`). Nobody has checked it: an app
+  shows it beside the address and as a claim, or not at all, never in its
+  place. Absent when there is none, and when the summary would be too long
+  with it.
+- `name`, `nick` and `claimed` are one line of at most 128 characters:
+  control characters are spaces, marks of direction and characters of no
+  width are left out.
 - `chat`: a room's private message is its own chat, `room@service/nick`.
 - `count`: messages from that chat the user was told of since they last
   wrote or read there. Kept in memory on each node.
@@ -666,12 +680,12 @@ A JSON summary sealed to the device's key:
 - `quiet`: `true` on a message from a chat on `apushQuiet` that does not
   mention us, with `silent` `true` too, so an app that knows `silent` only
   posts it quietly as well; absent otherwise. Nothing in the clear says so.
-- a call: `"kind": "call"`, the caller's `chat` and `name`, its `id` and
+- a call: `"kind": "call"`, the caller's `chat`, `name` and `claimed`, its `id` and
   `media` (`audio`, `video`).
 - a call over: `"kind": "callend"`, the caller's `chat`, the call's `id`
   and `reason` (`elsewhere`, `retracted`; above).
 - a subscription request: `"kind": "subscribe"`, the requester's `chat`,
-  `name` and `status` (above).
+  `name`, `claimed` and `status` (above).
 - a wake-up: `"kind": "wake"`.
 - a sealed wake: `"kind": "sealed"`, the message's `id` (the newest one's),
   `t`, and `any`: `true` when its sender said that somebody is mentioned,
@@ -713,7 +727,10 @@ the App Server refuses, and only a decision made wholly outside the session,
 with that handling of our own, would never wait. A node that did not answer
 in that second (a host gone without a word counts as running for a minute)
 is not asked again for 30 seconds; the push is decided on the spot
-meanwhile, so none is lost and one may go twice.
+meanwhile, so none is lost and one may go twice. A node that is starting (or
+stopping) decides nothing while its modules are not loaded: it says so when
+asked, and sends back what it was told, to be done on the node it came from.
+The log says that a node cannot be asked once a minute for each.
 
 ## Tests
 

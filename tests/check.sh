@@ -19,7 +19,7 @@
 # beside another's key, no certificate file) is one WRONG line naming what is there and what is
 # needed, and exit 1; a resolver that does not answer gives lines that are
 # not checkable and exit 0; the mail records are checked when the gateway is
-# on though DELTAGRAM=1 is not given; nothing outside is called (the stand-ins are the only
+# on though WITH_DELTAGRAM=1 is not given; nothing outside is called (the stand-ins are the only
 # things asked: the test runs with no dig, drill or host in PATH and no
 # engine).
 set -euo pipefail
@@ -47,7 +47,7 @@ cat > "$tmp/probe" <<EOF
 echo "\$*" >> "$tmp/probed"
 [ "\$1" = upload.$D ] || [ "\$1" = upload.p.$D ] && { [ ! -f "$tmp/noproxy" ]; exit; }
 grep -qx "\$2" "$tmp/open" || exit 1
-[ "\$3" = tcp ] || cat "$tmp/cert.pem"
+[ "\$3" = tcp ] || if [ "\$2" = 993 ]; then cat "$tmp/mail.pem"; else cat "$tmp/cert.pem"; fi
 EOF
 cat > "$tmp/fetch" <<EOF
 #!/bin/sh
@@ -55,13 +55,21 @@ cat > "$tmp/fetch" <<EOF
 echo "\$*" >> "$tmp/fetched"
 cat "$tmp/web/\$1-\$(echo "\$2" | tr / _)" 2>/dev/null || :
 EOF
+# REGFORM HOST DOMAIN: what the server answers who asks for the registration's form from this host
+stream="<stream:features><mechanisms xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><mechanism>SCRAM-SHA-256</mechanism></mechanisms></stream:features>"
+refusal="$stream<iq type='error' id='check'><error type='cancel'><not-allowed xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"
+plain="$stream<iq type='result' id='check'><query xmlns='jabber:iq:register'><username/><password/></query></iq>"
+proof="$stream<iq type='result' id='check'><query xmlns='jabber:iq:register'><x xmlns='jabber:x:data'><field var='SHA-256' label='ab'/></x></query></iq>"
+printf '#!/bin/sh\ncat "%s"\n' "$tmp/form" > "$tmp/regform"; chmod +x "$tmp/regform"; echo "$refusal" > "$tmp/form"
 mkdir "$tmp/web"
-chmod +x "$tmp/dnsq" "$tmp/probe" "$tmp/fetch"
+printf '#!/bin/sh\ncat "%s"\n' "$tmp/smtp-says" > "$tmp/smtp"
+printf '#!/bin/sh\ncat "%s"\n' "$tmp/outward-says" > "$tmp/outward"; echo "ok port 25 is open outwards (asked: mx.example.org)" > "$tmp/outward-says"
+chmod +x "$tmp/dnsq" "$tmp/probe" "$tmp/fetch" "$tmp/smtp" "$tmp/outward"
 mk() { make -C "$root" --no-print-directory -s "$@" ENGINE="$here/compat/engine" REGISTRY=registry.example.org/im; }
 # make check, with nothing to ask but the stand-ins
 chk() {
     local rc=0
-    out=$(env PATH="$tmp/bin" DNSQ="$tmp/dnsq" PROBE="$tmp/probe" FETCH="$tmp/fetch" DOMAIN=$1 ENGINE= "${@:2}" "$root/dns.sh" check 2>&1) || rc=$?
+    out=$(env PATH="$tmp/bin" DNSQ="$tmp/dnsq" PROBE="$tmp/probe" FETCH="$tmp/fetch" REGFORM="$tmp/regform" SMTP="$tmp/smtp" OUTWARD="$tmp/outward" DOMAIN=$1 ENGINE= "${@:2}" "$root/dns.sh" check 2>&1) || rc=$?
     echo "$out" | sed 's/^/      /'
     return $rc
 }
@@ -71,17 +79,26 @@ for t in sh sed awk grep sort tr cat rm mkdir rmdir printf head cut paste dirnam
     ln -s "$(command -v $t)" "$tmp/bin/$t"
 done
 
-mk env DOMAIN=$D IP=$IP TACKYGRAM=1 DELTAGRAM=1 DELTAGRAM_IMAGE=registry.example.org/im/deltagram:test ROOMS=mux MATRIGRAM=1 MATRIGRAM_IMAGE=registry.example.org/im/matrigram:test >/dev/null 2>&1
+mk env DOMAIN=$D IP=$IP WITH_TACKYGRAM=1 WITH_DELTAGRAM=1 MAIL_ADMIN=ann MAIL_FOR_EVERYBODY=1 ROOMS=mux WITH_MATRIGRAM=1 MATRIGRAM_IMAGE=registry.example.org/im/matrigram:test >/dev/null 2>&1
 mk certs-selfsigned DOMAIN=$D >/dev/null
-mk dns DOMAIN=$D IP=$IP IP6=$IP6 DELTAGRAM=1 > "$tmp/zone"
+mk dns DOMAIN=$D IP=$IP IP6=$IP6 WITH_DELTAGRAM=1 > "$tmp/zone"
 sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p' "$state/certs/server.pem" > "$tmp/cert.pem"
+# what the mail ports present: a certificate a CA signed, as other mail servers want it
+mailcert() {    # mailcert NAME
+    openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$1" -addext "subjectAltName=DNS:$1" -keyout "$tmp/mk" -out "$tmp/mcsr" 2>/dev/null
+    openssl x509 -req -days 2 -copy_extensions copy -in "$tmp/mcsr" -CA "$tmp/ca.pem" -CAkey "$tmp/ca.key" -CAcreateserial -out "$tmp/mail.pem" 2>/dev/null
+}
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj "/CN=a CA" -keyout "$tmp/ca.key" -out "$tmp/ca.pem" 2>/dev/null
+mailcert $D
 # the zone as records: TYPE NAME DATA, the DKIM record's strings as they are
+smtp() { echo "554 5.7.1 <x@example.org>: Relay access denied; you are [$1]" > "$tmp/smtp-says"; }     # (as the mail server says it)
 good() {
     grep -v '^[;$]' "$tmp/zone" | awk -v d=$D '$2 == "IN" { n = ($1 == "@") ? d : $1 "." d; t = $3; sub(/^[^ ]+ +IN +[A-Z]+ +/, ""); print t, n, $0 }' > "$tmp/records"
     { echo "NS $D ns1.example.net."; echo "SOA $D ns1.example.net."
       echo "PTR 9.2.0.192.in-addr.arpa $D."; } >> "$tmp/records"
-    printf '%s\n' 5222 5223 5269 5443 7777 3478 25 7881 5349 8448 5444 > "$tmp/open"
+    printf '%s\n' 5222 5223 5269 5443 7777 3478 25 465 993 995 7881 5349 8448 5444 > "$tmp/open"
     rm -f "$tmp/dead" "$tmp/noproxy"
+    smtp 198.51.100.7
 }
 count() { grep -c "^$1" <<<"$out" || :; }
 # spoiled DESCRIPTION PATTERN: make check fails with exactly one WRONG line, which matches
@@ -101,7 +118,7 @@ check "the zone's own name server is found and asked" \
     eval 'grep -q "DNS asked of ns1.example.net, a name server of the zone $D" <<<"$out" && grep -q "^A $D ns1.example.net" "$tmp/asked"'
 check "A, AAAA, SRV, MX, SPF, DKIM, DMARC and PTR are each ok" \
     eval 'for w in "A $D" "AAAA conference.$D" "SRV _xmpps-client._tcp.$D" "SRV _xmpp-server._tcp.conference.$D" "MX $D" "TXT $D (SPF)" "TXT deltagram._domainkey.$D (DKIM)" "TXT _dmarc.$D (DMARC)" "PTR $IP"; do grep -qF "ok     $w " <<<"$out" || { echo "      missing: $w"; exit 1; }; done'
-check "the mail records are checked though DELTAGRAM=1 was not given" grep -q "^ok .*MX $D" <<<"$out"
+check "the mail records are checked though WITH_DELTAGRAM=1 was not given" grep -q "^ok .*MX $D" <<<"$out"
 check "IP and IP6 are those of the last make dns" grep -q "^make check: $D at $IP and $IP6" <<<"$out"
 check "UDP ports are not checkable, TCP ones ok" \
     eval 'grep -q "^--     3478/udp" <<<"$out" && grep -q "^ok     5222/tcp" <<<"$out" && grep -q "^ok     8448/tcp" <<<"$out"'
@@ -126,6 +143,12 @@ sed -i "s/^\(TXT deltagram._domainkey.$D .*p=\)..../\1AAAA/" "$tmp/records"; spo
 sed -i "/^TXT _dmarc/d" "$tmp/records";                             spoiled "no DMARC" "DMARC.*is: nothing"
 sed -i "s/^PTR .*/PTR 9.2.0.192.in-addr.arpa host9.example.net./" "$tmp/records"; spoiled "the PTR elsewhere" "PTR $IP .*is: host9.example.net; needed: $D"
 echo "SRV _xmpps-server._tcp.$D 0 5 5270 $D." >> "$tmp/records";    spoiled "a direct TLS record for servers" "_xmpps-server.*needed: none"
+cp "$tmp/cert.pem" "$tmp/mail.pem";                                 spoiled "a self-signed certificate on the mail ports" "$D on 993 .*self-signed.*no Delta Chat relay delivers"
+mailcert other.example.net;                                         spoiled "the mail server's certificate for another name" "$D on 993 .*does not name it"
+mailcert $D
+smtp 10.89.19.2;                                                    spoiled "the mail server sees an inner address in place of who connects" "$D on 25 .*does not see who connects .you are 10.89.19.2"
+echo "WRONG port 25 outwards: mx.example.org does not answer. Many hosting providers block it" > "$tmp/outward-says"; spoiled "port 25 is shut outwards" "mail out .*port 25 outwards: mx.example.org does not answer"
+echo "ok port 25 is open outwards (asked: mx.example.org)" > "$tmp/outward-says"
 sed -i '/^7777$/d' "$tmp/open";                                     spoiled "a closed port" "7777/tcp .*nothing answers at $IP:7777"
 
 # the web client: the page, and where the server is at https://<domain>
@@ -139,11 +162,22 @@ webgood() {
 webgood; rc=0; chk $D >/dev/null || rc=$?
 check "the web client: its name, the page and the server's address at https://<domain> are ok" \
     eval '[ $rc = 0 ] && grep -q "^ok     A web.$D " <<<"$out" && grep -q "^ok     https://web.$D/" <<<"$out" && grep -q "^ok     https://$D/.well-known/host-meta .*wss://$D:5443/websocket" <<<"$out"'
-rm "$tmp/web/web.$D-_healthz";                                      spoiled "no page at web.<domain>" "https://web.$D/ .*nothing answers there; needed: your TLS proxy to 127.0.0.1:5446"; webgood
+rm "$tmp/web/web.$D-_healthz"; rc=0; chk $D >/dev/null || rc=$?
+check "no page at web.<domain>: not set up yet, and no fault" \
+    eval '[ $rc = 0 ] && grep -q "^-- *https://web.$D/ .*not set up yet: .*your TLS proxy to 127.0.0.1:5446" <<<"$out" && ! grep -q "^WRONG" <<<"$out"'
+sed -i "/ web\.$D /d" "$tmp/records"; rm -f "$tmp/web/$D-_.well-known_host-meta"; rc=0; chk $D >/dev/null || rc=$?
+check "nor is its missing record one, nor a <domain> without host-meta then" \
+    eval '[ $rc = 0 ] && grep -q "^-- *A web.$D .*not set up yet: is nothing; $IP when you want it" <<<"$out" && ! grep -q "^WRONG" <<<"$out"'
+webgood
 printf 'HTTP/1.1 404 Not Found\r\n\r\n' > "$tmp/web/web.$D-_healthz"; spoiled "another page at web.<domain>" "https://web.$D/ .*something else"; webgood
+rm "$tmp/web/$D-_.well-known_host-meta"; rc=0; chk $D >/dev/null || rc=$?
+check "nothing at https://<domain>: a remark, for this page finds the server by itself" \
+    eval '[ $rc = 0 ] && grep -q "^-- *https://$D/.well-known/host-meta .*nothing answers there, so other web clients" <<<"$out" && ! grep -q "^WRONG" <<<"$out"'; webgood
+echo "WEB_IMAGE=registry.example.org/im/anotherim-js-web:0.11-rc2" > "$tmp/webold"; webwas=$(grep '^WEB_IMAGE=' "$state/compose.env" || true); sed -i '/^WEB_IMAGE=/d' "$state/compose.env"; cat "$tmp/webold" >> "$state/compose.env"   # a page from before 1.5.0
 rm "$tmp/web/$D-_.well-known_host-meta";                            spoiled "nothing at https://<domain>" "https://$D/.well-known/host-meta .*nothing answers there"; webgood
 printf 'HTTP/1.1 404 Not Found\r\n\r\n<h1>no</h1>\n' > "$tmp/web/$D-_.well-known_host-meta"; spoiled "another website at https://<domain>" "https://$D/.well-known/host-meta .*names no WebSocket.*state/$D/web/host-meta"; webgood
 sed -i '/^Access/d' "$tmp/web/$D-_.well-known_host-meta";           spoiled "its answer not for other sites" "https://$D/.well-known/host-meta .*Access-Control-Allow-Origin"
+sed -i '/^WEB_IMAGE=/d' "$state/compose.env"; [ -z "$webwas" ] || echo "$webwas" >> "$state/compose.env"
 sed -i "s/^\(COMPOSE_FILE=.*\):compose.web.yaml/\1/" "$state/compose.env"; rm -f "$tmp/web"/*; good
 
 touch "$tmp/noproxy";                                               spoiled "no TLS proxy for the uploads" "https://upload.$D/files/ .*nothing answers there.*127.0.0.1:5445"
@@ -199,7 +233,7 @@ rc=0; chk $D >/dev/null || rc=$?
 check "a resolver that does not answer: the records not checkable, none WRONG, exit 0" \
     eval '[ $rc = 0 ] && [ "$(count WRONG)" = 0 ] && grep -q "^--     A $D  *no answer from DNS" <<<"$out"'
 good
-rc=0; out=$(env PATH="$tmp/bin" PROBE="$tmp/probe" FETCH="$tmp/fetch" DOMAIN=$D ENGINE= "$root/dns.sh" check 2>&1) || rc=$?
+rc=0; out=$(env PATH="$tmp/bin" PROBE="$tmp/probe" FETCH="$tmp/fetch" REGFORM="$tmp/regform" SMTP="$tmp/smtp" OUTWARD="$tmp/outward" DOMAIN=$D ENGINE= "$root/dns.sh" check 2>&1) || rc=$?
 check "no dig, drill or host and no engine: said so, the records not checkable, the ports still checked" \
     eval '[ $rc = 0 ] && grep -q "DNS cannot be asked here" <<<"$out" && grep -q "^ok     5222/tcp" <<<"$out"'
 
@@ -217,6 +251,22 @@ rc=0; chk p.$D >/dev/null || rc=$?
 check "SERVER=prosody, plain: exit 0, no mail or Matrix lines" \
     eval '[ $rc = 0 ] && ! grep -qE "MX|Matrix|PTR" <<<"$out" && grep -q "^ok     5269/tcp" <<<"$out"'
 [ $rc = 0 ] || echo "$out" | sed 's/^/      /'
+
+# who may register: asked from here, which never counts as the operator's network
+reg() { # reg ANSWER LINE: make check with the server's ANSWER; LINE begins its line
+    echo "$1" > "$tmp/form"; chk p.$D >/dev/null || :
+    grep -q "^$2" <<<"$out" || { grep REGISTRATION <<<"$out" | sed 's/^/      /'; return 1; }
+}
+check "by invitation, and who has none is refused: ok" reg "$refusal" "ok     REGISTRATION=restricted, by invite "
+check "a form for a name and a password is WRONG" reg "$plain" "WRONG  REGISTRATION=restricted, by invite .*needed: a refusal"
+mk env DOMAIN=p.$D IP=$IP REGISTRATION_VIA="invite captcha" >/dev/null 2>&1
+check "behind the proof of work: ok with it" reg "$proof" "ok     REGISTRATION=restricted, by invite captcha .*the proof of work is asked"
+check "WRONG without" reg "$plain" "WRONG  .*needed: the proof of work first"
+mk env DOMAIN=p.$D IP=$IP REGISTRATION=closed >/dev/null 2>&1
+check "closed: ok" reg "$refusal" "ok     REGISTRATION=closed "
+# (ejabberd without mod_register, as with one sign-on: nobody answers for it, and the stream is ended)
+check "closed, by a server that has no registration at all: ok" reg "$stream<stream:error><not-authorized xmlns='urn:ietf:params:xml:ns:xmpp-streams'/></stream:error>" "ok     REGISTRATION=closed "
+check "an answer nobody understands is not judged" reg "" "--     REGISTRATION=closed .*not understood"
 
 [ $fail = 0 ] && echo "all checks pass" || echo "some checks FAILED"
 exit $fail

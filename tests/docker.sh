@@ -113,7 +113,7 @@ copy_tree() {
 }
 
 up() {
-    if ! podman container inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null | grep -qx true; then
+    if ! podman container inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null | grep -x true >/dev/null; then
         [ -f "$RIG/disk.qcow2" ] || make_disk
         say "the machine: $CPUS CPUs, $MEMORY MB"
         start
@@ -125,7 +125,7 @@ up() {
 }
 
 REGISTRY=${REGISTRY:-dev.another.im/another-im}
-RELEASE=${RELEASE:-$(git -C "$root" describe --tags --abbrev=0 --match '[0-9][0-9][0-9][0-9][0-9][0-9].[0-9]*')}
+RELEASE=${RELEASE:-$(git -C "$root" describe --tags --abbrev=0 --match '[0-9][0-9][0-9][0-9].[0-9][0-9]-[0-9]*' --match '[0-9][0-9][0-9][0-9][0-9][0-9].[0-9]*')}
 default() { sed -n "s|^$1 ?= \$(REGISTRY)|$REGISTRY|p" "$root/Makefile"; }
 # take IMAGE: there already, or taken along from here (localhost/...), or pulled without a login as an operator does
 take() {
@@ -140,10 +140,10 @@ run() {
     local name= vars= v i
     case " $* " in *prosody*) name=-prosody ;; *openfire*) name=-openfire ;; esac
     IMAGE=${IMAGE:-$REGISTRY/anotherim-server$name:$RELEASE}
-    for v in IMAGE APUSHD_IMAGE MUX_IMAGE TACKYGRAM_IMAGE WEB_IMAGE OLD_IMAGE; do
+    for v in IMAGE APUSHD_IMAGE MUX_IMAGE TACKYGRAM_IMAGE WEB_IMAGE S3UPLOADS_IMAGE OLD_IMAGE; do
         i=${!v:-}
         [ -n "$i" ] || case $v in
-            OLD_IMAGE) continue ;;
+            OLD_IMAGE|S3UPLOADS_IMAGE) continue ;;      # only where named
             WEB_IMAGE) i=$REGISTRY/$(sed -n "s/^image_default=//p" "$root/components/web/component") ;;
             *) i=$(default $v) ;;
         esac
@@ -172,7 +172,7 @@ case ${1:-} in
         exit $rc ;;
     ssh) shift; vm "$@" ;;
     reboot) reboot ;;
-    down) vm sudo systemctl poweroff 2>/dev/null || true; for _ in $(seq 60); do podman container inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null | grep -qx true || break; sleep 1; done
+    down) vm sudo systemctl poweroff 2>/dev/null || true; for _ in $(seq 60); do podman container inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null | grep -x true >/dev/null || break; sleep 1; done
         podman rm -f "$NAME" >/dev/null ;;
     remove) podman rm -f "$NAME" >/dev/null 2>&1 || true; rm -f "$RIG/disk.qcow2" "$RIG/seed.img" "$RIG/user-data" "$RIG/meta-data" ;;
     *) sed -n '2,30p' "$0"; exit 2 ;;

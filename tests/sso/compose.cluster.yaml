@@ -1,0 +1,12 @@
+# One sign-on beside the three nodes of tests/compose.cluster-test.yaml, as
+# tests/sso-cluster.sh runs it: the connector finds them by the name `nodes`,
+# as on the host with CLUSTER_PARTS=1. Taken with components/sso's own files
+# and tests/sso/compose*.yaml.
+services:
+  ejabberd1: {networks: {default: {aliases: [nodes]}}}
+  ejabberd2: {networks: {default: {aliases: [nodes]}}}
+  ejabberd3: {networks: {default: {aliases: [nodes]}}}
+  sso:
+    environment: {SSO_SERVER: "nodes:5354"}
+networks:
+  default: {internal: true}

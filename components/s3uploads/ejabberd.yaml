@@ -1,0 +1,6 @@
+# UPLOAD_STORE=s3 with SERVER=ejabberd (compose.yaml here): the volume its uploads are in
+services:
+  s3uploads:
+    depends_on: [ejabberd]
+    volumes:
+      - uploads:/uploads

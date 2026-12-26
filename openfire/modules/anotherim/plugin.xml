@@ -6,7 +6,7 @@
         device what came, sealed to its key; moderation of rooms (XEP-0425);
         registration with a proof of work and invitations, tombstones, the rooms' guests,
         client access (XEP-0494).</description>
-    <author>Paavel A.</author>
+    <author>Another Foundation MTÜ</author>
     <licenseType>other</licenseType>
     <version>${project.version}</version>
     <date>${plugin.date}</date>

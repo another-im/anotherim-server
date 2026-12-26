@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.quota;
 
@@ -27,7 +27,7 @@ import java.util.stream.Stream;
  * A slot counts at the size asked for while it can be used, and while its file is being written, however long that takes;
  * a stored file counts as it is; a deleted one no longer.
  */
-final class Uploads {
+public final class Uploads {
     /** Seconds a slot can be used: the plugin's five minutes, and a little. */
     static final long SLOT = 310;
     /** Seconds since the last byte of a file that is still being written: the plugin's web server gives up on a sender sooner. */
@@ -61,12 +61,17 @@ final class Uploads {
     private Uploads() {
     }
 
-    static void define() throws SQLException {
+    public static void define() throws SQLException {
         // stored: a file was seen; a slot never used is forgotten, a file's owner is not, also while its disk is away
         Sql.define("CREATE TABLE IF NOT EXISTS anotherim_upload (id text PRIMARY KEY, owner text NOT NULL, size bigint NOT NULL,"
                 + " created bigint NOT NULL, stored boolean NOT NULL DEFAULT false)",
             "CREATE INDEX IF NOT EXISTS anotherim_upload_owner ON anotherim_upload (owner)",
             "CREATE INDEX IF NOT EXISTS anotherim_upload_open ON anotherim_upload (created) WHERE NOT stored");
+    }
+
+    /** Whether there is an account USERNAME; an exception when the database does not say. */
+    static boolean exists(String username) throws SQLException {
+        return !Sql.query("SELECT 1 FROM ofUser WHERE username = ?", rs -> 1, username).isEmpty();
     }
 
     static long now() {
@@ -88,7 +93,12 @@ final class Uploads {
         }
     }
 
+    /** OWNER's slots and files; null: the files that have no owner. */
     private static void each(Path directory, String owner, Each each) throws SQLException, IOException {
+        if (owner == null) {
+            nobodys(directory, each);
+            return;
+        }
         for (Slot slot : Sql.query("SELECT id, size, created FROM anotherim_upload WHERE owner = ?",
                 rs -> new Slot(rs.getString(1), rs.getLong(2), rs.getLong(3)), owner)) {
             each.file(slot, stored(directory, slot.id()));
@@ -185,6 +195,20 @@ final class Uploads {
     record Others(String address, Sum sum) {
     }
 
+    /** How many files OWNER sent, for a program that has the database alone. */
+    public static long sent(String owner) throws SQLException, IOException {
+        List<String> directory = Sql.query("SELECT propValue FROM ofProperty WHERE name = ?", rs -> rs.getString(1), UploadsModule.DIRECTORY);
+        return directory.isEmpty() ? 0 : used(Path.of(directory.get(0)), owner).files();
+    }
+
+    /**
+     * A deleted account's files stay, in other people's chats, under its address, for the operator to count and delete; its
+     * name is shut. When the name is given away they are nobody's (others()), and never its next owner's.
+     */
+    public static void disown(Sql.Tx tx, String owner) throws SQLException {
+        tx.update("DELETE FROM anotherim_upload WHERE owner = ?", owner);
+    }
+
     /** What others than DOMAIN's accounts stored (the gateways), by their domain; null: the files that have no owner. */
     static List<Others> others(Path directory, String domain) throws SQLException, IOException {
         List<Others> list = new ArrayList<>();
@@ -206,32 +230,36 @@ final class Uploads {
                 list.add(new Others(address, sum));
             }
         }
-        Sum sum = new Sum(0, 0);
-        List<Path> some = new ArrayList<>();
-        try (Stream<Path> files = Files.list(directory)) {
-            for (Iterator<Path> all = files.iterator(); all.hasNext(); ) {
-                some.add(all.next());
-                if (some.size() == PORTION || !all.hasNext()) {
-                    sum = nobodys(some, sum);
-                    some.clear();
-                }
-            }
-        }
+        Sum sum = used(directory, null);
         if (sum.files() > 0) {
             list.add(0, new Others(null, sum));
         }
         return list;
     }
 
-    private static Sum nobodys(List<Path> files, Sum sum) throws SQLException, IOException {
+    private static void nobodys(Path directory, Each each) throws SQLException, IOException {
+        List<Path> some = new ArrayList<>();
+        try (Stream<Path> files = Files.list(directory)) {
+            for (Iterator<Path> all = files.iterator(); all.hasNext(); ) {
+                some.add(all.next());
+                if (some.size() == PORTION || !all.hasNext()) {
+                    nobodys(directory, some, each);
+                    some.clear();
+                }
+            }
+        }
+    }
+
+    private static void nobodys(Path directory, List<Path> files, Each each) throws SQLException, IOException {
         Set<String> known = new HashSet<>(Sql.query("SELECT id FROM anotherim_upload WHERE id = ANY(string_to_array(?, '/'))",
             rs -> rs.getString(1), files.stream().map(f -> f.getFileName().toString()).collect(Collectors.joining("/"))));
         for (Path file : files) {
-            if (!known.contains(file.getFileName().toString()) && Files.isRegularFile(file)) {
-                sum = sum.and(Files.size(file));
+            String id = file.getFileName().toString();
+            Stored stored = known.contains(id) || !Files.isRegularFile(file) ? null : stored(directory, id);
+            if (stored != null) {
+                each.file(new Slot(id, stored.bytes(), stored.modified()), stored);
             }
         }
-        return sum;
     }
 
     /**

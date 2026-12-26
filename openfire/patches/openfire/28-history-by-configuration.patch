@@ -1,0 +1,190 @@
+Subject: the history of a semi-anonymous room has the form of its other messages
+Why: a message in the history kept the form that it had when it was sent
+Upstream: not offered; no ticket found
+Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
+
+MUC: send the history of a semi-anonymous room in the form of its other messages
+
+The messages in the history of a room are sent to a user that joins it as
+these were at the time. When the configuration of the room changed since, the
+history was updated in part, and only when the next message was sent. When
+the room is semi-anonymous at the moment that its history is sent, each
+message is now given the form of any other message of such a room.
+
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/muc/HistoryRequest.java b/xmppserver/src/main/java/org/jivesoftware/openfire/muc/HistoryRequest.java
+index 48901e0..1ea9631 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/muc/HistoryRequest.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/muc/HistoryRequest.java
+@@ -149,8 +149,7 @@ public class HistoryRequest {
+         if (!isConfigured()) {
+             Iterator<Message> history = roomHistory.getMessageHistory();
+             while (history.hasNext()) {
+-                // OF-2163: Create a defensive copy of the message, to prevent the address that it is sent to to leak back into the archive.
+-                occupant.send(history.next().createCopy());
++                occupant.send(roomHistory.createCopyToSend(history.next()));
+             }
+         }
+         else {
+@@ -211,8 +210,7 @@ public class HistoryRequest {
+             }
+             // Send the smallest amount of traffic to the user
+             for (final Message aHistoryToSend : historyToSend) {
+-                // OF-2163: Create a defensive copy of the message, to prevent the address that it is sent to to leak back into the archive.
+-                occupant.send(aHistoryToSend.createCopy());
++                occupant.send(roomHistory.createCopyToSend(aHistoryToSend));
+             }
+         }
+     }
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/muc/MUCRoom.java b/xmppserver/src/main/java/org/jivesoftware/openfire/muc/MUCRoom.java
+index 5c924c9..0653f90 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/muc/MUCRoom.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/muc/MUCRoom.java
+@@ -894,10 +894,7 @@ public class MUCRoom implements GroupEventListener, UserEventListener, Externali
+             Log.trace( "Sending default room history to user '{}' that joined room '{}'.", realAddress, this.getJID() );
+             final Iterator<Message> history = roomHistory.getMessageHistory();
+             while (history.hasNext()) {
+-                // OF-2163: Prevent modifying the original history stanza (that can be retrieved by others later) by making a defensive copy.
+-                //          This prevents the stanzas in the room history to have a 'to' address for the last user that it was sent to.
+-                final Message message = history.next().createCopy();
+-                joiningOccupant.send(message);
++                joiningOccupant.send(roomHistory.createCopyToSend(history.next()));
+             }
+         } else {
+             Log.trace( "Sending user-requested room history to user '{}' that joined room '{}'.", realAddress, this.getJID() );
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/muc/MUCRoomHistory.java b/xmppserver/src/main/java/org/jivesoftware/openfire/muc/MUCRoomHistory.java
+index 92ee7a3..9251ece 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/muc/MUCRoomHistory.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/muc/MUCRoomHistory.java
+@@ -19,6 +19,7 @@ package org.jivesoftware.openfire.muc;
+ import org.dom4j.Attribute;
+ import org.dom4j.Element;
+ import org.dom4j.Namespace;
++import org.dom4j.QName;
+ import org.jivesoftware.openfire.XMPPServer;
+ import org.jivesoftware.openfire.user.UserNotFoundException;
+ import org.jivesoftware.util.SAXReaderUtil;
+@@ -146,6 +147,29 @@ public final class MUCRoomHistory implements Externalizable {
+         return historyStrategy.getMessageHistory();
+     }
+ 
++    /**
++     * Creates a copy of a message from the history, as it is to be sent to a user that joins the room.
++     *
++     * Messages in the history reflect the configuration of the room at the time when they were sent. In a room that is
++     * semi-anonymous now, the copy is as that of any other message of a semi-anonymous room.
++     *
++     * @param message A message from the history. It is not modified.
++     * @return The message to send.
++     */
++    Message createCopyToSend(@Nonnull final Message message) {
++        // OF-2163: The copy prevents the address that the message is sent to from leaking back into the history.
++        final Message result = message.createCopy();
++        if (!getRoom().canAnyoneDiscoverJID()) {
++            MUCRoom.removeRoomOnlyElements(result);
++            if (result.getFrom() != null) {
++                // A message can have a delay that was in it when it was sent to the room, next to that of the history.
++                result.getElement().elements(QName.get("delay", "urn:xmpp:delay"))
++                    .forEach(delay -> delay.addAttribute("from", result.getFrom().toString()));
++            }
++        }
++        return result;
++    }
++
+     /**
+      * Obtain the current history to be iterated in reverse mode. This means that the returned list
+      * iterator will be positioned at the end of the history so senders of this message must
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/muc/MUCRoomHistoryTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/muc/MUCRoomHistoryTest.java
+new file mode 100644
+index 0000000..4735ce1
+--- /dev/null
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/muc/MUCRoomHistoryTest.java
+@@ -0,0 +1,89 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.jivesoftware.openfire.muc;
++
++import org.dom4j.Element;
++import org.dom4j.QName;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++import org.xmpp.packet.JID;
++import org.xmpp.packet.Message;
++
++import java.util.List;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.Mockito.*;
++
++/**
++ * Unit tests that verify the messages that {@link MUCRoomHistory} has sent to a user that joins the room.
++ */
++public class MUCRoomHistoryTest
++{
++    private static final JID NICK = new JID("room@conference.example.org/jane");
++    private static final String SENDER = "jane@example.org/phone";
++
++    private MUCRoom room;
++    private MUCRoomHistory history;
++    private Message message;
++
++    @BeforeEach
++    public void setUp()
++    {
++        room = mock(MUCRoom.class);
++        when(room.getJID()).thenReturn(NICK.asBareJID());
++        history = new MUCRoomHistory(room, new HistoryStrategy(NICK.asBareJID(), null));
++
++        message = new Message();
++        message.setType(Message.Type.groupchat);
++        message.setFrom(NICK);
++        message.setBody("hello");
++        message.addChildElement("addresses", "http://jabber.org/protocol/address").addElement("address")
++            .addAttribute("type", "ofrom").addAttribute("jid", SENDER);
++        message.addChildElement("delay", "urn:xmpp:delay").addAttribute("stamp", "2026-12-26T00:00:00.000Z").addAttribute("from", SENDER);
++    }
++
++    @Test
++    public void messageOfNonAnonymousRoomIsNotChanged()
++    {
++        when(room.canAnyoneDiscoverJID()).thenReturn(true);
++        assertEquals(message.toXML(), history.createCopyToSend(message).toXML());
++    }
++
++    @Test
++    public void messageOfSemiAnonymousRoomIsAsAnyOther()
++    {
++        final String original = message.toXML();
++        final Message result = history.createCopyToSend(message);
++
++        assertNull(result.getChildElement("addresses", "http://jabber.org/protocol/address"));
++        assertEquals("hello", result.getBody());
++        assertEquals(NICK.toString(), result.getChildElement("delay", "urn:xmpp:delay").attributeValue("from"));
++        assertEquals("2026-12-26T00:00:00.000Z", result.getChildElement("delay", "urn:xmpp:delay").attributeValue("stamp"));
++        assertEquals(original, message.toXML());
++    }
++
++    @Test
++    public void eachDelayOfMessageOfSemiAnonymousRoomNamesTheRoom()
++    {
++        message.deleteExtension("delay", "urn:xmpp:delay");
++        message.getElement().addElement("delay", "urn:xmpp:delay").addAttribute("stamp", "2026-12-25T00:00:00.000Z").addAttribute("from", "elsewhere.example.org");
++        message.getElement().addElement("delay", "urn:xmpp:delay").addAttribute("stamp", "2026-12-26T00:00:00.000Z").addAttribute("from", SENDER);
++
++        final List<Element> delays = history.createCopyToSend(message).getElement().elements(QName.get("delay", "urn:xmpp:delay"));
++
++        assertEquals(List.of(NICK.toString(), NICK.toString()), delays.stream().map(delay -> delay.attributeValue("from")).toList());
++    }
++}

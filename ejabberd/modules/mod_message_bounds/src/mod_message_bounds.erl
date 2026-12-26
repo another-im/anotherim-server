@@ -45,12 +45,19 @@
 %%% that is in it: nested too deeply it ends the stream instead, with
 %%% <policy-violation/> (c2s_handle_recv, s2s_in_handle_recv,
 %%% s2s_out_handle_recv; a component's stream has no such hook).
+%%%
+%%% What comes in by another way than a stream, an account from a file, is
+%%% asked about: within/3, check/3.
+%%%
+%%% Copyright (c) 2026 Another Foundation MTÜ
+%%% SPDX-License-Identifier: MPL-2.0
 -module(mod_message_bounds).
 -behaviour(gen_mod).
 
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
 -export([user_send_packet/1, s2s_receive_packet/1, component_send_packet/1]).
 -export([c2s_handle_recv/3, s2s_in_handle_recv/3, s2s_out_handle_recv/3]).
+-export([within/3, check/3]).
 
 -include_lib("xmpp/include/xmpp.hrl").
 -include("logger.hrl").
@@ -261,6 +268,11 @@ not_kept(#message{sub_els = Els} = Msg) ->
 %%--------------------------------------------------------------------
 %% The bounds
 %%--------------------------------------------------------------------
+%% Whether another server might have sent it: Kind is message, or publish for
+%% an item of a node. Always, on a host without the module.
+within(Host, Kind, El) ->
+    not gen_mod:is_loaded(Host, ?MODULE) orelse check(Kind, El, bounds(Host, server)) == ok.
+
 %% ok, or which bound the stanza is past. One pass over the elements, which
 %% ends at the bound.
 check(Kind, El, [Size, Elements, Depth]) ->

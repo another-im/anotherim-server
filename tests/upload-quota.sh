@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The quota for files sent in chats, and an account's own limits, on a
-# deployment made by make env (UPLOAD_QUOTA=3M) and changed by quota.sh
+# deployment made by make env (QUOTA_FILES=3M) and changed by quota.sh
 # while it runs: the same checks for each server.
 #
 #   tests/upload-quota.sh [ejabberd|prosody|openfire]     IMAGE, APUSHD_IMAGE
@@ -54,7 +54,7 @@ inside() { compose exec -T "$SERVER" "$@"; }
 psql_() { compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -qAt -U "$POSTGRES_USER" -d "$POSTGRES_DB"'; }
 case $SERVER in
     ejabberd)
-        settings=(POW_DIFFICULTY=1 REGISTRATION_TIMEOUT=infinity) stores='postgres database'
+        settings=(REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1 REGISTRATION_INTERVAL=infinity) stores='postgres database'
         account() { inside ejabberdctl register "$1" $DOMAIN "secret-$1" >/dev/null; }
         remove() { inside ejabberdctl unregister "$1" $DOMAIN >/dev/null; }
         # files of 400 days ago; 2 MB of archived messages for bob; the archives trimmed now
@@ -66,7 +66,7 @@ case $SERVER in
             select 'bob', '$DOMAIN', g, 'p@x.test', 'p@x.test', repeat('x', 100000), '', 'chat', '', '' from generate_series(1, 20) g" | psql_; }
         trim() { inside ejabberdctl account_quota_cleanup; } ;;
     prosody)
-        settings=(SERVER=prosody REGISTRATION_TIMEOUT=infinity) stores=postgres
+        settings=(SERVER=prosody REGISTRATION_INTERVAL=infinity) stores=postgres
         account() {
             local t; t=$(inside prosodyctl shell invite create_account $DOMAIN 2>/dev/null | sed -n 's/.*preauth=\([A-Za-z0-9_-]*\).*/\1/p')
             client invitereg localhost 5223 $DOMAIN "$1" "secret-$1" "$t" >/dev/null
@@ -88,7 +88,7 @@ case $SERVER in
         settings=(SERVER=openfire) stores=postgres service=httpfileupload.$DOMAIN components=5347
         account() { inside openfirectl register "$1" "secret-$1" >/dev/null; }
         remove() { inside openfirectl unregister "$1" >/dev/null; }
-        ready() { inside openfirectl status 2>/dev/null | grep -q '^Openfire is running'; }
+        ready() { inside openfirectl status 2>/dev/null | grep '^Openfire is running' >/dev/null; }
         many() {
             echo "insert into anotherim_upload (id, owner, size, created, stored) select 'm' || g, '$1', 10, 1, true from generate_series(1, $2) g" | psql_
             inside perl -e 'for (1..$ARGV[0]) { open F, ">/var/lib/openfire/uploads/m$_"; print F "0123456789"; close F }' "$2"; }
@@ -100,9 +100,9 @@ case $SERVER in
         trim() { inside openfirectl quota-cleanup; } ;;
     *) echo "tests/upload-quota.sh: no server is called $SERVER"; exit 2 ;;
 esac
-command -v ready >/dev/null || ready() { client offer localhost 5223 $DOMAIN 2>/dev/null | grep -q '^sasl'; }
-overlay() {     # nothing published on the host; the databases in RIG_TMP; the Delta Chat gateway's name, for the test to be
-    { echo "services:"; echo "  $SERVER: {ports: !reset []$([ $SERVER = ejabberd ] || echo ", environment: {DELTAGRAM: 1}")}"
+command -v ready >/dev/null || ready() { client offer localhost 5223 $DOMAIN 2>/dev/null | grep '^sasl' >/dev/null; }
+overlay() {     # nothing published on the host; the server's log in a file (the journal drops lines); the databases in RIG_TMP; the Delta Chat gateway's name, for the test to be
+    { echo "services:"; echo "  $SERVER: {logging: {driver: $RIG_LOG}, ports: !reset []$([ $SERVER = ejabberd ] || echo ", environment: {DELTAGRAM: 1}")}"
       [ $SERVER = ejabberd ] || echo "  turn: {ports: !reset []}"
       if [ -n "$mem" ]; then
           echo "volumes:"
@@ -115,24 +115,24 @@ overlay() {     # nothing published on the host; the databases in RIG_TMP; the D
 }
 slots() { local u=$1; shift; out=$(client slots localhost 5223 "$u@$DOMAIN" "secret-$u" $service http://localhost:5445 "$@" 2>&1 || true); show; }
 quota() { out=$("$root/quota.sh" $DOMAIN "$@" 2>&1) && rc=0 || rc=$?; show; }
-uploads() { grep -q "\"uploads\":{\"limit\":$1,\"own\":$2,\"used\":$3}" <<<"$out"; }
+files() { grep -q "\"files\":{\"limit\":$1,\"own\":$2,\"used\":$3}" <<<"$out"; }
 M=1048576
 full() { echo "error resource-constraint wait (Your storage for files on this server is full ($1))"; }
 
 # --- make env
 [ ! -f "$state/compose.env" ] || { COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env") compose down -v --remove-orphans >/dev/null 2>&1 || true; }
 wipe
-for s in UPLOAD_QUOTA=lots UPLOAD_QUOTA=1.5G UPLOAD_QUOTA=-1 MESSAGE_QUOTA=0 MESSAGE_QUOTA=128; do
+for s in QUOTA_FILES=lots QUOTA_FILES=1.5G QUOTA_FILES=-1 QUOTA_MESSAGES=0 QUOTA_MESSAGES=128; do
     out=$(mk env IP=$IP "${settings[@]}" IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" $s 2>&1 || true)
     check "make env $s is refused, saying why, and writes nothing" eval 'matches "^make env: ${s%%=*} is " && [ ! -e "$state/settings.env" ]'
 done
 mk env IP=$IP "${settings[@]}" IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" >/dev/null 2>&1
-check "the defaults are the server's own: no line for them" eval '! grep -q "UPLOAD_QUOTA\|MESSAGE_QUOTA" "$state/settings.env"'
-mk env IP=$IP UPLOAD_QUOTA=3M MESSAGE_QUOTA=256M >/dev/null 2>&1
+check "a new deployment has no limit, and says so" eval 'grep -q "UPLOAD_QUOTA=unlimited$" "$state/settings.env" && grep -q "MESSAGE_QUOTA=unlimited$" "$state/settings.env"'
+mk env IP=$IP QUOTA_FILES=3M QUOTA_MESSAGES=256M >/dev/null 2>&1
 mk env IP=$IP >/dev/null 2>&1
-check "make env UPLOAD_QUOTA=3M is kept by the next one" grep -q "UPLOAD_QUOTA=$((3 * M))$" "$state/settings.env"
-out=$(mk env IP=$IP MESSAGE_QUOTA=128M 2>&1)
-check "a lower MESSAGE_QUOTA says that messages will be deleted" matches "LOSES its oldest messages"
+check "make env QUOTA_FILES=3M is kept by the next one" grep -q "UPLOAD_QUOTA=$((3 * M))$" "$state/settings.env"
+out=$(mk env IP=$IP QUOTA_MESSAGES=128M 2>&1)
+check "a lower QUOTA_MESSAGES says that messages will be deleted" matches "LOSES its oldest messages"
 mk certs-selfsigned >/dev/null
 export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$(overlay)
 out=$(mk up 2>&1) || { show; check "make up" false; exit 1; }
@@ -141,7 +141,7 @@ for u in ann bob carl dave eve; do account $u; done
 
 quota get ann
 check "quota.sh get: the limit of make env, nothing used; messages 128 MiB" eval \
-    '[ $rc = 0 ] && uploads 3145728 false 0 && matches "^{\"account\":\"ann@$DOMAIN\",.*\"messages\":{\"limit\":134217728,\"own\":false,\"used\":[0-9]*}}$"'
+    '[ $rc = 0 ] && files 3145728 false 0 && matches "^{\"account\":\"ann@$DOMAIN\",.*\"messages\":{\"limit\":134217728,\"own\":false,\"used\":[0-9]*},\"uploads\":{\"limit\":3145728,\"own\":false,\"used\":0}}$"'
 if [ "${SLOW:-0}" = 1 ]; then
     account slow
     (client slots localhost 5223 slow@$DOMAIN secret-slow $service http://localhost:5445 $((2 * M))~660 > "$work/slow" 2>&1 || true) &
@@ -153,7 +153,7 @@ slots ann $((2 * M)) $((M + 1)) $M 1
 check "files to the byte of the limit, one byte more refused, and it says why" \
     has "2097152: put 201" "1048577: $(full "3 MiB")" "1048576: put 201" "1: $(full "3 MiB")"
 quota get ann
-check "what is used is what is stored" uploads 3145728 false 3145728
+check "what is used is what is stored" files 3145728 false 3145728
 slots bob "2*$((2 * M))"
 check "two at once in one session, room for one: one" eval '[ "$(grep -c "put 201" <<<"$out")/$(grep -cF "$(full "3 MiB")" <<<"$out")" = 1/1 ]'
 for i in 1 2; do client slots localhost 5223 carl@$DOMAIN secret-carl $service http://localhost:5445 $((2 * M)) > "$work/carl$i" 2>&1 & pids[i]=$!; done
@@ -163,35 +163,35 @@ check "two at once in two sessions: one" eval '[ "$(grep -c "put 201" <<<"$out")
 slots dave "20*$M?"
 check "twenty slots at once: the three that fit" eval '[ "$(grep -c ": slot" <<<"$out")/$(grep -cF "$(full "3 MiB")" <<<"$out")" = 3/17 ]'
 quota get dave
-check "slots are no files" uploads 3145728 false 0
+check "slots are no files" files 3145728 false 0
 
 # --- an account's own limit, while it runs
-quota set ann uploads 5M
-check "set answers with the new limit" eval '[ $rc = 0 ] && uploads 5242880 true 3145728'
+quota set ann files 5M
+check "set answers with the new limit" eval '[ $rc = 0 ] && files 5242880 true 3145728'
 slots ann $((2 * M)) 1
 check "up: it holds at once, to its byte" has "2097152: put 201" "1: $(full "5 MiB")"
-quota set ann uploads 1M
-check "down, under what is there: nothing is deleted" uploads 1048576 true 5242880
+quota set ann files 1M
+check "down, under what is there: nothing is deleted" files 1048576 true 5242880
 slots ann 1
 check "... and nothing new is taken" has "1: $(full "1 MiB")"
-quota set ann uploads unlimited
-check "unlimited" uploads null true 5242880
+quota set ann files unlimited
+check "unlimited" files null true 5242880
 slots ann $M
 check "... takes more" has "1048576: put 201"
-quota set ann uploads 0
+quota set ann files 0
 slots ann 1
 check "0: no uploads, with a text" has "1: error forbidden auth (This account cannot send files on this server)"
-quota set ann uploads 7M
+quota set ann files 7M
 slots ann $((M + 1)) $M
 check "what came without a limit counts under the next" has "1048577: $(full "7 MiB")" "1048576: put 201"
-quota set eve uploads 9M
+quota set eve files 9M
 quota list
-check "list: the accounts with their own" matches "\"accounts\":\[{\"account\":\"ann@$DOMAIN\",\"uploads\":7340032},{\"account\":\"eve@$DOMAIN\",\"uploads\":9437184}\]"
-quota set nobody uploads 5G
+check "list: the accounts with their own" matches "\"accounts\":\[{\"account\":\"ann@$DOMAIN\",\"files\":7340032,\"uploads\":7340032},{\"account\":\"eve@$DOMAIN\",\"files\":9437184,\"uploads\":9437184}\]"
+quota set nobody files 5G
 check "no such account: refused, and quota.sh fails" eval '[ $rc = 1 ] && matches "There is no account nobody@$DOMAIN"'
-quota set ann files 5G
-check "no such limit: refused" eval '[ $rc = 1 ] && matches "uploads. or .messages"'
-quota set ann uploads 5g
+quota set ann total 5G
+check "no such limit: refused" eval '[ $rc = 1 ] && matches "files. or .messages"'
+quota set ann files 5g
 check "no size: refused" eval '[ $rc = 1 ] && matches "such as 500M or 5G"'
 
 # --- a gateway's
@@ -211,7 +211,7 @@ check "its uploader may, from another client; there is room again at once; the l
 check "once more: there is no such file" has "once more: error item-not-found cancel"
 check "and the same upload cannot be sent again: it would be nobody's" has "the same upload again: refused" "get then: gone"
 quota get frank
-check "... nor counted" uploads 3145728 false 0
+check "... nor counted" files 3145728 false 0
 
 # --- messages
 archive
@@ -239,18 +239,18 @@ if [ "${SLOW:-0}" = 1 ]; then
     out=$(cat "$work/slow"); show
     check "it took eleven minutes and is not cut" has "2097152: put 201"
     quota get slow
-    check "... it is there whole" uploads 3145728 false 2097152
+    check "... it is there whole" files 3145728 false 2097152
 fi
 
 # --- down and up
 out=$(mk down 2>&1) || { show; check "make down" false; }
-out=$(mk env IP=$IP UPLOAD_DELETE=yes 2>&1 || true)
-check "UPLOAD_DELETE is 0 or 1" matches "^make env: UPLOAD_DELETE is 0 or 1"
+out=$(mk env IP=$IP UPLOAD_DELETE=perhaps 2>&1 || true)
+check "UPLOAD_DELETE is yes or no" matches "^make env: UPLOAD_DELETE is yes or no"
 mk env IP=$IP UPLOAD_DELETE=0 >/dev/null 2>&1; mk env IP=$IP >/dev/null 2>&1
 out=$(mk up 2>&1) || show
 check "the deployment down and up: the server answers" wait_for 240 ready
 quota get ann
-check "her limit and what she has are as before" uploads 7340032 true 7340032
+check "her limit and what she has are as before" files 7340032 true 7340032
 slots ann 1
 check "... and it holds" has "1: $(full "7 MiB")"
 
@@ -268,18 +268,22 @@ check "files made 400 days older count as before" has "1: $(full "7 MiB")"
 quota files ann
 check "files by age" matches '"files":\[{"older_than_days":0,"files":5,"bytes":7340032},.*{"older_than_days":365,"files":5,"bytes":7340032}\]'
 quota files ann 365
-check "those older are counted, and there" eval 'matches "\"files\":5,\"bytes\":7340032,\"deleted\":false" && quota get ann && uploads 7340032 true 7340032'
+check "those older are counted, and there" eval 'matches "\"files\":5,\"bytes\":7340032,\"deleted\":false" && quota get ann && files 7340032 true 7340032'
 quota files ann 365 --delete
 check "... and deleted with --delete" matches '"files":5,"bytes":7340032,"deleted":true'
 quota get ann
-check "... they are gone" uploads 7340032 true 0
+check "... they are gone" files 7340032 true 0
 sleep 11     # an account that was refused is looked at again after ten seconds
 slots ann $((7 * M))
 check "... and there is room again" has "7340032: put 201"
 quota get bob
-check "another account's stay" uploads 3145728 false 2097152
-quota reset ann uploads
-check "reset: the default again" uploads 3145728 false 7340032
+check "another account's stay" files 3145728 false 2097152
+quota set ann uploads 8M
+check "its name of 202612.1 is understood" files 8388608 true 7340032
+quota reset ann
+check "reset: the default again" files 3145728 false 7340032
+quota reset bob
+check "reset: that of messages too" matches '"messages":{"limit":134217728,"own":false'
 remove eve
 sleep 1
 quota list
@@ -287,7 +291,7 @@ check "a removed account's limit is gone" eval '! matches "eve@"'
 
 if [ $SERVER = ejabberd ]; then
     # a second domain: hal's one limit, 3 MiB, at both upload services
-    mk env IP=$IP MORE_DOMAINS=two.$DOMAIN >/dev/null 2>&1; export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$(overlay)
+    mk env IP=$IP DOMAINS=$DOMAIN,two.$DOMAIN >/dev/null 2>&1; export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$(overlay)
     out=$(mk up 2>&1) || show
     check "a second domain: the server answers" wait_for 240 ready
     account hal
@@ -297,12 +301,21 @@ if [ $SERVER = ejabberd ]; then
     slots hal 1
     check "... and the other way" has "1: $(full "3 MiB")"
     quota get hal
-    check "... in one sum" uploads 3145728 false 3145728
+    check "... in one sum" files 3145728 false 3145728
     quota list two.$DOMAIN
     check "... and she is no gateway there" matches '"gateways":\[\]'
     remove hal
     check "... and all of it goes with her" [ -z "$(inside find /opt/ejabberd/upload -path "*$(printf %s "hal@$DOMAIN" | sha1sum | cut -d' ' -f1)*" -type f)" ]
 fi
+# --- no limit for everybody, as on a new deployment, and one for one person
+mk env IP=$IP QUOTA_FILES=unlimited QUOTA_MESSAGES=unlimited >/dev/null 2>&1; mk up >/dev/null 2>&1 || true
+check "without limits: the server answers" wait_for 240 ready
+account ivy; slots ivy $((4 * M))
+check "... an account sends what it likes, past what was the limit" has "$((4 * M)): put 201"
+quota get ivy
+check "... and has none, by quota.sh, which counts all the same" files null false $((4 * M))
+quota set ivy files 5M; slots ivy $((2 * M)) 1
+check "... until she is given one: what she sent before it counts" has "$((2 * M)): $(full "5 MiB")" "1: put 201"
 if [ -n "${MANY:-}" ]; then
     account many
     t() { local a; a=$(date +%s%N); "$@" >/dev/null; echo $((($(date +%s%N) - a) / 1000000)); }
@@ -310,12 +323,13 @@ if [ -n "${MANY:-}" ]; then
     many many@$DOMAIN "$MANY"
     get=$(t quota get many) list=$(t quota list)
     sleep 11
-    quota set many uploads 1K; first=$(t slots many 100) second=$(t slots many 100)
-    quota set many uploads 1G; again=$(t client delfile localhost 5223 many@$DOMAIN secret-many bob@$DOMAIN secret-bob $service http://localhost:5445 10)
+    quota set many files 1K; first=$(t slots many 100) second=$(t slots many 100)
+    quota set many files 1G; again=$(t client delfile localhost 5223 many@$DOMAIN secret-many bob@$DOMAIN secret-bob $service http://localhost:5445 10)
     echo "      ... one more file, deleted, and a slot asked again, with logins and all: $again ms"
     echo "      an account of $MANY files: quota.sh get $get ms (of none: $none ms), list $list ms; a slot, login and refusal and all, $first ms, once more $second ms (before the files: $login ms)"
 fi
 out=$(compose logs "$SERVER" 2>&1 | grep -iE '(\[error\]|\[critical\]| error[ 	]| ERROR ).*(quota|upload)' | grep -v 'no such file' || true); show
 check "no error of the quota or the uploads in the log" [ -z "$out" ]
+[ $SERVER != prosody ] || check "nor a name Prosody does not know, which it warns of each time" [ "$(compose logs prosody 2>&1 | grep -c 'non-existent global')" = 0 ]
 log_clean
 exit $fail

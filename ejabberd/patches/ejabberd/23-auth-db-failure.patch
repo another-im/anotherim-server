@@ -1,0 +1,266 @@
+Subject: a login that the database could not judge ends in `temporary-auth-failure`, not in `not-authorized`, and `mod_fail2ban` does not count it
+Why: with PostgreSQL away for a moment every client was told that its right password is wrong, asked the person for another,
+  and its address was on the way to being shut out
+Upstream: not offered
+Applies-to: ejabberd 26.12
+
+ejabberd_auth: tell a database that does not answer from a wrong password
+
+ejabberd_auth_sql:get_password/2 returned the same `error' for a user who
+does not exist and for a query that failed, and the client was told
+'not-authorized'. It then believes the password is wrong: it forgets it,
+asks the person, or gives up. mod_fail2ban counted each such login, so that
+an address could be banned for the database's failure. And where mod_private
+keeps its data in the same database, the question whether the account is
+banned crashed the client's session with a case_clause.
+
+Now a failed query is {error, db_failure} up to ejabberd_auth, which fails
+the login with 'temporary-auth-failure' (RFC 6120, 6.5.10), for SCRAM, PLAIN
+and DIGEST-MD5, over SASL and SASL2. With several auth methods the others
+are asked still: who is found there signs in, for the rest it cannot be
+told. Such a failure is logged as a warning and not given to
+c2s_auth_result. The functions that return a password or say whether a user
+exists answer as before. mod_mqtt answers "server unavailable" (and no
+longer crashes on a banned account, whose answer has the same form).
+
+A wrong password is refused as wrong where the right one is in the cache,
+and as a passing failure where it is not. Not covered: X-OAUTH2, jabber:iq:auth
+(mod_legacy_auth), the auth methods that keep their users elsewhere (LDAP,
+JWT, PAM, an external script), and the HTTP API; they answer as before.
+
+diff --git a/src/ejabberd_auth.erl b/src/ejabberd_auth.erl
+index a50f2d7..c5c8f67 100644
+--- a/src/ejabberd_auth.erl
++++ b/src/ejabberd_auth.erl
+@@ -39,7 +39,7 @@
+ 	 get_users/2, import_info/0,
+ 	 count_users/1, import/5, import_start/2,
+ 	 count_users/2, get_password/2,
+-	 get_password_s/2, get_password_with_authmodule/2,
++	 get_password_s/2, get_password_with_authmodule/2, db_failure/0,
+ 	 user_exists/2, user_exists_in_other_modules/3,
+ 	 user_exists_hook/2,
+ 	 remove_user/2, remove_user/3, plain_password_required/1,
+@@ -56,6 +56,12 @@
+ 
+ -define(SALT_LENGTH, 16).
+ 
++%% The database could not be asked: the password may well be right. The
++%% condition is SASL's (RFC 6120, 6.5.10), after which a client tries again
++%% later, where it would ask the person for another after 'not-authorized'.
++-define(DB_FAILURE, {false, 'temporary-auth-failure',
++		     <<"The user database is not available">>}).
++
+ -record(state, {host_modules = #{} :: host_modules()}).
+ 
+ -type host_modules() :: #{binary => [module()]}.
+@@ -90,7 +96,7 @@
+     {ets_cache:tag(), {ok, [password()]} | {error, exists | db_failure | not_allowed}}.
+ -callback get_users(binary(), opts()) -> [{binary(), binary()}].
+ -callback count_users(binary(), opts()) -> number().
+--callback get_password(binary(), binary()) -> {ets_cache:tag(), {ok, password() | [password()]} | error}.
++-callback get_password(binary(), binary()) -> {ets_cache:tag(), {ok, password() | [password()]} | error | {error, db_failure}}.
+ -callback drop_password_type(binary(), atom()) ->
+     ok | {error, db_failure | not_allowed}.
+ -callback use_cache(binary()) -> boolean().
+@@ -242,6 +248,11 @@ check_password(User, AuthzId, Server, Password, Digest, DigestGen) ->
+ 	false -> false
+     end.
+ 
++%% What a login fails with when the database cannot tell
++-spec db_failure() -> {false, atom(), binary()}.
++db_failure() ->
++    ?DB_FAILURE.
++
+ -spec check_password_with_authmodule(binary(), binary(),
+ 				     binary(), binary()) -> false | {true, atom()}.
+ check_password_with_authmodule(User, AuthzId, Server, Password) ->
+@@ -259,17 +270,20 @@ check_password_with_authmodule(User, AuthzId, Server, Password, Digest, DigestGe
+ 		    false;
+                 {_, {is_banned, BanReason}} ->
+                     {false, 'account-disabled', BanReason};
++                {_, {error, _}} ->
++                    ?DB_FAILURE;
+                 {LAuthzId, _} when LAuthzId /= <<>> andalso LAuthzId /= LUser ->
+ 					false;
+                 {LAuthzId, _} ->
+                     untag_stop(
+                       lists:foldl(
+-                        fun(Mod, false) ->
++                        fun(Mod, Acc) when Acc == false; Acc == ?DB_FAILURE ->
+                                 case db_check_password(
+                                        LUser, LAuthzId, LServer, Password,
+                                        Digest, DigestGen, Mod) of
+                                     true -> {true, Mod};
+-                                    false -> false;
++                                    false -> Acc;
++                                    {error, _} -> ?DB_FAILURE;
+                                     {stop, true} -> {stop, {true, Mod}};
+                                     {stop, false} -> {stop, false}
+                                 end;
+@@ -427,8 +441,10 @@ count_users(Server, Opts) ->
+ 
+ -spec get_password(binary(), binary()) -> false | [password()].
+ get_password(User, Server) ->
+-    {Passwords, _} = get_password_with_authmodule(User, Server),
+-    Passwords.
++    case get_password_with_authmodule(User, Server) of
++	{Passwords, _} when is_list(Passwords) -> Passwords;
++	_ -> false
++    end.
+ 
+ -spec get_password_s(binary(), binary()) -> password().
+ get_password_s(User, Server) ->
+@@ -451,17 +467,28 @@ get_password_with_authmodule(User, Server) ->
+ 	    case get_is_banned(LUser, LServer) of
+                 {is_banned, BanReason} ->
+                     {{false, 'account-disabled', BanReason}, module_not_consulted};
++                {error, _} ->
++                    {?DB_FAILURE, module_not_consulted};
+                 not_banned ->
+ 	    case lists:foldl(
+-		   fun(M, {error, _}) ->
+-			   {db_get_password(LUser, LServer, M), M};
+-		      (_M, Acc) ->
+-			   Acc
++		   fun(_M, {{ok, _}, _} = Acc) ->
++			   Acc;
++		      (M, {{error, _}, _} = Acc) ->
++			   %% One could not tell: that no other has the user
++			   %% does not mean there is none
++			   case db_get_password(LUser, LServer, M) of
++			       {ok, _} = Res -> {Res, M};
++			       _ -> Acc
++			   end;
++		      (M, _) ->
++			   {db_get_password(LUser, LServer, M), M}
+ 		   end, {error, undefined}, auth_modules(LServer)) of
+ 		{{ok, Password}, Module} when is_list(Password) ->
+ 		    {Password, Module};
+ 		{{ok, Password}, Module} ->
+ 		    {[Password], Module};
++		{{error, _}, Module} ->
++		    {?DB_FAILURE, Module};
+ 		{error, Module} ->
+ 		    {false, Module}
+             end
+@@ -681,6 +708,8 @@ get_is_banned(User, Server) ->
+     case mod_admin_extra:get_ban_details(User, Server) of
+           [] ->
+               not_banned;
++          {error, _} = Err ->
++              Err;
+           BanDetails ->
+               {_, ReasonText} = lists:keyfind("reason", 1, BanDetails),
+               {is_banned, <<"Account is banned: ", ReasonText/binary>>}
+@@ -808,6 +837,8 @@ db_user_exists(User, Server, Mod) ->
+ 	    {true, false};
+ 	not_found ->
+ 	    {false, false};
++	{error, _} = Err ->
++	    {Err, false};
+ 	error ->
+ 	    case {Mod:store_type(Server), use_cache(Mod, Server)} of
+ 		{external, true} ->
+@@ -846,6 +877,8 @@ db_check_password(User, AuthzId, Server, ProvidedPassword,
+     case db_get_password(User, Server, Mod) of
+ 	{ok, ValidPasswords} ->
+ 	    match_passwords(ProvidedPassword, ValidPasswords, Digest, DigestFun);
++	{error, _} = Err ->
++	    Err;
+ 	error ->
+ 	    case {Mod:store_type(Server), use_cache(Mod, Server)} of
+ 		{external, true} ->
+diff --git a/src/ejabberd_auth_sql.erl b/src/ejabberd_auth_sql.erl
+index 2c1e21a..fc28a89 100644
+--- a/src/ejabberd_auth_sql.erl
++++ b/src/ejabberd_auth_sql.erl
+@@ -243,7 +243,7 @@ get_password(User, Server) ->
+ 		end, Passwords),
+ 	    {cache, {ok, Converted}};
+ 	_ ->
+-	    {nocache, error}
++	    {nocache, {error, db_failure}}
+     end.
+ 
+ remove_user(User, Server) ->
+diff --git a/src/ejabberd_c2s.erl b/src/ejabberd_c2s.erl
+index b71a551..8c73043 100644
+--- a/src/ejabberd_c2s.erl
++++ b/src/ejabberd_c2s.erl
+@@ -597,8 +597,17 @@ handle_auth_success(User, _Mech, AuthModule,
+     ejabberd_hooks:run_fold(c2s_auth_result, LServer, State1, [true, User]).
+ 
+ handle_auth_failure(User, _Mech, Reason,
+-		    #{lserver := LServer} = State) ->
+-    ejabberd_hooks:run_fold(c2s_auth_result, LServer, State, [{false, Reason}, User]).
++		    #{lserver := LServer, socket := Socket} = State) ->
++    case ejabberd_auth:db_failure() of
++	{_, _, Reason} ->
++	    %% Not the client's failure: not one for mod_fail2ban to count
++	    ?WARNING_MSG("(~ts) Cannot authenticate ~ts@~ts: ~ts",
++			 [xmpp_socket:pp(Socket), User, LServer, Reason]),
++	    State;
++	_ ->
++	    ejabberd_hooks:run_fold(c2s_auth_result, LServer, State,
++				    [{false, Reason}, User])
++    end.
+ 
+ handle_unbinded_packet(Pkt, #{lserver := LServer} = State) ->
+     ejabberd_hooks:run_fold(c2s_unbinded_packet, LServer, State, [Pkt]).
+diff --git a/src/mod_admin_extra.erl b/src/mod_admin_extra.erl
+index 16088c2..b6bc98e 100644
+--- a/src/mod_admin_extra.erl
++++ b/src/mod_admin_extra.erl
+@@ -1310,7 +1310,9 @@ get_ban_details(User, Host) ->
+         [El] ->
+             get_ban_details(User, Host, El);
+         [] ->
+-            []
++            [];
++        {error, _} = Err ->
++            Err
+     end.
+ 
+ get_ban_details(User, Host, El) ->
+diff --git a/src/mod_mqtt_session.erl b/src/mod_mqtt_session.erl
+index 6e39be1..4573adb 100644
+--- a/src/mod_mqtt_session.erl
++++ b/src/mod_mqtt_session.erl
+@@ -1225,24 +1225,26 @@ authenticate(#connect{password = Pass, properties = Props} = Pkt, State) ->
+                                 false ->
+                                     {error, 'not-authorized'};
+ 				no_cert ->
+-				    case ejabberd_auth:check_password_with_authmodule(
+-					LUser, <<>>, LServer, Pass) of
+-					{true, AuthModule} -> {ok, JID, AuthModule};
+-					false -> {error, 'not-authorized'}
+-				    end
++				    check_password(JID, Pass)
+                             end;
+                         _ ->
+-                            case ejabberd_auth:check_password_with_authmodule(
+-                                   LUser, <<>>, LServer, Pass) of
+-                                {true, AuthModule} -> {ok, JID, AuthModule};
+-                                false -> {error, 'not-authorized'}
+-                            end
++                            check_password(JID, Pass)
+                     end
+ 	    end;
+ 	{error, _} = Err ->
+ 	    Err
+     end.
+ 
++-spec check_password(jid:jid(), binary()) -> {ok, jid:jid(), module()} | {error, reason_code()}.
++check_password(#jid{luser = LUser, lserver = LServer} = JID, Pass) ->
++    case ejabberd_auth:check_password_with_authmodule(
++	   LUser, <<>>, LServer, Pass) of
++	{true, AuthModule} -> {ok, JID, AuthModule};
++	{false, 'temporary-auth-failure', _} -> {error, 'server-unavailable'};
++	{false, _, _} -> {error, 'not-authorized'};
++	false -> {error, 'not-authorized'}
++    end.
++
+ -spec tls_auth(jid:jid(), state()) -> boolean() | no_cert.
+ tls_auth(_JID, #state{tls_verify = false}) ->
+     no_cert;

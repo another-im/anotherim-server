@@ -4,7 +4,7 @@ What anotherim-server adds to Openfire, one plugin of several modules
 (`im.another.openfire.server.*`), loaded as `plugins/anotherim.jar` on
 Openfire main at the commit the image pins, on PostgreSQL; it needs no patched
 Openfire.
-MIT (`LICENSE`); nothing is bundled.
+MPL 2.0 (`LICENSE`); nothing is bundled.
 
 `M2=<a Maven repository with that Openfire's artifacts> build.sh [OUT]`
 builds it and runs its unit tests in a container. A module that does not
@@ -102,24 +102,13 @@ acknowledged is off while it is not, and the log says so at start.
   device is pushed once its connection ends.
 - Openfire's own rooms write to those who sit in them alone, and Openfire ends
   the session of a phone that has fallen silent after `xmpp.client.idle` (six
-  minutes; four in our image). The plugin remembers which rooms a device with
-  one of another.im's registrations was in (the table `anotherim_seats`; on
-  another database than PostgreSQL until a restart) and goes on pushing for them,
-  by the registration's own rules, while the account has the room among its
-  bookmarks (XEP-0402) with `autojoin`, and the room lets it in. So too for a
-  phone whose session sleeps and that has not come into the room again. A ban
-  counts at once, a bookmark taken away by the account's own client too, another
-  change of it within a minute; after either the device has to come in once more.
-  At most 1000 rooms a device; the log says when there are more. MUX tells its
-  members' accounts itself, and this plugin reads its wrappers and other servers'.
-- A room rings a phone that was never in it only while another device of the
-  account stands there, and only if the room is among the bookmarks, with
-  `autojoin` or not, or on one of the registration's lists. A room of Openfire's
-  that is no bookmark falls silent for a phone when its session has ended and no
-  other device stands in it.
-- Silent still: a phone that connected and was frozen before it came into its
-  rooms. Its connection looks alive until `xmpp.client.idle` ends it, and until
-  then the rooms' messages ring nothing.
+  minutes; four in our image). From then on it is rung for the rooms the account
+  follows (`mucsub`, below), as our apps do. MUX tells its members' accounts
+  itself, and this plugin reads its wrappers and other servers'.
+- While another device of the account stands in a room, a phone is rung for it if
+  the room is among the bookmarks, with `autojoin` or not, or on one of the
+  registration's lists: a phone with no session, and in a room of this server's
+  also one whose session sleeps and that has not come into it again.
 - Who the user is in a room elsewhere the plugin learns from what the room tells
   their session (status 110, and the occupant id beside it); where it has heard nothing, as
   after a restart, from the nick on the registration's lists.
@@ -145,7 +134,7 @@ acknowledged is off while it is not, and the log says so at start.
   messages were pushed: Openfire's archive ids are UUIDs.
 - A one-to-one message has its archive id in the summary only with the
   monitoring plugin and archiving on: it stamps the id and removes a forged one.
-- A summary past the App Server's limit loses its name, nick and ids, as
+- A summary past the App Server's limit loses its claimed name, name, nick and ids, as
   Prosody's does, before it is given up; a key of low order is refused.
 - Added: a limit on each registration's pushes (60 at once, then one a
   second; calls 20, then one in 5 s), and an App Server under this server's
@@ -174,9 +163,18 @@ what needs them is off, with one line each in the log.
 
 - **tombstones**: a deleted account's name is refused on every path. The
   administrator lists them with `openfirectl tombstones` and frees one with
-  `openfirectl free NAME` (elsewhere: `SELECT`, `DELETE ... WHERE username =
-  '...'` on `anotherim_tombstones`). A deleted account's sessions end for good. The triggers
-  stay when the plugin goes.
+  `openfirectl free NAME`. A deleted account's sessions end for good. What it left goes
+  some seconds later, or after the next start when the plugin did not run at the
+  deletion: personal nodes with private storage, places in others' nodes, block lists,
+  messages that waited, contacts, vCard, password hashes, pushes, rooms it followed and
+  the archived messages nobody else can see. Its files stay its own, for the operator
+  alone, until the name is freed; then they are nobody's. `cleared_at` in
+  `anotherim_tombstones` says when; `free` refuses before. A message of two people is one row of the archive: it
+  stays while the other can see it, and whoever has a freed name sees nothing from before
+  it was freed (`anotherim_archive_start`; Monitoring's patch 10). Rights in rooms, groups
+  and the administration Openfire takes away itself; where they stay, after a deletion by
+  SQL, `free` names them and wants a `yes`. With accounts that are not in Openfire's own
+  database (LDAP) nothing is cleared and `free` refuses. The triggers stay when the plugin goes.
 - **register**: in place of Openfire's handler for `jabber:iq:register`: the
   proof of work (ejabberd's `captcha_pow` form, its first line the link to
   the web page, below), one account per address in
@@ -196,13 +194,18 @@ what needs them is off, with one line each in the log.
   leaves them off. A server that was killed has had no time for that: set the
   property to false before a start without the plugin. Our image writes it
   false before every start.
+- **access**, too: a changed password ends the account's other sessions, held ones too, with their tokens and push
+  registrations; the one that changed it stays. An administrator's change ends all.
 - **access**: XEP-0494 for one's own account: sessions, FAST tokens and push
   registrations of each client, and ending them. Announced to the account's
   own sessions alone.
 
 | property | default | |
 |---|---|---|
-| `register.pow` | 6 | hex digits; 0 none, for the rooms too |
+| `register.by` | as Openfire's `register.inband` says: `invite captcha`, or `closed` | `open`, `closed`, or one or more of `invite`, `captcha`, `lan`. |
+| `register.lan`, `register.not-lan`, `register.own-networks` | | networks for `lan`; those that are not it all the same; those of the machine itself behind a NAT, without which nobody counts |
+| `register.password` | as Openfire's own `register.password` says | whether people may change their password |
+| `register.pow` | 6 | hex digits; 0 none, for the rooms too, and `captcha` is then no way in |
 | `register.timeout` | 600 | seconds, or `infinity` |
 | `register.reserved` | the list of 119 | names divided by spaces, in place of the whole list |
 | `captcha.url` | | the web page's address without the challenge's id, when it is not `https://<domain>:<port>/captcha` |
@@ -250,6 +253,40 @@ client; the page of a registration takes no answer; the page is in English
 alone; no `captcha_whitelist` (make them members); a join of more than 4096
 characters is refused.
 
+## mucsub
+
+ejabberd's [MUC/Sub](https://docs.ejabberd.im/developer/xmpp-clients-bots/extensions/muc-sub/)
+(`urn:xmpp:mucsub:0`) for Openfire's own rooms, by the same rules as
+[mod_muc_sub](../../../prosody/modules/mod_muc_sub/mod_muc_sub.lua) for Prosody's:
+an account subscribes to a room and gets its lines, wrapped, at its bare address
+while none of its devices is in it.
+
+- The node of messages alone. Nobody subscribes another; there is no
+  `allow_subscription`. The room's list is for its moderators.
+- Who may not enter may not follow, and that is asked at every line: a ban, a
+  members-only room, a new password for who is no member, a moderator's kick end
+  it. Behind a proof of work one has to come in first. Accounts of other servers
+  may follow.
+- A follower's line is taken without a join, under the nick followed with and the
+  role the room would give, or the least their other devices have there. In the
+  archive its stanza is as any occupant's; Openfire's own column `sender` names the room.
+- No two follow under one nick, nor under that of somebody else in the room. A room
+  restricted to registered nicks takes a member under theirs alone.
+- Who has read or received what is not sent. A room's lines go out by one of four
+  threads, in their order; past 5000 lines that wait on one, and past ten seconds at
+  a stop, they are passed over, with how many in the log.
+- What the archive keeps for a follower with nothing online is not in Openfire's
+  offline store too (1 MiB an account): the wrapper bears XEP-0013's `<offline/>`.
+- An account of another server that has refused every line for a week follows no more.
+- At most 1000 followers without an affiliation a room, 100 of them of one other
+  server, and 1000 rooms an account.
+- The table `anotherim_followers`; without PostgreSQL the module is off and the
+  feature is not announced. The copy in a follower's own archive needs our
+  patched Monitoring plugin (`06-store-hint`).
+- After an update from 202612.2 each room a closed phone was rung for (the table
+  `anotherim_seats`) and that is still bookmarked with `autojoin` is followed, once;
+  then the table goes. What could not be read is tried again at the next start.
+
 ## quota
 
 An account's own limits (`openfirectl quota-get`, `quota-set`, `quota-reset`,
@@ -293,6 +330,11 @@ files are written down and have no limit. Who uploaded a file may delete it by
 its URL, from any client, as proposed for XEP-0363 (xsf/xeps 1584, open), where
 `quota.uploads.delete` is on: only files written down here. It needs PostgreSQL and
 `plugin.httpfileupload.fileRepo`.
+
+With other programs that keep files of the accounts (Nextcloud) the limit is one for
+all: they tell each other what each has in `/board`, as
+[mod_account_quota_board](../../../ejabberd/modules/mod_account_quota/src/mod_account_quota_board.erl)
+says. Without that directory there is nothing of it.
 
 ## bounds
 

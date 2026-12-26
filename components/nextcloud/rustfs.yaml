@@ -1,0 +1,15 @@
+# Nextcloud and RustFS beside it (components/rustfs, docs/store.md), on an
+# internal network where neither the server nor another part is.
+services:
+  rustfs:
+    networks: [s3-nextcloud]
+  nextcloud:
+    networks: [s3-nextcloud]
+    depends_on:
+      rustfs: {condition: service_healthy}
+  nextcloud-cron:
+    networks: [s3-nextcloud]
+
+networks:
+  s3-nextcloud:
+    internal: true

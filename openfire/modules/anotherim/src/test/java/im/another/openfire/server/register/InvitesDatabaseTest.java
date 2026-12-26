@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.register;
 
@@ -68,6 +68,9 @@ class InvitesDatabaseTest extends DatabaseTest {
         for (int i = 0; i < 12; i++) {
             assertTrue(invites.redeem(invites.forAccount(invites.create(Invites.Kind.ACCOUNT, "admin", null)), "a" + i));
         }
+        assertTrue(invites.byAdmin(invites.forAccount(invites.create(Invites.Kind.CONTACT, "admin", null))));
+        assertTrue(invites.byAdmin(new Invites.Invite("h", Invites.Kind.ACCOUNT, null, null, 1, null)), "the server's own");
+        assertFalse(invites.byAdmin(new Invites.Invite("h", Invites.Kind.ACCOUNT, "ann", null, 1, null)));
         // contact invitations count when they make an account
         for (int i = 0; i < 10; i++) {
             assertTrue(invites.redeem(invites.forAccount(invites.create(Invites.Kind.CONTACT, "bob", null)), "b" + i));

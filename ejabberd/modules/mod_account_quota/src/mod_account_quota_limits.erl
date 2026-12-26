@@ -2,7 +2,8 @@
 %%% of the options' (mod_account_quota's `limit` and `uploads_limit`), and
 %%% whose the directories of files are that no account owns.
 %%%
-%%% Two things are limited, by these words in the commands and the tables:
+%%% Two things are limited, by these words in the tables; in the commands
+%%% `uploads` is `files` (mod_account_quota_admin):
 %%%
 %%%   uploads    the files it sent (mod_account_quota_uploads)
 %%%   messages   the archive and all that mod_account_quota counts with it
@@ -16,8 +17,8 @@
 %%% which a change empties on all nodes: a change holds at once, and after a
 %%% network split within the minute.
 %%%
-%%% Copyright (C) 2026 Paavel A.
-%%% SPDX-License-Identifier: MIT
+%%% Copyright (c) 2026 Another Foundation MTÜ
+%%% SPDX-License-Identifier: MPL-2.0
 -module(mod_account_quota_limits).
 
 -export([init/1, ready/1, own/3, all/1, set/4, reset/3, remove_user/2, owner/3, owners/1]).

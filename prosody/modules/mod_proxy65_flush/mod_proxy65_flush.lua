@@ -1,4 +1,4 @@
--- Copyright (C) 2026 Paavel A. SPDX-License-Identifier: MIT
+-- Copyright (c) 2026 Another Foundation MTÜ. SPDX-License-Identifier: MPL-2.0
 -- For mod_proxy65 on Prosody 13.0's epoll backend: a file's last block goes
 -- on at once, not when the sender hangs up.
 --

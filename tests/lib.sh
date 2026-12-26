@@ -5,6 +5,10 @@ root=$(cd "$here/.." && pwd)
 ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
 PYTHON_IMAGE=${PYTHON_IMAGE:-docker.io/library/python:3.13-slim}
 fail=0
+# a new deployment has the parts a test asks for alone; what it has by itself is tests/offered.sh's and setup.sh's
+export NEW_PARTS=${NEW_PARTS-}
+# the tests know the servers that are not offered yet too (the file offered); what is refused is tests/offered.sh's
+export SERVERS=${SERVERS-ejabberd openfire prosody}
 # the log driver of a rig's server whose log is read: under load the host's journal, Podman's own choice, drops lines
 export RIG_LOG=$(case $ENGINE in *podman) echo k8s-file ;; *) echo local ;; esac)
 
@@ -73,11 +77,11 @@ invite_line() {
 }
 
 # links CONTAINER: how many parts are connected to the server in it, the
-# open connections on its component ports (5347, 5348, 5350-5352), in hex
+# open connections on its component ports (5347, 5348, 5350-5354), in hex
 # as the kernel writes them.
 links() {
     "$ENGINE" exec "$1" cat /proc/net/tcp /proc/net/tcp6 2>/dev/null |
-        awk '$4 == "01" {n = split($2, a, ":"); if (a[n] ~ /^14E[34678]$/) k++} END {print k + 0}'
+        awk '$4 == "01" {n = split($2, a, ":"); if (a[n] ~ /^14E[346789A]$/) k++} END {print k + 0}'
 }
 
 # wait_for SECONDS COMMAND...: until COMMAND holds, once a second.
@@ -117,13 +121,42 @@ xmpp_client() {
     local run=()
     if [ "$1" = --name ]; then run=(--name "$2"); shift 2; fi
     local net=$1; shift
-    "$ENGINE" run --rm ${run[@]+"${run[@]}"} --network "$net" -v "$here/xmpp-client.py:/c.py:ro,Z" \
+    "$ENGINE" run --rm ${run[@]+"${run[@]}"} --network "$net" -e "PATIENCE=${PATIENCE:-}" -v "$here/xmpp-client.py:/c.py:ro,Z" \
         "$PYTHON_IMAGE" python3 /c.py "$@"
 }
 
 # client ARGS...: the client in the server's network namespace.
 client() {
     xmpp_client "container:$NAME" "$@"
+}
+
+# web_tokens PATH JID PASSWORD: signing in by a device's token (FAST,
+# XEP-0484) in a browser: over the WebSocket PATH on 5443, whose stream has
+# no channel binding, and nowhere without TLS (Openfire's 5445, on the host's
+# loopback for the uploads, takes a password there and no token). Prosody sees
+# the TLS under the WebSocket itself and offers the bound ones too, which no
+# browser can take: with BOUND=1 that is no fault. The script's `client`.
+web_tokens() {
+    local p
+    out=$(client offer "wss:$1@localhost" 5443 "${2#*@}" 2>&1 || true)
+    sed 's/^/      /' <<<"$out"
+    check "the WebSocket offers SASL2 and the tokens, those without channel binding$([ "${BOUND:-0}" = 1 ] || echo " alone, and nothing with it")" \
+        eval 'grep "^sasl2: .*SCRAM-SHA-256\( \|$\)" <<<"$out" >/dev/null && grep "^fast: .*HT-SHA-256-NONE" <<<"$out" >/dev/null && { [ "${BOUND:-0}" = 1 ] || ! grep -E -- "-PLUS|-(EXPR|ENDP|UNIQ)" <<<"$out" >/dev/null; }'
+    out=$(client webtoken localhost 5223 "wss:$1@localhost" 5443 "$2" "$3" 2>&1 || true)
+    sed 's/^/      /' <<<"$out"
+    check "a token made there signs in there and over TLS, and one made over TLS there" \
+        has "made on the web, used there: accepted" "made on the web, used over TLS: accepted" "made over TLS, used on the web: accepted"
+    check "not from another device, and not one bound to its TLS connection" \
+        eval '[ "$(grep -cE "^(by another device|a bound one on the web|a bound one on the web as if unbound): refused" <<<"$out")" = 3 ]'
+    for p in 5443 5445; do
+        out=$(client offer "ws:$1@localhost" "$p" "${2#*@}" 2>&1 || true)
+        if [ "$p:${SERVER:-}" = 5445:openfire ]; then
+            check "$p without TLS: no SASL2 and no token" eval 'grep "^sasl2: none" <<<"$out" >/dev/null && ! grep -E "HT-|ANONYMOUS" <<<"$out" >/dev/null'
+            continue
+        fi
+        check "$p without TLS: no way to sign in ($(tail -1 <<<"$out"))" \
+            eval '! grep -E "SCRAM|PLAIN|HT-|ANONYMOUS" <<<"$out" >/dev/null && grep -E "EOFError|WebSocket refused|^sasl2: none|ConnectionResetError" <<<"$out" >/dev/null'
+    done
 }
 
 # ctl COMMAND...: ejabberdctl in the server's container.
@@ -134,8 +167,8 @@ ctl() {
 # make_env SETTING...: make env for DOMAIN at IP, the proof of work at its
 # least and no registration timeout, SETTING... after (quiet).
 make_env() {
-    make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP POW_DIFFICULTY=1 \
-        REGISTRATION_TIMEOUT=infinity "$@" >/dev/null
+    make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1 \
+        REGISTRATION_INTERVAL=infinity "$@" >/dev/null
 }
 
 # certs: state/DOMAIN/certs/server.pem, made self-signed when there is none.
@@ -186,7 +219,7 @@ sql() {
 # loopback) and the certificates, then server_up.
 start_server() {
     start_postgres
-    "$ENGINE" run -d --name "$NAME" --network "container:$NAME-pg" \
+    "$ENGINE" run -d --log-driver "$RIG_LOG" --name "$NAME" --network "container:$NAME-pg" \
         --env-file "$state/settings.env" --env-file "$state/secrets.env" -e EJABBERD_MACRO_SQL_HOST=127.0.0.1 \
         -v "$state/certs:/opt/ejabberd/conf/certs:ro,z" "$@" "$IMAGE" >/dev/null
     server_up

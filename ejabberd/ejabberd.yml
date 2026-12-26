@@ -8,12 +8,18 @@
 ###                         which ejabberd expands in module options
 ###   TURN_IP               the server's public IPv4 address: the TURN relay's,
 ###                         and the one the bytestreams proxy gives as its own
-###   POW_DIFFICULTY        the registration hashcash, in hex digits
-###   REGISTRATION_TIMEOUT  seconds between registrations per IP, or infinity
+###   REGISTRATION_WAYS, REGISTRATION_LAN, REGISTRATION_NOT_LAN,
+###   REGISTRATION_ACCESS, REGISTRATION_CAPTCHA, INVITES_ACCESS,
+###   INVITES_CAPTCHA       who may register (REGISTRATION and its ways, and
+###                         INVITES_ENABLED at make env); entrypoint.sh
+###                         makes these of them
+###   REGISTRATION_TIMEOUT  seconds between two accounts of an address, or infinity
+###   POW_DIFFICULTY        the CAPTCHA of registrations and rooms, a proof of
+###                         work in hex digits; false: none
 ###   UPLOAD_URL            where uploads are put and read: https://upload.<domain>/files/,
 ###                         the operator's TLS proxy to the upload listener (5445)
 ###   ACME_URL              the ACME directory (Let's Encrypt's; a test server's in tests)
-###   AUTH_METHOD           sql, or [sql, anonymous] with MUX=1 (the
+###   AUTH_METHOD           sql, or [sql, anonymous] with GUESTS_ENABLED=yes (the
 ###                         group rooms' guests log in anonymously)
 ###   SQL_HOST, SQL_PORT, SQL_DATABASE, SQL_USER, SQL_POOL, SQL_SSL
 ###                         the PostgreSQL everything durable is kept in:
@@ -24,13 +30,12 @@
 ###   SQL_PASSWORD          its password, generated once for the bundled one,
 ###                         kept in secrets.env
 ###   GUEST_SERVICES        where a guest may write besides itself and the
-###                         domain: [conference.<domain>], and mux.<domain>
-###                         with MUX=1 (mod_guests)
-###   ANONYMOUS_POW         the guests' proof of work in hex digits, auto
-###                         (POW_DIFFICULTY's) unless given, 0 none
+###                         domain: [conference.<domain>] (mod_guests)
+###   ANONYMOUS_POW         the guests' proof of work in hex digits, 0 none
+###                         (GUESTS_DIFFICULTY at make env; entrypoint.sh)
 ###   STUN_SECRET           generated once, kept in secrets.env
 ###   PUSH_COMPONENT, MUX_COMPONENT, TELEGRAM_COMPONENT,
-###   DELTA_COMPONENT, MATRIX_COMPONENT
+###   DELTA_COMPONENT, MATRIX_COMPONENT, SIP_COMPONENT, SSO_COMPONENT
 ###                         the component listeners' hosts maps,
 ###                         {<name>: {password: <its own secret>}, ...},
 ###                         generated once, kept in secrets.env
@@ -38,11 +43,17 @@
 ###                         an account's quotas in bytes, or unlimited, with
 ###                         defaults here (mod_account_quota)
 ###   UPLOAD_DELETE         false: people cannot delete files they uploaded
+###   UPLOAD_HANDLER        what answers at /files: mod_account_quota_files,
+###                         which is mod_http_upload but for a file whose
+###                         content is in a store alone; with UPLOAD_STORE=s3
+###                         mod_account_quota_http, which gives out none
+###                         (docs/uploads.md)
+###   SASL1_HIDDEN          with LEGACY_SCRAM=yes; its default is here
 ###   S2S_ACCESS, S2S_SERVERS
 ###                         federation (FEDERATION at make env), the two
 ###                         with defaults here, so that a deployment without
 ###                         them federates with every server: S2S_ACCESS is
-###                         all, none (FEDERATION=off) or federation (a
+###                         all, none (FEDERATION=no) or federation (a
 ###                         list), and S2S_SERVERS then the globs of the
 ###                         servers it is with, each domain and *.<domain>
 ###
@@ -52,22 +63,36 @@
 ### What this server is and does: docs/servers.md; why a module of ours does
 ### what it does: its README or head under ejabberd/modules/.
 
-## Federation with every server unless make env says otherwise (below,
-## s2s_access): the macros that have a default.
+## The macros that have a default: federation with every server (below,
+## s2s_access), no hash hidden from old clients (LEGACY_SCRAM=yes hides two), and the
+## rooms at conference.<domain> alone.
 define_macro:
   S2S_ACCESS: all
   S2S_SERVERS: ["federation.invalid"]
-  ## An account's quotas (mod_account_quota below): 1 GiB of files, 128 MiB
-  ## of the rest.
+  ## An account's quotas (mod_account_quota below). make env names both, none
+  ## on a new deployment; these are for one whose settings are from 202612.2.
   UPLOAD_QUOTA: 1073741824
   MESSAGE_QUOTA: 134217728
   UPLOAD_DELETE: true
+  ## Which parts beside the server keep things by a person's address (mod_tombstones): make env names those that are on.
+  BY_ADDRESS: []
+  UPLOAD_HANDLER: mod_account_quota_files
   ## The Matrix gateway's listener (matrigram, 5352) has no name and no
   ## secret until make env MATRIGRAM=1 writes the map: nothing can attach.
   MATRIX_COMPONENT: {}
+  ## The same for the telephone's (FreeSWITCH, 5353), make env WITH_SIP=yes.
+  SIP_COMPONENT: {}
+  ## One sign-on's (5354): the same, until make env AUTHENTICATION=... writes the map;
+  ## and its name as an administrator (the ACL sso), which the entry point
+  ## gives with SSO=1 alone.
+  SSO_COMPONENT: {}
+  SSO_SERVER: "sso.invalid"
   ## Who is never shut out for failed logins (mod_fail2ban below): the rule
   ## never_banned, or `all`, everybody, which make env writes in a cluster.
   FAIL2BAN_EXEMPT: never_banned
+  ## A message for somebody on another node (sm_confirm_delivery below): the
+  ## entry point says true in a cluster.
+  SM_CONFIRM_DELIVERY: false
   ## The names no client registers (the ACL role_names): the repository's
   ## file reserved-names, which tests/component.sh holds this list to. A
   ## deployment with a list of its own (state/<domain>/reserved-names)
@@ -93,15 +118,18 @@ define_macro:
     "prosody", "openfire", "conference", "muc", "pubsub", "upload",
     "proxy", "turn", "stun", "telegram", "matrix", "deltachat", "irc",
     "sip"]
-  ## more domains (MORE_DOMAINS at make env): nothing for the others' hosts
+  ## more domains (DOMAINS at make env): nothing for the others' hosts
   ## alone, and no name added to their service discovery
   HOST_CONFIG: {}
   DISCO_EXTRA: []
+  ADMIN_NAME: "admin"
+  SASL1_HIDDEN: []
 
 define_keyword:
   DOMAIN: XMPP_DOMAIN
+  ADMIN: ADMIN_NAME
 
-## One domain, or with MORE_DOMAINS several: XMPP_DOMAINS, which the entry
+## One domain, or with DOMAINS several: XMPP_DOMAINS, which the entry
 ## point makes of XMPP_DOMAIN when make env wrote none. XMPP_DOMAIN and the
 ## keyword @DOMAIN@ stay the first: the components' names, the
 ## administrator, the guests. Below `modules:` a name is of the host the
@@ -113,7 +141,7 @@ loglevel: info
 
 ## The certificate and key, from state/<domain>/certs: PEM files at its top
 ## (`make certs-selfsigned`, or one of your own).
-## With CERTS=acme the directory is empty and the certificate is
+## With TLS_CERTS=acme the directory is empty and the certificate is
 ## ejabberd's own (acme below). A pattern that matches nothing is a
 ## warning, and a reload_config picks up what has appeared since.
 certfiles:
@@ -132,6 +160,11 @@ certfiles:
 ## keep the reads of rosters, accounts and vCards off it.
 default_db: sql
 default_ram_db: mnesia
+## In a cluster a message for somebody on another node is kept until the
+## session there has dealt with it, and routed again when that node dies
+## first: to another device, or to the archive and the push
+## (22-sm-confirm-delivery.patch).
+sm_confirm_delivery: SM_CONFIRM_DELIVERY
 sql_type: pgsql
 sql_server: SQL_HOST
 sql_port: SQL_PORT
@@ -145,7 +178,7 @@ update_sql_schema: true
 use_cache: true
 cache_size: 100000
 cache_life_time: 2h
-## AUTH_METHOD is sql, the accounts; with MUX=1 [sql, anonymous]: the guests
+## AUTH_METHOD is sql, the accounts; with GUESTS_ENABLED=yes [sql, anonymous]: the guests
 ## of the rooms log in without an account (SASL ANONYMOUS), each under a random
 ## name of digits for one session, and all that ejabberd kept for one goes
 ## when it ends (docs/guests.md; mod_guests below).
@@ -166,8 +199,14 @@ auth_stored_password_types:
 disable_sasl_mechanisms:
   - "PLAIN"
   - "DIGEST-MD5"
+## LEGACY_SCRAM=yes (docs/accounts.md, "Accounts from another server"): a client
+## that signs in the old way (SASL1) is offered SCRAM-SHA-1 alone. There the
+## offer is made before the server knows whose it is; the client would take the
+## strongest hash and fail with an account that came with SHA-1's alone.
+## SASL2 offers each account what it has.
+auth_password_types_hidden_in_sasl1: SASL1_HIDDEN
 
-## In-band registration behind the hashcash (mod_register below). The
+## The CAPTCHA of registrations and rooms, a hashcash. The
 ## difficulty is hex digits, four bits each: 6 is some 16 million digests, a
 ## few seconds for a client with the native solver. registration_timeout is
 ## the other brake: one registration per IP per this many seconds
@@ -183,7 +222,7 @@ oauth_access:
   allow: admin
 oauth_expire: 3600
 
-## Let's Encrypt, by ejabberd itself, with CERTS=acme: `make up` asks once
+## Let's Encrypt, by ejabberd itself, with TLS_CERTS=acme: `make up` asks once
 ## for the domain and conference.<domain> (ejabberdctl request_certificate),
 ## over HTTP-01 on the 8080 listener below, which compose.acme.yaml
 ## publishes as the host's port 80. The certificate and the account key are
@@ -231,13 +270,19 @@ listen:
   ## push.<domain> on 5347, for this server's accounts alone (own_domains), the group rooms
   ## mux.<domain> on 5348, the Telegram gateway telegram.<domain> on 5350,
   ## the Delta Chat gateway delta.<domain> on 5351, the Matrix gateway
-  ## matrix.<domain> (matrigram) on 5352, with no privilege. Other servers reach
+  ## matrix.<domain> (matrigram) on 5352 and the telephone sip.<domain> on
+  ## 5353, both with no privilege. Other servers reach
   ## a component over federation (5269), like any of this server's names.
+  ## global_routes: false on every one: a component gets the name it signs in
+  ## with, not all of its map. With more domains there is a MUX for each, and
+  ## without it each would get a share of what is for the others' rooms.
   - {port: 5347, ip: COMPONENT_LISTEN, module: ejabberd_service, global_routes: false, access: own_domains, hosts: PUSH_COMPONENT}
-  - {port: 5348, ip: COMPONENT_LISTEN, module: ejabberd_service, hosts: MUX_COMPONENT}
-  - {port: 5350, ip: COMPONENT_LISTEN, module: ejabberd_service, hosts: TELEGRAM_COMPONENT}
-  - {port: 5351, ip: COMPONENT_LISTEN, module: ejabberd_service, hosts: DELTA_COMPONENT}
-  - {port: 5352, ip: COMPONENT_LISTEN, module: ejabberd_service, hosts: MATRIX_COMPONENT}
+  - {port: 5348, ip: COMPONENT_LISTEN, module: ejabberd_service, global_routes: false, hosts: MUX_COMPONENT}
+  - {port: 5350, ip: COMPONENT_LISTEN, module: ejabberd_service, global_routes: false, hosts: TELEGRAM_COMPONENT}
+  - {port: 5351, ip: COMPONENT_LISTEN, module: ejabberd_service, global_routes: false, hosts: DELTA_COMPONENT}
+  - {port: 5352, ip: COMPONENT_LISTEN, module: ejabberd_service, global_routes: false, hosts: MATRIX_COMPONENT}
+  - {port: 5353, ip: COMPONENT_LISTEN, module: ejabberd_service, global_routes: false, hosts: SIP_COMPONENT}
+  - {port: 5354, ip: COMPONENT_LISTEN, module: ejabberd_service, global_routes: false, hosts: SSO_COMPONENT}
   -
     ## The web client's WebSocket and the /.well-known documents, TLS with
     ## the domain's certificate. A reverse proxy on 443 in front of this is
@@ -245,16 +290,21 @@ listen:
     ## web page (captcha_url auto finds it here), where a client that cannot
     ## solve the proof of work in band (a captcha_protected room's join) has
     ## the browser solve it (06-captcha-pow-web.patch).
+    ## allow_unencrypted_sasl2: ejabberd counts no WebSocket as encrypted, and
+    ## without it offers no SASL2 there, so no sign-in by a device's token
+    ## (FAST) in a browser. It is safe because this port is TLS itself, also
+    ## behind a proxy: not to be set on a listener without tls: true.
     port: 5443
     ip: "::"
     module: ejabberd_http
     tls: true
+    allow_unencrypted_sasl2: true
     request_handlers:
       /websocket: ejabberd_http_ws
       /.well-known/host-meta: mod_host_meta
       /.well-known/host-meta.json: mod_host_meta
       /captcha: ejabberd_captcha
-      /files: mod_http_upload
+      /files: UPLOAD_HANDLER
   -
     ## XEP-0363 uploads (mod_http_upload below), plain HTTP for the
     ## operator's TLS proxy that is https://upload.<domain>/ (UPLOAD_URL),
@@ -268,10 +318,10 @@ listen:
     ip: "::"
     module: ejabberd_http
     request_handlers:
-      /files: mod_http_upload
+      /files: UPLOAD_HANDLER
   -
     ## The ACME HTTP-01 challenges (acme above), plain HTTP: the host's port
-    ## 80 with CERTS=acme (compose.acme.yaml), unpublished otherwise. 8080
+    ## 80 with TLS_CERTS=acme (compose.acme.yaml), unpublished otherwise. 8080
     ## because ejabberd's uid may not bind 80 in a rootless container.
     port: 8080
     ip: "::"
@@ -351,12 +401,18 @@ acl:
       - 192.168.0.0/16
       - 100.64.0.0/10
       - fc00::/7
-  ## The administrator: admin@<domain>, the whole address. The operator
-  ## makes the account (ejabberdctl register admin <domain> <password>); no
-  ## client can (role_names below).
+  ## The administrator: admin@<domain>, or ADMIN_USERNAME's of make setup, the
+  ## whole address. make setup makes the account, or the operator
+  ## (ejabberdctl register admin <domain> <password>); no client can (the
+  ## access rule register below).
   admin:
     user:
-      - "admin@@DOMAIN@"
+      - "@ADMIN@@@DOMAIN@"
+  ## One sign-on's connector (AUTHENTICATION=keycloak or oidc): it makes, shuts and
+  ## opens accounts by XEP-0133's commands (mod_configure), and is no
+  ## administrator otherwise. Nobody is it while the part is off.
+  sso:
+    server: SSO_SERVER
   ## The reserved names, which no client registers, in band or through an
   ## invitation (the access rule register): the administrator's, and those
   ## people take for a role, the server's own voice or one of its services
@@ -403,6 +459,11 @@ access_rules:
   announce:
     allow: admin
   configure:
+    - allow: admin
+    - allow: sso
+  sso_only:
+    allow: sso
+  admins:
     allow: admin
   muc_create:
     - deny: anonymous
@@ -437,14 +498,14 @@ access_rules:
     - allow: delta_gateway
   never_banned:
     - allow: private_addresses
-  ## Anyone may register: the proof of work and registration_timeout are
-  ## the gate, not an allow-list. Not a name an anonymous user could have
+  ## By name anyone may register: who may is mod_registration's. Not a name an anonymous user could have
   ## (the ACL guest_names): digits alone, 16 or more. Nor the name of a
   ## role (the ACL role_names: admin and the like). mod_register's access (below) names this rule, and an
   ## invitation's registration goes through it too.
   register:
     - deny: guest_names
     - deny: role_names
+    - deny: admin
     - allow: all
   ## Whose removal leaves a tombstone (mod_tombstones below): the accounts.
   ## A guest is removed once its session has ended, when the ACL anonymous
@@ -480,9 +541,13 @@ api_permissions:
       - "!start"
 
 shaper:
+  ## a person's connection, in bytes per second. A new device sends about
+  ## 50 kB, its OMEMO keys among them, before the others know it: at 3000,
+  ## ejabberd's own, that took six seconds, in which nobody wrote to it
+  ## readably, and a picture of 100 kB for the profile over half a minute
   normal:
-    rate: 3000
-    burst_size: 20000
+    rate: 50000
+    burst_size: 256000
   ## an anonymous user's connection, in bytes per second: a guest's text in
   ## a room (its voice and video go to the room's media server, not here)
   guest:
@@ -534,14 +599,15 @@ modules:
   ## items, where the clients look for their push service
   mod_disco:
     extra_domains: DISCO_EXTRA
-  ## What a guest, an anonymous session, may do (with MUX=1): docs/guests.md.
+  ## What a guest, an anonymous session, may do: docs/guests.md.
   ## The rate is for an address, for IPv6 a /64, a minute.
-  mod_guests:
-    services: GUEST_SERVICES
-    anonymous_pow: ANONYMOUS_POW
-    max_logins_per_ip: 20
-    login_window: 60
-    max_sessions: 1000
+  ## (With GUESTS_ENABLED=yes entrypoint.sh takes the word `guests:` off these lines.)
+  #guests: mod_guests:
+  #guests:   services: GUEST_SERVICES
+  #guests:   anonymous_pow: ANONYMOUS_POW
+  #guests:   max_logins_per_ip: 20
+  #guests:   login_window: 60
+  #guests:   max_sessions: 1000
   ## 20 wrong passwords in a row from one address shut it out for ten
   ## minutes (docs/certificates-dns-ports.md). Not the release's hour: a
   ## phone with an old password must not shut an office out for long. In a
@@ -554,15 +620,17 @@ modules:
   mod_host_meta:
     websocket_url: "wss://@HOST@:5443/websocket"
   mod_http_api: {}
+  ## REGISTRATION: begin (left out with one sign-on, SSO=1: accounts are its to give)
   ## Invitations (XEP-0401, XEP-0445): docs/accounts.md. An account they
   ## make is asked for no proof of work; ten an account, the admin any
   ## number. The release's web page for them is on no listener.
   mod_invites:
-    access_create_account: accounts
-    ## an invited account's own invitations ask for the proof of work
-    captcha_if_inviter_invited: true
+    access_create_account: INVITES_ACCESS
+    ## an invited account's own invitations ask for the proof of work, where there is one
+    captcha_if_inviter_invited: INVITES_CAPTCHA
     max_invites: 10
     site_name: "@HOST@"
+  ## REGISTRATION: end
   mod_last: {}
   ## The message archive, in PostgreSQL as everything else.
   mod_mam:
@@ -572,7 +640,7 @@ modules:
   ## file without the lines from here to "end": the group rooms' component
   ## is conference.<domain> then, and no mod_muc holds the name)
   mod_muc:
-    host: "conference.@HOST@"
+    hosts: ["conference.@HOST@"]
     access_create: muc_create
     access_persistent: muc_create
     access_mam: all
@@ -691,6 +759,10 @@ modules:
   mod_account_quota:
     limit: MESSAGE_QUOTA
     uploads_limit: UPLOAD_QUOTA
+    ## other programs' share of the files, when there are any (Nextcloud)
+    board: /board
+    ## with one sign-on the provider may say a person's limits (docs/sso.md)
+    provider_access: sso_only
   ## A limit on the size and structure of a message
   ## (ejabberd/modules/mod_message_bounds): one from a client, another
   ## server or a component that is larger, has more elements or is nested
@@ -732,12 +804,20 @@ modules:
     unacked_call: 2
     stale_after: 30
     read_push: true
+  ## REGISTRATION: begin (with SSO=1 nobody changes a password in a client either)
   ## XEP-0077 behind the proof of work (captcha_pow above): the form carries
   ## an XEP-0158 SHA-256 field whose label is the hex suffix the client's
   ## digest must end with. The release's module since 26.09 (ours upstream).
   mod_register:
-    captcha_protected: true
-    access: register
+    captcha_protected: REGISTRATION_CAPTCHA
+    access: REGISTRATION_ACCESS
+  ## Who may register, by an invitation, behind that proof, from the
+  ## operator's network (ours, ejabberd/modules/mod_registration)
+  mod_registration:
+    ways: REGISTRATION_WAYS
+    lan: REGISTRATION_LAN
+    not_lan: REGISTRATION_NOT_LAN
+  ## REGISTRATION: end
   mod_roster:
     versioning: true
   ## XEP-0363 on upload.<domain>: the release's mod_http_upload. A slot is
@@ -829,6 +909,7 @@ modules:
   ## page), which would end the stream otherwise.
   mod_tombstones:
     access: tombstones
+    parts: BY_ADDRESS
   mod_vcard:
     search: false
     ## A directory of users for an organisation (docs/accounts.md): replace the

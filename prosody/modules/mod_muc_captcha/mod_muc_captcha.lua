@@ -1,4 +1,4 @@
--- Copyright (C) 2026 Paavel A. SPDX-License-Identifier: MIT
+-- Copyright (c) 2026 Another Foundation MTÜ. SPDX-License-Identifier: MPL-2.0
 -- Rooms behind a proof of work (XEP-0158), as ejabberd's mod_muc has them:
 -- on the rooms' component, beside mod_captcha_pow on muc_captcha_host (the
 -- component's name without its first label). A room's owner turns it on, in

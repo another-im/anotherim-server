@@ -1,0 +1,22 @@
+Subject: `mod_roster` keeps the name a user gave a contact
+Why: the name is the user's
+Upstream: not offered
+Applies-to: ejabberd 26.12
+
+mod_roster: keep the name a roster item has
+
+diff --git a/src/mod_roster.erl b/src/mod_roster.erl
+--- a/src/mod_roster.erl
++++ b/src/mod_roster.erl
+@@ -677,7 +677,10 @@
+     Item#roster{subscription = Subscription,
+ 		approved = Approved,
+ 		ask = Pending,
+-		name = get_nick_subels(SubEls, Item#roster.name),
++		name = case Item#roster.name of
++			   <<"">> -> get_nick_subels(SubEls, <<"">>);
++			   Name -> Name
++		       end,
+ 		xs = SubEls,
+ 		askmessage = AskMessage}.
+ 

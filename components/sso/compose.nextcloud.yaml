@@ -1,0 +1,10 @@
+# With SSO and WITH_NEXTCLOUD=yes: Nextcloud's page has the button of the company's
+# sign-in, and its cron asks who has left. Both ask the connector over
+# sso-disk, which has no way out and nobody else on it.
+services:
+  nextcloud:
+    env_file: ["state/${DOMAIN:?}/sso/disk.env"]
+    networks: [sso-disk]
+  nextcloud-cron:
+    env_file: ["state/${DOMAIN:?}/sso/disk.env"]
+    networks: [sso-disk]

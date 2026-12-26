@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Another Foundation MTÜ. SPDX-License-Identifier: MPL-2.0
 -- apush_seal.lib.lua against published vectors and a box made by Python's
 -- cryptography (the device's side): RFC 7748 X25519, NIST GCM test case 16
 -- (AES-256 with associated data), and the apush-v2 box byte for byte.

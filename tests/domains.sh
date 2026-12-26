@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
-# MORE_DOMAINS: more domains beside DOMAIN on the one server. Dry by default
+# DOMAINS: several domains on the one server. Dry by default
 # (make env, make dns, make show; no image, no container: ~15 s); with
 # LIVE=1 a deployment of two domains is brought up on ejabberd and looked
 # at (~3 min; IMAGE and APUSHD_IMAGE).
 #
 #   tests/domains.sh       `make test-domains [LIVE=1]`
 #
-# Dry, checked: without MORE_DOMAINS nothing of it is written; with it the
+# Dry, checked: with one domain nothing of it is written; with it the
 # hosts' list and push.<first> for the others' service discovery go into
-# settings.env and the list into compose.env; with ROOMS=mux anonymous logins
+# settings.env and the list into compose.env; with GUESTS_ENABLED=1 anonymous logins
 # are the first domain's alone (host_config), the method of the others the
 # accounts'; make env says that uploads, push and the administrator are the
 # first domain's and that a part serves the first alone; a zone is written
 # for each other domain (its host, rooms and SRV records, no upload, push or
 # part's name) and the first's is as without; the certificate's names are
-# all of them; MORE_DOMAINS= clears it; DOMAIN itself, a name twice and what
-# is no domain are refused; Prosody and Openfire refuse it with their
+# all of them; the first alone clears it; a name twice, what is no domain,
+# another DOMAIN beside it and the list in another order are refused; the
+# list of 202612.2 is taken over; Prosody and Openfire refuse it with their
 # reason; ROOMS=mux beside it gives one MUX a domain that has rooms
 # (ROOMS_DOMAINS; not given: all), each conference.<its domain> with a
 # secret, an env and a store of its own and no voice, the first domain's
@@ -69,15 +70,16 @@ on_exit cleanup
 wipe
 
 menv >/dev/null
-check "without MORE_DOMAINS: nothing of it in settings.env or compose.env" \
+check "one domain: nothing of it in settings.env or compose.env" \
     eval '! grep -q "DOMAINS\|HOST_CONFIG\|DISCO_EXTRA" "$state/settings.env" "$state/compose.env"'
 zone1=$(mk dns DOMAIN=$D IP=$IP)
-out=$(menv MORE_DOMAINS="$B, three.domains.test")
+out=$(mk env DOMAINS="$D, $B, three.domains.test" IP=$IP)      # DOMAIN is the first of them
 sed 's/^/      /' <<<"$out" | cut -c1-240
 check "the hosts' list is in settings.env, the first domain first" \
     line "$state/settings.env" "EJABBERD_MACRO_XMPP_DOMAINS=[\"$D\", \"$B\", \"three.domains.test\"]"
 check "push.<first> goes into every domain's service discovery" line "$state/settings.env" "EJABBERD_MACRO_DISCO_EXTRA=[\"push.$D\"]"
-check "compose.env keeps the list" line "$state/compose.env" "MORE_DOMAINS=$B three.domains.test"
+list=DOMAINS=$D,$B,three.domains.test
+check "compose.env keeps the list, all of them" line "$state/compose.env" "$list"
 check "make env says what is the first domain's" \
     eval 'grep -q "push (push.$D) is the first domain.s for all; the administrator is admin@$D alone" <<<"$out"'
 zone=$(mk dns DOMAIN=$D IP=$IP)
@@ -88,16 +90,33 @@ check "with no upload, push or part's name of its own" eval '! grep -qE "^(uploa
 check "the certificate's names are all of them" \
     [ "$(DOMAIN=$D "$root/dns.sh" certnames)" = "$D conference.$D $B conference.$B three.domains.test conference.three.domains.test" ]
 check "make show names the domains" grep -q "domains  *$D, and beside it $B, three.domains.test" <<<"$(mk show DOMAIN=$D)"
-menv >/dev/null
-check "a make env without it keeps it" line "$state/compose.env" "MORE_DOMAINS=$B three.domains.test"
-for bad in "$D" "$B $B" "not_a_domain"; do
-    out=$(menv MORE_DOMAINS="$bad" || true)
-    check "MORE_DOMAINS=\"$bad\" is refused" eval 'grep -q "^make env: MORE_DOMAINS" <<<"$out" && line "$state/compose.env" "MORE_DOMAINS=$B three.domains.test"'
+menv WEB_ENABLED=1 >/dev/null
+check "the web client proposes each of them, the first domain first, at the one address" \
+    [ "$(cat "$state/web/site.json")" = "[$(for d in $D $B three.domains.test; do printf '{"domain":"%s","websocket":"wss://%s:5443/websocket"},' $d $D; done | sed 's/,$//')]" ]
+menv WEB_ENABLED=0 >/dev/null
+check "make env DOMAIN=<the first> alone keeps it" line "$state/compose.env" "$list"
+for bad in "$D,$B,$D" "$D $B $B" "$D,not_a_domain"; do
+    out=$(menv DOMAINS="$bad" || true)
+    check "DOMAINS=\"$bad\" is refused" eval 'grep -q "^make env: DOMAINS" <<<"$out" && line "$state/compose.env" "$list"'
 done
+check "DOMAIN beside DOMAINS is the first of them, or refused" grep -q "DOMAIN=$D is not the first of DOMAINS=$B,$D\." <<<"$(menv DOMAINS=$B,$D || true)"
+out=$(mk env DOMAINS=$B,$D,three.domains.test IP=$IP || true); echo "      $(head -1 <<<"$out")"
+check "the list in another order, which would be another deployment: refused, naming this one" \
+    eval 'grep -q "$D has a deployment of its own, state/$D\. .*DOMAINS=$D,\.\.\. Nothing was written" <<<"$out" && [ ! -e "$root/state/$B" ]'
+check "and one of the others on its own" eval 'grep -q "$B is a domain of the deployment state/$D," <<<"$(mk env DOMAIN=$B IP=$IP || true)" && [ ! -e "$root/state/$B" ]'
+check "every other command takes DOMAINS too" grep -q "domains  *$D, and beside it $B" <<<"$(mk show DOMAINS=$D,$B)"
+# the names it had
+sum=$(cksum < "$state/compose.env")
+sed -i "s/^DOMAINS=.*/MORE_DOMAINS=$B three.domains.test/" "$state/compose.env"
+check "a compose.env of 202612.2 (MORE_DOMAINS) is read" grep -q "domains  *$D, and beside it $B, three.domains.test" <<<"$(mk show DOMAIN=$D)"
+menv >/dev/null
+check "  and is DOMAINS after the next make env, the first domain in front" [ "$(cksum < "$state/compose.env")" = "$sum" ]
+out=$(menv DOMAIN_MORE="$B three.domains.test")
+check "the old name given is taken, and the new one said" eval 'line "$state/compose.env" "$list" && grep -q "DOMAIN_MORE=$B three.domains.test is $list now; the old name is understood until 2027.02" <<<"$out"'
 # ROOMS=mux with more domains: one MUX a domain that has rooms
 T=three.domains.test
 key() { sed -n 's/^COMPONENT_SECRET=//p' "$1"; }
-out=$(menv ROOMS=mux ROOMS_DOMAINS="$D $B")
+out=$(menv ROOMS=mux GUESTS_ENABLED=1 ROOMS_DOMAINS="$D $B")
 first=$(key "$state/mux/env")
 sed 's/^/      /' <<<"$out" | grep 'rooms' | cut -c1-260
 check "ROOMS=mux with it: anonymous logins (the guests) are the first domain's alone; the others have accounts" \
@@ -134,15 +153,18 @@ menv ROOMS_DOMAINS= >/dev/null
 check "ROOMS_DOMAINS= : every domain has its MUX, and nobody's accounts are added to the first's policy" \
     eval '[ -f "$state/mux-$T/env" ] && ! grep -q policy-local $r && grep -q "^  mux-three-domains-test:" $r && [ "$(key "$state/mux-$B/env")" = "$second" ]'
 menv ROOMS=muc >/dev/null
+listeners=$({ cat ejabberd/ejabberd.yml components/*/ejabberd.yml 2>/dev/null || true; } | grep -v "^ *#" | grep "module: ejabberd_service")
+check "every component's listener gives it its own name alone (global_routes: false; $(wc -l <<<"$listeners") listeners)" \
+    eval '[ "$(wc -l <<<"$listeners")" -ge 5 ] && ! grep -v "global_routes: false" <<<"$listeners"'
 check "back to the server's own rooms: no MUX among compose's files and no guests" \
     eval '! grep -q compose.rooms "$state/compose.env" && ! grep -q compose.mux "$state/compose.env" && ! grep -q "HOST_CONFIG" "$state/settings.env"'
 out=$(menv ROOMS_DOMAINS="$D" || true)
-check "ROOMS_DOMAINS without ROOMS=mux is refused" grep -q 'ROOMS_DOMAINS is for ROOMS=mux with MORE_DOMAINS' <<<"$out"
-menv MORE_DOMAINS= >/dev/null
-check "MORE_DOMAINS= clears it: one domain as before" \
+check "ROOMS_DOMAINS without ROOMS=mux is refused" grep -q 'ROOMS_DOMAINS is for ROOMS=mux with several DOMAINS' <<<"$out"
+menv DOMAINS=$D >/dev/null
+check "the first alone takes the others out: one domain as before" \
     eval '! grep -q "DOMAINS\|HOST_CONFIG\|DISCO_EXTRA" "$state/settings.env" "$state/compose.env" && line "$state/settings.env" "EJABBERD_MACRO_AUTH_METHOD=sql"'
 for s in prosody openfire; do
-    out=$(mk env DOMAIN=${s:0:1}.$D IP=$IP SERVER=$s MORE_DOMAINS=$B || true); echo "      $(head -1 <<<"$out")"
+    out=$(mk env DOMAIN=${s:0:1}.$D IP=$IP SERVER=$s DOMAINS=${s:0:1}.$D,x.domains.test || true); echo "      $(head -1 <<<"$out")"
     check "SERVER=$s refuses it with its reason, and nothing is written" \
         eval 'grep -q "SERVER=$s has one domain: .*SERVER=ejabberd can have more" <<<"$out" && [ ! -e "$root/state/${s:0:1}.$D" ]'
 done
@@ -153,7 +175,7 @@ rm "$state/quota-exempt.yml"
 if [ "$live" = 1 ]; then
     echo "--- live: $D and $B on one ejabberd"
     wipe
-    menv MORE_DOMAINS=$B POW_DIFFICULTY=1 REGISTRATION_TIMEOUT=infinity | sed 's/^/      /' | cut -c1-200
+    menv DOMAINS=$D,$B REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1 REGISTRATION_INTERVAL=infinity | sed 's/^/      /' | cut -c1-200
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3 -subj "/CN=$D" \
         -addext "subjectAltName=$(DOMAIN=$D "$root/dns.sh" certnames | sed 's/^/DNS:/; s/ /,DNS:/g')" \
         -keyout "$state/certs/k" -out "$state/certs/c" 2>/dev/null
@@ -220,7 +242,7 @@ s.close()' "ann@$D" secret-ann 2>&1 || true)
         echo "--- live: ROOMS=mux, a MUX for each of the two domains"
         compose down -v >/dev/null 2>&1 || true
         wipe
-        menv MORE_DOMAINS=$B ROOMS=mux POW_DIFFICULTY=1 | sed 's/^/      /' | grep rooms | cut -c1-220
+        menv DOMAINS=$D,$B ROOMS=mux REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1 | sed 's/^/      /' | grep rooms | cut -c1-220
         openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3 -subj "/CN=$D" \
             -addext "subjectAltName=$(DOMAIN=$D "$root/dns.sh" certnames | sed 's/^/DNS:/; s/ /,DNS:/g')" \
             -keyout "$state/certs/k" -out "$state/certs/c" 2>/dev/null
@@ -232,6 +254,23 @@ s.close()' "ann@$D" secret-ann 2>&1 || true)
         check "the first domain's MUX is connected as conference.$D" logged mux "connected as conference.$D"
         wait_for 120 logged mux-two-domains-test "connected as conference.$B" || true
         check "the second domain's own MUX is connected as conference.$B" logged mux-two-domains-test "connected as conference.$B"
+        # (what goes to the wrong MUX is answered bad-request there, or not at all: many questions, since it was a share of them)
+        ctl register ann $D secret-ann >/dev/null; ctl register bob $B secret-bob >/dev/null
+        net="container:$(compose ps -q ejabberd)"       # (another one than before)
+        for who in "ann@$D secret-ann" "bob@$B secret-bob"; do
+            out=$(py -c '
+import importlib.util, sys, uuid
+spec = importlib.util.spec_from_file_location("c", "/c.py"); c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
+s, _ = c.sasl2_password("localhost", 5223, sys.argv[1], sys.argv[2], str(uuid.uuid4()))
+n = 0
+for i in range(20):
+    for dom in sys.argv[3:]:
+        r = c.ask(s, "<query xmlns=\"http://jabber.org/protocol/disco#info\"/>", "q%d%s" % (i, dom), "get", "conference." + dom)
+        n += r.get("type") == "result" and r.get("from") == "conference." + dom
+print("answered", n)
+s.close()' $who $D $B 2>&1 || true)
+            check "${who%% *} asks the rooms of both domains 20 times each, and each time theirs answer" eval 'grep -x "answered 40" <<<"$out" >/dev/null || { tail -n 3 <<<"$out"; false; }'
+        done
         check "and runs without voice" eval '! logged mux-two-domains-test "livekit: started"'
         check "the first one has it" logged mux "livekit: started"
         hooks_whole compose exec -T ejabberd

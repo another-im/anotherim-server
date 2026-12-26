@@ -4,9 +4,9 @@
 #
 #   docker compose --env-file state/<domain>/compose.env up -d    # or podman compose
 #
-# which is what `make up DOMAIN=<domain>` runs (with CERTS=acme it then asks
+# which is what `make up DOMAIN=<domain>` runs (with TLS_CERTS=acme it then asks
 # ejabberd for the certificate). compose.acme.yaml publishes port 80 for
-# Let's Encrypt (CERTS=acme at make env).
+# Let's Encrypt (TLS_CERTS=acme at make env).
 services:
   # Every service has a network of its own and finds the server by its name,
   # ejabberd: when the server's process dies and its container starts again,
@@ -32,19 +32,31 @@ services:
       - "7777:7777"                   # the SOCKS5 bytestreams proxy (file transfers)
       # XEP-0363 uploads, plain HTTP for the host's TLS proxy alone, which is
       # https://upload.<domain>/ (UPLOAD_URL; docs/uploads.md)
-      - "127.0.0.1:${UPLOAD_PORT:-5445}:5445"
+      # (with UPLOAD_STORE=s3 that port is components/s3uploads', and this one any that is free)
+      - "127.0.0.1:${UPLOAD_SERVER_PORT-${UPLOAD_PORT:-5445}}:5445"
     volumes:
       - database:/opt/ejabberd/database
       - logs:/opt/ejabberd/logs
       # the uploaded files (mod_http_upload's docroot)
       - uploads:/opt/ejabberd/upload
       # the certificate: PEM files (self-signed, or one of your own); empty
-      # with CERTS=acme, whose certificate is in the database volume
+      # with TLS_CERTS=acme, whose certificate is in the database volume
       - ./state/${DOMAIN:?}/certs:/opt/ejabberd/conf/certs:ro,z
-    # a descriptor per connection: as many as the host lets (NOFILE,
+    # a descriptor per connection: as many as the host lets (SERVER_NOFILE,
     # compose.env; rootless podman: at most the user's own hard limit)
     ulimits:
-      nofile: {soft: "${NOFILE:-524288}", hard: "${NOFILE:-524288}"}
+      nofile: {soft: "${SERVER_NOFILE:-524288}", hard: "${SERVER_NOFILE:-524288}"}
+    # past the ten seconds' default, after which it would be killed: under load
+    # a stop was seen to take 22 seconds, with a database that hangs 32
+    stop_grace_period: 60s
+    # "unhealthy" is a node that does not run, has no route to its own domain,
+    # or serves apart from others it reaches (29-cluster-check.patch); why:
+    # `make status` and the log. Nothing restarts it for that
+    healthcheck:
+      test: ["CMD", "ejabberdctl", "status"]
+      interval: 60s
+      timeout: 20s
+      start_period: 120s
     restart: unless-stopped
 
   # The push App Server: it connects to ejabberd:5347, and nothing reaches it.

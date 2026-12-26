@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.captcha;
 
@@ -14,13 +14,15 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /**
  * The challenges that are open: found by their id, for one answer, for Hashcash.LIFETIME_MS. A new one is always taken;
  * past a bound the oldest falls out, of its key (an address, an account, another server) or of the whole table. Each
- * kind has a table of its own, so that a flood of one takes no place of another. A registration's challenge is kept by
- * its stream too: here it is for the web page alone.
+ * kind has a table of its own, so that a flood of one takes no place of another. A registration's challenge is good on
+ * any stream, since a client may ask for the form on one and send it on the next (Dino); its own stream keeps it too, so
+ * that it can answer it after it fell out.
  */
 public final class Challenges {
     public enum Kind { REGISTRATION, HERE, ELSEWHERE }
@@ -30,9 +32,13 @@ public final class Challenges {
 
     /**
      * An open challenge. HOLDER: who alone may answer it by XMPP; END is told once whether it was solved, false also
-     * when its time is up or it fell out; both null for a registration's.
+     * when its time is up or it fell out; both null for a registration's. ANSWERED: it has had its one answer, which a
+     * registration's stream sees by it.
      */
-    record Open(Kind kind, String key, Hashcash.Challenge challenge, String holder, Consumer<Boolean> end) {
+    record Open(Kind kind, String key, Hashcash.Challenge challenge, String holder, Consumer<Boolean> end, AtomicBoolean answered) {
+        Open(Kind kind, String key, Hashcash.Challenge challenge, String holder, Consumer<Boolean> end) {
+            this(kind, key, challenge, holder, end, new AtomicBoolean());
+        }
     }
 
     enum Result { SOLVED, WRONG, NOT_FOUND }
@@ -51,9 +57,21 @@ public final class Challenges {
         }
     }
 
-    /** A registration's, of the address KEY. */
-    public void registration(String key, Hashcash.Challenge challenge) {
-        add(new Open(Kind.REGISTRATION, key, challenge, null, null));
+    /** A registration's, of the address KEY; what its stream keeps of it, for registered. */
+    public Object registration(String key, Hashcash.Challenge challenge) {
+        Open open = new Open(Kind.REGISTRATION, key, challenge, null, null);
+        add(open);
+        return open;
+    }
+
+    /** Whether SOLUTION solves the registration's challenge ID, KEPT by this stream or of any other: its one answer. */
+    public boolean registered(Object kept, String id, String solution, long now) {
+        Open open = kept instanceof Open own && own.challenge().id().equals(id) ? own : find(id, now);
+        if (open == null || open.kind() != Kind.REGISTRATION || !open.answered().compareAndSet(false, true)) {
+            return false;
+        }
+        remove(id);
+        return open.challenge().solvedBy(solution, now);
     }
 
     void add(Open open) {
@@ -88,8 +106,8 @@ public final class Challenges {
         return null;
     }
 
-    /** Takes a challenge away, nobody told: another one replaced it, or its stream had the answer. */
-    public void drop(String id) {
+    /** Takes a challenge away, nobody told: another one replaced it. */
+    void drop(String id) {
         remove(id);
     }
 

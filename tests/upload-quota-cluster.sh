@@ -19,9 +19,9 @@ slots() {   # slots NODE USER ITEM...: asked on NODE's stream, put to its listen
     out=$(x slots ejabberd$n 5223 "$u@$DOMAIN" "secret-$u" $service http://ejabberd$n:5445 "$@" 2>&1 || true); sed 's/^/      /' <<<"$out"
 }
 get() { out=$(on "$1" account_quota_get "$2" $DOMAIN); echo "      ejabberd$1: $out"; }
-used() { grep -q "\"uploads\":{\"limit\":$1,\"own\":$2,\"used\":$3}" <<<"$out"; }
+used() { grep -q "\"files\":{\"limit\":$1,\"own\":$2,\"used\":$3}" <<<"$out"; }
 
-rig_env UPLOAD_QUOTA=3M
+rig_env QUOTA_FILES=3M
 compose up -d postgres ejabberd1 ejabberd2 >"$work/up.log" 2>&1 || { tail -20 "$work/up.log"; exit 1; }
 for n in 1 2; do started $n || { compose logs --tail 30 ejabberd$n; exit 1; }; done
 both() { lists 1 2 && lists 2 2; }
@@ -46,12 +46,12 @@ done
 echo "      given/refused:$given"
 check "six at once on two nodes, room for one: one, four times" [ "$given" = " 1/5 1/5 1/5 1/5" ]
 
-on 1 account_quota_set ann $DOMAIN uploads 5M no >/dev/null
+on 1 account_quota_set ann $DOMAIN files 5M no >/dev/null
 slots 2 ann $((2 * M))
 check "a limit set on ejabberd1 holds on ejabberd2 at once" has "2097152: put 201"
 get 1 ann; check "both nodes say the same (ejabberd1)" used 5242880 true 5242880
 get 2 ann; check "both nodes say the same (ejabberd2)" used 5242880 true 5242880
-on 2 account_quota_set ann $DOMAIN uploads 1M no >/dev/null
+on 2 account_quota_set ann $DOMAIN files 1M no >/dev/null
 slots 1 ann 1
 check "... and one lowered on ejabberd2 on ejabberd1" has "1: error resource-constraint wait (Your storage for files on this server is full (1 MiB))"
 

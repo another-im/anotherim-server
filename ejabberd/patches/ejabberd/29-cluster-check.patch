@@ -1,0 +1,328 @@
+Subject: a node notices that it serves apart from nodes it reaches, or without a route to its own domain; `ejabberdctl status` then says so and fails, and the log has it as an error
+Why: after the nodes of a cluster had lost each other for a moment each side served alone until somebody restarted one, and
+  every health check called all of them well
+Upstream: not offered; `28-route-owner` first
+Applies-to: ejabberd 26.12
+
+ejabberd_cluster_check: notice a parted cluster
+
+Mnesia does not join nodes again that have lost their connection and have it
+back: it says 'running_partitioned_network' once. From then on each side has
+sessions, rooms and routes of its own, for ever. For Erlang the nodes are
+connected, ejabberd runs on each, and `ejabberdctl status' says so.
+
+A new process looks every ten seconds, and takes for true what it has seen
+twice, so that a node that starts or stops is no fault:
+- has each host here a route to this node;
+- does Mnesia count each known node that Erlang reaches, and on which
+  ejabberd runs, as running, and are that node's processes in the tables of
+  this one: routes, sessions and rooms, up to twenty of each.
+Mnesia's list alone does not tell. After a short break two nodes can have
+each other in it and yet different tables. And a node that is started while
+others are apart is connected to all of them, takes its routes from one and
+its sessions from another, and never learns who is on the rest.
+
+It connects to the known nodes for that, which nobody else does once they
+have lost each other. A node that is not reached is not judged: it may be
+stopped.
+
+What it finds is logged as an error, once, and makes `ejabberdctl status'
+fail with a line for each. `ejabberdctl started' and `stopped' ask only
+whether it runs: `status running'. It changes nothing in the cluster.
+
+diff --git a/ejabberdctl.template b/ejabberdctl.template
+index 45478d6..13a49c7 100755
+--- a/ejabberdctl.template
++++ b/ejabberdctl.template
+@@ -364,7 +364,7 @@ wait_status_node()
+             exec_erl "$(uid ctl)" -hidden -noinput \
+                      -eval 'net_kernel:connect_node('"'$CONNECT_NODE'"')' \
+                      -s ejabberd_ctl \
+-                     -extra "$CONNECT_NODE" $NO_TIMEOUT status > /dev/null
++                     -extra "$CONNECT_NODE" $NO_TIMEOUT status running > /dev/null
+             status="$?"
+         fi
+     done
+diff --git a/src/ejabberd_admin.erl b/src/ejabberd_admin.erl
+index 56a9ce3..ba01eb5 100644
+--- a/src/ejabberd_admin.erl
++++ b/src/ejabberd_admin.erl
+@@ -756,7 +756,14 @@ status() ->
+ 	    false ->
+ 		{ejabberd_not_running, "ejabberd is not running in that node."};
+ 	    {value, {_, _, Version}} ->
+-		{ok, io_lib:format("ejabberd ~s is running in that node", [Version])}
++		Running = io_lib:format("ejabberd ~s is running in that node", [Version]),
++		case ejabberd_cluster_check:problems() of
++		    [] ->
++			{ok, Running};
++		    Problems ->
++			{serves_wrongly,
++			 lists:flatten([Running | [["\n", P] || P <- Problems]])}
++		end
+ 	end,
+     {Is_running, String1 ++ "\n" ++String2}.
+ 
+diff --git a/src/ejabberd_cluster_check.erl b/src/ejabberd_cluster_check.erl
+new file mode 100644
+index 0000000..fb51868
+--- /dev/null
++++ b/src/ejabberd_cluster_check.erl
+@@ -0,0 +1,202 @@
++%%%-------------------------------------------------------------------
++%%% File    : ejabberd_cluster_check.erl
++%%% Purpose : Notice that this node serves wrongly: apart from nodes it
++%%%           reaches, or without routes to its own domains
++%%%
++%%%
++%%% ejabberd, Copyright (C) 2002-2026   ProcessOne
++%%%
++%%% This program is free software; you can redistribute it and/or
++%%% modify it under the terms of the GNU General Public License as
++%%% published by the Free Software Foundation; either version 2 of the
++%%% License, or (at your option) any later version.
++%%%
++%%% This program is distributed in the hope that it will be useful,
++%%% but WITHOUT ANY WARRANTY; without even the implied warranty of
++%%% MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++%%% General Public License for more details.
++%%%
++%%% You should have received a copy of the GNU General Public License along
++%%% with this program; if not, write to the Free Software Foundation, Inc.,
++%%% 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
++%%%
++%%%-------------------------------------------------------------------
++-module(ejabberd_cluster_check).
++-behaviour(gen_server).
++
++%% Nodes that lost their connection and have it again are connected for
++%% Erlang, but not for Mnesia: it does not join tables that were written on
++%% both sides, says 'running_partitioned_network' once, and stays so until
++%% one side is started anew. Until then each side knows its own sessions,
++%% rooms and routes only. And a node started among nodes that are apart takes
++%% one table from one of them and the next from another. Nobody notices but
++%% the users.
++
++%% API
++-export([start_link/0, problems/0, own/0]).
++%% gen_server callbacks
++-export([init/1, handle_call/3, handle_cast/2, handle_info/2,
++	 terminate/2, code_change/3]).
++
++-include("logger.hrl").
++-include("ejabberd_router.hrl").
++-include("ejabberd_sm.hrl").
++-include("mod_muc.hrl").
++
++%% How often it looks. What is there once only is a node that starts or stops
++-define(INTERVAL, timer:seconds(10)).
++-define(TIMEOUT, timer:seconds(5)).
++-define(SAMPLE, 20).
++
++-type problem() :: {no_route, binary()} | {parted, node()}.
++%% A process of a node, by its key in a table
++-type own() :: {Table :: atom(), Key :: any(), pid()}.
++-record(state, {seen = [] :: [problem()],
++		problems = [] :: [problem()]}).
++
++%%%===================================================================
++%%% API
++%%%===================================================================
++-spec start_link() -> {ok, pid()} | {error, any()}.
++start_link() ->
++    gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
++
++%% What is wrong here, in words; as of the last look
++-spec problems() -> [iodata()].
++problems() ->
++    try gen_server:call(?MODULE, problems, ?TIMEOUT) of
++	Problems -> [format(P) || P <- Problems]
++    catch exit:_ -> []
++    end.
++
++%% Some processes of this node that every node's tables should have: in each
++%% table up to SAMPLE, of the sessions the oldest. Called by the other nodes
++-spec own() -> [own()].
++own() ->
++    Tables = mnesia:system_info(tables),
++    lists:append(
++      [lists:sublist(lists:sort(ets:select(Table, own_spec(Table))), ?SAMPLE)
++       || Table <- [route, route_multicast, session, muc_online_room],
++	  lists:member(Table, Tables)]).
++
++%%%===================================================================
++%%% gen_server callbacks
++%%%===================================================================
++init([]) ->
++    erlang:send_after(?INTERVAL, self(), check),
++    {ok, #state{}}.
++
++handle_call(problems, _From, #state{problems = Problems} = State) ->
++    {reply, Problems, State};
++handle_call(Request, From, State) ->
++    ?WARNING_MSG("Unexpected call from ~p: ~p", [From, Request]),
++    {noreply, State}.
++
++handle_cast(Msg, State) ->
++    ?WARNING_MSG("Unexpected cast: ~p", [Msg]),
++    {noreply, State}.
++
++handle_info(check, State) ->
++    %% In a process of its own: a node that is not there takes seconds, and
++    %% this one is asked meanwhile
++    spawn_monitor(fun() -> exit({looked, look()}) end),
++    {noreply, State};
++handle_info({'DOWN', _, process, _, {looked, {Found, Silent, Away}}},
++	    #state{seen = Seen, problems = Old} = State) ->
++    %% A busy node that does not answer in time is as it was
++    Now = Found ++ [P || {parted, Node} = P <- Seen, lists:member(Node, Silent)],
++    New = [P || P <- Now, lists:member(P, Seen)],
++    [?ERROR_MSG("~ts", [format(P)]) || P <- New -- Old],
++    case [Node || {parted, Node} <- Old -- New, lists:member(Node, Away)] of
++	[_|_] = Nodes ->
++	    ?WARNING_MSG("Cannot tell any more whether this node serves apart "
++			 "from ~p: not reached", [Nodes]);
++	[] when New == [], Old /= [] ->
++	    ?INFO_MSG("Nothing wrong is seen here any more", []);
++	[] ->
++	    ok
++    end,
++    erlang:send_after(?INTERVAL, self(), check),
++    {noreply, State#state{seen = Now, problems = New}};
++handle_info({'DOWN', _, process, _, Reason}, State) ->
++    ?WARNING_MSG("Failed to look at the cluster: ~p", [Reason]),
++    erlang:send_after(?INTERVAL, self(), check),
++    {noreply, State};
++handle_info(Info, State) ->
++    ?WARNING_MSG("Unexpected info: ~p", [Info]),
++    {noreply, State}.
++
++terminate(_Reason, _State) ->
++    ok.
++
++code_change(_OldVsn, State, _Extra) ->
++    {ok, State}.
++
++%%%===================================================================
++%%% Internal functions
++%%%===================================================================
++%% What is wrong, the nodes that are connected and do not answer, and those
++%% that cannot be reached
++-spec look() -> {[problem()], [node()], [node()]}.
++look() ->
++    Running = ejabberd_cluster:get_nodes(),
++    Asked = [{Node, net_kernel:connect_node(Node) == true andalso ask(Node)}
++	     || Node <- ejabberd_cluster:get_known_nodes(), Node /= node()],
++    {[{no_route, Host} || Host <- ejabberd_option:hosts(), not has_route(Host)] ++
++	 [{parted, Node}
++	  || {Node, {ok, Own}} <- Asked,
++	     not (lists:member(Node, Running) andalso knows(Own))],
++     [Node || {Node, silent} <- Asked],
++     [Node || {Node, false} <- Asked]}.
++
++has_route(Host) ->
++    lists:any(fun(#route{pid = Pid}) ->
++		      is_pid(Pid) andalso node(Pid) == node()
++	      end, ejabberd_router:find_routes(Host)).
++
++%% (Nobody else connects nodes again that lost each other, and apart they stay
++%% unnoticed.) A node on which ejabberd has not started, or is of a
++%% version without this is not judged
++-spec ask(node()) -> {ok, [own()]} | silent | error.
++ask(Node) ->
++    try {ok, erpc:call(Node, ?MODULE, own, [], ?TIMEOUT)}
++    catch error:{erpc, timeout} -> silent;
++	  _:_ -> error
++    end.
++
++%% Are another node's processes in the tables here? Some may have ended since:
++%% in each table most. A table that is not here belongs to a module that this
++%% node does not run
++-spec knows([own()]) -> boolean().
++knows(Own) ->
++    lists:all(
++      fun(Table) ->
++	      There = [{Key, Pid} || {T, Key, Pid} <- Own, T == Table],
++	      Here = [K || {Key, Pid} = K <- There,
++			   ets:select(Table, spec(Table, Key, Pid)) /= []],
++	      2 * length(Here) >= length(There)
++      end, [T || T <- lists:usort([T || {T, _, _} <- Own]),
++		 lists:member(T, mnesia:system_info(tables))]).
++
++own_spec(Table) ->
++    [{pattern(Table, '$1', '$2'), [{'is_pid', '$2'}, {'==', {node, '$2'}, node()}],
++      [{{Table, '$1', '$2'}}]}].
++
++%% (with the key in the pattern: a look-up, no search)
++spec(Table, Key, Pid) ->
++    [{pattern(Table, Key, Pid), [], [true]}].
++
++pattern(route, Key, Pid) -> #route{domain = Key, pid = Pid, _ = '_'};
++pattern(route_multicast, Key, Pid) -> {route_multicast, Key, Pid};
++pattern(session, Key, Pid) -> #session{sid = {Key, Pid}, _ = '_'};
++pattern(muc_online_room, Key, Pid) -> #muc_online_room{name_host = Key, pid = Pid, _ = '_'}.
++
++-spec format(problem()) -> iodata().
++format({no_route, Host}) ->
++    ["This node has no route to its own domain ", Host,
++     ": nobody can sign in here. Restart it"];
++format({parted, Node}) ->
++    ["This node serves apart from ", atom_to_list(Node), ", which it reaches, "
++     "since they lost their connection: it does not know who is there. "
++     "Restart it if it alone says so; if several do, stop all of them but "
++     "one, and only then start them again"].
+diff --git a/src/ejabberd_ctl.erl b/src/ejabberd_ctl.erl
+index 2adec23..d17c235 100644
+--- a/src/ejabberd_ctl.erl
++++ b/src/ejabberd_ctl.erl
+@@ -157,7 +157,8 @@ process([Call], Request) when is_binary(Call) and is_record(Request, request) ->
+ 
+ %% The commands status, stop and restart are defined here to ensure
+ %% they are usable even if ejabberd is completely stopped.
+-process(["status"], _Version) ->
++%% `status running' tells whether ejabberd runs and no more (`ejabberdctl started')
++process(["status" | Args], _Version) when Args == []; Args == ["running"] ->
+     {InternalStatus, ProvidedStatus} = init:get_status(),
+     print("The node ~p is ~p with status: ~p~n",
+ 	   [node(), InternalStatus, ProvidedStatus]),
+@@ -170,7 +171,13 @@ process(["status"], _Version) ->
+             ?STATUS_ERROR;
+         true ->
+             print("ejabberd ~ts is running in that node~n", [ejabberd_option:version()]),
+-            ?STATUS_SUCCESS
++            case Args == [] andalso ejabberd_cluster_check:problems() of
++                NoProblems when NoProblems == false; NoProblems == [] ->
++                    ?STATUS_SUCCESS;
++                Problems ->
++                    [print("~ts~n", [P]) || P <- Problems],
++                    ?STATUS_ERROR
++            end
+     end;
+ 
+ %% TODO: Mnesia operations should not be hardcoded in ejabberd_ctl module.
+diff --git a/src/ejabberd_router.erl b/src/ejabberd_router.erl
+index 2b4db5d..a5277f2 100644
+--- a/src/ejabberd_router.erl
++++ b/src/ejabberd_router.erl
+@@ -50,6 +50,7 @@
+ 	 get_all_routes/0,
+ 	 is_my_route/1,
+ 	 is_my_host/1,
++	 find_routes/1,
+ 	 clean_cache/1,
+ 	 config_reloaded/0,
+ 	 get_backend/0]).
+diff --git a/src/ejabberd_sup.erl b/src/ejabberd_sup.erl
+index e0ef61f..98db98d 100644
+--- a/src/ejabberd_sup.erl
++++ b/src/ejabberd_sup.erl
+@@ -67,7 +67,8 @@ init([]) ->
+ 	   worker(ejabberd_acme),
+ 	   worker(ejabberd_auth),
+ 	   worker(ejabberd_oauth),
+-	   worker(ejabberd_batch)]}}.
++	   worker(ejabberd_batch),
++	   worker(ejabberd_cluster_check)]}}.
+ 
+ -spec stop_child(atom()) -> ok.
+ stop_child(Name) ->

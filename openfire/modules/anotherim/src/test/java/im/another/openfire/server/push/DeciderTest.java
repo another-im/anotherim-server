@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.push;
 
@@ -124,7 +124,7 @@ class DeciderTest {
     // ---- a message ----------------------------------------------------------
 
     @Test
-    void aMessageIsNamedFromTheRosterThenTheSendersNick() {
+    void aMessageIsNamedFromTheRosterAndTheSendersNickIsOnlyClaimed() {
         ann.roster.put("bob@example.com", "Bob");
         ann.comes(BOB);
         JSONObject s = ann.only();
@@ -132,9 +132,19 @@ class DeciderTest {
             "id", "m1", "t", ann.now), s.toMap());
         String nick = "<nick xmlns='http://jabber.org/protocol/nick'>Caz</nick>";
         ann.comes(CAROL, body("x") + nick);
-        assertEquals("Caz", ann.only().getString("name"));
+        s = ann.only();
+        assertEquals("carol@example.com Caz", s.getString("name") + " " + s.getString("claimed"));
         ann.comes("dave@example.com/x");
-        assertFalse(ann.only().has("name"));
+        s = ann.only();
+        assertEquals("dave@example.com", s.getString("name"));
+        assertFalse(s.has("claimed"));
+        ann.roster.put("erin@example.com", "Erin");
+        ann.comes("erin@example.com/x", body("y") + nick);
+        s = ann.only();
+        assertEquals("Erin", s.getString("name"));
+        assertFalse(s.has("claimed"));
+        ann.comes("d".repeat(200) + "@example.com/x");
+        assertEquals("d".repeat(115) + "…@example.com", ann.only().getString("name"));
     }
 
     @Test
@@ -699,7 +709,8 @@ class DeciderTest {
         ann.decider.asked("ann", "carol@example.net", "Caz", "Hi");
         assertFalse(ann.pushes.get(0).fields().containsKey("apushKind"));
         assertFalse(ann.pushes.get(0).fields().containsKey("apushCollapse"));
-        assertEquals(Map.of("v", 2, "kind", "subscribe", "account", ANN, "chat", "carol@example.net", "name", "Caz", "status", "Hi"),
+        assertEquals(Map.of("v", 2, "kind", "subscribe", "account", ANN, "chat", "carol@example.net",
+            "name", "carol@example.net", "claimed", "Caz", "status", "Hi"),
             ann.only().toMap());
         ann.decider.asked("ann", "carol@example.net", "Caz", "Hi");
         assertEquals(List.of(), ann.pushed());

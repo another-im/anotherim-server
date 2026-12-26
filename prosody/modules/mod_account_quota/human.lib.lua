@@ -1,4 +1,4 @@
--- Copyright (C) 2026 Paavel A. SPDX-License-Identifier: MIT
+-- Copyright (c) 2026 Another Foundation MTÜ. SPDX-License-Identifier: MPL-2.0
 -- A number of bytes for people: `1 GiB`, `1.5 GiB`, `300 bytes`.
 return function (bytes)
 	for _, unit in ipairs { { 2^40, "TiB" }, { 2^30, "GiB" }, { 2^20, "MiB" }, { 2^10, "KiB" } } do

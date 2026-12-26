@@ -35,7 +35,7 @@
 
 set +e     # a failed driver run is a failed check, not the end of the script
 NS_MG=https://ns.another.im/megolm/0
-MUXS=mux.$DOMAIN
+MUXS=conference.$DOMAIN
 dev() { compose exec -T device tclsh9.0 /rig/device.tcl "$@" 2>&1 | grep -v "^Error: executing"; }
 plain() { compose exec -T client python3 /rig/xmpp.py "$@" 2>&1; }
 msc() { [ -z "${MEGOLM_ONLY:-}" ] || [[ " $MEGOLM_ONLY " == *" $1 "* ]]; }
@@ -45,7 +45,7 @@ val() { sed -n "$2" "$1" | head -1; }
 and() { has "$3" "$1" && has "$3" "$2"; }
 # gone FILE BODY: the driver waited its whole time (its own timeout line)
 # and never showed BODY
-gone() { grep -q "^timeout .*$2" "$1" && ! grep -Ev '^(timeout |  seen: )' "$1" | grep -q -- "$2"; }
+gone() { grep -q "^timeout .*$2" "$1" && ! grep -Ev '^(timeout |  seen: )' "$1" | grep -- "$2" >/dev/null; }
 # lastdiffer FILE: the last two `outsession` lines of FILE name two sessions
 lastdiffer() {
     local a b
@@ -67,7 +67,7 @@ again() { echo "      ($1: podman does not start the stopped container, a new on
 muxup() {
     local i
     for i in $(seq 30); do
-        plain "dora@$DOMAIN" secret-dora/probe "disco:$MUXS" | grep -q '^disco result' && return 0
+        plain "dora@$DOMAIN" secret-dora/probe "disco:$MUXS" | grep '^disco result' >/dev/null && return 0
         sleep 3
     done
     return 1
@@ -105,7 +105,7 @@ mck 2 "neither the server nor an account names a claim service" \
     test "$(grep -c '^claim service named=0$' "$tmp/m2")" = 2
 mck 2 "a <claim/> to an account is refused: service-unavailable (megolm-0 §4.1)" has "$tmp/m2" '^claim refused service-unavailable$'
 mck 2 "a device got the other's one-time key from the device itself (a claim to its full JID)" \
-    sh -c "cat '$tmp/m2d' '$tmp/m2e' | grep -Eq '^claim to=[^/]+/.+ device=[^ ]+ -> key '"
+    sh -c "cat '$tmp/m2d' '$tmp/m2e' | grep -E '^claim to=[^/]+/.+ device=[^ ]+ -> key ' >/dev/null"
 mck 2 "no device put a key into a pool, and no account has the node (${otks:-?})" \
     sh -c "[ '$otks' = 0 ] && grep -q '^otk published=0 ' '$tmp/m2d' && grep -q '^otk published=0 ' '$tmp/m2e'"
 
@@ -174,7 +174,7 @@ compose exec -T ejabberd sh -c 'cat /opt/ejabberd/logs/*.log* 2>/dev/null' > "$t
 { compose exec -T ejabberd sh -c 'cd /opt/ejabberd/database && tar cf - .'
   compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"'; } 2>/dev/null > "$tmp/.ejdb"
 mck 7 "mux's store is there and keeps the channel's archive as m.room.encrypted" \
-    sh -c "ls '$tmp/.store' | grep -q . && grep -raq 'm.room.encrypted' '$tmp/.store'"
+    sh -c "ls '$tmp/.store' | grep . >/dev/null && grep -raq 'm.room.encrypted' '$tmp/.store'"
 mck 7 "mux's store holds no plaintext of any message (no marker)" sh -c "! grep -raq 'mgpt-' '$tmp/.store'"
 mck 7 "ejabberd's log holds none" sh -c "[ -s '$tmp/.ejlog' ] && ! grep -aq 'mgpt-' '$tmp/.ejlog'"
 mck 7 "ejabberd's database (mnesia and PostgreSQL: archives, PEP) holds none" sh -c "grep -aq 'COPY public.archive' '$tmp/.ejdb' && ! grep -aq 'mgpt-' '$tmp/.ejdb'"

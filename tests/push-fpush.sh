@@ -97,7 +97,7 @@ wipe
 # --- the deployment, the certificates, fpush's settings
 menv() {    # menv [SETTING...]: make env, and apushd's demo module, which logs each push
     make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP SERVER=$SERVER IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" \
-        REGISTRATION_TIMEOUT=infinity "$@" >/dev/null 2>"$state.log" || { cat "$state.log"; exit 1; }
+        REGISTRATION_VIA=invite,captcha REGISTRATION_INTERVAL=infinity "$@" >/dev/null 2>"$state.log" || { cat "$state.log"; exit 1; }
     python3 - "$state/apushd/settings.json" <<'EOF'
 import json, sys
 s = json.load(open(sys.argv[1])); s["pushModules"]["demo"] = {"type": "demo", "ratelimit": {"enabled": False}}; json.dump(s, open(sys.argv[1], "w"), indent=2)
@@ -152,7 +152,7 @@ Component "push.away.fedrig"
 EOF
 cat "$RIG/away.fedrig.crt" "$RIG/away.fedrig.key" > "$RIG/away.pem"
 cp "$RIG/ca.pem" "$RIG/services.crt" "$RIG/services.key" "$RIG/stand/"
-# the operator's directory for FPUSH_KEYS, and the other server's fpush with the same keys
+# the operator's directory for PUSH_FPUSH_KEYS, and the other server's fpush with the same keys
 python3 - "$RIG" <<'EOF'
 import json, shutil, sys
 rig = sys.argv[1]
@@ -226,7 +226,7 @@ linked() { grep -q msg=connected <<<"$(compose logs --no-log-prefix apushd 2>&1)
 to_our() { xmpp_client "$net" send $DOMAIN 5223 ourbob@$DOMAIN secret-ourbob "our@$DOMAIN" "$1" >/dev/null 2>&1 || echo "      (the client failed)"; }
 net_of() { "$ENGINE" inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$(compose ps -q $SERVER)" | awk '{print $1}'; }
 net=$(net_of)
-fpush_on() { up PUSH_SERVICE=fpush FPUSH_KEYS="$RIG/keys-home" FPUSH_IMAGE="$FPUSH_TEST_IMAGE" "$@"; }
+fpush_on() { up PUSH_SERVICE=fpush PUSH_FPUSH_KEYS="$RIG/keys-home" FPUSH_IMAGE="$FPUSH_TEST_IMAGE" "$@"; }
 if [ "$way" = instead ]; then     # our app registers while apushd runs; then apushd goes and fpush comes
     for u in our ourbob; do register $u; done
     wait_for 60 linked || true
@@ -415,7 +415,7 @@ if [ "$way" = instead ]; then
     step fpush-again "$words" off
     all_one fpush-again "and back on fpush a message" off
 else
-    up PUSH_SERVICE=
+    up PUSH_ENABLED=0
     check "PUSH_SERVICE empty: no apushd" eval '[ -z "$(compose ps -aq apushd 2>/dev/null)" ]'
     step push-off "$words" off hib
     all_one push-off "with no push service here a message, to the client's own service," off hib

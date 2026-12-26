@@ -1,4 +1,4 @@
--- Copyright (C) 2026 Paavel A. SPDX-License-Identifier: MIT
+-- Copyright (c) 2026 Another Foundation MTÜ. SPDX-License-Identifier: MPL-2.0
 -- The web page of a challenge (mod_captcha_pow): ejabberd's page for its
 -- captcha_pow, with the same words, elements and script
 -- (ejabberd/patches/ejabberd/06-captcha-pow-web.patch, pow_script/0;

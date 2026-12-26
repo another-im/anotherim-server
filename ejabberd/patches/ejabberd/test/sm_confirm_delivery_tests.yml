@@ -1,0 +1,8 @@
+# The ejabberd sm_confirm_delivery_tests starts.
+hosts:
+  - example.com
+loglevel: critical
+default_db: mnesia
+sm_confirm_delivery: true
+listen: []
+modules: {}

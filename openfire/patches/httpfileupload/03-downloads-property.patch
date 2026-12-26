@@ -1,0 +1,105 @@
+Subject: gives out no file, and still answers HEAD and takes uploads (`plugin.httpfileupload.downloadsEnabled=false`)
+Why: with `UPLOAD_STORE=s3` a file here may be hollow, and the plugin would send zeros for it
+Upstream: not offered; no ticket found
+Applies-to: HTTP File Upload 1.5.1
+
+Add a property to not serve files
+
+A deployment can have another web server serve the content of files, for
+example from an object store. The new property
+plugin.httpfileupload.downloadsEnabled makes this plugin refuse requests for
+the content, while it continues to process uploads and requests for headers.
+The default is unchanged.
+
+diff --git a/README.md b/README.md
+index 6b00d82..3f2e0ec 100644
+--- a/README.md
++++ b/README.md
+@@ -60,6 +60,13 @@ longer the case. This can happen while there is plenty of space left. To retain
+ configured for data storage, set this property to `false`. Be sure to monitor the remaining disc space when doing so.
+ The temporary directory that is used by default is always purged.
+ 
++### Downloads
++
++- System Property: `plugin.httpfileupload.downloadsEnabled`
++
++When another web server serves the content of files, set this property to `false`. Requests for the content of a file are
++then refused (`503`). Requests for the headers of a file, and uploads, are processed as usual.
++
+ ### Maximum file size
+ 
+ - XML property: `plugin.httpfileupload.serverspecific.maxFileSize`
+diff --git a/readme.html b/readme.html
+index 2420fc3..845b006 100644
+--- a/readme.html
++++ b/readme.html
+@@ -140,6 +140,18 @@
+     when doing so. The temporary directory that is used by default is always purged.
+ </p>
+ 
++<h3>Downloads</h3>
++
++<table>
++    <tr><th>System Property</th> <td><samp>plugin.httpfileupload.downloadsEnabled</samp></td></tr>
++</table>
++
++<p>
++    When another web server serves the content of files, set this property to <samp>false</samp>. Requests for the
++    content of a file are then refused (<samp>503</samp>). Requests for the headers of a file, and uploads, are processed
++    as usual.
++</p>
++
+ <h3>Maximum file size</h3>
+ 
+ <table>
+diff --git a/src/i18n/httpfileupload_i18n.properties b/src/i18n/httpfileupload_i18n.properties
+index 5dfd60b..3faa327 100644
+--- a/src/i18n/httpfileupload_i18n.properties
++++ b/src/i18n/httpfileupload_i18n.properties
+@@ -6,6 +6,7 @@ system_property.plugin.httpfileupload.clamavEnabled=Controls if integration with
+ system_property.plugin.httpfileupload.clamavHost=Controls the host that is used to integrate with an external (third-party) ClamAV malware scanner daemon.
+ system_property.plugin.httpfileupload.clamavPort=Controls the port that is used to integrate with an external (third-party) ClamAV malware scanner daemon.
+ system_property.plugin.httpfileupload.clamavConnectionTimeout=Controls the connection timeout that is used when integrating with an external (third-party) ClamAV malware scanner daemon.
++system_property.plugin.httpfileupload.downloadsEnabled=Controls if files are served by this plugin. When disabled, requests for the content of a file are refused, for deployments in which another web server serves it.
+ system_property.plugin.httpfileupload.fileRepo=Defines the file system path (directory) in which data is stored on the server. If the path is absent, or invalid, a temporary directory will be used.
+ system_property.plugin.httpfileupload.localUsersOnly=Controls if only users that are registered with this server, and components of this server, can upload files.
+ system_property.plugin.httpfileupload.maxFileSize=Defines the maximum size (in bytes) of files that can be uploaded.
+diff --git a/src/java/org/igniterealtime/openfire/plugins/httpfileupload/CORSServlet.java b/src/java/org/igniterealtime/openfire/plugins/httpfileupload/CORSServlet.java
+index 5cf6c98..308bd18 100644
+--- a/src/java/org/igniterealtime/openfire/plugins/httpfileupload/CORSServlet.java
++++ b/src/java/org/igniterealtime/openfire/plugins/httpfileupload/CORSServlet.java
+@@ -52,6 +52,11 @@ public class CORSServlet extends Servlet
+             response.setHeader("Access-Control-Allow-Headers", String.join(", ", HttpBindManager.HTTP_BIND_CORS_ALLOW_HEADERS.getDefaultValue()));
+             response.setHeader("Access-Control-Max-Age", String.valueOf(HttpBindManager.HTTP_BIND_CORS_MAX_AGE.getDefaultValue().getSeconds())); // // TODO: replace with 'toSeconds()' after dropping support for Java 8.
+         }
++        if ("GET".equals(request.getMethod()) && !HttpFileUploadPlugin.DOWNLOADS_ENABLED.getValue()) {
++            response.setHeader("Retry-After", "60");
++            response.sendError(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
++            return;
++        }
+         super.service(request, response);
+     }
+ 
+diff --git a/src/java/org/igniterealtime/openfire/plugins/httpfileupload/HttpFileUploadPlugin.java b/src/java/org/igniterealtime/openfire/plugins/httpfileupload/HttpFileUploadPlugin.java
+index 11a65f3..3ac467d 100644
+--- a/src/java/org/igniterealtime/openfire/plugins/httpfileupload/HttpFileUploadPlugin.java
++++ b/src/java/org/igniterealtime/openfire/plugins/httpfileupload/HttpFileUploadPlugin.java
+@@ -158,6 +158,18 @@ public class HttpFileUploadPlugin implements Plugin, PropertyEventListener
+         .setPlugin("HTTP File Upload")
+         .build();
+ 
++    /**
++     * Controls if files are served by this plugin. When disabled, requests for the content of a file are refused, while
++     * requests for its headers and uploads are processed as usual. This is for deployments in which another web server
++     * serves the content of files.
++     */
++    public static final SystemProperty<Boolean> DOWNLOADS_ENABLED = SystemProperty.Builder.ofType(Boolean.class)
++        .setKey("plugin.httpfileupload.downloadsEnabled")
++        .setDefaultValue(true)
++        .setDynamic(true)
++        .setPlugin("HTTP File Upload")
++        .build();
++
+     /**
+      * Controls if only users that are registered with this server, and components of this server (such as gateways), can
+      * upload files. When disabled, any entity that can exchange stanzas with this server can do so, which includes the

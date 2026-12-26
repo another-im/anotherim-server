@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.access;
 
@@ -13,6 +13,7 @@ import org.jivesoftware.openfire.XMPPServer;
 import org.jivesoftware.openfire.disco.UserFeaturesProvider;
 import org.jivesoftware.openfire.event.SessionEventDispatcher;
 import org.jivesoftware.openfire.event.SessionEventListener;
+import org.jivesoftware.openfire.event.UserEventDispatcher;
 import org.jivesoftware.openfire.interceptor.InterceptorManager;
 import org.jivesoftware.openfire.interceptor.PacketInterceptor;
 import org.jivesoftware.openfire.sasl.MechanismName;
@@ -58,11 +59,13 @@ public class AccessModule implements Module, SessionEventListener {
             }
         }
     };
+    private final PasswordChange passwords;
     private Worker worker;
     private AccessHandler handler;
 
     public AccessModule(PushRegistrations push) {
         this.push = push;
+        this.passwords = new PasswordChange(push);
     }
 
     @Override
@@ -72,6 +75,7 @@ public class AccessModule implements Module, SessionEventListener {
 
     @Override
     public void start() throws Exception {
+        UserEventDispatcher.addListener(passwords);
         if (!Sql.available(Log, "The list of an account's clients (XEP-0494) is off.")) {
             return;
         }
@@ -86,6 +90,7 @@ public class AccessModule implements Module, SessionEventListener {
 
     @Override
     public void stop() {
+        UserEventDispatcher.removeListener(passwords);
         SessionEventDispatcher.removeListener(this);
         XMPPServer.getInstance().getIQDiscoInfoHandler().removeUserFeaturesProvider(features);
         InterceptorManager.getInstance().removeInterceptor(asker);
@@ -172,6 +177,7 @@ public class AccessModule implements Module, SessionEventListener {
         if (!(session instanceof LocalClientSession local)) {
             return;
         }
+        passwords.bound(local);
         Clients.Agent agent = agent(local);
         local.setSessionData(AGENT, agent);
         String address = address(local);

@@ -1,0 +1,42 @@
+# One sign-on (AUTHENTICATION=keycloak or oidc at make env): the connector, a
+# component of the XMPP server and a web page at https://sso.<domain>. The
+# same file with every server; its settings and where the server's
+# component port is are in state/<domain>/sso/env (env.sh here).
+#
+# Networks: `default` for the server's component port; `sso`, for its port
+# on the host and its way to the provider; `sso-disk`, with no way out, where
+# Nextcloud asks it (compose.nextcloud.yaml here). With AUTHENTICATION=keycloak
+# `sso-inside` too (compose.keycloak.yaml).
+#
+# What lasts: the volume `sso`, a small file a person: who has which
+# account. And state/<domain>/sso/key, which everybody's password is made
+# from: the one without the other is worth nothing.
+services:
+  sso:
+    image: ${SSO_IMAGE:?}
+    labels: {tls-ca: "${TLS_CA_SUM:-}"}
+    env_file:
+      - state/${DOMAIN:?}/sso/env
+    environment:
+      SSL_CERT_DIR: /etc/ssl/certs:/ca
+    ports:
+      - "127.0.0.1:${SSO_PORT:?}:8080"   # plain HTTP, for the host's TLS proxy alone
+    networks: [default, sso, sso-disk]
+    volumes:
+      - sso:/var/lib/sso
+      - ./state/${DOMAIN:?}/tls-ca:/ca:ro,z      # TLS_CA_BUNDLE
+    read_only: true
+    tmpfs: [/run/sso]       # the socket ctl.sh asks at, which is its owner's alone
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    mem_limit: 256m
+    restart: unless-stopped
+
+networks:
+  sso:
+    driver_opts: {isolate: strict}      # Podman: no way to the other networks by address; Docker has none anyway
+  sso-disk:
+    internal: true
+
+volumes:
+  sso:

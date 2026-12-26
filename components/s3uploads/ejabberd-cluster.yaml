@@ -1,0 +1,6 @@
+# UPLOAD_STORE=s3 on a node of a cluster (compose.yaml here): the directory the nodes share
+services:
+  s3uploads:
+    depends_on: [ejabberd]
+    volumes:
+      - ${UPLOAD_DIR:?}:/uploads:z

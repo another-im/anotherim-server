@@ -1,0 +1,14 @@
+# tests/sso.sh SERVER mail: the deployment's own mail host, on closed networks,
+# nothing published; the rig's CA for the XMPP server's certificate.
+services:
+  mailhost:
+    ports: !reset []
+    networks:
+      mail: {aliases: ["mail.${DOMAIN:?}"]}
+    volumes:
+      - ${RIG:?}/ca.pem:/etc/rig-ca.pem:ro,z
+  mailhost-tls:
+    environment: {TLS_SYNC_EVERY: 10}
+networks:
+  mail:
+    internal: true

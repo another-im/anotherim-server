@@ -1,0 +1,6 @@
+# UPLOAD_STORE=s3 with SERVER=prosody (compose.yaml here): the volume its uploads are in
+services:
+  s3uploads:
+    depends_on: [prosody]
+    volumes:
+      - prosody:/uploads

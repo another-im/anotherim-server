@@ -11,6 +11,7 @@ Start with the [README](../README.md).
 - [clients.md](clients.md): what works, and what does not, in Dino, Conversations and Psi
 - [certificates-dns-ports.md](certificates-dns-ports.md): certificates, records, ports, `make check`, failed logins
 - [uploads.md](uploads.md): the proxy for files, limits, deleting, sticker packs
+- [store.md](store.md): the S3 store of the parts that keep files
 - [update-backup.md](update-backup.md): backup, restore, updates, images and tags
 - [postgresql.md](postgresql.md): the bundled one, your own, the archive's partitions
 - [federation-domains.md](federation-domains.md): which servers yours talks to; more domains
@@ -22,9 +23,15 @@ Start with the [README](../README.md).
 - [rooms.md](rooms.md): the server's rooms, and MUX's with voice
 - [web.md](web.md): the web client in the browser, and its proxy
 - [guests.md](guests.md): people without an account in a room
+- [sso.md](sso.md): one sign-on for chat, mail and files, by Keycloak, your company's provider or its LDAP
 - [telegram.md](telegram.md): the Telegram gateway
-- [not-yet.md](not-yet.md): telephone calls, Delta Chat and Matrix, which are not in it yet
+- [matrix.md](matrix.md): the Matrix gateway, which is not in this release
+- [nextcloud.md](nextcloud.md): files for every account, a trial; [for its people](nextcloud-first-minute.md)
+- [sip.md](sip.md): calls to and from telephone numbers
+- [deltagram.md](deltagram.md): Delta Chat, mail and mailboxes
+- [not-yet.md](not-yet.md): Matrix, not there yet
 - [cluster.md](cluster.md): several ejabberd hosts for one domain
+- [migrate.md](migrate.md): moving here from an ejabberd or a Prosody, or several; [details](migrate-details.md)
 - [move-from-package.md](move-from-package.md): from ProcessOne's ejabberd package to the image
 
 **Each server**

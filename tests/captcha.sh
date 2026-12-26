@@ -25,10 +25,8 @@ SERVER=${1:-${SERVER:-ejabberd}}
 COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 case $SERVER in ejabberd | prosody | openfire) ;; *) echo "tests/captcha.sh: $SERVER has no proof of work before a registration"; exit 2 ;; esac
-# on Prosody both are off unless asked for
-[ $SERVER != prosody ] || open="OPEN_REGISTRATION=1 USER_INVITES=1"
 IMAGE=${IMAGE:?IMAGE=<the $SERVER image>}
-APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:0.6.0-rc2}
+APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:0.6-rc3}
 BROWSER_IMAGE=${BROWSER_IMAGE:-localhost/anotherim-captcha-browser:1}
 project anotherim-captcha-test-$SERVER
 project_free
@@ -36,7 +34,7 @@ DOMAIN=captcha-$SERVER.test
 state=$root/state/$DOMAIN
 cd "$root"
 mk() { make --no-print-directory -s "$@" DOMAIN=$DOMAIN; }
-menv() { mk env IP=192.0.2.90 SERVER=$SERVER IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" POW_DIFFICULTY=2 ${open:-} "$@" 2>&1; }
+menv() { mk env IP=192.0.2.90 SERVER=$SERVER IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" REGISTRATION_VIA=invite,captcha INVITES_ENABLED=1 CAPTCHA_DIFFICULTY=2 "$@" 2>&1; }
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
 wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || as_root rm -rf "$state"; }
 cleanup() {
@@ -49,7 +47,7 @@ wipe
 "$ENGINE" image inspect "$BROWSER_IMAGE" >/dev/null 2>&1 \
     || "$ENGINE" build -q -t "$BROWSER_IMAGE" -f "$here/captcha/browser.Dockerfile" "$here/captcha" >/dev/null
 
-menv REGISTRATION_TIMEOUT=infinity >/dev/null
+menv REGISTRATION_INTERVAL=infinity >/dev/null
 { echo "services:"
   echo "  $SERVER: {ports: !reset [], cpus: 1.2, mem_limit: 1500m, logging: {driver: $RIG_LOG}, networks: {default: {aliases: [$DOMAIN]}}}"
   [ "$SERVER" = ejabberd ] || echo "  turn: {ports: !reset []}"
@@ -168,7 +166,7 @@ fi
 part "invitations" invited $DOMAIN rita ivan ines
 
 echo "--- the web page, at the difficulty people meet (6)"
-menv POW_DIFFICULTY=6 >/dev/null; export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$state/rig.yaml
+menv CAPTCHA_DIFFICULTY=6 >/dev/null; export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$state/rig.yaml
 start
 part "the option after a restart" kept $DOMAIN ann forms@conference.$DOMAIN erin
 work=$(mktemp -d); mkfifo "$work/in"
@@ -214,7 +212,7 @@ check "and the join is refused with it" has_in "$(cat "$work/out")" "join error:
 rm -rf "$work"
 
 part "a challenge that runs out" late $DOMAIN ann erin
-menv REGISTRATION_TIMEOUT=600 POW_DIFFICULTY=2 >/dev/null
+menv REGISTRATION_INTERVAL=600 CAPTCHA_DIFFICULTY=2 >/dev/null
 export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$state/rig.yaml:$(tests/noports.sh "$state")
 start
 part "one account of an address in ten minutes" timeout $DOMAIN otto olga

@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.common;
 
@@ -38,6 +38,21 @@ class RateLimitTest {
         assertEquals(0, rate.size());
         assertTrue(rate.acquire("a", 1, 1000, 0));
         assertFalse(rate.acquire("a", 1, 1000, 0));
+    }
+
+    @Test
+    void whatIsNotedWasNotHeldBackButHoldsBackTheNext() {
+        RateLimit rate = new RateLimit(1);
+        rate.note("a", 1000, 0);
+        rate.note("a", 1000, 500);
+        assertFalse(rate.acquire("a", 1, 1000, 1499), "the window began anew");
+        assertTrue(rate.acquire("a", 1, 1000, 1500));
+        rate.note("a", 1000, 1600);
+        rate.release("a");
+        assertFalse(rate.acquire("a", 1, 1000, 1700), "the one that came to nothing takes its own back alone");
+        rate.note("b", 1000, 1700);
+        rate.note("c", 0, 1700);
+        assertEquals(1, rate.size(), "no room, no limit: nothing kept");
     }
 
     @Test

@@ -1,4 +1,4 @@
-# The UnifiedPush server's part of make env (NTFY=1), read by env.sh. Its
+# The UnifiedPush server's part of make env (WITH_NTFY=yes), read by env.sh. Its
 # settings are compose.env's:
 #
 #   NTFY_PORT       its port on the host's loopback, for the TLS proxy (5451)
@@ -15,7 +15,7 @@ ntfy_check() {
     [ "$ntfy_port" != "$upload_port" ] || die "NTFY_PORT=$ntfy_port is the uploads' port (UPLOAD_PORT)"
     ! is_on web || [ "$ntfy_port" != "$web_port" ] || die "NTFY_PORT=$ntfy_port is the web client's port (WEB_PORT)"
     ntfy_accounts=$(pick compose.env NTFY_ACCOUNTS 1)
-    case $ntfy_accounts in 0|1) ;; *) die "NTFY_ACCOUNTS is 0 or 1, not '$ntfy_accounts'" ;; esac
+    case $ntfy_accounts in 0|1) ;; *) die "NTFY_ACCOUNTS is yes or no, not '$ntfy_accounts'" ;; esac
 }
 
 ntfy_compose() {    # compose.env's lines
@@ -27,9 +27,9 @@ ntfy_compose() {    # compose.env's lines
 
 ntfy_write() {
     if elsewhere ntfy; then
-        echo "make env: UnifiedPush: ntfy runs on another host of the cluster (PARTS_HERE=1 there)" >&2
+        echo "make env: UnifiedPush: ntfy runs on another host of the cluster (CLUSTER_PARTS=yes there)" >&2
         return
     fi
     echo "make env: UnifiedPush: https://ntfy.$DOMAIN/, by your TLS proxy to 127.0.0.1:$ntfy_port$([ "$ntfy_accounts" = 0 ] || echo "; each person needs an account of it") (docs/ntfy.md)" >&2
-    is_on apushd || echo "make env: UnifiedPush: our app gets no push through it with PUSH_SERVICE=$([ "$push" = none ] || echo "$push"): that needs PUSH_SERVICE=apushd" >&2
+    is_on apushd || echo "make env: UnifiedPush: our app gets no push through it with $([ "$push" = none ] && echo PUSH_ENABLED=no || echo "PUSH_SERVICE=$push"): that needs PUSH_SERVICE=apushd" >&2
 }

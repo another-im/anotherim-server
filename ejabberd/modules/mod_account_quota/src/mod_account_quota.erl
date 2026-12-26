@@ -54,8 +54,8 @@
 %%% (mod_account_quota_sql). In a cluster the timer's cleanup runs on one
 %%% node (the least of the cluster's names); the commands run where asked.
 %%%
-%%% Copyright (C) 2026 Paavel A.
-%%% SPDX-License-Identifier: MIT
+%%% Copyright (c) 2026 Another Foundation MTÜ
+%%% SPDX-License-Identifier: MPL-2.0
 -module(mod_account_quota).
 -behaviour(gen_mod).
 -behaviour(gen_server).
@@ -63,7 +63,7 @@
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
 -export([filter_packet/1, pubsub_publish_item/6, pubsub_delete_item/5,
 	 pubsub_delete_node/4, remove_user/2]).
--export([usage/2, total/2, cleanup_account/2, cleanup_host/1, limit/2, applies/2, with_account/3, cmd_error/3]).
+-export([usage/2, total/2, cleanup_account/2, cleanup_host/1, limit/2, applies/2, with_account/3, leader/0, cmd_error/3]).
 -export([account_quota_usage/2, account_quota_cleanup/0, account_quota_cleanup_account/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 -include_lib("xmpp/include/xmpp.hrl").
@@ -99,6 +99,7 @@ start(Host, Opts) ->
     %% (its error is logged: a quota does not keep ejabberd from starting)
     _ = mod_account_quota_limits:init(Host),
     mod_account_quota_uploads:init(),
+    ok = mod_account_quota_board:start(Host, Opts),
     {ok, _} = gen_mod:start_child(?MODULE, Host, Opts),
     {ok, hooks()}.
 
@@ -110,9 +111,12 @@ hooks() ->
      {hook, pubsub_delete_node, pubsub_delete_node, 50},
      {hook, http_upload_slot_request, mod_account_quota_uploads, slot_request, 50},
      {hook, http_upload_delete_file, mod_account_quota_uploads, delete_file, 50},
+     {hook, register_user, mod_account_quota_uploads, refresh, 50},
+     {hook, adhoc_local_commands, mod_account_quota_adhoc, adhoc_local_commands, 60},
      {hook, remove_user, remove_user, 50}].
 
 stop(Host) ->
+    _ = mod_account_quota_board:stop(Host),
     gen_mod:stop_child(?MODULE, Host).
 
 reload(Host, _NewOpts, _OldOpts) ->
@@ -123,7 +127,9 @@ depends(_Host, _Opts) ->
 
 mod_opt_type(limit) -> econf:pos_int(infinity);
 mod_opt_type(uploads_limit) -> econf:non_neg_int(infinity);
+mod_opt_type(board) -> econf:binary();
 mod_opt_type(access) -> econf:acl();
+mod_opt_type(provider_access) -> econf:acl();
 mod_opt_type(cleanup_interval) -> econf:timeout(second, infinity);
 mod_opt_type(cleanup_batch) -> econf:pos_int();
 mod_opt_type(delete_batch) -> econf:pos_int().
@@ -131,7 +137,9 @@ mod_opt_type(delete_batch) -> econf:pos_int().
 mod_options(_Host) ->
     [{limit, 134217728},
      {uploads_limit, infinity},
+     {board, <<>>},
      {access, all},
+     {provider_access, none},
      {cleanup_interval, timer:hours(1)},
      {cleanup_batch, 500},
      {delete_batch, 1000}].
@@ -147,8 +155,14 @@ mod_doc() ->
 	       {uploads_limit, #{value => "Bytes | infinity",
 				 desc => ?T("The files an account may keep with mod_http_upload: a slot for "
 					    "one past it is refused, 0 refuses all; the default is infinity.")}},
+	       {board, #{value => "Path",
+			 desc => ?T("Where the programs that keep files of the accounts tell each other how much "
+				    "(mod_account_quota_board); not used when there is no such directory.")}},
 	       {access, #{value => "AccessName",
 			  desc => ?T("The accounts the quota holds for; the default is 'all'.")}},
+	       {provider_access, #{value => "AccessName",
+				   desc => ?T("The components that may set an account's own limits by an ad-hoc "
+					      "command (one sign-on's connector); the default is 'none'.")}},
 	       {cleanup_interval, #{value => "timeout() | infinity",
 				    desc => ?T("How often the archives are trimmed; the default is 1 hour.")}},
 	       {cleanup_batch, #{value => "Number",

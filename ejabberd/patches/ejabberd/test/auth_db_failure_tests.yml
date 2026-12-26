@@ -1,0 +1,35 @@
+# The ejabberd auth_db_failure_tests starts: accounts in SQL, here the
+# SQLite file in the test's own directory (@DIR@); on two.example in Mnesia
+# too, asked second.
+hosts:
+  - example.com
+  - two.example
+loglevel: critical
+default_db: mnesia
+auth_method: sql
+auth_use_cache: false
+auth_password_format: scram
+auth_stored_password_types: [scram_sha256]
+sql_type: sqlite
+sql_database: "@DIR@/ejabberd.sqlite"
+sql_schema_multihost: true
+registration_timeout: infinity
+listen:
+  -
+    port: 18830
+    ip: "127.0.0.1"
+    module: mod_mqtt
+modules:
+  mod_admin_extra: {}
+  mod_auth_fast:
+    db_type: sql
+  mod_fail2ban: {}
+  mod_last: {}
+  mod_mqtt: {}
+  mod_private:
+    db_type: sql
+    use_cache: false
+host_config:
+  two.example:
+    auth_method: [sql, mnesia]
+    sql_database: "@DIR@/two.sqlite"

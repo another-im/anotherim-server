@@ -1,0 +1,54 @@
+# tests/cluster-matrigram.sh, beside tests/compose.cluster-test.yaml's three
+# nodes: the one Matrix gateway, a Synapse, and the drivers of matrigram's
+# own rig for both sides.
+services:
+  matrigram:
+    image: ${MATRIGRAM_IMAGE:?}
+    environment: {SSL_CERT_FILE: /tls/ca.crt}
+    volumes:
+      - ${MG_CA:?}:/tls:ro,z
+      - ${MG_CA:?}/matrigram.json:/etc/matrigram/config.json:ro,z
+      - matrigram:/var/lib/matrigram
+    networks:
+      default:
+        aliases: ["matrix.${DOMAIN:?}"]     # <domain> is every node; an SRV record leads here
+    cpus: 0.5
+    mem_limit: 512m
+    restart: unless-stopped
+  synapse:
+    image: ${SYNAPSE_IMAGE:?}
+    environment: {SSL_CERT_FILE: /tls/ca.crt}
+    entrypoint: ["sh", "-c", "python -m synapse.app.homeserver -c /conf/homeserver.yaml --generate-keys && exec python -m synapse.app.homeserver -c /conf/homeserver.yaml"]
+    volumes:
+      - ${MATRIGRAM_SRC:?}/tests/rig/synapse/homeserver.yaml:/conf/homeserver.yaml:ro,z
+      - ${MG_CA:?}:/tls:ro,z
+      - synapse:/data
+      - ${MG_CA:?}/resolv.conf:/etc/resolv.conf:ro,z
+    networks:
+      default:
+        aliases: [synapse.test]
+    cpus: 0.5
+    mem_limit: 1g
+  # what Synapse asks for names: the SRV records that `make dns` prints
+  names:
+    image: ${MG_CLIENT_IMAGE:?}
+    user: "0"
+    network_mode: service:synapse
+    depends_on: [synapse]
+    command: [python3, -u, /srv-dns.py, "${DOMAIN:?}", "matrix.${DOMAIN:?}", "8448", synapse.test]
+    volumes:
+      - ${ROOT:?}/tests/srv-dns.py:/srv-dns.py:ro,z
+    mem_limit: 64m
+  client:
+    image: ${MG_CLIENT_IMAGE:?}
+    init: true
+    environment: {PATIENCE: "${PATIENCE:-1}", PYTHONDONTWRITEBYTECODE: "1"}
+    volumes:
+      - ${MATRIGRAM_SRC:?}/tests/rig/client:/rig:ro,z
+      - ${MG_CA:?}/ca.crt:/ca.crt:ro,z
+    cpus: 0.5
+    mem_limit: 512m
+
+volumes:
+  matrigram:
+  synapse:

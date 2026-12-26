@@ -1,0 +1,248 @@
+Subject: when ejabberd stops, the clients' sessions are ended first and waited for, while its modules still run
+Why: the modules were gone before the sessions: what a session had still in its queue was lost, or shown to the reader and not
+  archived, though its writer had been told that the server has it
+Upstream: not offered
+Applies-to: ejabberd 26.12
+
+ejabberd_app: end the client sessions, and wait for them, before the modules stop
+
+ejabberd_app:prep_stop/1 stops ejabberd_sm, whose host_down/1 tells each
+session to end and goes on at once: it deletes the sessions' hooks, and
+ejabberd_sm:stop/0 then means to wait by terminating ejabberd_c2s_sup, a
+supervisor that does not exist any more. The modules stop within
+milliseconds. A message in a session's queue at that moment is not archived,
+stored or answered, though its sender may have it acknowledged.
+
+`ejabberdctl stop` and `restart` (ejabberd_admin) take ejabberd_sm down
+before that, wait one second whatever the sessions do, and leave to
+prep_stop/1 a server without a table of its sessions. They only call
+init:stop/0 and init:restart/0 now.
+
+Now ejabberd_sm:end_sessions/1 is called right after the listeners are
+stopped. It tells this node's sessions to end and waits until they are gone,
+looks again for who was signing in meanwhile, and takes ten seconds at most.
+A session deals with what is in its queue first; what comes later goes to
+the user's other sessions or the offline storage, by the modules, which all
+still run. Components and s2s connections are stopped after the clients, and
+ejabberd_sm last.
+
+A session that waits to be resumed (XEP-0198) puts the messages it has not
+acknowledged into the offline storage, by mod_offline:store_packet/1 and not
+by routing them: its user was notified of them when they came, and
+offline_message_hook would notify him of each again. Whether it does so is
+for resend_on_timeout to say, as when its time is up. With if_offline only
+sessions on other nodes count as others: those of this node all end now, and
+each would leave it to the next. So a message that two of them have not
+acknowledged is stored twice. Other stanzas of the queue are dropped without
+an answer. Only a full offline storage is still told to the sender.
+
+The stream error is the one host_down/1 sends: system-shutdown, or reset in
+a cluster.
+
+diff --git a/src/ejabberd_admin.erl b/src/ejabberd_admin.erl
+index 56a9ce3..ba7c362 100644
+--- a/src/ejabberd_admin.erl
++++ b/src/ejabberd_admin.erl
+@@ -761,13 +761,10 @@ status() ->
+     {Is_running, String1 ++ "\n" ++String2}.
+ 
+ stop() ->
+-    _ = supervisor:terminate_child(ejabberd_sup, ejabberd_sm),
+-    timer:sleep(1000),
++    %% ejabberd_app:prep_stop/1 ends the sessions
+     init:stop().
+ 
+ restart() ->
+-    _ = supervisor:terminate_child(ejabberd_sup, ejabberd_sm),
+-    timer:sleep(1000),
+     init:restart().
+ 
+ reopen_log() ->
+diff --git a/src/ejabberd_app.erl b/src/ejabberd_app.erl
+index c6fb347..887eb84 100644
+--- a/src/ejabberd_app.erl
++++ b/src/ejabberd_app.erl
+@@ -107,9 +107,10 @@ prep_stop(State) ->
+     ejabberd_systemd:stopping(),
+     ejabberd_hooks:run(ejabberd_stopping, []),
+     ejabberd_listener:stop(),
+-    ejabberd_sm:stop(),
++    ejabberd_sm:end_sessions(timer:seconds(10)),
+     ejabberd_service:stop(),
+     ejabberd_s2s:stop(),
++    ejabberd_sm:stop(),
+     ejabberd_system_monitor:stop(),
+     gen_mod:prep_stop(),
+     gen_mod:stop(),
+diff --git a/src/ejabberd_c2s.erl b/src/ejabberd_c2s.erl
+index 604e640..8b3b115 100644
+--- a/src/ejabberd_c2s.erl
++++ b/src/ejabberd_c2s.erl
+@@ -264,6 +264,16 @@ process_info(#{lserver := LServer} = State, {route, Packet}) ->
+ 	    ejabberd_sm:handed_over(Packet),
+ 	    State1
+     end;
++process_info(State, {shutdown, Err}) ->
++    %% A session that waits to be resumed: its user was notified of what it
++    %% has not acknowledged when that came, so it is stored and no more
++    State1 = case State of
++		 #{mgmt_state := pending, mgmt_resend := Resend} ->
++		     State#{mgmt_resend => {store, Resend}};
++		 _ -> State
++	     end,
++    stop_async(self()),
++    send(State1, Err);
+ process_info(State, reset_vcard_xupdate_resend_presence) ->
+     case maps:get(pres_last, State, error) of
+ 	error -> State;
+diff --git a/src/ejabberd_sm.erl b/src/ejabberd_sm.erl
+index da5baae..51a085a 100644
+--- a/src/ejabberd_sm.erl
++++ b/src/ejabberd_sm.erl
+@@ -35,6 +35,7 @@
+ %% API
+ -export([start_link/0,
+ 	 stop/0,
++	 end_sessions/1,
+ 	 route/1,
+ 	 route/2,
+ 	 handed_over/1,
+@@ -136,6 +137,63 @@
+ start_link() ->
+     ?GEN_SERVER:start_link({local, ?MODULE}, ?MODULE, [], []).
+ 
++%% Ends this node's client sessions and waits until they are gone, TIMEOUT
++%% at most: while all modules run, so that what the sessions have still in
++%% their queues is archived, stored or sent on.
++-spec end_sessions(timeout()) -> ok.
++end_sessions(Timeout) ->
++    Timer = erlang:start_timer(Timeout, self(), end_sessions),
++    {Told, Left} = end_sessions(shutdown_error(), Timer, #{}),
++    case Left of
++	0 ->
++	    ?INFO_MSG("~B client session(s) ended", [Told]);
++	_ ->
++	    ?WARNING_MSG("~B of ~B client session(s) not ended within ~B seconds",
++			 [Left, Told, Timeout div 1000])
++    end,
++    erlang:cancel_timer(Timer),
++    ok.
++
++%% Looks again when all are gone: who was signing in may be there by now
++-spec end_sessions(stream_error(), reference(), #{pid() => _}) ->
++	  {non_neg_integer(), non_neg_integer()}.
++end_sessions(Err, Timer, Told) ->
++    New = maps:from_list(
++	    [{Pid, []} || Host <- ejabberd_option:hosts(),
++			  #session{sid = {_, Pid}} <- get_sessions(get_sm_backend(Host), Host),
++			  node(Pid) == node(), not is_map_key(Pid, Told)]),
++    Refs = maps:from_list(
++	     [begin
++		  Ref = monitor(process, Pid),
++		  ejabberd_c2s:route(Pid, {shutdown, Err}),
++		  {Ref, []}
++	      end || Pid <- maps:keys(New)]),
++    Told1 = maps:merge(Told, New),
++    case {map_size(New), wait_sessions(Timer, Refs)} of
++	{0, _} -> {map_size(Told1), 0};
++	{_, 0} -> end_sessions(Err, Timer, Told1);
++	{_, Left} -> {map_size(Told1), Left}
++    end.
++
++-spec wait_sessions(reference(), #{reference() => _}) -> non_neg_integer().
++wait_sessions(_Timer, Refs) when map_size(Refs) == 0 ->
++    0;
++wait_sessions(Timer, Refs) ->
++    receive
++	{'DOWN', Ref, process, _, _} when is_map_key(Ref, Refs) ->
++	    wait_sessions(Timer, maps:remove(Ref, Refs));
++	{timeout, Timer, end_sessions} ->
++	    [demonitor(Ref, [flush]) || Ref <- maps:keys(Refs)],
++	    map_size(Refs)
++    end.
++
++-spec shutdown_error() -> stream_error().
++shutdown_error() ->
++    case ejabberd_cluster:get_nodes() of
++	[Node] when Node == node() -> xmpp:serr_system_shutdown();
++	_ -> xmpp:serr_reset()
++    end.
++
+ -spec stop() -> ok.
+ stop() ->
+     _ = supervisor:terminate_child(ejabberd_sup, ?MODULE),
+@@ -635,10 +693,7 @@ host_up(Host) ->
+ -spec host_down(binary()) -> ok.
+ host_down(Host) ->
+     Mod = get_sm_backend(Host),
+-    Err = case ejabberd_cluster:get_nodes() of
+-	    [Node] when Node == node() -> xmpp:serr_system_shutdown();
+-	    _ -> xmpp:serr_reset()
+-	  end,
++    Err = shutdown_error(),
+     lists:foreach(
+       fun(#session{sid = {_, Pid}}) when node(Pid) == node() ->
+ 	      ejabberd_c2s:send(Pid, Err),
+diff --git a/src/mod_stream_mgmt.erl b/src/mod_stream_mgmt.erl
+index 865dd6f..dc6b0ba 100644
+--- a/src/mod_stream_mgmt.erl
++++ b/src/mod_stream_mgmt.erl
+@@ -646,7 +646,7 @@ resend_unacked_stanzas(State) ->
+ 
+ -spec route_unacked_stanzas(state()) -> ok.
+ route_unacked_stanzas(#{mgmt_state := MgmtState,
+-			mgmt_resend := MgmtResend,
++			mgmt_resend := MgmtResend0,
+ 			lang := Lang, user := User,
+ 			jid := JID, lserver := LServer,
+ 			mgmt_queue := Queue,
+@@ -654,9 +654,20 @@ route_unacked_stanzas(#{mgmt_state := MgmtState,
+   when (MgmtState == active orelse
+ 	MgmtState == pending orelse
+ 	MgmtState == timeout) andalso ?qlen(Queue) > 0 ->
++    %% {store, _}: ejabberd stops (ejabberd_c2s:process_info/2)
++    {OnlyStore, MgmtResend} = case MgmtResend0 of
++				  {store, R} -> {true, R};
++				  R -> {false, R}
++			      end,
+     ResendOnTimeout = case MgmtResend of
+ 			  Resend when is_boolean(Resend) ->
+ 			      Resend;
++			  if_offline when OnlyStore ->
++			      %% The sessions of this node all end now
++			      not lists:any(
++				    fun({_, Info}) ->
++					    proplists:get_value(node, Info) /= node()
++				    end, ejabberd_sm:get_user_info(User, LServer));
+ 			  if_offline ->
+ 			      case ejabberd_sm:get_user_resources(User, LServer) of
+ 				  [Resource] ->
+@@ -672,6 +683,8 @@ route_unacked_stanzas(#{mgmt_state := MgmtState,
+     p1_queue:foreach(
+       fun({_, _Time, #presence{from = From}}) ->
+ 	      ?DEBUG("Dropping presence stanza from ~ts", [jid:encode(From)]);
++	 ({_, _Time, #iq{}}) when OnlyStore ->
++	      ok;
+ 	 ({_, _Time, #iq{} = El}) ->
+ 	      Txt = ?T("User session terminated"),
+ 	      ejabberd_router:route_error(
+@@ -691,10 +704,18 @@ route_unacked_stanzas(#{mgmt_state := MgmtState,
+ 			  Val == {true, true, true};
+ 			  Val == {false, true, false} ->
+ 		     NewEl = add_resent_delay_info(State, Msg, Time),
+-		     ejabberd_router:route(NewEl);
++		     if OnlyStore andalso ModOfflineEnabled ->
++			     Bare = jid:remove_resource(JID),
++			     mod_offline:store_packet(
++			       {bounce, xmpp:set_to(NewEl, Bare)});
++			OnlyStore -> ok;
++			true -> ejabberd_router:route(NewEl)
++		     end;
+ 		 {_, _, true} ->
+ 		     ?DEBUG("Dropping archived message stanza from ~s",
+ 			    [jid:encode(xmpp:get_from(Msg))]);
++		 _ when OnlyStore ->
++		     ok;
+ 		 _ ->
+ 		     Txt = ?T("User session terminated"),
+ 		     ejabberd_router:route_error(

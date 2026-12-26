@@ -7,11 +7,11 @@
 #   tests/ejabberd.sh [SETTING...]     the settings are make env's:
 #   tests/ejabberd.sh                               the default of make env
 #   tests/ejabberd.sh ROOMS=mux                     the group rooms (MUX) in place of the server's own
-#   tests/ejabberd.sh ROOMS=mux TACKYGRAM=1         every part that has an image, at once
-#   tests/ejabberd.sh FEDERATION=off PUSH_SERVICE=  ...
+#   tests/ejabberd.sh ROOMS=mux WITH_TACKYGRAM=1         every part that has an image, at once
+#   tests/ejabberd.sh FEDERATION=off PUSH_ENABLED=0  ...
 #
 # IMAGE, APUSHD_IMAGE, MUX_IMAGE and TACKYGRAM_IMAGE are the images to run;
-# TACKYGRAM=1 is given a made-up TG_API_ID and TG_API_HASH here (the gateway
+# WITH_TACKYGRAM=1 is given a made-up TELEGRAM_API_ID and TELEGRAM_API_HASH here (the gateway
 # connects to the server and to no Telegram). DOMAIN (ejabberd.test) and
 # COMPOSE_PROJECT_NAME place the run, so that two stand beside each other;
 # RIG_TMP (a directory, e.g. /dev/shm) takes the deployment's stores.
@@ -31,7 +31,7 @@
 # the archive, the room and the upload still there, and a push for the
 # first message after it. With MUX on: connected under its name, a room
 # made by a user, spoken in by two, read back; granted no privilege; a
-# guest in it. With TACKYGRAM on: connected, granted the roster, answers a
+# guest in it. With WITH_TACKYGRAM on: connected, granted the roster, answers a
 # user, and its listener closed to MUX's secret. Last, the server's log:
 # every line at error or above is shown, and counted as a failure unless
 # LOG_KNOWN (an extended regular expression) names it.
@@ -43,7 +43,7 @@ COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 IMAGE=${IMAGE:?IMAGE=<the image of the server>: make image builds it, a release names it by its date tag}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
-MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4.0-rc2}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc3}
 TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:latest}
 DOMAIN=${DOMAIN:-ejabberd.test} IP=127.0.0.1
 project anotherim-ejabberd-test
@@ -79,8 +79,9 @@ wipe
 
 # --- make env
 more=()
-! set_ TACKYGRAM=1 || more+=(TG_API_ID=1 TG_API_HASH=x)
-out=$(mk env IP=$IP POW_DIFFICULTY=1 REGISTRATION_TIMEOUT=infinity IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" \
+! set_ WITH_TACKYGRAM=1 || more+=(TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x)
+case " ${settings[*]:-} " in *" ROOMS=mux "*) settings+=(GUESTS_ENABLED=1) ;; esac    # (a guest speaks in a room below)
+out=$(mk env IP=$IP REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1 REGISTRATION_INTERVAL=infinity IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" \
     MUX_IMAGE="$MUX_IMAGE" TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" ${settings[@]+"${settings[@]}"} ${more[@]+"${more[@]}"} 2>&1) || { show; echo "make env failed"; exit 1; }
 show
 mk certs-selfsigned >/dev/null
@@ -90,7 +91,7 @@ dg=; ! grep -q 'compose.deltagram.yaml' "$state/compose.env" || dg=1
 muxname=conference.$DOMAIN
 out=$(mk show)
 check "make show names the deployment's choices (${settings[*]:-the default})" \
-    eval 'matches "ejabberd" && { [ -z "$mux" ] || matches "ROOMS  *mux"; } && { [ -z "$tg" ] || matches "TACKYGRAM=1"; }'
+    eval 'matches "ejabberd" && { [ -z "$mux" ] || matches "ROOMS  *mux"; } && { [ -z "$tg" ] || matches "WITH_TACKYGRAM=yes"; }'
 # the demo module beside the deployment's own: it logs the envelope
 python3 - "$state/apushd/settings.json" <<'PY'
 import json, sys
@@ -249,8 +250,8 @@ n=$(pushes)
 c call bob@$DOMAIN secret-bob ann@$DOMAIN >/dev/null
 check "a call is pushed" wait_for 30 more_than "$n"
 echo "      the pushes so far: $(kinds)"
-check "each of them sealed" eval '! compose logs --no-log-prefix apushd 2>&1 | grep "msg=\"demo push\"" | grep -q "sealed=false"'
-check "one of them a call" eval 'kinds | grep -q "kind=call sealed=true"'
+check "each of them sealed" eval '! compose logs --no-log-prefix apushd 2>&1 | grep "msg=\"demo push\"" | grep "sealed=false" >/dev/null'
+check "one of them a call" eval 'kinds | grep "kind=call sealed=true" >/dev/null'
 
 # --- the parts
 if [ -n "$mux" ]; then

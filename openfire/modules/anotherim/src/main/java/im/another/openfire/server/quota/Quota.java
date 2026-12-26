@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.quota;
 
@@ -17,7 +17,7 @@ import java.util.List;
  * every account it belongs to: each row there is counted, within its limit, by one account at least. A room's messages
  * are the room's.
  */
-final class Quota {
+public final class Quota {
     record Usage(long pep, long vcard, long offline, long mam) {
         /** What nothing trims. */
         long kept() {
@@ -46,6 +46,11 @@ final class Quota {
     static void define() throws SQLException {
         Limits.define();
         Sql.define("CREATE TABLE IF NOT EXISTS anotherim_archive_floor (jid text PRIMARY KEY, messageID bigint NOT NULL)");
+    }
+
+    /** Whether the accounts are in ofUser. Where another provider has them (LDAP) the other end of a message would count as gone. */
+    public static boolean ownAccounts() throws SQLException {
+        return Sql.query("SELECT 1 FROM ofProperty WHERE name = 'provider.user.className' AND propValue NOT LIKE '%.DefaultUserProvider'", rs -> 1).isEmpty();
     }
 
     /** The Monitoring plugin makes its tables when it is first loaded. */
@@ -113,6 +118,9 @@ final class Quota {
 
     /** Lets the oldest messages of an account go until it is within LIMIT, or has no archive. */
     static Trimmed trim(String username, String domain, long limit) throws SQLException {
+        if (!ownAccounts()) {
+            return Trimmed.NOTHING;
+        }
         String jid = username + "@" + domain;
         long over = usage(username, jid).total() - limit;
         if (over <= 0 || !archived()) {
@@ -130,19 +138,63 @@ final class Quota {
         Floor f = floor.get(0);
         Sql.update("INSERT INTO anotherim_archive_floor (jid, messageID) VALUES (?, ?)"
             + " ON CONFLICT (jid) DO UPDATE SET messageID = greatest(anotherim_archive_floor.messageID, EXCLUDED.messageID)", jid, f.id());
-        Sql.update("""
-            DELETE FROM ofMessageArchive m USING ofConversation c
-             WHERE c.conversationID = m.conversationID AND c.room IS NULL AND m.messageID <= ? AND (m.fromJID = ? OR m.toJID = ?)
-               AND NOT EXISTS (
-                 SELECT 1 FROM ofUser u LEFT JOIN anotherim_archive_floor f ON f.jid = u.username || '@' || ?
-                  WHERE u.username || '@' || ? = CASE WHEN m.fromJID = ? THEN m.toJID ELSE m.fromJID END
-                    AND coalesce(f.messageID, -1) < m.messageID)""", f.id(), jid, jid, domain, domain, jid);
+        Sql.update(delete(ALONE), f.id(), jid, jid, domain, domain, jid);
         return new Trimmed(f.messages(), f.bytes());
+    }
+
+    /** An account's messages up to an id that its other end does not see: the id, its address twice, the domain twice, its address. */
+    private static final String ALONE = """
+        SELECT m.ctid FROM ofMessageArchive m JOIN ofConversation c ON c.conversationID = m.conversationID
+         WHERE c.room IS NULL AND m.messageID <= ? AND (m.fromJID = ? OR m.toJID = ?)
+           AND NOT EXISTS (
+             SELECT 1 FROM ofUser u LEFT JOIN anotherim_archive_floor f ON f.jid = u.username || '@' || ?
+              WHERE u.username || '@' || ? = CASE WHEN m.fromJID = ? THEN m.toJID ELSE m.fromJID END
+                AND coalesce(f.messageID, -1) < m.messageID)""";
+
+    /** Private messages of a room between an account, its address twice, and somebody who has none here: the address, the domain. */
+    private static final String PRIVATE_ALONE = """
+        SELECT m.ctid FROM ofMessageArchive m
+         WHERE m.isPMforJID IS NOT NULL AND (m.fromJID = ? OR m.isPMforJID = ?)
+           AND NOT EXISTS (
+             SELECT 1 FROM ofUser u WHERE u.username || '@' || ? = CASE WHEN m.fromJID = ? THEN m.isPMforJID ELSE m.fromJID END)""";
+
+    /** How many messages of a deleted account nobody can see any more. */
+    public static long unseen(String jid, String domain) throws SQLException {
+        return !readable() ? 0 : Sql.query("SELECT (SELECT count(*) FROM (" + ALONE + ") a) + (SELECT count(*) FROM (" + PRIVATE_ALONE + ") p)",
+            rs -> rs.getLong(1), Long.MAX_VALUE, jid, jid, domain, domain, jid, jid, jid, domain, jid).get(0);
+    }
+
+    /** The rows a query names, by the row itself: Monitoring keeps no messageID unique, nor an index on it. */
+    private static String delete(String rows) {
+        return "DELETE FROM ofMessageArchive WHERE ctid = ANY(ARRAY(" + rows + "))";
+    }
+
+    /** They go. */
+    public static void letGo(Sql.Tx tx, String jid, String domain) throws SQLException {
+        if (readable()) {
+            tx.update(delete(ALONE), Long.MAX_VALUE, jid, jid, domain, domain, jid);
+            tx.update(delete(PRIVATE_ALONE), jid, jid, domain, jid);
+        }
+    }
+
+    private static boolean readable() throws SQLException {
+        return archived() && Sql.query("SELECT to_regclass('anotherim_archive_floor') IS NOT NULL", rs -> rs.getBoolean(1)).get(0);
+    }
+
+    /** A name is given to somebody else: what is archived under its address was another's, and does not count for them. */
+    public static void begin(Sql.Tx tx, String jid) throws SQLException {
+        if (readable()) {
+            tx.update("INSERT INTO anotherim_archive_floor (jid, messageID) SELECT ?, max(messageID) FROM ofMessageArchive"
+                + " WHERE fromJID = ? OR toJID = ? HAVING max(messageID) IS NOT NULL"
+                + " ON CONFLICT (jid) DO UPDATE SET messageID = greatest(anotherim_archive_floor.messageID, EXCLUDED.messageID)", jid, jid, jid);
+        }
     }
 
     /** The floors of accounts that are gone. */
     static void forget(String domain) throws SQLException {
         Sql.update("DELETE FROM anotherim_archive_floor f WHERE NOT EXISTS"
-            + " (SELECT 1 FROM ofUser u WHERE f.jid = u.username || '@' || ?)", domain);
+            + " (SELECT 1 FROM ofUser u WHERE f.jid = u.username || '@' || ?)"
+            + (Sql.query("SELECT to_regclass('anotherim_archive_start') IS NOT NULL", rs -> rs.getBoolean(1)).get(0)
+                ? " AND NOT EXISTS (SELECT 1 FROM anotherim_archive_start s WHERE s.jid = f.jid)" : ""), domain); // a freed name nobody has yet
     }
 }

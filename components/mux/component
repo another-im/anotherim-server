@@ -4,9 +4,10 @@
 title=the group rooms (MUX)
 # (its switch is the frame's own: ROOMS turns it on, and MUX=1 is refused)
 switch=MUX
+yesno=ROOMS_BY_JOIN
 order=30
 needs=component
-# with anonymous logins on the server, the rooms' guests come in by a link
+# with anonymous logins on the server, the rooms' guests come in by a link (GUESTS_ENABLED=yes)
 uses=anonymous
 guests=1
 rooms_as=conference
@@ -18,7 +19,7 @@ fixed=ROOMS_DOMAINS compose.env list @DOMAINS the rooms of %s would be left behi
 rooms_note=Meant for MUX 0.4.0 on: an older MUX lets no ordinary client (Conversations, Gajim, Dino, Monal) make a room.
 image=MUX_IMAGE
 # under REGISTRY, when none is given and the deployment names none
-image_default=mux:0.4.0-rc2
+image_default=mux:0.4-rc3
 image_note=a pre-release of MUX
 secret=MUX_COMPONENT m mux
 component_port=5348

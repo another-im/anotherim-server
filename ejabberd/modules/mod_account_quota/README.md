@@ -223,19 +223,27 @@ all of them. Uploaders that are no accounts
 (gateways) have no limit; whose their directories are is written down
 (`upload_owner`), for the list.
 
+### With other programs that keep files of the accounts
+
+`board: /board` names a directory where they tell each other how many bytes each has of
+an account; the limit is then one for all of them, and the refusal names the parts.
+`src/mod_account_quota_board.erl` says what lies there and what of it is believed.
+Without the directory, or with no program in it, nothing changes.
+
 ## An account's own limits
 
 ```
 $ ejabberdctl account_quota_get alice example.com
-{"account":"alice@example.com","uploads":{"limit":1073741824,"own":false,"used":52311},"messages":{"limit":134217728,"own":false,"used":10480}}
-$ ejabberdctl account_quota_set alice example.com uploads 5G no
-$ ejabberdctl account_quota_reset alice example.com uploads no
+{"account":"alice@example.com","files":{"limit":1073741824,"own":false,"used":52311},"messages":{"limit":134217728,"own":false,"used":10480},"uploads":{"limit":1073741824,"own":false,"used":52311}}
+$ ejabberdctl account_quota_set alice example.com files 5G no
+$ ejabberdctl account_quota_reset alice example.com files no
 $ ejabberdctl account_quota_list example.com
 $ ejabberdctl account_quota_files alice example.com
 $ ejabberdctl account_quota_files_delete alice example.com 365 no
 ```
 
-`uploads` or `messages`; a size such as `500M` or `5G`, a number of bytes,
+`files` or `messages` (`uploads` is what `files` was called before: understood,
+and in the JSON beside it, until 2027.02), `all` for a reset of both; a size such as `500M` or `5G`, a number of bytes,
 or `unlimited` (`null` in the JSON). The last word: `yes` sets a limit on
 messages under what is kept, which deletes the oldest at the next cleanup,
 and deletes the files older than so many days; `no` refuses the first and

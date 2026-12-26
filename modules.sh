@@ -31,8 +31,8 @@ prosody)
     for m in $list; do mkdir "$out/$m"; cp "$here/prosody/modules/$m"/*.lua "$out/$m/"; done
     made="Prosody 13 on Lua 5.4"
     where="in a folder of plugin_paths, such as /usr/local/lib/prosody/modules/. Then name them, without
-mod_, in modules_enabled of the VirtualHost (mod_muc_captcha: of the rooms' component) and restart.
-Each says in the log what it lacks. mod_guests, mod_register_pow and mod_muc_captcha read files of
+mod_, in modules_enabled of the VirtualHost (mod_muc_captcha, mod_muc_sub, mod_muc_account_gone: of the rooms' component) and restart.
+Each says in the log what it lacks. mod_guests, mod_registration and mod_muc_captcha read files of
 mod_captcha_pow: keep its folder beside them"
     options="prosody/prosody.cfg.lua" ;;
 openfire)

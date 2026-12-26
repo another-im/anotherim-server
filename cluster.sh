@@ -1,5 +1,5 @@
 #!/bin/sh
-# make status's and make check's look at a cluster (MODE=cluster): does this
+# make status's and make check's look at a cluster (CLUSTER_ENABLED=yes): does this
 # host's node see every node it knows running. Hosts that lose each other
 # stay parted, each side serving on the one database, and nothing else says
 # so: `ejabberdctl list_cluster` on either side lists what runs there and

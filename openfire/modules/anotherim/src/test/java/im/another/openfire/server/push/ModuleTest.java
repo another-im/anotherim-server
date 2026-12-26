@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.push;
 
@@ -120,27 +120,6 @@ class ModuleTest {
     }
 
     @Test
-    void whatConcernsManyIsSortedOutOnTheLanes() throws Exception {
-        Lanes lanes = new Lanes(() -> new Fakes().decider, () -> Settings.DEFAULTS);
-        java.util.Set<Seats.Seat> all = new java.util.HashSet<>();
-        for (int i = 0; i < 200; i++) {
-            all.add(new Seats.Seat("u" + i / 2, "d" + i % 2));
-        }
-        java.util.Map<String, Integer> seats = new java.util.concurrent.ConcurrentHashMap<>();
-        java.util.Set<Thread> threads = java.util.concurrent.ConcurrentHashMap.newKeySet();
-        CountDownLatch done = new CountDownLatch(100);
-        lanes.each(all, Seats.Seat::username, (d, user, its) -> {
-            seats.merge(user, its.size(), Integer::sum);
-            threads.add(Thread.currentThread());
-            done.countDown();
-        });
-        assertTrue(done.await(5, TimeUnit.SECONDS));
-        assertEquals(100, seats.size());
-        assertTrue(seats.values().stream().allMatch(n -> n == 2) && threads.size() == 4 && !threads.contains(Thread.currentThread()));
-        lanes.stop();
-    }
-
-    @Test
     void whatIsRememberedIsBoundedAndPasses() {
         Bounded<Integer> b = new Bounded<>(3, 1000);
         for (int i = 0; i < 10; i++) {
@@ -151,5 +130,17 @@ class ModuleTest {
         assertEquals(9, b.get("k9", 999));
         assertNull(b.get("k9", 1000));
         assertTrue(Bounded.key("a", "x".repeat(5000)).length() < 40);
+    }
+
+    @Test
+    void anAccountsEntriesGoAndNobodyElses() {
+        Bounded<Integer> b = new Bounded<>(9, 1000);
+        b.put(Bounded.key("zoe", "bob@x"), 1, 0);
+        b.put(Bounded.key("zoe", "ann@x"), 2, 0);
+        b.put(Bounded.key("zoey", "bob@x"), 3, 0);
+        b.put(Bounded.key("bob", "zoe@x"), 4, 0);
+        b.forget("zoe");
+        assertEquals(2, b.size());
+        assertEquals(3, b.get(Bounded.key("zoey", "bob@x"), 1));
     }
 }

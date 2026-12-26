@@ -1,0 +1,75 @@
+# tests/mail.sh's additions to a deployment with WITH_DELTAGRAM=1, any server:
+# every network closed (no way out), nothing published, the rig's own DNS for
+# the mail side, and on the mail server's own network the world: peer.test, a
+# mail server of its own (the same image, alone), and the people
+# (tests/mail/), who are on the deployment's network too. RIG_NET, RIG_MAIL
+# and RIG_SIGN are the first three numbers of the deployment's network, the
+# mail server's own and the one it shares with the XMPP server (in
+# server.yaml, which mail.sh writes); RIG_WORK is the rig's directory,
+# RIG_TOOLS an image with Python and Delta Chat's core.
+services:
+  mailhost:
+    ports: !reset []
+    networks:
+      mail: {ipv4_address: "${RIG_MAIL:?}.11"}
+    extra_hosts: ["${SERVER:?}:${RIG_SIGN:?}.10"]     # (the rig's DNS knows no service names there)
+    volumes:
+      - ${RIG_WORK:?}/resolv-mail.conf:/etc/resolv.conf:ro
+      - ${RIG_WORK:?}/pki/ca.pem:/etc/rig-ca.pem:ro
+  deltagram:
+    environment:
+      SSL_CERT_FILE: /etc/rig-ca.pem
+    volumes:
+      - ${RIG_WORK:?}/resolv.conf:/etc/resolv.conf:ro
+      - ${RIG_WORK:?}/pki/ca.pem:/etc/rig-ca.pem:ro
+  mailhost-tls:
+    environment: {TLS_SYNC_EVERY: 10}
+  # (a throw-away database: no fsync)
+  postgres:
+    command: [postgres, -c, fsync=off, -c, synchronous_commit=off, -c, full_page_writes=off]
+  names:
+    image: ${RIG_TOOLS:?}
+    init: true
+    command: [python3, /t/names.py, /w/zone, "${RIG_NET:?}.1"]
+    volumes: ["./tests/mail:/t:ro", "${RIG_WORK:?}:/w:ro"]
+    networks:
+      default: {ipv4_address: "${RIG_NET:?}.2"}
+      mail: {ipv4_address: "${RIG_MAIL:?}.2"}
+  peer:
+    image: ${MAILHOST_IMAGE:?}
+    environment:
+      MAIL_AUTH: file
+      MAIL_DOMAIN: peer.test
+      MAIL_HOSTNAME: mail.peer.test
+      MAIL_ADMIN: carl@peer.test
+    volumes:
+      - ${RIG_WORK:?}/peer:/etc/mailhost/tls:ro
+      - ${RIG_WORK:?}/peer-dkim.pem:/etc/mailhost/dkim.pem:ro
+      - ${RIG_WORK:?}/resolv-mail.conf:/etc/resolv.conf:ro
+    tmpfs: [/srv/mail, /var/spool/postfix, /run]
+    networks:
+      mail: {ipv4_address: "${RIG_MAIL:?}.20"}
+  people:
+    image: ${RIG_TOOLS:?}
+    init: true
+    command: [python3, /t/people.py, serve, "${DOMAIN:?}", "${SERVER:?}"]
+    environment:
+      LEGACY_LOGIN: ""
+    volumes:
+      - ./tests/mail:/t:ro
+      - ./tests/xmpp-client.py:/c.py:ro
+      - ${RIG_WORK:?}/pki:/pki:ro
+      - ${RIG_WORK:?}/people:/acc      # Delta Chat's store: the backup takes everything down
+      - ${RIG_WORK:?}/resolv.conf:/etc/resolv.conf:ro
+    networks:
+      default: {ipv4_address: "${RIG_NET:?}.30"}
+      mail: {ipv4_address: "${RIG_MAIL:?}.30"}
+networks:
+  default:
+    internal: true
+    ipam: {config: [{subnet: "${RIG_NET:?}.0/24", ip_range: "${RIG_NET:?}.128/25"}]}
+  mail:
+    internal: true
+    ipam: {config: [{subnet: "${RIG_MAIL:?}.0/24", ip_range: "${RIG_MAIL:?}.128/25"}]}
+  signin:
+    ipam: {config: [{subnet: "${RIG_SIGN:?}.0/24", ip_range: "${RIG_SIGN:?}.128/25"}]}

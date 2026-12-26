@@ -1,9 +1,10 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.push;
 
+import im.another.openfire.server.common.Lost;
 import im.another.openfire.server.push.Server.Device;
 import org.json.JSONObject;
 import org.slf4j.Logger;

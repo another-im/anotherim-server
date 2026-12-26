@@ -1,0 +1,24 @@
+Subject: a login by a device's token can fail for another reason than a wrong token
+Why: `24-fast-db-failure` of ejabberd's patches gives one: the database is away
+Upstream: not offered
+Applies-to: xmpp 1.14.0
+
+xmpp_sasl_fast: accept {false, Condition, Text} from get_fast_tokens
+
+As xmpp_sasl_scram and xmpp_sasl_plain do from their callbacks: the server
+says why it cannot tell, such as {false, 'temporary-auth-failure', Text}.
+Before, anything but a list crashed the stream.
+
+diff --git a/src/xmpp_sasl_fast.erl b/src/xmpp_sasl_fast.erl
+index 4678d03..ba9539a 100644
+--- a/src/xmpp_sasl_fast.erl
++++ b/src/xmpp_sasl_fast.erl
+@@ -93,6 +93,8 @@ mech_step(State, ClientIn) ->
+ 	    case (State#state.get_fast_tokens)(User, State#state.ua) of
+ 		[] ->
+ 		    {error, not_authorized, User};
++		{false, Condition, Text} ->
++		    {error, {Condition, Text}, User};
+ 		Tokens ->
+ 		    validate_token(User, State#state.mech, State#state.cb,
+ 				   Tokens, Hash)

@@ -2,6 +2,9 @@
 %%% mod_account_quota_tests.hrl's tests, the rebuild reading the SQL node
 %%% plugins, and the archive measured and trimmed (mod_account_quota_sql)
 %%% on rows written into mod_mam_sql's table as it writes them.
+%%%
+%%% Copyright (c) 2026 Another Foundation MTÜ
+%%% SPDX-License-Identifier: MPL-2.0
 -module(mod_account_quota_sql_tests).
 
 -include("mod_account_quota_tests.hrl").

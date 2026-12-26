@@ -118,6 +118,23 @@ for. A client that keeps the password can sign in again: a password
 change is what keeps it out for good, which a client's interface should
 say.
 
+## A new password
+
+Once a new password is stored, every other client of the account is out:
+mod_auth_fast drops the tokens, and this module the push registrations and
+what is remembered, and it ends the sessions as a revoke does, those waiting
+for resumption too and those on other nodes of a cluster, with a `<reset/>`
+stream error ("Password changed"). The session that changed it by XEP-0077
+stays, with its push registration; it needs the new password at its next
+login. A client that was signing in at that moment is out too: each node notes when
+it heard of the change, and nothing signs in, gets a token or opens a session
+there on a stream that began before. A client that had such a stream open and
+gives the new password is sent away once and is in with its next one. A password set in any other way (`ejabberdctl change_password`, the
+API, an administrator's ad-hoc command, an invitation that resets it) ends
+all. A change that is refused or fails ends nobody; nor does the first
+password of a new account, or a login that stores another hash of the
+password there is.
+
 ## What is remembered
 
 For a SASL2 user agent, by `db_type` (`default_db`'s): in SQL one row per

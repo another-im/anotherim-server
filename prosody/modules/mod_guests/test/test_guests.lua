@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Another Foundation MTÜ. SPDX-License-Identifier: MPL-2.0
 -- mod_guests.lua itself against Prosody's own util libraries (its SASL
 -- among them), the server around it a stub: who is counted as a guest and
 -- when, whose anonymous logins it answers, what its sweep removes. No

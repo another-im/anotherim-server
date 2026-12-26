@@ -1,0 +1,12 @@
+#!/bin/sh
+# prosodyctl before Prosody's own: `register` and `unregister` make and delete
+# an account behind the back of the running server, so that no module hears of
+# it: a deleted name was taken, and one deleted so was not kept (mod_tombstones).
+# They go by the server, as adduser and deluser do.
+p=/usr/bin/prosodyctl
+case "$1 $#" in
+    "register 4") exec $p shell user create "$2@$3" "$4" prosody:registered ;;
+    "register 3") exec $p adduser "$2@$3" ;;
+    "unregister 3") exec $p deluser "$2@$3" ;;
+esac
+exec $p "$@"

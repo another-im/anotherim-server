@@ -1,12 +1,191 @@
 # Changelog
 
-A release is a tag `YYYYMM.N`: 202612.1 is the first, 202612.2 the next. Its image is
-`dev.another.im/another-im/anotherim-server:<that tag>` and no other name: `:latest` is not moved. Before this scheme: the
-date tags 20261225.0 and 20261225.1, older than 202612.1 though their number is larger; 0.1.0 and 0.1.1 (images `:0.1.0`, `:0.1.1`, `:0.1` and, still, `:latest`; README, "Images"), and before those the date
+A release is a tag `YYYY.MM-N`, N from 1 to 99. N counts on from 202612.1 and 202612.2, so the first tag of this form is
+2026.12-3. Those two are older, though a sort by name puts them after it. Its image is
+`dev.another.im/another-im/anotherim-server:<that tag>`; `:latest` is the newest one's. The tags and images of all
+releases before 2026.12-3 are gone, their commits are here. They were: the
+date tags 20261225.0 and 20261225.1, older than 202612.1 though their number is larger; 0.1.0 and 0.1.1, and before those the date
 tags v2026.10.26 and v2026.11.07.
 
-**A deployment from before 202612.1 (0.1.x, 20261225.0, 20261225.1) goes to 202612.1 first**, by that tag's own pages; a
-newer release refuses it and leaves it as it is. A 0.1.x one that does nothing stays on `IMAGE=...:0.1` and goes on working.
+**A deployment from before 202612.1 (0.1.x, 20261225.0, 20261225.1) goes to 202612.1 first**, the commit `e51ab2411681`, by its own pages; a
+newer release refuses it and leaves it as it is. A 0.1.x one that does nothing goes on working with the image it has.
+One of v2026.10.26 or v2026.11.07 does **not** go to 202612.1, which would start with no accounts: [ask first](docs/update-backup.md#coming-from-before-2026121).
+
+## 2026.12-3 — 2026-12-26
+
+### What you must do or decide
+
+- switches are `yes` and `no` now; 1 and 0, `on` and `off` go on working. `WITH_WEB` is `WEB_ENABLED`. A switch given empty on
+  make's command line (`WITH_NTFY=`) is `no`; before it was as if it had not been given. `FEDERATION=` is no switch: empty, it
+  changes nothing, as before
+- several domains are one list, `DOMAINS=a.example.org,b.example.org`, in place of `DOMAIN`; before `MORE_DOMAINS` had those beside
+  it. Yours are kept, and the old name is understood
+- many settings have new names, by one rule: [docs/settings.md](docs/settings.md); old and new side by side: the file `old-names`. Your deployment is
+  read as it is, and its `compose.env` is written in the new names by the next `make`. The old names are understood until
+  2027.02, and `make env` says the new one
+- going back to 202612.2 after that: put your backup of `state/<domain>/` back first. 202612.2 does not know the new names
+- your own `state/<domain>/compose.local.yaml`: if it uses a variable of `compose.env`, such as `${NODE}`, give it the new name
+- ejabberd with several domains and `@HOST@` in `UPLOAD_URL`: links to files that people of the further domains sent before the
+  update stop working, since their address has lost the domain's name at its end. The files stay on the disk, new links work, and the
+  first domain is not touched. `make env` says so once
+- `PROTOCOLS` is gone: each part has its switch
+- `PUSH_SERVICE=` (empty) is `PUSH_ENABLED=no`; Openfire's `HEAP=1g` is `ENV_VARS=HEAP=1g`
+- registration has settings of its own, the same on each server: `REGISTRATION=closed|restricted|open`, `REGISTRATION_VIA="invite
+  captcha lan"`. Yours stays as it is, and `make env` says so once. A new deployment goes by invitation
+- Openfire with `POW_DIFFICULTY=0`: `CAPTCHA_ENABLED=no` now, and people come by invitation
+- no proof of work is `CAPTCHA_ENABLED=no`. `POW_DIFFICULTY=0` is read as that, `CAPTCHA_DIFFICULTY=0` is refused. The guests' own, `GUESTS_DIFFICULTY`
+  (`ANONYMOUS_POW`), is 16 hex digits at most, as registration's
+- quotas: a new deployment has none, so one person can fill the disk; `QUOTA_FILES=1G QUOTA_MESSAGES=128M` sets them. Yours keeps
+  what it has, also the 1G and 128M nobody ever typed
+- Prosody with `USER_INVITES=1`: an account invites ten people at most now, before there was no limit. Your own invitations,
+  `./invite.sh`, have none
+- guests have a switch, `GUESTS_ENABLED`. With `ROOMS=mux` they stay on in your deployment; a new one starts without them
+- Prosody: what people get from the rooms they follow (below) counts in their messages; past their limit, where there is one, the oldest go first,
+  of whatever chat. `./quota.sh <domain> set ann messages 1G` gives one more room
+- Prosody and a pooler before your database (PgBouncer): `pool_mode = session`
+- MUX, Telegram or mail on: a deleted account's name is freed by `./free-name.sh <domain> <name>` alone. `ejabberdctl
+  remove_tombstone`, its call in the admin API, `prosodyctl shell tombstones free` and `openfirectl free` refuse then: does a script of yours use one?
+- before you free the first name with Telegram or MUX on: their images from this release, tackygram 0.7-rc3 and MUX 0.4-rc3. An update
+  keeps the images you have, and with an older one the name stays shut. `make env DOMAIN=<domain> IP=<address>
+  TACKYGRAM_IMAGE=... MUX_IMAGE=...` and `make up`, with the names in [docs/update-backup.md](docs/update-backup.md#images)
+- deltagram 0.0.6 from an image of your own: `make env` stops until you say `MAIL_ADMIN=<account>`, who gets the domain's postmaster mail,
+  and while strangers may make an account (as on ejabberd before) until you close that or say `MAIL_FOR_EVERYBODY=yes`. It takes the store and the keys over ([docs/deltagram.md](docs/deltagram.md#from-006)).
+  `WITH_DELTAGRAM=no` lets the update through, with mail off and everything kept
+- Prosody, Openfire: did you give a deleted account's name to somebody else? See [docs/accounts.md](docs/accounts.md#deleted-accounts)
+
+### Security
+
+- Openfire: update; several faults are closed, details when its authors have answered
+- ejabberd: update; names in the contact list
+
+### What you must know
+
+- a new deployment has the web client. It waits for a DNS record, certificates and a few lines in your TLS proxy, and nothing else
+  suffers until then ([docs/web.md](docs/web.md)). Yours keeps what it has: an update turns nothing on
+- a new password signs every other device of the account out, with its token and its push. On ejabberd and Openfire a device
+  that was online stayed so before: a lost phone was not out until it connected anew
+- the licence is the MPL 2.0 from this release on; 202612.1 and 202612.2 stay under the MIT License. The patches keep the
+  licence of the server they change, and `openfire/modules/privilege` the GPL-3.0 (README, "Licence")
+- Prosody: messages that waited for somebody go to the first device that signs in. A second program that never reads the archive does not get
+  them; they are in the archive
+- `./invite.sh` prints two lines where the web client is on, the second for an account made in the browser: a script takes the first
+- Openfire: a closed phone rings for the rooms its account follows, no longer for those bookmarked to be entered by
+  themselves; at the first start the bookmarked ones a phone was in are followed
+- Openfire: XEP-0136, the archive's old protocol, is gone. Clients read the archive by XEP-0313, as before
+- Prosody: `prosodyctl register` and `unregister` go by the running server now, as `adduser` and `deluser` do, so that a deleted name stays
+  shut. With Prosody stopped, or with a configuration of your own without `admin_shell`, they make and delete nothing, and end with an error
+- Prosody: `prosodyctl adduser` and `register` took a deleted name; it is refused until you free it
+  (`./free-name.sh`). The same is done then for an account deleted under 202612.2. A name given away so before is no longer called gone
+
+### New
+
+- `./invite.sh` prints a second link with the web client on, by a web client from 1.5.0-beta1 on
+- `make setup`: a new deployment by one command, its administrator (`ADMIN_USERNAME`, `ADMIN_PASSWORD`) included; once.
+  `make env` and `make up` are as they were
+- `make setup IMPORT=...`: the people, history, rooms and files of an ejabberd or a Prosody you have, or of several, come along,
+  once, into a new deployment on ejabberd. Rooms keep their addresses. `IMPORT_DRY_RUN=yes` looks first (docs/migrate.md)
+- `quota.sh`: `files` in place of `uploads`, and `reset ann` for both limits. The word `uploads`, and the member `uploads` in the
+  JSON, stay until 2027.02
+- **mail and Delta Chat, `WITH_DELTAGRAM=yes`**, off by default. Every account is a mail address with a mailbox (IMAP,
+  POP3, sending), signed in to with the XMPP password, and chats with Delta Chat users. This host is then the mail server of the
+  domain: port 25 open both ways, a certificate from a public CA, DNS records. `WEBMAIL_ENABLED=yes` adds web mail. A pre-release,
+  deltagram 0.1-rc3. In a cluster it runs on one host, as `mail.<domain>`. [docs/deltagram.md](docs/deltagram.md) says what
+  must be there before
+- from deltagram 0.0.6: `make env ... MAIL_ADMIN=<account>` takes the deployment over with its store and keys. A `SMARTHOST`
+  becomes `MAIL_SMARTHOST`. Mails still in the old queue are counted, never dropped unasked
+- `make check` looks at the reverse name of your address, at the mail ports' certificate, and at whether the mail server sees who
+  connects to it, and whether mail can leave
+- `UPLOAD_STORE=s3`: the files people send go to an S3 store, RustFS beside the server or one of yours. Quotas, deleting and
+  links stay as they are, on all three servers and in a cluster (with a store of yours). One way; files from before stay on the
+  disk until `make uploads-to-s3` ([docs/uploads.md](docs/uploads.md#in-an-s3-store))
+- with Nextcloud `QUOTA_FILES` and `quota.sh ... files` are one limit for the files there and those sent in chats
+- `WITH_NEXTCLOUD=yes`, **experimental**: files for everybody with an account at `cloud.<domain>`, signed in with the XMPP address and
+  password ([docs/nextcloud.md](docs/nextcloud.md)). They lie in RustFS, an S3 store that comes with it, or in an S3 of yours
+  ([docs/store.md](docs/store.md)). RustFS can repair nothing: your backup is the only protection
+- **telephone calls:** `WITH_SIP=yes`. People call ordinary numbers from their XMPP app and are called on their own, through a
+  telephone company or a PBX of yours, by FreeSWITCH. Nobody may call until you say who, where to and for how long.
+  **Emergency numbers do not work.** New, and not tried with a real company yet: [docs/sip.md](docs/sip.md)
+- one sign-on for chat, mail and files, on all three servers: `AUTHENTICATION=keycloak`, a Keycloak that comes with the
+  deployment and may read your LDAP or Active Directory, or `AUTHENTICATION=oidc`, the provider your company has. An account
+  is made at the first sign-in and shut when its person leaves. Meanwhile nobody registers, invites or changes a password in
+  an app. Off by default; the page says what was seen working and what was not ([docs/sso.md](docs/sso.md))
+- `ENV_VARS`: variables for the server's own process
+- Apple's key for pushes is given by its path, `PUSH_APNS_KEY`, and what goes with it is kept: no more at every `make env`
+- registration from your own network without a proof (`lan`), closed, and open to everybody with `FEDERATION=no`
+- who uses an administrator's invitation up registers at once: one account an address in ten minutes holds for everybody else
+- `CAPTCHA_ENABLED=no`: no proof of work for registration or rooms
+- Telegram: `WITH_TACKYGRAM=yes` alone is enough; without an API id of your own it uses ours. A large server should have its own.
+  One you gave stays
+- `make check` asks the server who may register
+- web client: its page is told to propose your own domains (`/site.json`); a web client from 1.5.0 on reads it
+- a client in a browser can sign in by its device's token, as an app does, and need not keep the password
+  (SASL2 and FAST on the WebSocket, over TLS alone)
+- Prosody: its own rooms can be followed as ejabberd's (MUC/Sub), by `mod_muc_sub`: our apps are rung for them while the app is
+  closed ([docs/rooms.md](docs/rooms.md#following-a-room))
+- Prosody: in a new deployment everybody may invite new people, ten each, as on ejabberd (`INVITES_ENABLED`); one there is already
+  keeps what it has
+- Openfire: its own rooms can be followed as ejabberd's (MUC/Sub), by our plugin: our apps are rung for them with the app
+  closed. What they get so counts in the account's messages ([docs/rooms.md](docs/rooms.md#following-a-room))
+
+### Changed
+
+- ejabberd and Prosody take 50 kB a second from a client, before 3 and 10: others know a new device after a second or two, before after five or more, and on ejabberd a profile picture of 100 kB took 38 seconds, now it is there at once
+- Prosody: a file is taken in larger pieces: 100 MiB in about 5 s, before 35
+
+### Gone
+
+- `LEGACY_MX`, which passed the Delta Chat gateway's other mail on to another server: every account has a mailbox now
+
+### Fixed
+
+- `ROOMS=mux` with `DOMAINS` on ejabberd: a share of what people did in one domain's rooms went to another domain's MUX, and
+  they got errors or no answer, now and then. Each gets its own alone now. With one domain nothing was wrong
+- ejabberd, cluster: the push for a subscription request was lost when it came while the account's node was starting; and
+  the log had a hundred lines for each question to such a node
+- Prosody: a deleted account's rights in rooms and the pushes to its phones go with it.
+  Before, whoever was given the name had the rights and the files
+- Prosody, Openfire: a deleted account's files stay. Until its name is freed you can delete them by it: `./quota.sh <domain> files ann 0 --delete`.
+  Then they are nobody's: `files --nobody 365 --delete` ([docs/accounts.md](docs/accounts.md#a-deleted-accounts-files))
+- `./free-name.sh <domain> <name>` frees a deleted account's name on all three servers, and first ends its Telegram link, its rights in
+  MUX's rooms and the rest ([docs/accounts.md](docs/accounts.md#deleted-accounts)). With Telegram it needs tackygram 0.7-rc3, with MUX 0.4-rc3
+- a push shows the name from your own contact list, and else the address
+- Prosody: a new password also ends the pushes of the account's other devices, as it ends their sessions, and a login with the
+  old one that is still under way
+- Prosody: a stranger who tried to register took the turn of everybody behind the same address
+- Prosody, Openfire: Dino could not register behind the proof of work, for it answers on another stream
+- Prosody: a message to somebody signed out was kept twice, in the archive and as an offline message, and for apps that read
+  the archive first, as ours do, the second copy stayed for ever. It counted in the 128 MiB, and the archive was trimmed for
+  it, in the worst case to nothing. Now it is kept once; the copies there are go by themselves after the update, each only if
+  the archive has the message; and history goes only when the archive itself is past the limit
+- `make certs-selfsigned`: an app can be told to trust the certificate, by `state/<domain>/ca.pem`; it was its own CA before,
+  which some refuse
+- ejabberd: an app that signed in twice within a second after an update, or lost its line just then, got no pins, drafts and
+  read marks from the other devices for ten minutes or more; and the first one of a new version got the latest of them only
+  at its next sign-in
+- Openfire: a device of an app's new version got no pins, drafts and read marks live when another of that version, or itself
+  on a line just lost, was being asked what it can do
+- Openfire: a room's archive says who wrote each line, to those who may see it, so that our apps can open an encrypted one
+  whose writer has left
+- Openfire: the history that a room hiding addresses sends to who joins has the form of its other messages
+- ejabberd: with PostgreSQL away for a moment, a right password or device's token was refused as wrong, so that apps asked for
+  another or forgot it, and the address was on its way to being shut out. They are told to try again later
+- ejabberd in a cluster: a message to somebody whose node was killed at that moment could be lost, though its writer was told
+  that the server has it. The writer's node keeps it now until it is dealt with, and gives it again; it may then come twice.
+  Still lost: what was on its way between two people on the node that is killed
+- ejabberd in a cluster: a node that was stopped in order could lose what its people were being sent at that moment. It ends their
+  connections first now, and only then its own parts
+- ejabberd: a stop has 60 seconds; Prosody and Openfire have 30. Under load it can take longer than the 10 it had, and the
+  server was then killed in the middle of it
+- ejabberd in a cluster: when the connection between two nodes broke and was back at once, a node could forget its own domain
+  and rooms: nobody could sign in there, and it stayed so until it was restarted
+- ejabberd in a cluster: nodes that had lost each other served apart, and `make status`, `make check` and the container's
+  health called them well. They say so now, as does a node without a route to its own domain
+- ejabberd in a cluster: people on one node could for two hours send nothing of their bookmarks and avatars to contacts on
+  another who use a new version of an app
+- Prosody: Conversations shows the first message of a new account, sent while the app was off
+- Openfire: `openfirectl register` in the first seconds of a start said yes to an account that was nowhere afterwards. It says now
+  that Openfire is still starting; so do `password`, `unregister`, `users` and `api`
+- Openfire: what a deleted account left goes with it
 
 ## 202612.2 — 2026-12-25
 

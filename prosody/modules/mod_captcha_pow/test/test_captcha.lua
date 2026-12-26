@@ -1,4 +1,5 @@
--- mod_captcha_pow, mod_register_pow and mod_muc_captcha against Prosody's own
+-- Copyright (c) 2026 Another Foundation MTÜ. SPDX-License-Identifier: MPL-2.0
+-- mod_captcha_pow, mod_registration and mod_muc_captcha against Prosody's own
 -- util libraries, the server around them a stub: who is asked, what is taken
 -- for an answer, what a flood can hold, whose turn it is, who keeps a pass.
 -- No network (tests/captcha.sh has it all live, on Prosody and on ejabberd).
@@ -27,6 +28,7 @@ local time = require "prosody.util.time";
 package.loaded["prosody.util.time"] = setmetatable({ monotonic = function () return clock end }, { __index = time });
 local st = require "prosody.util.stanza";
 local jid = require "prosody.util.jid";
+local set = require "prosody.util.set";
 local base64 = require "prosody.util.encodings".base64;
 local hashes = require "prosody.util.hashes";
 
@@ -57,11 +59,13 @@ local function new_module(host, name)
 		return v;
 	end
 	module.get_option_integer, module.get_option_boolean, module.get_option_period, module.get_option_string = option, option, option, option;
+	module.get_option = option;
+	function module:get_option_set(key, default) return set.new(option(nil, key, default)) end
 	function module:log(level, ...) if level == "error" then print("LOG", string.format(...)) end end
 	local function hook(where, event, f, priority)
 		local list = hooks[where][event] or {};
 		hooks[where][event] = list;
-		list[#list + 1] = { f = f, priority = priority or 0, n = #list };
+		list[#list + 1] = { f = f, priority = priority or 0, n = #list, of = name };
 		table.sort(list, function (a, b) return a.priority > b.priority or a.priority == b.priority and a.n < b.n end);
 	end
 	function module:hook(event, f, priority) hook(host, event, f, priority) end
@@ -188,8 +192,10 @@ eq("a fault where one ends stops nothing", #captcha.module.save().open, 0);
 ---------------------------------------------------------------------------
 -- Registration
 ---------------------------------------------------------------------------
-options[HOST].register_pow_invites = 2;
-loaded(HOST, "register_pow");
+options[HOST].registration_invites_max = 2;
+options[HOST].allow_user_invites = true;
+options[HOST].registration_via = { "invite", "captcha" };
+loaded(HOST, "registration");
 -- mod_invites_register and mod_register_ibr of Prosody 13.0.9, as much as matters
 local taken, reserved, made = { bob = true }, { admin = true }, nil;
 new_module(HOST, "block"):hook("user-registering", function (event)
@@ -280,7 +286,9 @@ form = form_of(s);
 eq("a wrong proof is refused", submit(s, form, "eve", (solve(HOST, label_of(form), true))), "not-allowed: The CAPTCHA verification has failed");
 eq("and used up the challenge", submit(s, form, "eve", (solve(HOST, label_of(form)))), "not-allowed: The CAPTCHA verification has failed");
 form = form_of(s);
-eq("another stream's proof is refused", submit(stream(), form, "eve", (solve(HOST, label_of(form)))), "not-allowed: The CAPTCHA verification has failed");
+eq("a wrong answer from another stream is refused", submit(stream(), form, "eve", (solve(HOST, label_of(form), true))), "not-allowed: The CAPTCHA verification has failed");
+eq("and used the challenge up for its own too", submit(s, form, "eve", (solve(HOST, label_of(form)))), "not-allowed: The CAPTCHA verification has failed");
+form = form_of(s);
 local before = form;
 form = form_of(s);
 eq("a new form takes the older one's place", submit(s, before, "eve", (solve(HOST, label_of(before)))), "not-allowed: The CAPTCHA verification has failed");
@@ -299,10 +307,29 @@ form = form_of(s);
 for _ = 1, 10 do form_of(stream("203.0.113.1")) end
 eq("others from the same address push its page out", get(captcha.value(form, "challenge")).status_code, 404);
 eq("and not its answer in the app", submit(s, form, "zoe", (solve(HOST, label_of(form)))), "result");
-s = stream();
+-- Dino takes the form on one stream, closes it, and answers on another
+s = stream("203.0.113.2");
 form = form_of(s);
 fire("global", "c2s-closed", { session = s });
-eq("a stream's end takes its challenge", get(captcha.value(form, "challenge")).status_code, 404);
+eq("a stream's end leaves its challenge and the page", get(captcha.value(form, "challenge")).status_code, 200);
+eq("answered on another stream, from another address, it registers", submit(stream("203.0.113.3"), form, "dino", (solve(HOST, label_of(form)))), "result");
+eq("once: a third stream is refused", submit(stream(), form, "dino2", (solve(HOST, label_of(form)))), "not-allowed: The CAPTCHA verification has failed");
+s = stream();
+form = form_of(s);
+submit(stream(), form, "bob", (solve(HOST, label_of(form))));   -- a taken name
+eq("nor may the first stream use it again", submit(s, form, "dino3", (solve(HOST, label_of(form)))), "not-allowed: The CAPTCHA verification has failed");
+form = form_of(s);
+fire("global", "c2s-closed", { session = s });
+clock = clock + 121;
+eq("after two minutes it is no more", submit(stream(), form, "dino4", (solve(HOST, label_of(form)))), "not-allowed: The CAPTCHA verification has failed");
+do   -- a room's challenge
+	local mine = challenge("k");
+	eq("a room's challenge registers nobody", outcome(ask(stream(), "set", { st.stanza("x", { xmlns = "jabber:x:data", type = "submit" })
+		:tag("field", { var = "username" }):text_tag("value", "eve"):up()
+		:tag("field", { var = "challenge" }):text_tag("value", mine.id):up()
+		:tag("field", { var = "SHA-256" }):text_tag("value", (solve(mine.prefix, mine.label))):up() })), "not-allowed: The CAPTCHA verification has failed");
+	eq("and is left to whom it was given", get(mine.id).status_code, 200);
+end
 s = stream();
 local function ping() s.got = nil; fire(HOST, "stanza/iq/urn:xmpp:ping:ping", { origin = s, stanza = st.iq({ type = "get", id = "p" }):tag("ping", { xmlns = "urn:xmpp:ping" }) }); return s.got and s.got.attr.type end
 eq("a ping before the form is not ours", ping(), nil);
@@ -337,7 +364,7 @@ eq("ann's does", invited({ inviter = "ann" }, "i2"), "result");
 eq("and by the command for administrators, which names her otherwise", invited({ additional_data = { source = "ann@home.test/x" } }, "i3"), "result");
 local r, session = invited({ inviter = "ann" }, "i4");
 eq("after as many as an account may bring (two here) it is asked", r, "asked");
-eq("and with the proof it registers, by the invitation", register(session, "i4"), "result");
+eq("and with the proof it registers", register(session, "i4"), "result");
 eq("an invited account's invitation: asked", invited({ inviter = "i2" }, "i5"), "asked");
 roles.i1 = "prosody:admin";
 eq("an administrator's not, though he was invited himself", invited({ inviter = "i1" }, "i5"), "result");
@@ -350,6 +377,155 @@ eq("one used meanwhile: asked, and the proof registers", register(session, "i9")
 clock = clock + 601;
 session.validated_invite = invite;
 eq("(when it is its address's turn)", register(session, "i9"), "result");
+
+-- who uses an administrator's invitation up does not wait for the address's turn, but takes it
+local WAIT = "resource-constraint: Users are not allowed to register accounts so quickly";
+local function invited_from(address, invite, name)
+	n = n + 1;
+	invite.token = "t" .. n;
+	invites[invite.token] = invite;
+	local s = stream(address);
+	s.validated_invite = setmetatable({}, { __index = invite, __newindex = function (_, k, v) invite[k] = v end });
+	return outcome(ask(s, "set", { st.stanza("username"):text(name), st.stanza("password"):text("x") }));
+end
+accounts.ann2 = true;
+eq("two invited from one address, one right after the other", invited_from("198.51.100.7", {}, "j1") .. " " .. invited_from("198.51.100.7", {}, "j2"), "result result");
+eq("who comes after them without one has to wait", register(stream("198.51.100.7"), "j3"), WAIT);
+clock = clock + 599;
+eq("an invited one does not", invited_from("198.51.100.7", {}, "j4"), "result");
+clock = clock + 2;
+eq("the ten minutes begin with the last account, the invited one's too", register(stream("198.51.100.7"), "j5"), WAIT);
+eq("nor after one without an invitation", register(stream("198.51.100.8"), "j6") .. " " .. invited_from("198.51.100.8", {}, "j7"), "result result");
+eq("an account's invitation waits like none", invited_from("198.51.100.8", { inviter = "ann2" }, "j8"), WAIT);
+roles.ann2 = "prosody:admin";
+eq("an administrator's does not", invited_from("198.51.100.8", { inviter = "ann2" }, "k1"), "result");
+eq("nor by the command that names him otherwise", invited_from("198.51.100.8", { additional_data = { source = "ann2@home.test/x" } }, "k2"), "result");
+roles.ann2 = nil;
+eq("who is an administrator no more spares nobody", invited_from("198.51.100.8", { inviter = "ann2" }, "k3"), WAIT);
+eq("an account's invitation where nobody has to wait", invited_from("198.51.100.9", { inviter = "ann2" }, "k4"), "result");
+eq("takes the turn: a second one of his has to wait", invited_from("198.51.100.9", { inviter = "ann2" }, "k5"), WAIT);
+eq("an administrator's, before the time is over", invited_from("198.51.100.9", {}, "k5"), "result");
+eq("an invitation for many spares nobody the wait", invited_from("198.51.100.8", { reusable = true }, "j8"), WAIT);
+eq("an invited one who fails", invited_from("198.51.100.8", {}, "bob"), "conflict");
+eq("frees nobody else", register(stream("198.51.100.8"), "j9"), WAIT);
+eq("the proof on a stream whose invitation is used is no invitation", (function ()
+	local s = stream("198.51.100.8");
+	s.validated_invite = { token = "t1", used = true };
+	return register(s, "j9");
+end)(), WAIT);
+clock = clock + 601;
+eq("an account's invitation, once the time is over", invited_from("198.51.100.9", { inviter = "ann2" }, "k6"), "result");
+clock = clock + 601;
+
+-- the other ways, each a new start of the module
+local function again(opts)
+	for _, list in pairs { hooks[HOST], hooks.global } do
+		for event, l in pairs(list) do
+			local kept = {};
+			for _, h in ipairs(l) do if h.of ~= "registration" then kept[#kept + 1] = h end end
+			list[event] = kept;
+		end
+	end
+	for _, k in ipairs { "registration_open", "registration_via", "registration_lan", "registration_not_lan", "registration_own_networks" } do options[HOST][k] = opts[k] end
+	prosody.hosts[HOST].modules.registration = nil;
+	loaded(HOST, "registration");
+end
+local function asked(address, more)
+	local session = stream(address);
+	for k, v in pairs(more or {}) do session[k] = v end
+	local got = ask(session, "get");
+	if got.attr.type == "error" then return outcome(got), session end
+	return got:get_child("query", "jabber:iq:register"):get_child("x", "jabber:x:data") and "proof" or "plain", session;
+end
+local function plain(session, name) return outcome(ask(session, "set", { st.stanza("username"):text(name), st.stanza("password"):text("x") })) end
+local function announced()
+	local features = st.stanza("features"):tag("register", { xmlns = "http://jabber.org/features/iq-register" }):up()
+		:tag("register", { xmlns = "urn:xmpp:ibr-token:0" }):up():tag("sm");
+	features:reset();
+	fire(HOST, "stream-features", { origin = stream(), features = features });
+	local names = {};
+	for _, tag in ipairs(features.tags) do names[#names + 1] = tag.attr.xmlns or tag.name end
+	return table.concat(names, " ");
+end
+local function preauth()
+	local session = stream();
+	fire(HOST, "stanza/iq/urn:xmpp:pars:0:preauth", { origin = session, stanza = st.iq({ type = "set", id = "p" }):tag("preauth", { xmlns = "urn:xmpp:pars:0", token = "t1" }) });
+	return session.got and outcome(session.got);
+end
+local both = "http://jabber.org/features/iq-register urn:xmpp:ibr-token:0 sm";
+local INVITED = "not-allowed: Registration on this server is by invitation only";
+
+again { registration_via = { "invite" } };
+local got, session = asked();
+eq("by invitation only: nobody else gets a form", got, INVITED);
+eq("nor an account", plain(session, "x1"), INVITED);
+eq("both features are announced (Conversations wants the first)", announced(), both);
+eq("the server's invitation registers", (invited({}, "x1")), "result");
+eq("an invited account's too, for there is no proof to ask", (invited({ inviter = "x1" }, "x2")), "result");
+eq("and its second", (invited({ inviter = "x1" }, "x3")), "result");
+invites.t = { inviter = "x1", token = "t" };
+eq("not its third (two an account here)", (asked(nil, { validated_invite = invites.t })), INVITED);
+options[HOST].allow_user_invites = false;
+again { registration_via = { "invite" } };
+invites.u, invites.s, invites.a = { inviter = "x3", token = "u" }, { token = "s" }, { inviter = "i1", token = "a" };
+eq("INVITES_ENABLED=0: somebody's from before does not count", (asked(nil, { validated_invite = invites.u })), INVITED);
+eq("the server's does, and an administrator's", (asked(nil, { validated_invite = invites.s })) .. " " .. (asked(nil, { validated_invite = invites.a })), "plain plain");
+options[HOST].allow_user_invites = true;
+
+again { registration_via = { "captcha" } };
+eq("by the proof alone: everybody is asked", (asked()), "proof");
+eq("an invitation spares nothing", (asked(nil, { validated_invite = { token = "t" } })), "proof");
+eq("nor is it announced", announced(), "http://jabber.org/features/iq-register sm");
+eq("nor taken", preauth(), "not-allowed: Invitations make no accounts on this server");
+
+local invites_register = prosody.hosts[HOST].modules.invites_register;
+prosody.hosts[HOST].modules.invites_register = nil;
+again { registration_via = {} };
+eq("closed: the module that makes accounts of invitations is not loaded", prosody.hosts[HOST].modules.invites_register, nil);
+prosody.hosts[HOST].modules.invites_register = invites_register;
+got, session = asked();
+eq("closed: nobody", got .. " / " .. plain(session, "x4"), "not-allowed: Registration is closed on this server / not-allowed: Registration is closed on this server");
+eq("nothing is announced", announced(), "sm");
+eq("no invitation is taken", preauth(), "not-allowed: Invitations make no accounts on this server");
+eq("nor one that is on the stream", (asked(nil, { validated_invite = { token = "t" } })), "not-allowed: Registration is closed on this server");
+
+again { registration_open = true, registration_via = { "invite" } };
+got, session = asked("192.0.2.200");
+eq("open: a name and a password", got .. " " .. plain(session, "x5"), "plain result");
+eq("and another from the same address at once", plain(stream("192.0.2.200"), "x6"), "result");
+eq("a reserved name is refused all the same", plain(stream("192.0.2.200"), "admin"), "conflict");
+eq("both features", announced(), both);
+
+-- the operator's own network, and the addresses that only look like it
+local LAN = { registration_via = { "invite", "lan" }, registration_lan = { "192.168.0.0/16", "10.0.0.0/8", "fd00::/8" },
+	registration_not_lan = { "192.168.1.1", "192.168.1.5", "fd00:1::1" }, registration_own_networks = { "10.89.0.0/24", "fd00:89::/64" } };
+local BOTH = "not-allowed: Registration on this server is by invitation, or from its own network";
+again(LAN);
+got, session = asked("192.168.1.20");
+eq("from the LAN a name and a password", got .. " " .. plain(session, "x7"), "plain result");
+eq("one an address there too", plain(stream("192.168.1.20"), "x8"), "resource-constraint: Users are not allowed to register accounts so quickly");
+for address, what in pairs { ["::ffff:192.168.1.21"] = "an IPv4 address written as IPv6 is that address", ["fd00:7::9"] = "IPv6 from the LAN",
+	["10.1.2.3"] = "another of its networks" } do eq(what, (asked(address)), "plain") end
+for address, what in pairs { ["203.0.113.5"] = "from outside", ["2001:db8::5"] = "from outside over IPv6", ["10.89.0.1"] = "the engine's side of the container's own network",
+	["::ffff:10.89.0.7"] = "the same written as IPv6", ["fd00:89::1"] = "the engine's IPv6 side", ["127.0.0.1"] = "the loopback", ["::1"] = "the loopback over IPv6",
+	["169.254.3.4"] = "a link-local address", ["fe80::1"] = "a link-local IPv6 address", ["192.168.1.1"] = "the router", ["192.168.1.5"] = "the host",
+	["fd00:1::1"] = "the router's IPv6 address", ["no address"] = "an address nobody can read" } do eq("not " .. what, (asked(address)), BOTH) end
+eq("not over the WebSocket", (asked("192.168.1.22", { websocket_request = {} })), BOTH);
+eq("nor over BOSH", (asked("192.168.1.22", { bosh_version = "1.6" })), BOTH);
+session = stream(); session.ip = nil;
+eq("nor without an address at all", outcome(ask(session, "get")), BOTH);
+LAN.registration_own_networks = nil;
+again(LAN);
+eq("without the container's networks nobody counts", (asked("192.168.1.23")), "not-allowed: Registration on this server is by invitation only");
+LAN.registration_own_networks = { "0.0.0.0/0", "::/0" };
+again(LAN);
+eq("nor where they could not be read", (asked("192.168.1.23")) .. (asked("fd00:7::9")), BOTH .. BOTH);
+LAN.registration_own_networks = {};
+again(LAN);
+eq("nor where there is nothing of them", (asked("192.168.1.23")), "not-allowed: Registration on this server is by invitation only");
+LAN.registration_own_networks, LAN.registration_via = { "10.89.0.0/24" }, { "captcha", "lan" };
+again(LAN);
+eq("beside the proof the LAN spares it, and others are asked", (asked("192.168.1.24")) .. " " .. (asked("203.0.113.6")), "plain proof");
 
 ---------------------------------------------------------------------------
 -- Rooms

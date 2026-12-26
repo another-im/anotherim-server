@@ -9,6 +9,9 @@
 %%% vCard and private storage in the kept part, usage by part, the
 %%% commands and the timer. The archive's tests are the suites' own
 %%% (mam/0, mam_down/0): MAM on SQL in mod_account_quota_sql_tests.
+%%%
+%%% Copyright (c) 2026 Another Foundation MTÜ
+%%% SPDX-License-Identifier: MPL-2.0
 
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("xmpp/include/xmpp.hrl").
@@ -308,7 +311,7 @@ others() ->
     ?assertEqual(ok, ?M:pubsub_delete_node(?HOST, <<"pubsub.", ?HOST/binary>>, <<"n">>, 1)),
     %% the module's options and the rest of gen_mod
     ?assertEqual([{mod_pubsub, soft}, {mod_mam, soft}, {mod_http_upload, soft}], ?M:depends(?HOST, #{})),
-    ?assertMatch(#{desc := _, opts := [_, _, _, _, _, _]}, ?M:mod_doc()).
+    ?assertMatch(#{desc := _, opts := [_, _, _, _, _, _, _, _]}, ?M:mod_doc()).
 
 no_pubsub() ->
     S = <<"nopubsub.example">>,

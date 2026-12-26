@@ -24,6 +24,9 @@ on_exit rig_cleanup
 trap 'echo "stopped by a failing command at line $LINENO"' ERR
 export IMAGE1=$OLD_IMAGE IMAGE2=$OLD_IMAGE IMAGE3=$OLD_IMAGE
 rig_env
+# what 202612.2 reads under its own names (until 2027.02): on a deployment its own tree wrote them for it, and the newer image goes
+# by the new names beside them
+printf 'EJABBERD_MACRO_%s\n' POW_DIFFICULTY=1 REGISTRATION_TIMEOUT=infinity ANONYMOUS_POW=auto >>"$state/settings.env"
 rig_up
 version() { on "$1" status 2>/dev/null | sed -n 's/^ejabberd \([^ ]*\) is running.*/\1/p'; }
 versions() { echo "$(version 1) $(version 2) $(version 3)"; }
@@ -120,7 +123,10 @@ people_end
 
 echo "the newer cluster"
 new=$(version 1)
-check "three nodes on $new ($(versions))" eval '[ "$new" != "$old" ] && [ "$(versions)" = "$new $new $new" ]'
+# (two releases of ours can have one version of ejabberd: the image says which this is)
+images=$(for n in 1 2 3; do "$ENGINE" inspect -f '{{.Image}}' "$(box $n)"; done | sort -u)
+check "three nodes on $new ($(versions)), of the newer image" eval '[ "$(versions)" = "$new $new $new" ] &&
+    [ "$images" = "$("$ENGINE" image inspect -f "{{.Id}}" "$IMAGE")" ] && [ "$images" != "$("$ENGINE" image inspect -f "{{.Id}}" "$OLD_IMAGE")" ]'
 out=$(x tokenlogin ejabberd3 5223 "ann@$DOMAIN" "$tok" phone 2>&1 || true)
 check "ann's token of before logs in ($out)" has "token login: accepted"
 check "ann's clients, remembered before, are listed ($clients_old before, $(clients 2) now)" eval '[ "$clients_old" -gt 0 ] && [ "$(clients 2)" -ge "$clients_old" ]'

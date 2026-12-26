@@ -20,6 +20,9 @@
 %%%
 %%% The queries are written per database here (the length function), so
 %%% they are sent as text, their values quoted by ejabberd_sql.
+%%%
+%%% Copyright (c) 2026 Another Foundation MTÜ
+%%% SPDX-License-Identifier: MPL-2.0
 -module(mod_account_quota_sql).
 
 -export([available/1, mam_bytes/2, mam_page/3, trim/4]).

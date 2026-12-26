@@ -22,7 +22,8 @@ is another. The tables here are made from it and show twelve digits of the sum.
 <!-- end -->
 
 The libraries ejabberd is built from are the ones its own `rebar.lock` names;
-that file is in the source archive, and `rebar3` checks them.
+that file is in the source archive, and `rebar3` checks them. One of
+them, `xmpp`, has a patch of ours ([below](#ejabberd)).
 
 **Prosody** (`SERVER=prosody`), its own Debian package from [prosody.im](https://prosody.im), and
 files of the [community modules](https://modules.prosody.im)
@@ -69,12 +70,29 @@ their source; their `.jar` as released is for an image without patches alone
 | what | from | pin | licence | where the pin is |
 |---|---|---|---|---|
 | [PostgreSQL](https://hub.docker.com/_/postgres) 17.12, unchanged | `docker.io/library/postgres` | `sha256:97fb53376be3` | PostgreSQL License | [Makefile](../Makefile) `POSTGRES_IMAGE` |
-| [ntfy](https://github.com/binwiederhier/ntfy) 2.39.0, the UnifiedPush server of `NTFY=1`, unchanged | `docker.io/binwiederhier/ntfy` | `sha256:0d9454429e6a` | Apache-2.0 or GPL-2.0 | [components/ntfy/component](../components/ntfy/component) `image_default` |
+| [ntfy](https://github.com/binwiederhier/ntfy) 2.39.0, the UnifiedPush server of `WITH_NTFY=yes`, unchanged | `docker.io/binwiederhier/ntfy` | `sha256:0d9454429e6a` | Apache-2.0 or GPL-2.0 | [components/ntfy/component](../components/ntfy/component) `image_default` |
 | [eturnal](https://github.com/processone/eturnal) 1.12.3, the TURN server with Prosody and Openfire, unchanged (ejabberd has its own) | `ghcr.io/processone/eturnal` | `sha256:88258657ba5e` | Apache-2.0 | [Makefile](../Makefile) `TURN_IMAGE` |
+| [RustFS](https://hub.docker.com/r/rustfs/rustfs) 1.1.0, the S3 store of the parts that keep files, unchanged | `docker.io/rustfs/rustfs` | `sha256:2b7ab5b97481` | Apache-2.0 | [Makefile](../Makefile) `RUSTFS_IMAGE` |
 | [fpush](https://github.com/monal-im/fpush), Monal's push service, for `PUSH_SERVICE=fpush` alone: built from its source, unchanged, by `make fpush-image`; the crates it uses are its own `Cargo.lock`'s | `https://github.com/monal-im/fpush` | `9c69814d60d22eb4c7fe6ce97f409b40ae1e61fc` | MIT | [components/fpush/Dockerfile](../components/fpush/Dockerfile) `FPUSH_COMMIT` |
 | [Rust](https://hub.docker.com/_/rust) image, which builds it and is not in it | `docker.io/library/rust` | `sha256:618466f4caae` | MIT or Apache-2.0 | [components/fpush/Dockerfile](../components/fpush/Dockerfile) `rust@` |
 | [Debian](https://hub.docker.com/_/debian) image, trixie, under fpush | `docker.io/library/debian` | `sha256:110eb7328fd5` | each package its own | [components/fpush/Dockerfile](../components/fpush/Dockerfile) `debian@` |
 | [a2](https://crates.io/crates/a2) 0.10.0, only in the build of fpush for our test, which is never published | `https://static.crates.io/crates/a2/a2-0.10.0.crate` | `sha256:f279fc8b1f1a` | MIT | [components/fpush/Dockerfile](../components/fpush/Dockerfile) `a2.crate` |
+| [Go](https://hub.docker.com/_/golang) image, which builds our own s3uploads (`UPLOAD_STORE=s3`; Go's standard library alone) and is not in it; the list of public CAs in that image is its Debian's | `docker.io/library/golang` | `sha256:9e90ede802d8` | BSD-3-Clause; the CAs MPL-2.0 | [components/s3uploads/Dockerfile](../components/s3uploads/Dockerfile) `golang:` |
+| [Keycloak](https://www.keycloak.org) 26.8.4, with `AUTHENTICATION=keycloak` alone, unchanged | `quay.io/keycloak/keycloak` | `sha256:d6fa62cdbf02` | Apache-2.0 | [components/sso/compose.keycloak.yaml](../components/sso/compose.keycloak.yaml) `keycloak:` |
+| [Go](https://hub.docker.com/_/golang) image, 1.27: it builds one sign-on's connector, and is not in its image | `docker.io/library/golang` | `sha256:9e90ede802d8` | BSD-3-Clause | [components/sso/connector/Dockerfile](../components/sso/connector/Dockerfile) `golang:` |
+| the connector's Go libraries: [go-oidc](https://github.com/coreos/go-oidc) and [go-jose](https://github.com/go-jose/go-jose) (Apache-2.0), [oauth2](https://pkg.go.dev/golang.org/x/oauth2) and golang.org/x/crypto (BSD-3-Clause), [go-ldap](https://github.com/go-ldap/ldap) with asn1-ber and go-ntlmssp (MIT), [uuid](https://github.com/google/uuid) (BSD-3-Clause) | `proxy.golang.org` | versions and sums in go.sum | as named | [components/sso/connector/go.mod](../components/sso/connector/go.mod) |
+| [FreeSWITCH](https://github.com/signalwire/freeswitch) 1.11.5, for `WITH_SIP=yes` alone: built from its source, unchanged, by `make sip-image`, with six of its modules | `https://github.com/signalwire/freeswitch` | `4bd5e8085484b876ef69813d75bc73bbebf660cb` | MPL-1.1 | [components/sip/Dockerfile](../components/sip/Dockerfile) |
+| [sofia-sip](https://github.com/freeswitch/sofia-sip) 1.13.20, its SIP library, unchanged | `https://github.com/freeswitch/sofia-sip` | `32d723dd1877f00ac8fa119b2544a97c460593e2` | LGPL-2.1 | [components/sip/Dockerfile](../components/sip/Dockerfile) |
+| [SpanDSP](https://github.com/freeswitch/spandsp) 3.1.2, its telephone sound library, unchanged | `https://github.com/freeswitch/spandsp` | `8a1ca58291c9d8bd2f5adf1f86f1e2d56f7b3b0d` | LGPL-2.1 | [components/sip/Dockerfile](../components/sip/Dockerfile) |
+| [libstrophe](https://github.com/strophe/libstrophe) 0.14.0, the XMPP library of our `mod_jingle`, with one patch, `components/sip/patches/libstrophe-component.patch`: without it a component crashes on its first stanza (not offered yet) | `https://github.com/strophe/libstrophe` | `7c2e78937d1f8614339bfa88bdcc21bb406deadd` | MIT | [components/sip/Dockerfile](../components/sip/Dockerfile) |
+| [libphonenumber](https://github.com/google/libphonenumber)'s metadata, v9.0.46: `mod_jingle/src/countries.h` is made from it, nothing of its code is here | `https://github.com/google/libphonenumber` | `sha256:b6fc0945c4e1` of `resources/PhoneNumberMetadata.xml` | Apache-2.0 | [components/sip/mod_jingle/tools/countries.py](../components/sip/mod_jingle/tools/countries.py) |
+
+**Nextcloud** (`WITH_NEXTCLOUD=yes`), unchanged
+
+| what | from | pin | licence | where the pin is |
+|---|---|---|---|---|
+| [Nextcloud](https://hub.docker.com/_/nextcloud) 35.0.4 with Apache | `docker.io/library/nextcloud` | `sha256:5595ae2387a1` | AGPL-3.0 or later | [components/nextcloud/compose.yaml](../components/nextcloud/compose.yaml) `docker.io/library/nextcloud` |
+| [Go](https://hub.docker.com/_/golang) image, 1.27: it builds the sign-in program, and is not in our image | `docker.io/library/golang` | `sha256:9e90ede802d8` | BSD-3-Clause | [components/nextcloud/signin/Dockerfile](../components/nextcloud/signin/Dockerfile) `golang:1.27` |
 
 **Our own images.** Each is built in its own repository, from its own source.
 The versions are tags in the file named.
@@ -85,6 +103,9 @@ The versions are tags in the file named.
 | MUX, group rooms | [mux](https://dev.another.im/another-im/mux) | GPL-3.0 | [components/mux/component](../components/mux/component) `image_default` |
 | tackygram, the Telegram gateway | [tackygram](https://dev.another.im/another-im/tackygram) | GPL-3.0 | [components/tackygram/component](../components/tackygram/component) `image_default` |
 | the web client | [anotherim-js](https://dev.another.im/another-im/anotherim-js) | MPL-2.0 | [components/web/component](../components/web/component) `image_default` |
+| one sign-on's connector | here: [components/sso/connector](../components/sso/connector) | MPL-2.0 | [components/sso/component](../components/sso/component) `image_default` |
+| nextcloud-signin, which asks the XMPP server whether a password is right | this one, [components/nextcloud/signin](../components/nextcloud/signin/README.md); from deltagram | GPL-3.0 | [components/nextcloud/component](../components/nextcloud/component) `image_default` |
+| the telephone: FreeSWITCH with our `mod_jingle` | here, `components/sip/`; the module comes from our another-sip-server, commit `7809d64`, and is [rewritten](../components/sip/mod_jingle/README.md) | MPL-2.0 (the module); where each source is, says `/usr/share/doc/SOURCES` in the image | [components/sip/component](../components/sip/component) `image_default` |
 
 **Not pinned**: what `apt` installs in a build comes from Debian (for Openfire
 from Ubuntu) as it is on that day. That includes
@@ -95,8 +116,10 @@ is fixed by version, not by a sum. Images that only the tests use are named in
 
 ## What we change
 
-A patch changes a file of theirs. The aim is none: a patch goes when a release
-has the change. In the last column:
+A patch changes a file of theirs, and is under their licence, so that they can take
+it. Our own modules are under the MPL 2.0, `privilege` for Openfire under the
+GPL-3.0. The aim is no patch at all: one goes when a release has the change. In
+the last column:
 
 - **offered**: a pull request of ours is open. None of these is taken yet.
 - **not offered yet**: we have not sent it. "No ticket found" means we looked
@@ -108,7 +131,7 @@ States of 2026-12-25.
 ### ejabberd
 
 <!-- made patches ejabberd/patches/ejabberd -->
-19 patches, applied in the order of the numbers.
+30 patches, applied in the order of the numbers.
 
 | patch | what it does | why | upstream |
 |---|---|---|---|
@@ -131,6 +154,27 @@ States of 2026-12-25.
 | [`17-privilege-nodes`](../ejabberd/patches/ejabberd/17-privilege-nodes.patch) | `mod_privilege` can name the personal nodes (PEP) a gateway may use | before, it was all of them or none; more in [ejabberd.md](ejabberd.md#the-patches) | not offered yet |
 | [`18-push-final-errors`](../ejabberd/patches/ejabberd/18-push-final-errors.patch) | `mod_push` drops a device's push registration only when the push service says that the device is gone or not accepted | any error dropped it: a push service restarted at the wrong moment, and the phone stayed silent until its app was opened | not offered yet |
 | [`19-push-cache-order`](../ejabberd/patches/ejabberd/19-push-cache-order.patch) | `mod_push` clears its cached list of a person's devices after the change is in the database, not before | whoever read the list in between kept the old one for the cache's life, two hours in our image: a phone that signed in at that moment stayed silent, or one that was signed off was still pushed to | not offered yet |
+| [`20-caps-ask-again`](../ejabberd/patches/ejabberd/20-caps-ask-again.patch) | `mod_caps` asks a client for its features again when the question was lost with its connection, or answered with an error | it was asked once in ten minutes for an address, whatever became of the question: an app that signed in twice within a second after an update, or lost its line at that moment, got no pins, drafts or read marks from the other devices until it signed in ten minutes later | not offered yet |
+| [`21-caps-last-items`](../ejabberd/patches/ejabberd/21-caps-last-items.patch) | `mod_caps` tells the other modules when it has learnt the features of one of the user's own clients | the first client of a new version got no last items (pins, drafts, read marks) when it signed in: they are sent for its presence, and what it wants to have was not known yet | not offered yet |
+| [`22-sm-confirm-delivery`](../ejabberd/patches/ejabberd/22-sm-confirm-delivery.patch) | an option, `sm_confirm_delivery`: in a cluster a message for somebody on another node is kept until the session there has dealt with it, and routed again when that node dies first | the reader's row in the archive, the offline copy and the push are made in the reader's session: what waited there when its node was killed was lost, though its writer had been told that the server has it | not offered yet |
+| [`23-auth-db-failure`](../ejabberd/patches/ejabberd/23-auth-db-failure.patch) | a login that the database could not judge ends in `temporary-auth-failure`, not in `not-authorized`, and `mod_fail2ban` does not count it | with PostgreSQL away for a moment every client was told that its right password is wrong, asked the person for another, and its address was on the way to being shut out | not offered yet |
+| [`24-fast-db-failure`](../ejabberd/patches/ejabberd/24-fast-db-failure.patch) | the same for a login by a device's token (FAST) | an app told that its token is wrong throws it away | not offered yet; needs `ejabberd/patches/xmpp/01-fast-temporary-failure.patch` in the xmpp library first |
+| [`25-caps-cache-cluster`](../ejabberd/patches/ejabberd/25-caps-cache-cluster.patch) | in a cluster `mod_caps` clears what it did not know from every node's cache once it has learnt it | another node could remember for two hours that it does not know a version of an app, and people on it sent no bookmarks, avatars or moods to contacts who use that version | not offered yet |
+| [`26-roster-name`](../ejabberd/patches/ejabberd/26-roster-name.patch) | `mod_roster` keeps the name a user gave a contact | the name is the user's | not offered yet |
+| [`27-stop-ends-sessions`](../ejabberd/patches/ejabberd/27-stop-ends-sessions.patch) | when ejabberd stops, the clients' sessions are ended first and waited for, while its modules still run | the modules were gone before the sessions: what a session had still in its queue was lost, or shown to the reader and not archived, though its writer had been told that the server has it | not offered yet |
+| [`28-route-owner`](../ejabberd/patches/ejabberd/28-route-owner.patch) | in a cluster a node's routes are deleted when the node is gone, not when the others lose sight of it for a moment; and what another node deleted all the same it puts back | with the connection between two nodes broken and back at once a node could lose the routes to its own domain, rooms and components: nobody could sign in there, it asked federation for its own domain, and stayed so until it was restarted | not offered yet |
+| [`29-cluster-check`](../ejabberd/patches/ejabberd/29-cluster-check.patch) | a node notices that it serves apart from nodes it reaches, or without a route to its own domain; `ejabberdctl status` then says so and fails, and the log has it as an error | after the nodes of a cluster had lost each other for a moment each side served alone until somebody restarted one, and every health check called all of them well | not offered yet; `28-route-owner` first |
+| [`30-invite-no-wait`](../ejabberd/patches/ejabberd/30-invite-no-wait.patch) | who registers with an administrator's invitation does not wait for `registration_timeout` | two people invited to one household or one office, and behind one address, registered ten minutes apart | not offered yet |
+<!-- end -->
+
+Its library [xmpp](https://github.com/processone/xmpp), Apache-2.0, at the version `rebar.lock` names
+
+<!-- made patches ejabberd/patches/xmpp -->
+1 patch, applied in the order of the numbers.
+
+| patch | what it does | why | upstream |
+|---|---|---|---|
+| [`01-fast-temporary-failure`](../ejabberd/patches/xmpp/01-fast-temporary-failure.patch) | a login by a device's token can fail for another reason than a wrong token | `24-fast-db-failure` of ejabberd's patches gives one: the database is away | not offered yet |
 <!-- end -->
 
 **Ours, new code** (`ejabberd/modules/`):
@@ -138,6 +182,7 @@ States of 2026-12-25.
 - [mod_apush](../ejabberd/modules/mod_apush): what a phone is rung for, sealed to it
 - [mod_account_quota](../ejabberd/modules/mod_account_quota): the quotas of messages and files
 - [mod_message_bounds](../ejabberd/modules/mod_message_bounds): a limit on the size and structure of a message
+- [mod_registration](../ejabberd/modules/mod_registration): who may register in an app
 - [mod_client_access](../ejabberd/modules/mod_client_access): a person's devices, listed and ended (XEP-0494)
 - [mod_guests](../ejabberd/modules/mod_guests): what a guest without an account may do
 - [mod_tombstones](../ejabberd/modules/mod_tombstones): a deleted name is not registered again
@@ -163,15 +208,19 @@ Prosody itself is unchanged.
 
 - [mod_apush](../prosody/modules/mod_apush): what a phone is rung for, sealed to it
 - [mod_account_quota](../prosody/modules/mod_account_quota): the quotas of messages and files
+- [mod_offline_archived](../prosody/modules/mod_offline_archived): what waits for somebody signed out is kept in the archive alone, not twice
 - [mod_message_bounds](../prosody/modules/mod_message_bounds): a limit on the size and structure of a message
 - [mod_guests](../prosody/modules/mod_guests): anonymous logins for the guests of rooms
 - [mod_captcha_pow](../prosody/modules/mod_captcha_pow),
-  [mod_register_pow](../prosody/modules/mod_register_pow),
+  [mod_registration](../prosody/modules/mod_registration),
   [mod_muc_captcha](../prosody/modules/mod_muc_captcha): ejabberd's proof of work for
   registration and rooms; they use Prosody's hooks and patch nothing
+- [mod_muc_sub](../prosody/modules/mod_muc_sub): ejabberd's MUC/Sub for Prosody's rooms
+- [mod_muc_account_gone](../prosody/modules/mod_muc_account_gone): a deleted account's rights in rooms go with it
 - [mod_token_session](../prosody/modules/mod_token_session): no password change with a device's token alone
+- [mod_password_fence](../prosody/modules/mod_password_fence): a login begun before a password change ends with it
 - [mod_push_fence](../prosody/modules/mod_push_fence): closes `push.<domain>` to other servers
-- [mod_tombstones_stored](../prosody/modules/mod_tombstones_stored): a deleted name is refused at once; goes when Prosody's own module does it
+- [mod_tombstones_stored](../prosody/modules/mod_tombstones_stored): a deleted name is refused at once, by `prosodyctl adduser` too, until the operator frees it
 - [mod_proxy65_flush](../prosody/modules/mod_proxy65_flush): file transfers through `proxy65` that finish; for a fault of Prosody 13.0
 
 Also ours: the configuration, `prosody/prosody.cfg.lua`.
@@ -179,7 +228,7 @@ Also ours: the configuration, `prosody/prosody.cfg.lua`.
 ### Openfire
 
 <!-- made patches openfire/patches/openfire -->
-26 patches, applied in the order of the numbers.
+30 patches, applied in the order of the numbers.
 
 | patch | what it does | why | upstream |
 |---|---|---|---|
@@ -209,6 +258,10 @@ Also ours: the configuration, `prosody/prosody.cfg.lua`.
 | [`24-voice-request`](../openfire/patches/openfire/24-voice-request.patch) | a visitor of a moderated room asks for the right to speak and a moderator gives it, by the form of XEP-0045 | the request was refused as a bad one, and no moderator heard of it | not offered yet; no ticket found |
 | [`25-pep-node-items`](../openfire/patches/openfire/25-pep-node-items.patch) | lists the items of a personal node, by service discovery, to who may read them | a node with items was answered as one that is not there | not offered yet; no ticket found |
 | [`26-room-limit-option`](../openfire/patches/openfire/26-room-limit-option.patch) | a room's limit of people is among the choices of the owner's form, whatever it is | a room for 200 had 10 to 50 and none to choose from. A client that shows the first choice for a value it does not find, as Psi does, made it 10 when the owner changed the name alone | not offered yet; no ticket found |
+| [`27-caps-query`](../openfire/patches/openfire/27-caps-query.patch) | asks every client that announces an unknown version what it can do | while one client was being asked, or for a minute after its line was lost, another of the same version was not, and got no pins, drafts or read marks live | not offered yet yet; no ticket found |
+| [`28-history-by-configuration`](../openfire/patches/openfire/28-history-by-configuration.patch) | the history of a semi-anonymous room has the form of its other messages | a message in the history kept the form that it had when it was sent | not offered yet; no ticket found |
+| [`29-avatar-before-answer`](../openfire/patches/openfire/29-avatar-before-answer.patch) | answers who publishes an avatar once the vCard has its photo | a client that set a picture and, at the answer, a nickname read its card without the photo yet, and its own card then put the old photo back | not offered yet yet; no ticket found |
+| [`30-picture-dimensions`](../openfire/patches/openfire/30-picture-dimensions.patch) | takes the width and height of a picture from its header, and scales pictures up to 2048x2048, one at a time | a picture in a vCard was read whole to learn its width and height | not offered yet yet; no ticket found |
 <!-- end -->
 
 ### Openfire's plugins
@@ -217,7 +270,7 @@ Monitoring, the message archive. What is kept and what is not:
 [its README](../openfire/patches/monitoring/README.md).
 
 <!-- made patches openfire/patches/monitoring -->
-7 patches, applied in the order of the numbers.
+10 patches, applied in the order of the numbers.
 
 | patch | what it does | why | upstream |
 |---|---|---|---|
@@ -228,17 +281,22 @@ Monitoring, the message archive. What is kept and what is not:
 | [`05-complete`](../openfire/patches/monitoring/05-complete.patch) | answers a query for a room without an archive as complete | Gajim waited for the rest for ever ("Fetching messages...") | not offered yet; no ticket found |
 | [`06-store-hint`](../openfire/patches/monitoring/06-store-hint.patch) | keeps a message to an account here that asks for it by `<store/>`, whoever sent it | what a component under this server's domain sends is dropped before any rule unless it calls itself a gateway; MUX tells of a mention so, and it was missing in the archive. Telegram's, Delta Chat's and Matrix's gateways call themselves gateways and were kept | not offered yet; no ticket found |
 | [`07-component-chat`](../openfire/patches/monitoring/07-component-chat.patch) | keeps a chat between an account and a component's user, whether or not the component calls itself a gateway | such a message was not in the archive, and so had no stanza id a client could name; a gateway's neither, in the first seconds after it connected, before Openfire had asked who it is | not offered yet; no ticket found |
+| [`08-room-sender`](../openfire/patches/monitoring/08-room-sender.patch) | says in a room's archive who wrote each message, to those who may see it | who has left the room, or writes to it without being in it, was known by a nickname alone; an encrypted message read from the archive could not be opened | not offered yet; no ticket found |
+| [`09-xep-0313-alone`](../openfire/patches/monitoring/09-xep-0313-alone.patch) | the archive is asked by XEP-0313 alone | our apps and the clients we test read the archive by XEP-0313 | not for upstream: a choice of this image |
+| [`10-archive-of-a-freed-name`](../openfire/patches/monitoring/10-archive-of-a-freed-name.patch) | the archive of a freed name begins when the name was freed | a message of two people is one row and stays for the other when one of them is deleted; who has the name next is not to see it | not for upstream: it reads a table of our plugin |
 <!-- end -->
 
 HTTP File Upload
 
 <!-- made patches openfire/patches/httpfileupload -->
-2 patches, applied in the order of the numbers.
+4 patches, applied in the order of the numbers.
 
 | patch | what it does | why | upstream |
 |---|---|---|---|
 | [`01-local-users-only`](../openfire/patches/httpfileupload/01-local-users-only.patch) | slots for this server's accounts and its components (the gateways) alone; others get `forbidden` (`plugin.httpfileupload.localUsersOnly=true`) | as the other two servers | not offered yet; no ticket found |
 | [`02-purge-property`](../openfire/patches/httpfileupload/02-purge-property.patch) | keeps every file in the configured directory (`plugin.httpfileupload.purgeEnabled=false`) | the plugin removes the oldest files once all of them take more than the disk has left | not offered yet; no ticket found; the library's issue 14 asks for it |
+| [`03-downloads-property`](../openfire/patches/httpfileupload/03-downloads-property.patch) | gives out no file, and still answers HEAD and takes uploads (`plugin.httpfileupload.downloadsEnabled=false`) | with `UPLOAD_STORE=s3` a file here may be hollow, and the plugin would send zeros for it | not offered yet; no ticket found |
+| [`04-hollow-files`](../openfire/patches/httpfileupload/04-hollow-files.patch) | never gives out a file that is marked as one whose content is in a store | with `UPLOAD_STORE=s3` such a file is zeros here, and a restored volume or a lost setting must not make them pass for content | not offered yet; ours alone, the mark is that of `components/s3uploads` |
 <!-- end -->
 
 External Service Discovery, which tells clients the TURN server
@@ -254,7 +312,7 @@ External Service Discovery, which tells clients the TURN server
 
 **Ours, new code**:
 
-- [openfire/modules/anotherim](../openfire/modules/anotherim/README.md): push, registration, rooms behind a CAPTCHA, moderation, quotas, guests, deleted names, a limit on the size and structure of a message
+- [openfire/modules/anotherim](../openfire/modules/anotherim/README.md): push, registration, rooms behind a CAPTCHA, following a room (MUC/Sub), moderation, quotas, guests, deleted names, a limit on the size and structure of a message
 - [openfire/modules/privilege](../openfire/modules/privilege/README.md): what a gateway may do for people (XEP-0356). GPL-3.0, after tackygram's plugin
 
 Also ours: `openfire/Setup.java`, which prepares the database and the settings,

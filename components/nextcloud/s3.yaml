@@ -1,0 +1,5 @@
+# Nextcloud and a store elsewhere (S3_ENDPOINT, docs/store.md): its cron empties
+# the trash there, so it needs Nextcloud's way out too.
+services:
+  nextcloud-cron:
+    networks: [nextcloud]

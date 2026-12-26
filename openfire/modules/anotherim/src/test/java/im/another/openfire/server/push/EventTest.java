@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.push;
 
@@ -195,6 +195,8 @@ class EventTest {
     void whatASenderChoosesHasALimit() {
         String nick = "<nick xmlns='http://jabber.org/protocol/nick'>" + "я".repeat(200) + "</nick>";
         assertEquals("я".repeat(128), chat(BOB, body("x") + nick).name());
+        assertEquals("Mom (work)", Event.capped("\u200F Mom\n\u202E(wo\u200Brk)\u2069\u0085", 128));
+        assertNull(Event.capped("\u2066\t\u2028", 128));
         assertEquals("😀".repeat(128), Event.capped("😀".repeat(200), 128));
         assertNull(event(stanza(BOB, ANN, "chat", "i".repeat(129), body("x")), START).id());
         assertEquals("i".repeat(128), event(stanza(BOB, ANN, "chat", "i".repeat(128), body("x")), START).id());

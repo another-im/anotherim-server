@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.push;
 
@@ -37,6 +37,8 @@ final class Decider {
     static final int STATES = 5000;
     private static final long HOUR = 3_600_000L;
     private static final long DAY = 24 * HOUR;
+    /** Of how many rooms of an account it is remembered whether they are bookmarked. */
+    private static final int ROOMS_MAX = 1000;
     /** How long a call pushed is remembered for its end. */
     static final long CALL_LIFE = 120_000;
     /** How long a call waits for an App Server that is away. */
@@ -214,9 +216,6 @@ final class Decider {
             }
         }
         server.registered(username, resource, true);
-        if (r.apush) {
-            server.seat(username, resource);
-        }
         sealed.connected(username, resource);
         return null;
     }
@@ -294,7 +293,8 @@ final class Decider {
     }
 
     /**
-     * A room's message to a session of the account that is in the room: for its devices that have no session. That
+     * A room's message to a session of the account that is in the room: for its devices that have no session, and those of
+     * another.im's whose session sleeps and that have not come into the room again, where it is this server's. That
      * another device merely stands there silences nothing. A room that the device's app does not know does not ring it:
      * one that is no bookmark and on none of the registration's lists.
      */
@@ -303,7 +303,8 @@ final class Decider {
             return;
         }
         for (Registration r : List.copyOf(store.of(username))) {
-            if (server.device(username, r.resource) != Device.NONE) {
+            Device device = server.device(username, r.resource);
+            if (device == Device.ACTIVE || device != Device.NONE && !(r.apush && isOutside(username, r, e))) {
                 continue;
             }
             if (!r.apush) {
@@ -312,35 +313,6 @@ final class Decider {
                 }
             } else if (wants(r, e) && (r.names(e.bare()) || isKept(bookmark(username, e.bare()))) && !blocks(username, e)) {
                 consider(r, e);
-            }
-        }
-    }
-
-    /**
-     * A message in a room of this server's that devices of the account, another.im's, were in: for those the room does
-     * not write to, with no session, or with one that sleeps and has not come into the room again. The registration's
-     * own rules come first, then what is in memory, then what may ask the database.
-     */
-    void inRoom(String username, Set<String> resources, Event e) {
-        if (isEcho(username, e)) {
-            return;
-        }
-        for (Registration r : List.copyOf(store.of(username))) {
-            if (!r.apush || !resources.contains(r.resource) || !wants(r, e)) {
-                continue;
-            }
-            Device device = server.device(username, r.resource);
-            if (device == Device.ACTIVE || device != Device.NONE && presentAt(e).contains(username + "/" + r.resource)) {
-                continue;
-            }
-            Bookmark bookmark = server.letsIn(username, e.bare()) ? bookmark(username, e.bare()) : Bookmark.NONE;
-            if (bookmark == Bookmark.ENTERED) {
-                if (!blocks(username, e)) {
-                    consider(r, e);
-                }
-            } else if (bookmark != Bookmark.UNKNOWN) { // shut out, or left for good: until a device comes in again
-                server.unseat(username, e.bare());
-                return;
             }
         }
     }
@@ -360,6 +332,12 @@ final class Decider {
             || Rules.sealed(r, e, account, server, settings, now) != null;
     }
 
+    /** Whether the device is not in a room of this server's; of another's it is not known. */
+    private boolean isOutside(String username, Registration r, Event e) {
+        Set<String> in = presentAt(e);
+        return !in.isEmpty() && !in.contains(username + "/" + r.resource);
+    }
+
     private Set<String> presentAt(Event e) {
         if (spoken != e) {
             Set<String> in = server.present(e.bare());
@@ -376,7 +354,7 @@ final class Decider {
         if (m == null || m.until <= now) {
             Bookmark b = server.bookmark(username, room);
             m = new Marked(b, now + (b == Bookmark.ENTERED ? MARKED_FOR : UNMARKED_FOR));
-            rooms = rooms == null || rooms.size() >= Seats.ROOMS_MAX ? new HashMap<>() : rooms;
+            rooms = rooms == null || rooms.size() >= ROOMS_MAX ? new HashMap<>() : rooms;
             rooms.put(room, m);
             marked.put(username, rooms, now);
         }
@@ -572,14 +550,32 @@ final class Decider {
             s.putOpt("nick", Event.capped(e.nick(), Event.NAME_MAX));
             s.putOpt("name", Event.capped(server.bookmarkName(r.username, e.bare()), Event.NAME_MAX));
         } else {
-            s.putOpt("name", name(r.username, e.bare(), e.name()));
+            named(s, r.username, e.bare(), e.name());
         }
         return s.putOpt("id", e.id()).putOpt("archive_id", e.archiveId());
     }
 
-    private String name(String username, String contact, String nick) {
+    /**
+     * The name is the contact list's, or the bare address, which loses the end of a long local part but never the
+     * domain: apps show it as it is. With no name in the list, the one the sender gives themselves is `claimed`.
+     */
+    private JSONObject named(JSONObject s, String username, String contact, String nick) {
         String name = Event.capped(server.rosterName(username, contact), Event.NAME_MAX);
-        return name == null ? nick : name;
+        if (name != null) {
+            return s.put("name", name);
+        }
+        contact = Event.shown(contact);
+        int at = contact.indexOf('@');
+        if (at > 0 && contact.codePointCount(0, contact.length()) > Event.NAME_MAX) {
+            String local = contact.substring(0, at);
+            String domain = contact.substring(at + 1);
+            int keep = Math.max(0, Event.NAME_MAX - 2 - domain.codePointCount(0, domain.length()));
+            if (local.codePointCount(0, at) > keep) {
+                local = local.substring(0, local.offsetByCodePoints(0, keep));
+            }
+            contact = local + "…@" + domain;
+        }
+        return s.put("name", contact).putOpt("claimed", nick);
     }
 
     /** Holds the message: in place of what is held for the chat, at that one's time. */
@@ -807,7 +803,7 @@ final class Decider {
         }
         JSONObject s = Summary.of("call", account).put("chat", e.bare()).put("id", id == null ? "" : id)
             .put("media", e.media()).put("t", server.wall());
-        publish(r, s.putOpt("name", name(r.username, e.bare(), e.name())), true);
+        publish(r, named(s, r.username, e.bare(), e.name()), true);
     }
 
     /** The caller gave the call up, or finished it. */
@@ -852,8 +848,8 @@ final class Decider {
             if (r.apush && !r.callsOnly() && server.device(username, r.resource) != Device.ACTIVE
                 && !r.isMuted(requester, server.wall() / 1000) && busyMs(username, account, requester, r.resource) == 0
                 && !server.isAway(r.serviceDomain()) && allowed(r, false)) {
-                publish(r, Summary.of("subscribe", account).put("chat", requester)
-                    .putOpt("name", name(username, requester, nick)).putOpt("status", status), true);
+                publish(r, named(Summary.of("subscribe", account).put("chat", requester), username, requester, nick)
+                    .putOpt("status", status), true);
                 asked.put(Bounded.key(account, requester), true, now);
             }
         }
@@ -943,5 +939,12 @@ final class Decider {
     /** How many windows and held pushes there are. */
     int parked() {
         return parked.size() + sealed.size();
+    }
+
+    /** An account is gone: whoever has its name next begins without its unread messages. */
+    void forget(String user) {
+        counts.forget(user);
+        pushed.forget(user);
+        readAt.forget(user);
     }
 }

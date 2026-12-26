@@ -1,0 +1,4 @@
+# The API id and hash WITH_TACKYGRAM=1 uses when the operator gives none (docs/telegram.md). Another application: change
+# the two lines. No default at all: delete them; make env then asks for the operator's own.
+TELEGRAM_API_ID=34366650
+TELEGRAM_API_HASH=e6c6e4044aab1a6dae531b8204889699

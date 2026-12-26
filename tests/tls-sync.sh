@@ -144,13 +144,17 @@ c=$(case_dir rewrite)
 cat "$tmp/short.crt" "$tmp/short.key" > "$c/certs/server.pem"
 as_root chown -R 9000:9000 "$c/database" 2>/dev/null || true
 # a writer that rewrites the ACME file in place every half second, the key
-# last, for ten seconds: its half-written form has the certificate and no key
-"$ENGINE" run -d --rm --name "$NAME-bg" --user 0 -v "$c/database:/database:z" -v "$tmp:/w:ro,z" \
+# last, until it is told to stop: its half-written form has the certificate and
+# no key. The reader wants three seconds of quiet here, twelve times the
+# writer's pause, so that a loaded machine that holds the writer up does not
+# make it look finished
+"$ENGINE" run -d --rm --name "$NAME-bg" --user 0 -v "$c/database:/database:z" -v "$c:/stop:ro,z" -v "$tmp:/w:ro,z" \
     --entrypoint sh "$IMAGE" -c '
         f=/database/acme/live/0123456789abcdef0123456789abcdef01234567
-        for i in $(seq 20); do cat /w/longest.crt /w/inter.crt > $f; sleep 0.25; cat /w/longest.key >> $f; sleep 0.25; done' >/dev/null
+        for i in $(seq 400); do [ ! -e /stop/stop ] || break; cat /w/longest.crt /w/inter.crt > $f; sleep 0.25; cat /w/longest.key >> $f; sleep 0.25; done' >/dev/null
 sleep 0.4
-out=$(TLS_SETTLE=1 sync "$c" 2>&1); echo "$out" | sed 's/^/      /'
+out=$(TLS_SETTLE=3 sync "$c" 2>&1); echo "$out" | sed 's/^/      /'
+: > "$c/stop"
 "$ENGINE" wait "$NAME-bg" >/dev/null 2>&1 || true
 check "a file rewritten in place is not taken while it changes" \
     has "tls-sync: the certificate files keep changing; again at the next round"

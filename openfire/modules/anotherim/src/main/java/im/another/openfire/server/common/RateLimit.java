@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.common;
 
@@ -48,6 +48,29 @@ public final class RateLimit {
         }
         w.count++;
         return true;
+    }
+
+    /**
+     * Counts an event of KEY that no limit held back, and begins its window anew. WINDOW 0: no limit, nothing is kept; and
+     * nothing for a new key when there is no room.
+     */
+    public synchronized void note(String key, long windowMs, long now) {
+        if (windowMs <= 0) {
+            return;
+        }
+        Window w = windows.get(key);
+        if (w == null || w.ends - now <= 0) {
+            if (w == null && windows.size() >= capacity) {
+                prune(now);
+                if (windows.size() >= capacity) {
+                    return;
+                }
+            }
+            w = new Window();
+            windows.put(key, w);
+        }
+        w.ends = now + windowMs;
+        w.count++;
     }
 
     /** Takes back an event that came to nothing. */

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026 Paavel A.
+ * Copyright (C) 2026 Another Foundation MTÜ
  *
  * Licensed under the GNU General Public License, version 3 (the "License");
  * you may not use this file except in compliance with the License.

@@ -11,6 +11,9 @@
 %%% #state{}), which cannot sit beside pubsub.hrl, since both define the
 %%% type affiliation(). mod_apush keeps the salts in its cache; here
 %%% nothing is kept.
+%%%
+%%% Copyright (c) 2026 Another Foundation MTÜ
+%%% SPDX-License-Identifier: MPL-2.0
 -module(mod_apush_muc).
 
 -export([room_salt/1, occupant_id/3, present_nicks/1]).

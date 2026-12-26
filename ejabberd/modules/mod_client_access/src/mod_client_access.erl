@@ -43,16 +43,24 @@
 %%% session all the same and answers success, which is what an "End
 %%% session" button means. The README says so.
 %%%
+%%% A new password (the hook set_password, run once it is stored) ends
+%%% every other client of the account the same way, whoever changed it;
+%%% the session that asked for it stays, with its push registration.
+%%%
 %%% Only the account's owner is answered: an iq from anyone else is
 %%% refused forbidden. The account's disco#info, asked by the owner,
 %%% lists urn:xmpp:cam:0.
+%%%
+%%% Copyright (c) 2026 Another Foundation MTÜ
+%%% SPDX-License-Identifier: MPL-2.0
 -module(mod_client_access).
 -behaviour(gen_mod).
 -protocol({xep, 494, '0.1.0', '26.09', "complete", "own account only"}).
 
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
--export([process_iq/1, decode_iq_subel/1, disco_sm_features/5, remove_user/2]).
--export([c2s_handle_recv/3, c2s_auth_result/3, c2s_session_opened/1, c2s_copy_session/2,
+-export([process_iq/1, decode_iq_subel/1, disco_sm_features/5, remove_user/2,
+	 set_password/2, password_changed/2]).
+-export([c2s_stream_started/2, c2s_handle_sasl2_inline/1, c2s_handle_recv/3, c2s_auth_result/3, c2s_session_opened/1, c2s_copy_session/2,
 	 c2s_session_resumed/1, c2s_session_pending/1, c2s_self_presence/1,
 	 c2s_handle_cast/2, c2s_handle_info/2, c2s_terminated/2]).
 
@@ -75,14 +83,22 @@
 
 -record(client_access, {us = {<<>>, <<>>} :: {binary(), binary()},
 			clients = #{} :: #{binary() => map()}}).
+%% When this node heard that the account's password was changed (ms).
+-record(cam_password_changed, {us = {<<>>, <<>>} :: {binary(), binary()}, at = 0 :: integer()}).
 
 %%--------------------------------------------------------------------
 %% gen_mod
 %%--------------------------------------------------------------------
 start(Host, Opts) ->
     init_store(Host, gen_mod:get_opt(db_type, Opts)),
+    ejabberd_mnesia:create(?MODULE, cam_password_changed,
+			   [{ram_copies, [node()]}, {local_content, true},
+			    {attributes, record_info(fields, cam_password_changed)}]),
     {ok, [{iq_handler, ejabberd_sm, ?NS, process_iq},
 	  {hook, disco_sm_features, disco_sm_features, 50},
+	  {hook, c2s_stream_started, c2s_stream_started, 50},
+	  %% after mod_auth_fast's (10), which gives the token
+	  {hook, c2s_handle_sasl2_inline, c2s_handle_sasl2_inline, 90},
 	  {hook, c2s_handle_recv, c2s_handle_recv, 50},
 	  {hook, c2s_auth_result, c2s_auth_result, 50},
 	  {hook, c2s_session_opened, c2s_session_opened, 50},
@@ -94,7 +110,9 @@ start(Host, Opts) ->
 	  {hook, c2s_handle_cast, c2s_handle_cast, 40},
 	  {hook, c2s_handle_info, c2s_handle_info, 50},
 	  {hook, c2s_terminated, c2s_terminated, 50},
-	  {hook, remove_user, remove_user, 50}]}.
+	  {hook, remove_user, remove_user, 50},
+	  %% after mod_auth_fast's (50): no token brings an ended session back
+	  {hook, set_password, set_password, 60}]}.
 
 stop(_Host) ->
     ok.
@@ -186,6 +204,59 @@ revoke(#iq{lang = Lang} = IQ, U, S, Id) ->
 	    [ejabberd_cluster:send(Pid, {cam_revoke, Lang}) || #{pid := Pid} <- Sessions],
 	    ignore
     end.
+
+%%--------------------------------------------------------------------
+%% A new password: every other client is out
+%%--------------------------------------------------------------------
+%% The hook runs in the process that changed the password: for a client's
+%% own change (XEP-0077) its session's, which stays. Any other, such as an
+%% administrator's or a link's, is no session of the account: all go.
+%% mod_auth_fast has dropped the tokens. The sessions end even if the
+%% registrations cannot be read.
+%%
+%% A client that was signing in with the old password or a token at that
+%% moment has no session yet, and SASL2 reads the stored password as the
+%% stream begins. So each node notes when it heard of the change, by its own
+%% clock, and what signs in, is given a token, opens a session or takes one
+%% over on a stream from before is sent away (stale/2): one with the new
+%% password too, once, and it is in with its next stream.
+set_password(User, Server) ->
+    {U, S} = {jid:nodeprep(User), jid:nameprep(Server)},
+    _ = ejabberd_cluster:multicall(?MODULE, password_changed, [U, S]),
+    {Mine, Others} = lists:partition(fun(Info) -> proplists:get_value(pid, Info) == self() end,
+				     [Info || {_, Info} <- ejabberd_sm:get_user_info(U, S)]),
+    Ids = [Id || Info <- Mine, #{id := Id} <- [proplists:get_value(cam, Info)]],
+    try
+	%% again: one may have been given since mod_auth_fast dropped them
+	Fast = fast_mod(S),
+	Fast == undefined orelse Fast:del_tokens(S, U),
+	Kept = maps:with(Ids, stored(U, S, now_s())),
+	KeptPush = [proplists:get_value(push_id, Info) || Info <- Mine]
+	    ++ lists:append([maps:get(push, C, []) || C <- maps:values(Kept)]),
+	[mod_push:delete_session(U, S, PushId) || {PushId, _} <- pushes(U, S), not lists:member(PushId, KeptPush)],
+	change(U, S, fun(Clients) -> maps:with(Ids, Clients) end)
+    after
+	?INFO_MSG("The password of ~ts@~ts was changed: ~B other session(s) end", [U, S, length(Others)]),
+	[ejabberd_cluster:send(proplists:get_value(pid, Info), cam_password_changed) || Info <- Others]
+    end,
+    ok.
+
+%% On every node.
+password_changed(U, S) ->
+    mnesia:dirty_write(#cam_password_changed{us = {U, S}, at = erlang:system_time(millisecond)}).
+
+%% Whether this stream began before the account's password was changed.
+stale(User, #{cam_stream := Began, lserver := S}) ->
+    case mnesia:dirty_read(cam_password_changed, {jid:nodeprep(User), S}) of
+	[#cam_password_changed{at = At}] -> Began =< At;
+	[] -> false
+    end;
+stale(_User, _State) ->
+    false.
+
+end_stale(#{jid := #jid{luser = U}} = State) ->
+    stale(U, State) andalso ejabberd_cluster:send(self(), cam_password_changed),
+    State.
 
 %%--------------------------------------------------------------------
 %% What has access: the clients, as maps
@@ -342,6 +413,12 @@ rfc3339(Seconds) ->
 %%--------------------------------------------------------------------
 %% The session's side: what it is, told to ejabberd_sm's record
 %%--------------------------------------------------------------------
+%% When the stream it signs in on began, for stale/2.
+c2s_stream_started(#{stream_authenticated := true} = State, _StreamStart) ->
+    State;
+c2s_stream_started(State, _StreamStart) ->
+    State#{cam_stream => erlang:system_time(millisecond)}.
+
 %% A SASL2 <authenticate/>'s user agent, before the authentication.
 c2s_handle_recv(State, _El, #sasl2_authenticate{user_agent = #sasl2_user_agent{software = Sw, device = Dev}}) ->
     State#{cam_agent => {Sw, Dev}};
@@ -350,10 +427,24 @@ c2s_handle_recv(State, _El, _Pkt) ->
 
 %% How it signed in, and the agent's id (both gone from the state after
 %% SASL2's success).
-c2s_auth_result(State, true, _User) ->
-    State#{cam_auth => {auth_kind(maps:get(sasl_mech, State, <<>>)), maps:get(sasl2_ua_id, State, undefined)}};
+c2s_auth_result(State, true, User) ->
+    State1 = signed_in(State),
+    case stale(User, State) of
+	true -> end_session(State1, password_changed(State));
+	false -> State1
+    end;
 c2s_auth_result(State, _Result, _User) ->
     State.
+
+signed_in(State) ->
+    State#{cam_auth => {auth_kind(maps:get(sasl_mech, State, <<>>)), maps:get(sasl2_ua_id, State, undefined)}}.
+
+%% A token given on a stream from before the change.
+c2s_handle_sasl2_inline({#{user := User, lserver := S, sasl2_ua_id := UA} = State, _, _} = Acc) when UA /= undefined ->
+    stale(User, State) andalso del_fast(jid:nodeprep(User), S, crypto:hash(sha256, UA)),
+    Acc;
+c2s_handle_sasl2_inline(Acc) ->
+    Acc.
 
 %% FAST is shown from the tokens there are, never from history.
 auth_kind(<<"HT-", _/binary>>) -> [];
@@ -379,18 +470,18 @@ c2s_session_opened(#{jid := #jid{luser = U, lserver = S, lresource = R}, sid := 
 	    uri => undefined, auth => Auth, since => now_s()},
     State1 = maps:without([cam_agent, cam_auth], State#{cam => Cam}),
     remember(State1, true),
-    publish(State1);
+    end_stale(publish(State1));
 c2s_session_opened(State) ->
     State.
 
-c2s_copy_session(State, #{cam := Cam}) ->
-    State#{cam => Cam};
+c2s_copy_session(State, #{cam := Cam} = OldState) ->
+    maps:merge(State#{cam => Cam}, maps:with([cam_push], OldState));
 c2s_copy_session(State, _OldState) ->
     State.
 
 c2s_session_resumed(#{cam := _} = State) ->
     remember(State, false),
-    publish(State);
+    end_stale(publish(State));
 c2s_session_resumed(State) ->
     State.
 
@@ -416,26 +507,47 @@ c2s_self_presence(Acc) ->
     Acc.
 
 %% mod_push's enable: the registration is this client's.
-c2s_handle_cast(#{cam := #{id := Id, ua := Sha}, jid := JID} = State, {push_enable, PushId})
-  when Sha /= undefined ->
-    #jid{luser = U, lserver = S} = JID,
-    update(U, S, Id, fun(C) -> C#{push => lists:usort([PushId | maps:get(push, C, [])])} end),
-    State;
+c2s_handle_cast(#{cam := #{id := Id, ua := Sha}, jid := #jid{luser = U, lserver = S}} = State, {push_enable, PushId}) ->
+    Sha /= undefined
+	andalso update(U, S, Id, fun(C) -> C#{push => lists:usort([PushId | maps:get(push, C, [])])} end),
+    State#{cam_push => [PushId | maps:get(cam_push, State, [])]};
 c2s_handle_cast(State, _Msg) ->
     State.
 
-%% Revoked: a hibernated session ends as if its resumption had timed out
-%% (mod_stream_mgmt's own way), a live one with a stream error, which
-%% mod_stream_mgmt never turns into a hibernation.
-c2s_handle_info(#{mgmt_state := pending, mod := Mod} = State, {cam_revoke, Lang}) ->
-    Err = xmpp:serr_policy_violation(<<"Access revoked by the account's owner">>, Lang),
-    Mod:stop_async(self()),
-    {stop, State#{mgmt_state => timeout, stop_reason => {stream, {out, Err}}, cam_revoked => true}};
-c2s_handle_info(#{mod := Mod} = State, {cam_revoke, Lang}) ->
-    Err = xmpp:serr_policy_violation(<<"Access revoked by the account's owner">>, Lang),
-    {stop, Mod:send(State#{cam_revoked => true}, Err)};
+%% Revoked, or the password changed (<reset/>, as Prosody: the client
+%% connects again and is asked for the new one).
+c2s_handle_info(State, {cam_revoke, Lang}) ->
+    {stop, end_session(State, xmpp:serr_policy_violation(<<"Access revoked by the account's owner">>, Lang))};
+c2s_handle_info(State, cam_password_changed) ->
+    {stop, end_session(State, password_changed(State))};
 c2s_handle_info(State, _Info) ->
     State.
+
+password_changed(State) ->
+    xmpp:serr_reset(<<"Password changed">>, maps:get(lang, State, <<"en">>)).
+
+%% A hibernated session ends as if its resumption had timed out
+%% (mod_stream_mgmt's own way), a live one with a stream error, which
+%% mod_stream_mgmt never turns into a hibernation. Its push registrations
+%% go here too: one made while the end was on its way was not there yet for
+%% whoever ended it.
+end_session(#{cam := _, jid := #jid{luser = U, lserver = S}} = State, Err) ->
+    [mod_push:delete_session(U, S, PushId) || PushId <- maps:get(cam_push, State, []) ++ enabled()],
+    end_stream(State, Err);
+end_session(State, Err) ->
+    end_stream(State, Err).
+
+%% mod_push's casts (c2s_handle_cast/2) still in this process's queue
+enabled() ->
+    receive {'$gen_cast', {push_enable, PushId}} -> [PushId | enabled()]
+    after 0 -> []
+    end.
+
+end_stream(#{mgmt_state := pending, mod := Mod} = State, Err) ->
+    Mod:stop_async(self()),
+    State#{mgmt_state => timeout, stop_reason => {stream, {out, Err}}, cam_revoked => true};
+end_stream(#{mod := Mod} = State, Err) ->
+    Mod:send(State#{cam_revoked => true}, Err).
 
 %% Last seen; not for the old process of a resumed session (the new one
 %% goes on) nor for a revoked one (forgotten).
@@ -519,6 +631,7 @@ stored(U, S, Now) ->
 remove_user(User, Server) ->
     U = jid:nodeprep(User),
     S = jid:nameprep(Server),
+    mnesia:dirty_delete(cam_password_changed, {U, S}),
     case db(S) of
 	mnesia -> mnesia:dirty_delete(client_access, {U, S});
 	sql -> ejabberd_sql:sql_query(S, ?SQL("delete from client_access where username=%(U)s and %(S)H"))
@@ -648,7 +761,8 @@ fast_mod(S) ->
 has_fast(U, S, Sha) ->
     case fast_mod(S) of
 	undefined -> false;
-	Mod -> lists:any(fun(P) -> Mod:get_tokens(S, U, <<P/binary, Sha/binary>>) /= [] end, ?FAST_PREFIXES)
+	%% (a store that does not answer gives {error, _}: 24-fast-db-failure.patch)
+	Mod -> lists:any(fun(P) -> is_list(T = Mod:get_tokens(S, U, <<P/binary, Sha/binary>>)) andalso T /= [] end, ?FAST_PREFIXES)
     end.
 
 del_fast(U, S, Sha) ->

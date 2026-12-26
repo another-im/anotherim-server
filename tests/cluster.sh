@@ -13,7 +13,8 @@
 #    on ejabberd3.
 # 2. ann on ejabberd1 and bob on ejabberd2 write each other; ann's second
 #    device on ejabberd3 gets the carbon and bob's message; ann's archive,
-#    written through ejabberd1, paged through ejabberd2.
+#    written through ejabberd1, paged through ejabberd2. A password changed
+#    on ejabberd1 ends the devices on the other two, a held one too.
 # 3. a room made through ejabberd1, occupants on ejabberd2 and ejabberd3
 #    see each other's presence and messages; the node the room runs on
 #    stopped, the room's archive through another and the room back there
@@ -44,7 +45,7 @@
 #    script finds) through the third, and the join done;
 #    mod_register_web's form through one node, sent through another.
 # 8. a component (a stub on the MUX port, which the rig's nodes listen on
-#    at 0.0.0.0 as MODE=cluster has them) answers users on every node; its
+#    at 0.0.0.0 as CLUSTER_ENABLED=1 has them) answers users on every node; its
 #    node stopped, it connects to another and answers again; meanwhile a
 #    push for a registration made through the stopped node still arrives,
 #    once (the other nodes' apushd carry it).
@@ -163,6 +164,12 @@ check "ann on ejabberd1 gets bob's answer" has "alice (ejabberd1) got bob's mess
 check "and her device on ejabberd3 too" has "alice (ejabberd3) got bob's message: yes"
 check "ann's archive, written through ejabberd1, paged through ejabberd2 (a result a page)" \
     grep -qE "^alice's archive with bob through ejabberd2: a2b b2a in [2-9] pages$" <<<"$out"
+
+on 1 register zoe "$DOMAIN" secret-zoe >/dev/null
+out=$(x pwends ejabberd1,ejabberd2,ejabberd3 5223 "zoe@$DOMAIN" secret-zoe new-zoe "push.$DOMAIN" 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "a password changed on ejabberd1 ends the device on ejabberd2 within a second, and the held session on ejabberd3" \
+    has "the change: result" "the tablet: stream error reset, within a second" "the phone's held session: gone" "the laptop: online"
 
 echo "3. a room across nodes"
 room=room1@conference.$DOMAIN
@@ -442,11 +449,33 @@ t=$(tags)
 check "the three pushes, decided on two nodes, carry one collapse tag ($(tr '\n' ' ' <<<"$t"))" \
     eval '[ "$(wc -l <<<"$t")" = 3 ] && [ "$(sort -u <<<"$t" | wc -l)" = 1 ] && [ -n "$(head -1 <<<"$t")" ]'
 
+# ejabberd2 in the cluster and not ready yet, as while it starts: held there,
+# without its roster module. What it would decide, and what it is only told
+# (a subscription request), is done on the node that asks.
+roster2() { echo "gen_mod:$1(<<\"$DOMAIN\">>, mod_roster)." | erl_eval 2 >/dev/null; }
+warned() { compose logs --no-log-prefix ejabberd1 2>&1 | grep -c "cannot be asked" || true; }
+sleep $((window + 1))
+roster2 stop_module_keep_config
+lines=$(compose logs --no-log-prefix ejabberd1 2>&1 | wc -l); asked=$(warned)
+before=$(envelopes | wc -l)
+x send ejabberd1 5223 "bob@$DOMAIN" secret-bob "$po@$DOMAIN" "it is starting" >/dev/null
+more "$before" 15; sleep 3
+check "ejabberd2 not ready: bob through ejabberd1, one push ($(count $before))" [ "$(count $before)" = 1 ]
+before=$(envelopes | wc -l)
+x subscribe ejabberd1 5223 "carol@$DOMAIN" secret-carol "$po@$DOMAIN" subscribe Carol - >/dev/null
+more "$before" 15; sleep 2
+check "carol asks for $po's presence: one push ($(count $before))" [ "$(count $before)" = 1 ]
+check "of kind subscribe" has_all "$(summaries $before)" '"kind":"subscribe"'
+n=$(warned); lines=$(($(compose logs --no-log-prefix ejabberd1 2>&1 | wc -l) - lines))
+check "ejabberd1's log says once that it cannot be asked ($((n - asked))), in few lines ($lines)" \
+    [ "$((n - asked))" = 1 -a "$lines" -lt 40 ]
+roster2 start_module
+
 # a room on ejabberd1, the account subscribed to it (MUC/Sub) and gone: the
 # push is made in the room's process, which waits for ejabberd2's decision,
 # and ejabberd2 needs the room's salt (whose message it is)
 sroom=sealed@conference.$DOMAIN
-silent() { compose logs --no-log-prefix ejabberd1 2>&1 | grep -c "cannot be asked" || true; }
+silent() { echo "persistent_term:get({mod_apush, silent, 'ejabberd@ejabberd2'}, never)." | erl_eval 1; }
 x room ejabberd1 5223 "bob@$DOMAIN" secret-bob "$sroom" bob >/dev/null 2>&1 || true
 out=$(x room ejabberd1 5223 "$po@$DOMAIN" "$(pw $po)" "$sroom" Po 2>&1 || true)
 check "$po is subscribed to a room" has subscribed
@@ -460,7 +489,7 @@ more "$before" 15; sleep 3
 check "a signed line there: one push ($(count $before))" [ "$(count $before)" = 1 ]
 check "of kind sealed, the line's" has_all "$(summaries $before)" '"kind":"sealed"' '"id":"c-sealed"'
 n=$(silent)
-check "ejabberd2 was not taken for silent ($((n - asked)))" [ "$n" = "$asked" ]
+check "ejabberd2 was not taken for silent ($n)" [ "$n" = "$asked" ]
 # a bookmark ejabberd2 remembers, set anew and then taken away through ejabberd1
 key="{<<\"$po@$DOMAIN\">>, <<\"$sroom\">>}"
 knows() { grep -q '^{ok, *true}$' <<<"$(echo "ets:member(apush_bookmarks, $key)." | erl_eval 2)"; }

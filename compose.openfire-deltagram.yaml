@@ -1,16 +1,33 @@
-# The Delta Chat gateway (DELTAGRAM=1) with SERVER=openfire:
-# compose.deltagram.yaml's service in Openfire's network namespace, the
-# domain's mail (port 25) published on it. Everything said there holds.
+# The mail side (WITH_DELTAGRAM=yes) with SERVER=openfire: compose.deltagram.yaml's
+# services, started after Openfire, the certificate from where Openfire's is.
 services:
   openfire:
-    ports:
-      - "25:2525"                     # mail, in: the gateway's SMTP server
+    networks: [default, signin]
+  mailhost:
+    extends: {file: compose.deltagram.yaml, service: mailhost}
+    depends_on: !override [openfire, mailhost-tls]
   deltagram:
     extends: {file: compose.deltagram.yaml, service: deltagram}
-    network_mode: service:openfire
-    depends_on: !override [openfire]
+    depends_on: !override [openfire, mailhost]
     # Openfire's one component port, and the name its uploads have
-    command: ["-data", "/var/lib/deltagram", "-port", "5347", "-upload", "httpfileupload.${DOMAIN:?}"]
+    command: ["-data", "/var/lib/deltagram", "-host", "openfire", "-port", "5347", "-upload", "httpfileupload.${DOMAIN:?}",
+              "-engine-args", "-hostname ${DOMAIN:?}"]
+  mailhost-tls:
+    extends: {file: compose.deltagram.yaml, service: mailhost-tls}
+    volumes: !override
+      - ./tls-sync.sh:/tls-sync.sh:ro,z
+      - ${CERTS_FROM:?}:/certs:ro,z
+      - mailhost-tls:/tls
 
 volumes:
+  mailboxes:
+  mailqueue:
+  mail-run:
   deltagram:
+  mailhost-tls:
+
+networks:
+  mail:
+    driver_opts: {isolate: strict}
+  signin:
+    internal: true

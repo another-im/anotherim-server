@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server;
 
@@ -49,7 +49,7 @@ public abstract class DatabaseTest {
             public void destroy() {
             }
         });
-        Sql.define("DROP TABLE IF EXISTS anotherim_tombstones, anotherim_invites, anotherim_clients CASCADE",
+        Sql.define("DROP TABLE IF EXISTS anotherim_tombstones, anotherim_invites, anotherim_clients, anotherim_archive_floor CASCADE",
             "DROP TRIGGER IF EXISTS anotherim_tombstone_keep ON ofUser",
             "DROP TRIGGER IF EXISTS anotherim_tombstone_check ON ofUser",
             "DELETE FROM ofUser", "DELETE FROM ofFastToken", "DELETE FROM ofProperty WHERE name = 'xmpp.auth.anonymous'");

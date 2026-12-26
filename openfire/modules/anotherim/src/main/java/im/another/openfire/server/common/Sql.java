@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.common;
 
@@ -48,6 +48,43 @@ public final class Sql {
             for (String sql : statements) {
                 st.execute(sql);
             }
+            abort = false;
+        } finally {
+            DbConnectionManager.closeTransactionConnection(con, abort);
+        }
+    }
+
+    /** Statements of one transaction. */
+    public interface Work {
+        void run(Tx tx) throws SQLException;
+    }
+
+    public static final class Tx {
+        private final Connection con;
+
+        private Tx(Connection con) {
+            this.con = con;
+        }
+
+        public int update(String sql, Object... args) throws SQLException {
+            try (PreparedStatement st = prepare(con, sql, args)) {
+                return st.executeUpdate();
+            }
+        }
+
+        public boolean any(String sql, Object... args) throws SQLException {
+            try (PreparedStatement st = prepare(con, sql, args); ResultSet rs = st.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
+    /** Runs WORK as one: all of it, or nothing when it throws. */
+    public static void transaction(Work work) throws SQLException {
+        Connection con = DbConnectionManager.getTransactionConnection();
+        boolean abort = true;
+        try {
+            work.run(new Tx(con));
             abort = false;
         } finally {
             DbConnectionManager.closeTransactionConnection(con, abort);

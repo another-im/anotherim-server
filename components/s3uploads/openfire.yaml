@@ -1,0 +1,6 @@
+# UPLOAD_STORE=s3 with SERVER=openfire (compose.yaml here): the volume its uploads are in
+services:
+  s3uploads:
+    depends_on: [openfire]
+    volumes:
+      - openfire:/uploads

@@ -1,0 +1,8 @@
+# Beside compose.web.yaml, since make env writes the file: which server the
+# web client's page proposes, https://web.<domain>/site.json, laid among the
+# image's own files (components/web/env.sh). A file of its own, so that a
+# deployment from before it, which has no such file yet, starts as it is.
+services:
+  web:
+    volumes:
+      - ./state/${DOMAIN:?}/web/site.json:/usr/share/nginx/web/site.json:ro,z

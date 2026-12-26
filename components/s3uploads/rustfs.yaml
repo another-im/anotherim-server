@@ -1,0 +1,12 @@
+# UPLOAD_STORE=s3 with the deployment's own store (components/rustfs): the network the two meet on, with no way out
+services:
+  s3uploads:
+    depends_on:
+      rustfs: {condition: service_healthy}
+    networks: [s3-upload]
+  rustfs:
+    networks: [s3-upload]
+
+networks:
+  s3-upload:
+    internal: true

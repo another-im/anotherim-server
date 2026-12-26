@@ -1,5 +1,5 @@
 # The Matrix gateway, matrigram (https://dev.another.im/another-im/matrigram),
-# as the component matrix.<domain> (MATRIGRAM=1 at make env). It reaches
+# as the component matrix.<domain> (WITH_MATRIGRAM=yes at make env). It reaches
 # its own component listener at ejabberd:5352, and other Matrix servers
 # reach its one listener on 8448. A plain component: ejabberd
 # grants it no privilege.
@@ -21,7 +21,12 @@ services:
   matrigram:
     image: ${MATRIGRAM_IMAGE:?}
     ports:
-      - "8448:8448"   # Matrix federation
+      # (IPv4 alone: an engine whose networks have no IPv6 would hand every
+      # IPv6 server on from one address, its own, and the gateway gives each
+      # address a share of its connections)
+      - "0.0.0.0:8448:8448"   # Matrix federation
+    labels:
+      im.another.config: "${MATRIGRAM_CONFIG:?}"    # a new config.json is a new container
     depends_on: [ejabberd]
     command: ["/etc/matrigram/config.json"]
     volumes:

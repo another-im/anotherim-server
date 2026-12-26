@@ -1,0 +1,8 @@
+# Nextcloud beside SERVER=prosody: what each has of a person's files is told the
+# other on the board, state/<domain>/files (mod_account_quota; app/anotherim/lib/Board.php)
+services:
+  prosody:
+    volumes:
+      - ${FILES_BOARD:?}:/board:ro,z
+      - ${FILES_BOARD:?}/limit:/board/limit:z
+      - ${FILES_BOARD:?}/used/chat:/board/used/chat:z

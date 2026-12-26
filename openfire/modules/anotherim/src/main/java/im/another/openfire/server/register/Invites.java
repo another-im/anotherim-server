@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.register;
 
@@ -121,8 +121,13 @@ class Invites {
         return found.isEmpty() || !mayRegister(found.get(0)) ? null : found.get(0);
     }
 
+    /** Whether an administrator, one still, made INVITE, or the server itself. */
+    boolean byAdmin(Invite invite) {
+        return invite.inviter() == null || isAdmin(invite.inviter());
+    }
+
     private boolean mayRegister(Invite invite) throws SQLException {
-        boolean admins = invite.inviter() == null || isAdmin(invite.inviter());
+        boolean admins = byAdmin(invite);
         return mayRegister(invite, now(), admins, admins || mayInviteAccounts(invite.inviter()),
             admins ? 0 : accounts(invite.inviter(), false), max());
     }

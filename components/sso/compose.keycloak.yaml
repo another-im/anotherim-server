@@ -1,0 +1,95 @@
+# With AUTHENTICATION=keycloak: a Keycloak of the deployment's own at
+# https://id.<domain>, near its defaults.
+#
+#   keycloak         the official image. It builds itself at every start, so
+#                    its root is not read-only
+#   keycloak-db      a PostgreSQL of its own: it can be saved and taken away
+#                    alone, and holds no password of the server's database
+#   keycloak-setup   runs once at each make up and ends: makes the realm
+#                    from realm.json when there is none, and puts the
+#                    connector's client and the directory (LDAP) as make env
+#                    has them (keycloak-setup.sh). Nothing else in the realm
+#                    is touched
+#
+# The image is pinned by digest: 26.8.4, of 2026-12-23.
+x-keycloak: &keycloak
+  image: quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165
+  env_file:
+    - state/${DOMAIN:?}/sso/keycloak.env
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+services:
+  sso:
+    networks: [sso-inside]
+
+  keycloak:
+    <<: *keycloak
+    command: [start]
+    labels: {tls-ca: "${TLS_CA_SUM:-}"}
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://keycloak-db/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_HOSTNAME: https://id.${DOMAIN:?}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"   # the connector asks over sso-inside
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: "true"
+      KC_CACHE: local                           # one Keycloak, no cluster
+      KC_TRUSTSTORE_PATHS: /ca
+      JAVA_OPTS_KC_HEAP: -Xms128m -Xmx512m
+    ports:
+      - "127.0.0.1:${KEYCLOAK_PORT:?}:8080"     # plain HTTP, for the host's TLS proxy alone
+    networks: [keycloak, sso-inside]
+    volumes:
+      - ./state/${DOMAIN:?}/tls-ca:/ca:ro,z      # TLS_CA_BUNDLE
+    depends_on:
+      keycloak-db: {condition: service_healthy}
+    healthcheck:
+      # (the image has no curl)
+      test: [CMD, bash, -c, 'exec 3<>/dev/tcp/127.0.0.1/9000 && printf "GET /health/ready HTTP/1.0\r\n\r\n" >&3 && grep -q "200 OK" <&3']
+      interval: 10s
+      timeout: 5s
+      retries: 60
+      start_period: 60s
+    mem_limit: 1g
+    restart: unless-stopped
+
+  keycloak-setup:
+    <<: *keycloak
+    entrypoint: [bash, /setup/keycloak-setup.sh]
+    networks: [sso-inside]
+    volumes:
+      - ./components/sso/keycloak-setup.sh:/setup/keycloak-setup.sh:ro,z
+      - ./components/sso/realm.json:/setup/realm.json:ro,z
+    depends_on:
+      keycloak: {condition: service_healthy}
+    mem_limit: 512m
+    restart: on-failure
+
+  keycloak-db:
+    image: ${KEYCLOAK_DB_IMAGE:?}
+    env_file:
+      - state/${DOMAIN:?}/sso/keycloak-db.env
+    networks: [sso-inside]
+    volumes:
+      - keycloak-db:/var/lib/postgresql/data
+    healthcheck:
+      # over TCP: the first start's own server (init) listens on the socket alone
+      test: [CMD-SHELL, 'pg_isready -q -h 127.0.0.1 -U keycloak -d keycloak']
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    mem_limit: 256m
+    restart: unless-stopped
+
+networks:
+  keycloak:                             # its port, and the way to the directory (LDAP)
+    driver_opts: {isolate: strict}
+  sso-inside:
+    internal: true
+
+volumes:
+  keycloak-db:

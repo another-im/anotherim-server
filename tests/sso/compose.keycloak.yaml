@@ -1,0 +1,10 @@
+services:
+  keycloak:
+    ports: !reset []
+    cpus: 2
+  keycloak-db:
+    command: [postgres, -c, fsync=off]
+  proxy:
+    networks: {keycloak: {}}
+networks:
+  keycloak: {internal: true}

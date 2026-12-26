@@ -2,29 +2,29 @@
 # A cluster of three "hosts" on one machine, made as an operator makes one
 # (docs/cluster.md): each host a copy of the repository with
 # its own state/<domain>/ and compose project, made by the real make env
-# MODE=cluster NODE=... [SEED=...] SQL_HOST=... UPLOAD_DIR=...; each other
+# CLUSTER_ENABLED=1 CLUSTER_NODE=... [CLUSTER_SEED=...] SQL_HOST=... UPLOAD_DIR=...; each other
 # host's state directory the first's copied. Each project on its own
 # network, plus one shared network standing for the private link between
-# the hosts (NODE: the node's address there), on which the operator's
+# the hosts (CLUSTER_NODE: the node's address there), on which the operator's
 # PostgreSQL runs (a plain postgres container, prepared by make pg-schema
 # before the first node starts); one uploads directory they all mount.
 #
 #   tests/cluster-hosts.sh [IMAGE]    `make test-cluster-hosts`
 #   STORE=/dev/shm/DIR                the nodes' database directories DIR/a, b, c there (made before, uid 9000's)
-#   MUX_IMAGE=...                     MUX with it, on host A alone, connected to any node (CLUSTER)
+#   MUX_IMAGE=...                     MUX with it, on host A alone, connected to any node (CLUSTER_NODES)
 #
 # What one machine cannot do, and how it is done instead: a host's
 # addresses are not this machine's, so compose.cluster.yaml's published
-# ports (NODE:ERL_DIST_PORT, NODE:5347-5348, NODE:5350-5352) and
+# ports (CLUSTER_NODE:CLUSTER_PORT, CLUSTER_NODE:5347-5348, CLUSTER_NODE:5350-5354) and
 # compose.yaml's are reset by tests/compose.cluster-hosts.yaml, which puts
-# the node on the private network at NODE instead; make pg-schema's psql
+# the node on the private network at CLUSTER_NODE instead; make pg-schema's psql
 # runs with --network host, which reaches no container network of a
 # rootless engine, so its ENGINE is a shim that runs it on the private
 # network (docs/cluster.md, lists what stays untested).
 #
 # Checked: make env writes the cluster's files (no bundled PostgreSQL);
 # make pg-schema prepares the operator's PostgreSQL; the second and third
-# join the first by SEED and each lists the three (ejabberdctl and make
+# join the first by CLUSTER_SEED and each lists the three (ejabberdctl and make
 # status); an account registered on host A logs in on host B and chats
 # with one on A; each host's apushd connects to its node and a push for a
 # registration made on A, a message sent on B, goes out once; an upload
@@ -34,8 +34,8 @@
 # cluster (known there no more) and stopped for good; make up on B
 # again: it joins again and serves; a host lost for good (C killed, its
 # database volume gone) and a new one in its place under the same address,
-# joined by SEED; the first host (which has no SEED) lost the same way,
-# its replacement made with SEED= another host; the cluster is one each
+# joined by CLUSTER_SEED; the first host (which has no CLUSTER_SEED) lost the same way,
+# its replacement made with CLUSTER_SEED= another host; the cluster is one each
 # time, never two on one database.
 # Some five minutes. Exit status 0 when every check holds; KEEP=1
 # leaves it all running.
@@ -138,14 +138,14 @@ PY
 }
 
 echo "1. host A, the first node"
-common=(MODE=cluster SQL_HOST=$ipP UPLOAD_DIR=$uploads IMAGE=$IMAGE APUSHD_IMAGE=$APUSHD_IMAGE
-        POW_DIFFICULTY=1 REGISTRATION_TIMEOUT=infinity ${MUX_IMAGE:+ROOMS=mux MUX_IMAGE="$MUX_IMAGE" CLUSTER="$ipA $ipB $ipC"})
-mk a env IP=192.0.2.21 NODE=$ipA SQL_PASSWORD=$sqlpw "${common[@]}" >/dev/null
+common=(CLUSTER_ENABLED=1 SQL_HOST=$ipP UPLOAD_DIR=$uploads IMAGE=$IMAGE APUSHD_IMAGE=$APUSHD_IMAGE
+        REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1 REGISTRATION_INTERVAL=infinity ${MUX_IMAGE:+ROOMS=mux MUX_IMAGE="$MUX_IMAGE" CLUSTER_NODES="$ipA $ipB $ipC"})
+mk a env IP=192.0.2.21 CLUSTER_NODE=$ipA SQL_PASSWORD=$sqlpw "${common[@]}" >/dev/null
 mk a certs-selfsigned >/dev/null
 envA=$work/a/state/$DOMAIN/compose.env
-check "make env MODE=cluster: compose.yaml and compose.cluster.yaml, no bundled PostgreSQL" \
+check "make env CLUSTER_ENABLED=1: compose.yaml and compose.cluster.yaml, no bundled PostgreSQL" \
     grep -qx "COMPOSE_FILE=compose.yaml:compose.cluster.yaml${MUX_IMAGE:+:compose.mux-cluster.yaml:state/$DOMAIN/compose.nodes.yaml}" "$envA"
-check "the node's settings (NODE, no SEED, ERL_DIST_PORT 4370, the components on 0.0.0.0)" \
+check "the node's settings (CLUSTER_NODE, no CLUSTER_SEED, CLUSTER_PORT 4370, the components on 0.0.0.0)" \
     eval 'grep -qx "NODE=$ipA" "$work/a/state/$DOMAIN/settings.env" && grep -qx "SEED=" "$work/a/state/$DOMAIN/settings.env" &&
         grep -qx ERL_DIST_PORT=4370 "$work/a/state/$DOMAIN/settings.env" &&
         grep -qx EJABBERD_MACRO_COMPONENT_LISTEN=0.0.0.0 "$work/a/state/$DOMAIN/settings.env"'
@@ -160,14 +160,14 @@ mk a up >/dev/null 2>&1 || { echo "make up on host A failed"; hc a logs --tail 2
 wait_for 120 on a started >/dev/null 2>&1 || { echo "host A's node did not start"; hc a logs --tail 30 ejabberd; exit 1; }
 check "host A's node is ejabberd@$ipA, alone ($(nodes_of a))" [ "$(nodes_of a)" = "ejabberd@$ipA " ]
 
-echo "2. hosts B and C, joining by SEED"
+echo "2. hosts B and C, joining by CLUSTER_SEED"
 for h in b c; do
     ip=$ipB pub=192.0.2.22; [ $h = b ] || { ip=$ipC pub=192.0.2.23; }
     mkdir -p "$work/$h/state"
     cp -a "$work/a/state/$DOMAIN" "$work/$h/state/"
-    mk $h env IP=$pub NODE=$ip SEED=$ipA "${common[@]}" >/dev/null
+    mk $h env IP=$pub CLUSTER_NODE=$ip CLUSTER_SEED=$ipA "${common[@]}" >/dev/null
     demo $h
-    check "host ${h^^}'s settings: its NODE, A's SEED, the same cookie" \
+    check "host ${h^^}'s settings: its CLUSTER_NODE, A's CLUSTER_SEED, the same cookie" \
         eval 'grep -qx "NODE=$ip" "$work/$h/state/$DOMAIN/settings.env" && grep -qx "SEED=$ipA" "$work/$h/state/$DOMAIN/settings.env" &&
             cmp -s <(grep ^ERLANG_COOKIE= "$work/a/state/$DOMAIN/secrets.env") <(grep ^ERLANG_COOKIE= "$work/$h/state/$DOMAIN/secrets.env")'
     mk $h up >/dev/null 2>&1 || { echo "make up on host ${h^^} failed"; hc $h logs --tail 20 ejabberd; exit 1; }
@@ -226,7 +226,7 @@ out=$(x info $ipC 5223 "fay@$DOMAIN" secret-fay "mux.$DOMAIN" 2>&1 || true)
 check "and one on host C ($out)" has "info: result $ipA"
 rm -f "$complog"
 else
-    # MUX as an operator has it: on host A alone (B and C were made with SEED)
+    # MUX as an operator has it: on host A alone (B and C were made with CLUSTER_SEED)
     muxed() { [ -n "$(hc "$1" ps -q mux 2>/dev/null)" ] && grep -q "connected as conference.$DOMAIN" <<<"$(hc "$1" logs mux 2>&1)"; }
     wait_for 90 muxed a || true
     check "MUX runs on host A and is connected" muxed a
@@ -287,28 +287,28 @@ lose c
 two() { [ "$(nodes_of "$1")" = "ejabberd@$ipA ejabberd@$ipB " ]; }
 wait_for 60 two a || true
 check "host C lost: A and B go on ($(nodes_of a))" two a
-rc=0; out=$(mk a forget NODE=$ipB 2>&1) || rc=$?
+rc=0; out=$(mk a forget CLUSTER_NODE=$ipB 2>&1) || rc=$?
 check "make forget of a node that runs is refused" eval '[ "$rc" != 0 ] && two a'
-rc=0; out=$(mk a forget NODE=$ipC 2>&1) || rc=$?
+rc=0; out=$(mk a forget CLUSTER_NODE=$ipC 2>&1) || rc=$?
 known=$(on a list_cluster_detailed 2>/dev/null | grep -c "^'*ejabberd@" || true)
-check "make forget NODE=C on host A: C is known no more ($rc, $known known)" [ "$rc:$known" = 0:2 ]
+check "make forget CLUSTER_NODE=C on host A: C is known no more ($rc, $known known)" [ "$rc:$known" = 0:2 ]
 [ "$rc" = 0 ] || echo "$out" | tail -4 | sed 's/^/      /'
 mk c up >/dev/null 2>&1 || true
 wait_for 120 on c started >/dev/null 2>&1 || true
 wait_for 90 all c || true
-for h in a b c; do check "a new host C at its address, joined by SEED: host ${h^^} lists the three ($(nodes_of $h))" all $h; done
+for h in a b c; do check "a new host C at its address, joined by CLUSTER_SEED: host ${h^^} lists the three ($(nodes_of $h))" all $h; done
 out=$(x xchat 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" secret-bob $ipA $ipC $ipB 2>&1 || true)
 check "a chat across A and the new C" has "bob ($ipC) got alice's ($ipA) message: yes" "alice ($ipA) got bob's message: yes"
 lose a
 two() { [ "$(nodes_of "$1")" = "ejabberd@$ipB ejabberd@$ipC " ]; }
 wait_for 60 two b || true
 check "the first host lost: B and C go on ($(nodes_of b))" two b
-mk a env IP=192.0.2.21 SEED=$ipB "${common[@]}" >/dev/null
+mk a env IP=192.0.2.21 CLUSTER_SEED=$ipB "${common[@]}" >/dev/null
 demo a
 mk a up >/dev/null 2>&1 || true
 wait_for 120 on a started >/dev/null 2>&1 || true
 wait_for 90 all a || true
-for h in a b c; do check "a new host A, SEED=B given: host ${h^^} lists the three ($(nodes_of $h))" all $h; done
+for h in a b c; do check "a new host A, CLUSTER_SEED=B given: host ${h^^} lists the three ($(nodes_of $h))" all $h; done
 out=$(x xchat 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" secret-bob $ipA $ipC $ipB 2>&1 || true)
 check "a chat across the new A and C" has "bob ($ipC) got alice's ($ipA) message: yes" "alice ($ipA) got bob's message: yes"
 

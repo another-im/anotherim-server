@@ -26,6 +26,12 @@
 #          node, disco and the registration form; its privilege reaches a
 #          session on another node (a stand-in in its place); its node
 #          stopped, it connects to another.
+# mail     (DELTAGRAM_IMAGE, MAILHOST_IMAGE) the mail side: its two names
+#          connected and granted, found by users of every node; a password
+#          asked about; then mails are sent while the node the gateway
+#          is connected to is killed: each one the mail server took is in
+#          the mailbox and in the archive once, and people sign in all
+#          the while.
 # loss     tests/cluster-loss.py's people write while the node MUX is
 #          connected to is stopped, comes back, and another is killed.
 set -euo pipefail
@@ -34,7 +40,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 DOMAIN=parts3.test
 . "$here/cluster-rig.sh"
 each=${SECONDS_EACH:-30}
-PARTS=${PARTS:-uploads certs push rooms guests telegram loss}
+PARTS=${PARTS:-uploads certs push rooms guests telegram mail loss}
 wants() { case " $PARTS " in *" $1 "*) ;; *) return 1 ;; esac; }
 on_exit rig_cleanup
 trap 'echo "stopped by a failing command at line $LINENO"' ERR
@@ -202,6 +208,54 @@ if wants telegram && [ -n "${TACKYGRAM_IMAGE:-}" ]; then
         check "the gateway's privilege, the gateway on ejabberd1, the user's session on ejabberd$n: a roster push" \
             has "roster set by the component: result" "the session on ejabberd$n got the roster push: yes"
     done
+fi
+
+if wants mail && [ -n "${DELTAGRAM_IMAGE:-}" ]; then
+    echo "the mail side ($DELTAGRAM_IMAGE)"
+    dg=delta.$DOMAIN
+    mail() { "$ENGINE" run --rm --network "$net" --cpus 0.25 -v "$here/cluster-mail.py:/m.py:ro,z" "$PYTHON_IMAGE" python3 /m.py "$@" 2>&1; }
+    healthy() { compose exec -T mailhost /usr/local/bin/health >/dev/null 2>&1; }
+    check "the mail server is up" wait_for 120 healthy
+    both() { [ -n "$(part_on "$dg" "${1:-1}")" ] && [ -n "$(part_on "email.$DOMAIN" "${1:-1}")" ]; }
+    check "the gateway's two names are connected" wait_for 120 both
+    dg_granted() { grep -q 'the server grants the roster' <<<"$(compose logs --no-log-prefix deltagram 2>&1)"; }
+    check "it is granted the roster" wait_for 30 dg_granted
+    for n in 1 2 3; do
+        out=$(x info ejabberd$n 5223 "bob@$DOMAIN" secret-bob "$dg" 2>&1 || true)
+        check "a user on ejabberd$n finds it ($out)" grep '^info: result' <<<"$out" >/dev/null
+    done
+    out=$(mail login mailhost "bob@$DOMAIN" secret-bob); check "bob's mailbox takes his password ($out)" grep '^yes' <<<"$out" >/dev/null
+    out=$(mail login mailhost "bob@$DOMAIN" wrong); check "  and no wrong one ($out)" grep '^no' <<<"$out" >/dev/null
+    at=$(part_on "$dg"); at=${at%% *}
+    if [[ "$at" =~ ^[123]$ ]]; then
+        o1=$((at % 3 + 1)) o2=$(((at + 1) % 3 + 1))
+        mark=m$$
+        mail send mailhost "ann@$DOMAIN" secret-ann "bob@$DOMAIN" $mark 15 > "$work/sent" & sending=$!
+        sleep 8; echo "      $(grep -c '^took' "$work/sent" || true) taken, the gateway is on ejabberd$at: killed"
+        kill_node "$at"; t=$(date +%s)
+        # (dave has not signed in before: nothing of his is remembered)
+        out=$(mail login mailhost "dave@$DOMAIN" secret-dave); check "a node dead, dave signs in for the first time ($out s)" grep '^yes' <<<"$out" >/dev/null
+        out=$(mail login mailhost "fay@$DOMAIN" wrong); check "  a wrong password is still no ($out s)" grep '^no' <<<"$out" >/dev/null
+        elsewhere() { local n; for x in "$dg" "email.$DOMAIN"; do n=$(part_on "$x" $o1); n=${n%% *}; [ -n "$n" ] && [ "$n" != "$at" ] || return 1; done; }
+        wait_for 90 elsewhere || true; took=$(($(date +%s) - t))
+        check "the gateway's two names are on another node ($took s)" elsewhere
+        check "  within a minute" [ "$took" -le 60 ]
+        for n in $o1 $o2; do
+            out=$(x info ejabberd$n 5223 "bob@$DOMAIN" secret-bob "$dg" 2>&1 || true)
+            check "a user on ejabberd$n finds it ($out)" grep '^info: result' <<<"$out" >/dev/null
+        done
+        wait $sending || true
+        sed -n 's/^took //p' "$work/sent" | sort > "$work/taken"; grep '^not yet' "$work/sent" | sed 's/^/      /' || true
+        check "all fifteen were taken in the end" [ "$(wc -l < "$work/taken")" = 15 ]
+        check "each is in bob's mailbox once" wait_for 60 eval 'cmp -s "$work/taken" <(mail box mailhost "bob@$DOMAIN" secret-bob $mark)'
+        shown() { sql "SELECT xml FROM archive WHERE username = 'bob' AND peer LIKE 'ann%email.$DOMAIN'" | grep -oE "$mark-[0-9]+\\." | tr -d . | sort > "$work/shown"; cmp -s "$work/taken" "$work/shown"; }
+        wait_for 120 shown || true
+        check "each came to his chat once, over the kill" cmp "$work/taken" "$work/shown"
+        diff "$work/taken" "$work/shown" | sed 's/^/      /' || true
+        start_node "$at"; wait_for 60 all_three || true
+        out=$(x info ejabberd$at 5223 "bob@$DOMAIN" secret-bob "$dg" 2>&1 || true)
+        check "ejabberd$at back: a user on it finds the gateway ($out)" grep '^info: result' <<<"$out" >/dev/null
+    fi
 fi
 
 if wants loss && [ -n "${MUX_IMAGE:-}" ]; then

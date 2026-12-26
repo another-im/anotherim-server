@@ -1,18 +1,14 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.quota;
 
+import im.another.openfire.server.common.Command;
 import im.another.openfire.server.common.Sql;
-import org.jivesoftware.database.ConnectionProvider;
-import org.jivesoftware.database.DbConnectionManager;
-import org.jivesoftware.util.JiveGlobals;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
@@ -26,13 +22,17 @@ import java.util.stream.Collectors;
  *   usage DOMAIN USER                       what is kept for the account, a part a line
  *   cleanup DOMAIN [USER]                   what the timer does, for every account or one, now
  *   get DOMAIN USER                         its limits and what it uses, as JSON; the same after set and reset
- *   set DOMAIN USER uploads|messages LIMIT [yes]
- *   reset DOMAIN USER uploads|messages [yes]
+ *   set DOMAIN USER files|messages LIMIT [yes]
+ *   reset DOMAIN USER files|messages|all [yes]
  *   list DOMAIN                             the accounts with limits of their own, and the gateways' files
- *   files DOMAIN USER [DAYS [yes]]          uploaded files by age; those older than DAYS, deleted with yes
+ *   files DOMAIN USER [DAYS [yes]]          uploaded files by age; those older than DAYS, deleted with yes. Of a deleted
+ *                                           account too while its name is shut, and there DAYS may be 0: all
+ *   files DOMAIN --nobody [DAYS [yes]]      the same of the files that have no owner
  *
- * The words and the JSON are those of anotherim-server's other servers. JDBC_URL, SQL_USER and SQL_PASSWORD name the
- * database, the property openfireHome Openfire's directory.
+ * The words and the JSON are those of anotherim-server's other servers; `uploads` is what `files` was called in 202612.1
+ * and .2, understood, and beside it in the JSON, until 2027.02. JDBC_URL, SQL_USER and SQL_PASSWORD name the
+ * database, the property openfireHome Openfire's directory. With other programs that keep files of the accounts (Board) they
+ * are told a changed limit here, and `files` has its parts behind `used`: "chats", "cloud".
  */
 public final class QuotaCommand {
     /** What the operator is told; nothing was changed. */
@@ -52,30 +52,7 @@ public final class QuotaCommand {
     }
 
     public static void main(String[] args) throws Exception {
-        JiveGlobals.setHomePath(Path.of(System.getProperty("openfireHome")));
-        DbConnectionManager.setConnectionProvider(new ConnectionProvider() {
-            @Override
-            public boolean isPooled() {
-                return false;
-            }
-
-            @Override
-            public Connection getConnection() throws SQLException {
-                return DriverManager.getConnection(System.getenv("JDBC_URL"), System.getenv("SQL_USER"), System.getenv("SQL_PASSWORD"));
-            }
-
-            @Override
-            public void start() {
-            }
-
-            @Override
-            public void restart() {
-            }
-
-            @Override
-            public void destroy() {
-            }
-        });
+        Command.connect();
         int status = 0;
         try {
             for (String line : run(args)) {
@@ -102,6 +79,9 @@ public final class QuotaCommand {
                     "total\t" + u.total(), "limit\t" + (limit == Limits.NONE ? 0 : limit));
             }
             case "cleanup" -> {
+                if (!Quota.ownAccounts()) {
+                    throw new Refused("nothing is deleted: this server's accounts are not kept in its own database");
+                }
                 List<String> lines = new ArrayList<>();
                 for (String username : user != null ? List.of(user) : Quota.past(domain, option(Limits.MESSAGES))) {
                     Quota.Trimmed t = Quota.trim(username, domain, limit(Limits.MESSAGES, username));
@@ -119,13 +99,19 @@ public final class QuotaCommand {
                 long limit = Limits.parse(what, args[4]);
                 confirmed(user, domain, what, limit, args.length > 5 && word.equals("yes"));
                 Limits.set(what, user, limit);
+                tell(user, domain);
                 return List.of(show(user, domain));
             }
             case "reset" -> {
                 exists(user, domain);
-                String what = what(args[3]);
-                confirmed(user, domain, what, option(what), args.length > 4 && word.equals("yes"));
-                Limits.reset(what, user);
+                List<String> whats = args[3].equals("all") ? List.of(Limits.UPLOADS, Limits.MESSAGES) : List.of(what(args[3]));
+                for (String what : whats) {
+                    confirmed(user, domain, what, option(what), args.length > 4 && word.equals("yes"));
+                }
+                for (String what : whats) {
+                    Limits.reset(what, user);
+                }
+                tell(user, domain);
                 return List.of(show(user, domain));
             }
             case "list" -> {
@@ -133,23 +119,36 @@ public final class QuotaCommand {
             }
             case "files" -> {
                 // also of an account that is gone: its files stay
-                return List.of(files(user + "@" + domain, args.length > 3 ? args[3] : null, args.length > 4 && word.equals("yes")));
+                boolean nobody = user.equals("--nobody");
+                String files = files(nobody ? null : user + "@" + domain, args.length > 3 ? args[3] : null, args.length > 4 && word.equals("yes"),
+                    !nobody && gone(user));
+                if (args.length > 4 && !nobody) {
+                    tell(user, domain);
+                }
+                return List.of(files);
             }
             default -> throw new IllegalArgumentException("no such command: " + args[0]);
         }
     }
 
+    /** Whether nobody has the name; never where the accounts are kept elsewhere (LDAP), which this cannot tell. */
+    private static boolean gone(String user) throws SQLException {
+        return Quota.ownAccounts() && !Uploads.exists(user);
+    }
+
     private static void exists(String user, String domain) throws SQLException, Refused {
-        if (Sql.query("SELECT 1 FROM ofUser WHERE username = ?", rs -> 1, user).isEmpty()) {
+        if (!Uploads.exists(user)) {
             throw new Refused("There is no account " + user + "@" + domain);
         }
     }
 
+    /** The database's word for WHAT. */
     private static String what(String what) {
-        if (!what.equals(Limits.UPLOADS) && !what.equals(Limits.MESSAGES)) {
-            throw new IllegalArgumentException("`uploads` or `messages`, not `" + what + "`");
-        }
-        return what;
+        return switch (what) {
+            case "files", Limits.UPLOADS -> Limits.UPLOADS;
+            case Limits.MESSAGES -> what;
+            default -> throw new IllegalArgumentException("`files` or `messages`, not `" + what + "`");
+        };
     }
 
     private static String property(String name) throws SQLException {
@@ -186,22 +185,49 @@ public final class QuotaCommand {
         }
     }
 
+    /** Where the other programs are, for the tests to change. */
+    static Path board = Board.DIRECTORY;
+
+    private static void tell(String user, String domain) throws SQLException, IOException, Refused {
+        Board others = Board.in(board);
+        if (others == null) {
+            return;
+        }
+        String jid = user + "@" + domain;
+        if (gone(user)) {
+            others.gone(jid);
+        } else {
+            others.publish(jid, Uploads.counted(directory(), jid).bytes(), Limits.own(Limits.UPLOADS, user));
+        }
+    }
+
     private static String show(String user, String domain) throws SQLException, IOException, Refused {
         String jid = user + "@" + domain;
+        long limit = limit(Limits.UPLOADS, user);
+        boolean own = Limits.own(Limits.UPLOADS, user) != null;
+        long chats = Uploads.used(directory(), jid).bytes();
+        Board board = Board.in(QuotaCommand.board);
+        Map<String, Long> others = board == null ? Map.of() : board.others(jid);
+        List<Object> files = new ArrayList<>(List.of("limit", limit, "own", own,
+            "used", chats + others.values().stream().mapToLong(Long::longValue).sum()));
+        if (!others.isEmpty()) {
+            files.addAll(List.of("chats", chats));
+            others.forEach((program, bytes) -> files.addAll(List.of(program, bytes)));
+        }
         return object("account", jid,
-            "uploads", object("limit", limit(Limits.UPLOADS, user), "own", Limits.own(Limits.UPLOADS, user) != null,
-                "used", Uploads.used(directory(), jid).bytes()),
+            "files", object(files.toArray()),
             "messages", object("limit", limit(Limits.MESSAGES, user), "own", Limits.own(Limits.MESSAGES, user) != null,
-                "used", Quota.usage(user, jid).total())).json();
+                "used", Quota.usage(user, jid).total()),
+            "uploads", object("limit", limit, "own", own, "used", chats)).json();
     }
 
     private static String list(String domain) throws SQLException, IOException, Refused {
         List<Raw> accounts = new ArrayList<>();
         for (Map.Entry<String, Map<String, Long>> e : Limits.all().entrySet()) {
             List<Object> members = new ArrayList<>(List.of("account", e.getKey() + "@" + domain));
-            for (String what : List.of(Limits.UPLOADS, Limits.MESSAGES)) {
-                if (e.getValue().containsKey(what)) {
-                    members.addAll(List.of(what, e.getValue().get(what)));
+            for (String word : List.of("files", Limits.MESSAGES, Limits.UPLOADS)) {
+                if (e.getValue().containsKey(what(word))) {
+                    members.addAll(List.of(word, e.getValue().get(what(word))));
                 }
             }
             accounts.add(object(members.toArray()));
@@ -213,19 +239,20 @@ public final class QuotaCommand {
         return object("accounts", array(accounts), "gateways", array(gateways)).json();
     }
 
-    private static String files(String jid, String days, boolean delete) throws SQLException, IOException, Refused {
+    private static String files(String jid, String days, boolean delete, boolean all) throws SQLException, IOException, Refused {
+        Object account = jid == null ? new Raw("null") : jid;
         if (days == null) {
             List<Raw> ages = new ArrayList<>();
             for (Uploads.Older o : Uploads.ages(directory(), jid)) {
                 ages.add(object("older_than_days", o.days(), "files", o.sum().files(), "bytes", o.sum().bytes()));
             }
-            return object("account", jid, "files", array(ages)).json();
+            return object("account", account, "files", array(ages)).json();
         }
-        if (!days.matches("[1-9][0-9]{0,4}")) {
+        if (!days.matches("[1-9][0-9]{0,4}") && !(all && days.equals("0"))) {
             throw new IllegalArgumentException("a number of days, 1 or more, not `" + days + "`");
         }
         Uploads.Sum sum = Uploads.older(directory(), jid, Integer.parseInt(days), delete);
-        return object("account", jid, "older_than_days", Integer.parseInt(days), "files", sum.files(), "bytes", sum.bytes(),
+        return object("account", account, "older_than_days", Integer.parseInt(days), "files", sum.files(), "bytes", sum.bytes(),
             "deleted", delete).json();
     }
 

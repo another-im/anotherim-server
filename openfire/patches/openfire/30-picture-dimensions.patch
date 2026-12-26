@@ -1,0 +1,198 @@
+Subject: takes the width and height of a picture from its header, and scales pictures up to 2048x2048, one at a time
+Why: a picture in a vCard was read whole to learn its width and height
+Upstream: not offered yet; no ticket found
+Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
+
+Avatar: read the dimensions of an image from its header
+
+To publish the metadata of an avatar, the image was read completely, while only
+its width and height are used. These are now read from its header. An image that
+has more than 2048x2048 pixels is no longer resized, and images are resized one
+at a time.
+
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/vcard/PhotoResizer.java b/xmppserver/src/main/java/org/jivesoftware/openfire/vcard/PhotoResizer.java
+index bc02444..c6eced1 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/vcard/PhotoResizer.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/vcard/PhotoResizer.java
+@@ -21,8 +21,11 @@ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
+ 
+ import javax.imageio.ImageIO;
++import javax.imageio.ImageReader;
+ import javax.imageio.ImageWriter;
++import javax.imageio.stream.ImageInputStream;
+ import javax.imageio.stream.ImageOutputStream;
++import javax.imageio.stream.MemoryCacheImageInputStream;
+ import javax.imageio.stream.MemoryCacheImageOutputStream;
+ import java.awt.*;
+ import java.awt.geom.AffineTransform;
+@@ -109,13 +112,54 @@ public class PhotoResizer
+         }
+     }
+ 
+-    public static byte[] cropAndShrink( final byte[] bytes, final int targetDimension, final ImageWriter iw )
++    /**
++     * The maximum amount of pixels of an image that is resized.
++     */
++    static final long MAX_PIXELS = 2048 * 2048;
++
++    /**
++     * Reads the width and height of an image from its header.
++     *
++     * @param bytes the raw bytes of an image.
++     * @return the width and height, in pixels.
++     * @throws IOException when the bytes are not those of an image that can be read.
++     */
++    public static int[] readDimensions( final byte[] bytes ) throws IOException
++    {
++        try ( final ImageInputStream stream = new MemoryCacheImageInputStream( new ByteArrayInputStream( bytes ) ) )
++        {
++            final Iterator<ImageReader> readers = ImageIO.getImageReaders( stream );
++            if ( !readers.hasNext() )
++            {
++                throw new IOException( "The type of the image is not known." );
++            }
++            final ImageReader reader = readers.next();
++            try
++            {
++                reader.setInput( stream, true, true );
++                return new int[] { reader.getWidth( 0 ), reader.getHeight( 0 ) };
++            }
++            finally
++            {
++                reader.dispose();
++            }
++        }
++    }
++
++    // Images are resized one at a time, to limit the memory that is used.
++    public static synchronized byte[] cropAndShrink( final byte[] bytes, final int targetDimension, final ImageWriter iw )
+     {
+         Log.debug( "Original image size: {} bytes.", bytes.length );
+ 
+         BufferedImage avatar;
+         try ( final ByteArrayInputStream stream = new ByteArrayInputStream( bytes ) )
+         {
++            final int[] dimensions = readDimensions( bytes );
++            if ( (long) dimensions[0] * dimensions[1] > MAX_PIXELS )
++            {
++                Log.debug( "Original image dimension ({}x{}) is too large to resize.", dimensions[0], dimensions[1] );
++                return null;
++            }
+             avatar = ImageIO.read( stream );
+ 
+             if ( avatar.getWidth() <= targetDimension && avatar.getHeight() <= targetDimension )
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertor.java b/xmppserver/src/main/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertor.java
+index 1e76529..a715b4b 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertor.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertor.java
+@@ -26,6 +26,7 @@ import org.jivesoftware.openfire.pep.IQPEPHandler;
+ import org.jivesoftware.openfire.pep.PEPService;
+ import org.jivesoftware.openfire.pep.PEPServiceManager;
+ import org.jivesoftware.openfire.pubsub.*;
++import org.jivesoftware.openfire.vcard.PhotoResizer;
+ import org.jivesoftware.openfire.vcard.VCardEventDispatcher;
+ import org.jivesoftware.openfire.vcard.VCardListener;
+ import org.jivesoftware.openfire.vcard.VCardManager;
+@@ -38,9 +39,6 @@ import org.xmpp.packet.JID;
+ 
+ import javax.annotation.Nonnull;
+ import javax.annotation.Nullable;
+-import javax.imageio.ImageIO;
+-import java.awt.image.BufferedImage;
+-import java.io.ByteArrayInputStream;
+ import java.io.IOException;
+ import java.util.*;
+ import java.util.concurrent.TimeUnit;
+@@ -422,11 +420,9 @@ public class UserAvatarToVCardConvertor implements VCardListener, PubSubListener
+      */
+     public static int[] getDimensions(byte[] bytes)
+     {
+-        BufferedImage avatar;
+-        try ( final ByteArrayInputStream stream = new ByteArrayInputStream( bytes ) )
++        try
+         {
+-            avatar = ImageIO.read( stream );
+-            return new int[] { avatar.getWidth(), avatar.getHeight()};
++            return PhotoResizer.readDimensions( bytes );
+         }
+         catch (IOException | RuntimeException ex )
+         {
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/vcard/PhotoResizerDimensionsTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/vcard/PhotoResizerDimensionsTest.java
+new file mode 100644
+index 0000000..0dcf999
+--- /dev/null
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/vcard/PhotoResizerDimensionsTest.java
+@@ -0,0 +1,72 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.jivesoftware.openfire.vcard;
++
++import org.jivesoftware.openfire.vcard.xep0398.UserAvatarToVCardConvertor;
++import org.junit.jupiter.api.Test;
++
++import javax.imageio.ImageIO;
++import java.awt.image.BufferedImage;
++import java.io.ByteArrayInputStream;
++import java.io.ByteArrayOutputStream;
++import java.io.IOException;
++
++import static org.junit.jupiter.api.Assertions.*;
++
++/**
++ * Verifies how {@link PhotoResizer} deals with the dimensions of images.
++ */
++public class PhotoResizerDimensionsTest
++{
++    @Test
++    public void testDimensionsAreRead() throws Exception
++    {
++        for (final String format : new String[] { "png", "jpg", "gif" }) {
++            assertArrayEquals(new int[] { 300, 200 }, UserAvatarToVCardConvertor.getDimensions(image(format, 300, 200)), format);
++        }
++    }
++
++    @Test
++    public void testDimensionsOfUnknownDataAreNotRead()
++    {
++        assertThrows(IOException.class, () -> PhotoResizer.readDimensions(new byte[] { 1, 2, 3 }));
++        assertNull(UserAvatarToVCardConvertor.getDimensions(new byte[] { 1, 2, 3 }));
++        assertNull(UserAvatarToVCardConvertor.getDimensions(new byte[0]));
++    }
++
++    @Test
++    public void testImageIsResized() throws Exception
++    {
++        final byte[] result = PhotoResizer.cropAndShrink(image("png", 2048, 2048), 96, ImageIO.getImageWritersByFormatName("png").next());
++
++        final BufferedImage resized = ImageIO.read(new ByteArrayInputStream(result));
++        assertEquals(96, resized.getWidth());
++        assertEquals(96, resized.getHeight());
++    }
++
++    @Test
++    public void testLargeImageIsNotResized() throws Exception
++    {
++        assertNull(PhotoResizer.cropAndShrink(image("png", 2049, 2048), 96, ImageIO.getImageWritersByFormatName("png").next()));
++    }
++
++    private static byte[] image(final String format, final int width, final int height) throws IOException
++    {
++        final ByteArrayOutputStream result = new ByteArrayOutputStream();
++        assertTrue(ImageIO.write(new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB), format, result));
++        return result.toByteArray();
++    }
++}

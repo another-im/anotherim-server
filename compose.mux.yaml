@@ -34,7 +34,7 @@
 # volume mux-tls as cert.pem and key.pem, owned by the component's user,
 # refreshed hourly; the component reads the files at start and reloads
 # them when they change. It refuses to start while they are not there yet
-# (the first seconds, or with CERTS=acme until make up has asked for the
+# (the first seconds, or with TLS_CERTS=acme until make up has asked for the
 # certificate): it is restarted until they are, "cannot read
 # /run/tls/cert.pem" in its log meanwhile.
 #

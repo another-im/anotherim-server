@@ -1,4 +1,4 @@
-# Let's Encrypt with SERVER=openfire and CERTS=acme: Openfire has no ACME of
+# Let's Encrypt with SERVER=openfire and TLS_CERTS=acme: Openfire has no ACME of
 # its own, so the service acme (prosody/acme.sh, lego from the server's
 # image) asks for the certificate over HTTP-01 on the host's port 80 and
 # renews it, in the volume acme. Openfire reads that volume, waits for the

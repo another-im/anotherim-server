@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.tombstones;
 
@@ -16,7 +16,7 @@ import java.util.regex.Pattern;
  * Kept by triggers on ofUser, which every path meets (in band, an invitation, the admin console, the REST API, an
  * ad-hoc command, SQL): a deleted row leaves its name in anotherim_tombstones, a new row of such a name is refused.
  * While the domain takes guests, a name of their shape (a UUID) is refused too. The administrator lists and frees
- * names in the database: SELECT * FROM anotherim_tombstones, DELETE FROM anotherim_tombstones WHERE username = '...'.
+ * names with openfirectl; one is free only once what the account left is cleared (Leftovers, FreeCommand).
  */
 public final class Tombstones {
     /** The conflict's text, the reference's. */
@@ -41,12 +41,16 @@ public final class Tombstones {
     static void define() throws SQLException {
         Sql.define(
             "CREATE TABLE IF NOT EXISTS anotherim_tombstones (username text PRIMARY KEY, deleted_at bigint NOT NULL)",
+            // when what the account left was cleared (Leftovers); null: not yet
+            "ALTER TABLE anotherim_tombstones ADD COLUMN IF NOT EXISTS cleared_at bigint",
+            // a freed name: from when on the archive is that of whoever has it now, in milliseconds (Monitoring's patch 10 reads it)
+            "CREATE TABLE IF NOT EXISTS anotherim_archive_start (jid text PRIMARY KEY, starts_at bigint NOT NULL)",
             """
             CREATE OR REPLACE FUNCTION anotherim_tombstone_keep() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
               INSERT INTO anotherim_tombstones (username, deleted_at)
                 VALUES (OLD.username, extract(epoch FROM now())::bigint)
-                ON CONFLICT (username) DO UPDATE SET deleted_at = EXCLUDED.deleted_at;
+                ON CONFLICT (username) DO UPDATE SET deleted_at = EXCLUDED.deleted_at, cleared_at = NULL;
               RETURN NULL;
             END $$""",
             """

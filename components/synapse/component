@@ -2,7 +2,7 @@
 # that asking for it is answered plainly; docs/components.md, "A part that
 # is planned".
 title=a separate Matrix homeserver (Synapse)
-switch=SYNAPSE
+switch=WITH_SYNAPSE
 order=45
 serves=matrix
-planned=a Matrix homeserver of its own is not built, and there is no other part for Matrix now (docs/not-yet.md)
+planned=a Matrix homeserver of its own is not built; the Matrix gateway is WITH_MATRIGRAM=yes (docs/matrix.md)

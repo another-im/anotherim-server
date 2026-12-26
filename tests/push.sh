@@ -6,7 +6,7 @@
 #
 #   tests/push.sh      `make test-push`; IMAGE and APUSHD_IMAGE are the images to run
 #
-# make env is given a made-up Firebase key (FCM_KEY), after one it must
+# make env is given a made-up Firebase key (PUSH_FCM_KEY), after one it must
 # refuse, and must put the FCM module in apushd's settings and keep it there,
 # every file of apushd's 0640 (no other user of the host reads them) and
 # still apushd's to read, as the rest shows.
@@ -15,7 +15,9 @@
 # opened with ann's key and must name Bob, and not hold the text. Then
 # mod_apush's push window, set to 15 seconds for the test: three messages
 # from bob at once are one push at once (counting 2) and one 15 seconds
-# later (counting 4), and nothing after it. Then a room: ann subscribes to
+# later (counting 4), and nothing after it. Then dave, a stranger, and bob each
+# write with the XEP-0172 nick "Mom": dave's push has his address for a name and
+# Mom as claimed, bob's the roster's name. Then a room: ann subscribes to
 # it (MucSub) with her occupant id from its self-presence and puts it on
 # mentions-only; bob's plain message there is no push, his message with a
 # XEP-0513 mention of her occupant id is one, its summary saying mention;
@@ -69,7 +71,7 @@ project anotherim-push-test
 project_free
 cd "$root"
 
-push_env() {    # push_env [FCM_KEY=...]: make env for this deployment
+push_env() {    # push_env [PUSH_FCM_KEY=...]: make env for this deployment
     make_env IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" "$@" 2>/dev/null
 }
 fcm_module() { grep -q '"anotherimAndroid": {"type": "google"' "$state/apushd/settings.json"; }
@@ -91,13 +93,13 @@ PY
 mkdir -p "$state/apushd"
 rm -f "$state/apushd/fcm.json"
 refused=no
-push_env FCM_KEY="$keys/user.json" || { [ -e "$state/apushd/fcm.json" ] || refused=yes; }
-check "make env refuses an FCM_KEY that is not a service account's" [ "$refused" = yes ]
-push_env FCM_KEY="$keys/fcm.json"
-check "make env FCM_KEY= copies the key" cmp -s "$keys/fcm.json" "$state/apushd/fcm.json"
+push_env PUSH_FCM_KEY="$keys/user.json" || { [ -e "$state/apushd/fcm.json" ] || refused=yes; }
+check "make env refuses an PUSH_FCM_KEY that is not a service account's" [ "$refused" = yes ]
+push_env PUSH_FCM_KEY="$keys/fcm.json"
+check "make env PUSH_FCM_KEY= copies the key" cmp -s "$keys/fcm.json" "$state/apushd/fcm.json"
 check "apushd's settings have the FCM module anotherimAndroid" fcm_module
 push_env
-check "a make env without FCM_KEY keeps the key" cmp -s "$keys/fcm.json" "$state/apushd/fcm.json"
+check "a make env without PUSH_FCM_KEY keeps the key" cmp -s "$keys/fcm.json" "$state/apushd/fcm.json"
 check "and the module" fcm_module
 check "apushd's files are no other user's to read (0640, the group apushd's)" \
     eval '[ -z "$(find "$state/apushd" -type f -perm /o+rwx)" ] && [ -z "$(find "$state/apushd" -type f ! -perm 0640)" ]'
@@ -146,7 +148,7 @@ for _ in $(seq 30); do
     compose logs apushd 2>&1 | grep 'msg=connected' >/dev/null && break
     sleep 1
 done
-check "apushd connected as push.$DOMAIN" sh -c "$COMPOSE --env-file '$state/compose.env' logs apushd 2>&1 | grep -q 'msg=connected'"
+check "apushd connected as push.$DOMAIN" sh -c "$COMPOSE --env-file '$state/compose.env' logs apushd 2>&1 | grep 'msg=connected' >/dev/null"
 
 # Erlang in ejabberd's container: the device's key, and opening an envelope
 erl() {
@@ -214,6 +216,37 @@ trailing=$(opened "$(envelopes | tail -1)")
 echo "      the trailing summary: $trailing"
 check "the trailing push counts four" grep -q '"count":4' <<<"$trailing"
 
+# A name the sender gives themselves (XEP-0172) is no name of ann's: dave,
+# not in her roster, as "Mom"; then bob, whom she calls Bob, as "Mom" too.
+claims() {      # claims USER ID [CONTENT]: USER writes to ann with the nick Mom; $said is the push's summary
+    before=$(envelopes | wc -l)
+    client raw localhost 5223 "$1@$DOMAIN" "secret-$1" \
+        "<message to='ann@$DOMAIN' type='chat' id='$2'>${3:-<body>it is me</body>}<nick xmlns='http://jabber.org/protocol/nick'>Mom</nick></message>" >/dev/null
+    for _ in $(seq 20); do
+        [ "$(envelopes | wc -l)" = "$before" ] || break
+        sleep 1
+    done
+    said=$(opened "$(envelopes | tail -1)")
+    echo "      the summary: $said"
+}
+names() {       # names SUMMARY ID NAME CLAIMED: whether the push for the message ID says these
+    python3 -c '
+import json, sys
+s = json.loads(sys.argv[1])
+assert (s["id"], s.get("name"), s.get("claimed", "")) == tuple(sys.argv[2:])
+' "$@"
+}
+claims dave mom-1
+check "a stranger who says he is Mom: the push names his address, Mom is only claimed" names "$said" mom-1 "dave@$DOMAIN" Mom
+sleep $((window + 1))
+claims bob mom-2
+check "a contact who says so: the roster's name alone" names "$said" mom-2 Bob ""
+sleep $((window + 1))
+client push localhost 5223 "ann@$DOMAIN" secret-ann "bob@$DOMAIN" Bob "push.$DOMAIN" tok-1 \
+    pushModule=demo "apushEncryptionPublicKey=$pub" apushCalls=also >/dev/null 2>&1
+claims dave mom-3 "<propose xmlns='urn:xmpp:jingle-message:0' id='mom-call'><description xmlns='urn:xmpp:jingle:apps:rtp:1' media='audio'/></propose>"
+check "a stranger's call: the same" names "$said" mom-call "dave@$DOMAIN" Mom
+
 # A mentions-only room: a plain message is no push, a XEP-0513 mention of
 # ann's occupant id is one, flagged.
 room=talk@conference.$DOMAIN
@@ -240,6 +273,11 @@ mentioned=$(opened "$(envelopes | tail -1)")
 echo "      the mention's summary: $mentioned"
 check "it is the room's, flagged mention" \
     bash -c 'grep -q "\"chat\":\"$1\"" <<<"$0" && grep -q "\"mention\":true" <<<"$0"' "$mentioned" "$room"
+check "its nick is the occupant's, nothing is claimed" python3 -c '
+import json, sys
+s = json.loads(sys.argv[1])
+assert s["nick"] == "bob" and "claimed" not in s
+' "$mentioned"
 
 # The room made quiet (libtacky 1.3's quiet level, apushQuiet): a plain
 # message is pushed, flagged quiet and silent, no mention.
@@ -388,7 +426,7 @@ echo "      the request's summary: $asked"
 check "kind subscribe, carol's, her nick and status" python3 -c '
 import json, sys
 assert json.loads(sys.argv[1]) == {"v": 2, "kind": "subscribe", "account": "ann@" + sys.argv[3], "chat": sys.argv[2],
-                                   "name": "Carol", "status": "Carol from work"}
+                                   "name": sys.argv[2], "claimed": "Carol", "status": "Carol from work"}
 ' "$asked" "carol@$DOMAIN" "$DOMAIN"
 check "apushd saw nothing of it in the clear" bash -c '! grep -q "Carol from work" <<<"$0"' "$(compose logs apushd 2>&1)"
 now=$(envelopes | wc -l)
@@ -427,7 +465,7 @@ check "a stranger's request after it: one push ($(($(envelopes | wc -l) - now)))
 check "kind subscribe, erin's" python3 -c '
 import json, sys
 s = json.loads(sys.argv[1])
-assert (s["kind"], s["chat"], s.get("name")) == ("subscribe", sys.argv[2], "Erin")
+assert (s["kind"], s["chat"], s.get("name"), s.get("claimed")) == ("subscribe", sys.argv[2], sys.argv[2], "Erin")
 ' "$(opened "$(envelopes | tail -1)")" "erin@$DOMAIN"
 
 # The read push (the user, 2026-11-06: a notice on a frozen or killed phone

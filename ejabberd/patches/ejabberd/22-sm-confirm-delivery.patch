@@ -1,0 +1,391 @@
+Subject: an option, `sm_confirm_delivery`: in a cluster a message for somebody on another node is kept until the session there has dealt with it, and routed again when that node dies first
+Why: the reader's row in the archive, the offline copy and the push are made in the reader's session: what waited there when
+  its node was killed was lost, though its writer had been told that the server has it
+Upstream: not offered
+Applies-to: ejabberd 26.12
+
+ejabberd_sm: route a message again when the node of its session dies
+
+A message for a session on another node is sent to its process, and the
+sender's session goes on: the client gets its XEP-0198 acknowledgement. What
+the process has not dealt with yet is in its mailbox and nowhere else; on a
+busy node that is seconds of messages. When the node dies they are gone:
+not archived for the receiver, not stored offline, nobody is notified.
+Nor did anybody look at a message the distribution refused to send
+(ejabberd_cluster:send/2 returns false when the connection is busy).
+
+With sm_confirm_delivery, off by default, ejabberd_sm keeps a chat message
+it hands to a session on another node. The session's node says when the
+user_receive_packet hooks are through, so when it is archived, or when it
+was refused or given back. If the node dies first, ejabberd_sm_mnesia tells
+of it once the node's sessions are deleted, and the message is routed again
+with the stanza-id it has: to another session of the user or to the offline
+hooks. A check every ten seconds does the same for what was not sent.
+
+Nodes tell each other that they confirm, at their start and when Mnesia sees
+a node. A node without this logs that and never answers, and is sent its
+messages as before. At most 100000 messages are kept, each for five minutes
+at most, and what is given up is logged. While ejabberd_sm is not there, as
+when ejabberd stops and the sessions are still being closed, nothing is kept
+and messages are sent as before.
+Nor do its sessions confirm then: ejabberd stops its modules before the
+sessions are all gone, and what they were sent in that moment was given to the
+client or not, but not archived (47 of 31112 messages in six orderly stops of
+a busy node). The node that keeps it routes it again.
+
+A message can come twice, with one stanza-id: when the node dies between
+dealing with it and saying so, and to a user's second session of the same
+priority, which had it as a copy already. It can too after a short break
+between two nodes that both live on: mnesia_down has the kept messages routed
+again, though the session over there may have dealt with them. The bound on
+what is kept is a number of messages, not their size. With redis or sql as sm_db_type
+nobody tells that a node died; the check finds out within ten seconds, and
+the message finds its way once the dead node's sessions are out of the table.
+There a node that comes back with an older version is still taken for one
+that confirms, and its last five minutes come twice when it stops. And after a
+broken link between two nodes that both run on, Mnesia does not join them
+again by itself: they may send each other messages as before until one of
+them is started again.
+
+A message is kept until its node is seen to go down by Mnesia. Where the
+ejabberd application alone is stopped and Mnesia runs on, that is not seen,
+and what was kept for it is forgotten after 300 seconds. A stop of the whole
+node, or its crash, is seen.
+
+diff --git a/src/ejabberd_c2s.erl b/src/ejabberd_c2s.erl
+index cc08531..ababe9f 100644
+--- a/src/ejabberd_c2s.erl
++++ b/src/ejabberd_c2s.erl
+@@ -255,11 +255,13 @@ process_info(#{lserver := LServer} = State, {route, Packet}) ->
+ 	    {Packet1, State2} = ejabberd_hooks:run_fold(
+ 				  user_receive_packet, LServer,
+ 				  {Packet, State1}, []),
++	    ejabberd_sm:handed_over(Packet),
+ 	    case Packet1 of
+ 		drop -> State2;
+ 		_ -> send(State2, Packet1)
+ 	    end;
+        true ->
++	    ejabberd_sm:handed_over(Packet),
+ 	    State1
+     end;
+ process_info(State, reset_vcard_xupdate_resend_presence) ->
+@@ -1109,7 +1111,7 @@ bounce_message_queue({_, Pid} = SID, JID) ->
+ 			 [U, S, R, Pid]);
+ 	false ->
+ 	    receive {route, Pkt} ->
+-		    ejabberd_router:route(Pkt),
++		    ejabberd_sm:give_back(Pkt),
+ 		    bounce_message_queue(SID, JID)
+ 	    after 100 ->
+ 		    ok
+diff --git a/src/ejabberd_option.erl b/src/ejabberd_option.erl
+index d3337c7..44ca207 100644
+--- a/src/ejabberd_option.erl
++++ b/src/ejabberd_option.erl
+@@ -151,6 +151,7 @@
+ -export([sm_cache_life_time/0]).
+ -export([sm_cache_missed/0]).
+ -export([sm_cache_size/0]).
++-export([sm_confirm_delivery/0]).
+ -export([sm_db_type/0, sm_db_type/1]).
+ -export([sm_use_cache/0, sm_use_cache/1]).
+ -export([sql_connect_timeout/0, sql_connect_timeout/1]).
+@@ -1030,6 +1031,10 @@ sm_cache_missed() ->
+ sm_cache_size() ->
+     ejabberd_config:get_option({sm_cache_size, global}).
+ 
++-spec sm_confirm_delivery() -> boolean().
++sm_confirm_delivery() ->
++    ejabberd_config:get_option({sm_confirm_delivery, global}).
++
+ -spec sm_db_type() -> atom().
+ sm_db_type() ->
+     sm_db_type(global).
+diff --git a/src/ejabberd_options.erl b/src/ejabberd_options.erl
+index 28fe724..8ddb01a 100644
+--- a/src/ejabberd_options.erl
++++ b/src/ejabberd_options.erl
+@@ -415,6 +415,8 @@ opt_type(sm_cache_missed) ->
+     econf:bool();
+ opt_type(sm_cache_size) ->
+     econf:pos_int(infinity);
++opt_type(sm_confirm_delivery) ->
++    econf:bool();
+ opt_type(sm_db_type) ->
+     econf:db_type(ejabberd_sm);
+ opt_type(sm_use_cache) ->
+@@ -721,6 +723,7 @@ options() ->
+       fun(Host) -> ejabberd_config:get_option({cache_missed, Host}) end},
+      {sm_cache_size,
+       fun(Host) -> ejabberd_config:get_option({cache_size, Host}) end},
++     {sm_confirm_delivery, false},
+      {sm_db_type,
+       fun(Host) -> ejabberd_config:default_ram_db(Host, ejabberd_sm) end},
+      {sm_use_cache,
+@@ -835,6 +838,7 @@ globals() ->
+      sm_cache_life_time,
+      sm_cache_missed,
+      sm_cache_size,
++     sm_confirm_delivery,
+      sql_schema_multihost,
+      trusted_proxies,
+      validate_stream,
+diff --git a/src/ejabberd_options_doc.erl b/src/ejabberd_options_doc.erl
+index 99eb5de..9794938 100644
+--- a/src/ejabberd_options_doc.erl
++++ b/src/ejabberd_options_doc.erl
+@@ -1485,6 +1485,19 @@ doc() ->
+         desc =>
+             ?T("Same as _`cache_size`_, but applied to client sessions table cache "
+                "only. If not set, the value from _`cache_size`_ will be used.")}},
++     {sm_confirm_delivery,
++      #{value => "true | false",
++        note => "added in 27.01",
++        desc =>
++            ?T("In a cluster: whether a node keeps each chat message it hands to a "
++               "client session on another node until that session has archived it, "
++               "stored it or sent it on. If the other node dies first, the message "
++               "is routed again, to the user's other sessions or to the offline "
++               "storage. Without it such a message is lost, though its sender got "
++               "it acknowledged. It costs a short message between the nodes for "
++               "each. A client may see a message twice, with the same stanza-id. "
++               "Works at once with 'mnesia' as _`sm_db_type`_, with the others when "
++               "the dead node's sessions are gone. The default value is 'false'.")}},
+      {sm_db_type,
+       #{value => "mnesia | redis | sql",
+         desc =>
+diff --git a/src/ejabberd_sm.erl b/src/ejabberd_sm.erl
+index 097edd2..da5baae 100644
+--- a/src/ejabberd_sm.erl
++++ b/src/ejabberd_sm.erl
+@@ -37,6 +37,10 @@
+ 	 stop/0,
+ 	 route/1,
+ 	 route/2,
++	 handed_over/1,
++	 give_back/1,
++	 node_left/1,
++	 node_joined/1,
+ 	 open_session/5,
+ 	 open_session/6,
+ 	 open_session/7,
+@@ -108,6 +112,19 @@
+ 
+ -record(state, {}).
+ 
++%% Messages sent to sessions on other nodes that these have not confirmed:
++%% {Ref, Node, Time, Sent, Message}; and {{confirms, Node}} for each node
++%% that says it does: one of an older version is sent its messages as ever.
++-define(HANDOVERS, sm_handovers).
++%% So many at most; what is more is sent as ever
++-define(MAX_HANDOVERS, 100000).
++%% In seconds: how often they are looked through; how old one must be to be
++%% routed again when its node is not there or it was not sent; and to be
++%% forgotten
++-define(HANDOVER_CHECK, 10).
++-define(HANDOVER_RETRY, 5).
++-define(HANDOVER_LIFETIME, 300).
++
+ %% default value for the maximum number of user connections
+ -define(MAX_USER_SESSIONS, infinity).
+ 
+@@ -517,6 +534,8 @@ config_reloaded() ->
+ 
+ init([]) ->
+     process_flag(trap_exit, true),
++    ets:new(?HANDOVERS, [named_table, public, {write_concurrency, true}]),
++    erlang:send_after(timer:seconds(?HANDOVER_CHECK), self(), check_handovers),
+     init_cache(),
+     case lists:foldl(
+ 	   fun(Mod, ok) -> Mod:init();
+@@ -524,6 +543,8 @@ init([]) ->
+ 	   end, ok, get_sm_backends()) of
+ 	ok ->
+ 	    clean_cache(),
++	    [node_joined(Node) || Node <- ejabberd_cluster:get_nodes(),
++				  Node /= node()],
+ 	    gen_iq_handler:start(?MODULE),
+ 	    ejabberd_hooks:add(host_up, ?MODULE, host_up, 50),
+ 	    ejabberd_hooks:add(host_down, ?MODULE, host_down, 60),
+@@ -543,6 +564,43 @@ handle_cast(Msg, State) ->
+     ?WARNING_MSG("Unexpected cast: ~p", [Msg]),
+     {noreply, State}.
+ 
++handle_info({handed_over, Ref}, State) ->
++    ets:delete(?HANDOVERS, Ref),
++    {noreply, State};
++handle_info({confirms, Node, Answer}, State) ->
++    ets:insert(?HANDOVERS, {{confirms, Node}}),
++    Answer andalso ejabberd_cluster:send({?MODULE, Node},
++					 {confirms, node(), false}),
++    {noreply, State};
++handle_info({node_left, Node}, State) ->
++    ets:delete(?HANDOVERS, {confirms, Node}),
++    route_again(ets:select(?HANDOVERS, [{{'$1', Node, '$2', '_', '_'}, [],
++					 [{{'$2', '$1'}}]}])),
++    {noreply, State};
++handle_info(check_handovers, State) ->
++    erlang:send_after(timer:seconds(?HANDOVER_CHECK), self(), check_handovers),
++    Now = erlang:monotonic_time(microsecond),
++    Forgotten = ets:select_delete(
++		  ?HANDOVERS,
++		  [{{'_', '_', '$1', '_', '_'},
++		    [{'<', '$1', Now - ?HANDOVER_LIFETIME * 1000000}],
++		    [true]}]),
++    Forgotten == 0 orelse
++	?WARNING_MSG("~B message(s) that no session on another node has "
++		     "confirmed within ~B seconds are forgotten here",
++		     [Forgotten, ?HANDOVER_LIFETIME]),
++    %% Without the messages: there may be many
++    Old = ets:select(?HANDOVERS,
++		     [{{'$1', '$2', '$3', '$4', '_'},
++		       [{'=<', '$3', Now - ?HANDOVER_RETRY * 1000000}],
++		       [{{'$3', '$1', '$2', '$4'}}]}]),
++    Nodes = ejabberd_cluster:get_nodes(),
++    route_again([{Time, Ref} || {Time, Ref, Node, Sent} <- Old,
++				not Sent orelse not lists:member(Node, Nodes)]),
++    ets:info(?HANDOVERS, size) < ?MAX_HANDOVERS orelse
++	?WARNING_MSG("~B messages wait for other nodes to confirm them: more "
++		     "are not kept", [?MAX_HANDOVERS]),
++    {noreply, State};
+ handle_info(Info, State) ->
+     ?WARNING_MSG("Unexpected info: ~p", [Info]),
+     {noreply, State}.
+@@ -785,9 +843,110 @@ do_route(Packet) ->
+ 	    Session = lists:max(Ss),
+ 	    Pid = element(2, Session#session.sid),
+ 	    ?DEBUG("Sending to process ~p:~n~ts", [Pid, xmpp:pp(Packet)]),
+-	    ejabberd_c2s:route(Pid, {route, Packet})
++	    hand_over(Pid, Packet)
++    end.
++
++%% To the session's process. What that has not dealt with yet goes with its
++%% node when the node dies: it is not archived, not stored offline, nobody
++%% is notified of it, and its sender was told that the server has it. So
++%% with sm_confirm_delivery a chat message for another node is kept here
++%% until the session has dealt with it, and routed again if the node goes
++%% first. Not a copy: another session has the message to deal with.
++-spec hand_over(pid(), stanza()) -> any().
++hand_over(Pid, #message{type = T, meta = Meta} = Packet)
++  when node(Pid) /= node(), (T == chat orelse T == normal),
++       not is_map_key(sm_copy, Meta), not is_map_key(carbon_copy, Meta) ->
++    case ejabberd_option:sm_confirm_delivery() andalso keep(Pid, Packet) of
++	false ->
++	    ejabberd_c2s:route(Pid, {route, Packet});
++	Ref ->
++	    Packet1 = xmpp:put_meta(Packet, handover, {node(), Ref}),
++	    case ejabberd_c2s:route(Pid, {route, Packet1}) of
++		true -> ok;
++		false -> not_sent(Ref)
++	    end
++    end;
++hand_over(Pid, Packet) ->
++    ejabberd_c2s:route(Pid, {route, Packet}).
++
++%% The table is this module's process's: while that is not there, as when
++%% ejabberd stops and the sessions are still being closed, nothing is kept.
++-spec keep(pid(), message()) -> reference() | false.
++keep(Pid, Packet) ->
++    Node = node(Pid),
++    Ref = make_ref(),
++    try ets:member(?HANDOVERS, {confirms, Node}) andalso
++	ets:info(?HANDOVERS, size) < ?MAX_HANDOVERS andalso
++	ets:insert(?HANDOVERS, {Ref, Node, erlang:monotonic_time(microsecond),
++				true, Packet}) of
++	true -> Ref;
++	false -> false
++    catch _:badarg ->
++	    false
++    end.
++
++%% The node is away, or its connection busy: the next check routes it again
++-spec not_sent(reference()) -> boolean().
++not_sent(Ref) ->
++    try ets:update_element(?HANDOVERS, Ref, {4, false})
++    catch _:badarg -> false
+     end.
+ 
++%% The session has dealt with the stanza: the node that keeps it may forget
++%% it. Not while ejabberd stops here: the modules go before the sessions
++%% then, and what a session does with a message is not archived any more.
++-spec handed_over(stanza()) -> ok.
++handed_over(#message{meta = #{handover := {Node, Ref}}}) ->
++    whereis(?MODULE) == undefined orelse
++	ejabberd_cluster:send({?MODULE, Node}, {handed_over, Ref}),
++    ok;
++handed_over(_) ->
++    ok.
++
++%% A stanza left in the queue of a session that ends: to whoever is there
++%% now. When ejabberd stops here the node that keeps it does that.
++-spec give_back(stanza()) -> ok.
++give_back(#message{meta = #{handover := _} = Meta} = Packet) ->
++    case whereis(?MODULE) of
++	undefined -> ok;
++	_ ->
++	    ejabberd_router:route(Packet#message{meta = maps:remove(handover, Meta)}),
++	    handed_over(Packet)
++    end;
++give_back(Packet) ->
++    ejabberd_router:route(Packet).
++
++%% Called by the backend when it has deleted the sessions of a node that died
++-spec node_left(node()) -> ok.
++node_left(Node) ->
++    tell({node_left, Node}).
++
++%% Called by the backend when it sees a node, and at the start for all: this
++%% one confirms what it is sent, and wants to know whether that one does
++-spec node_joined(node()) -> ok.
++node_joined(Node) ->
++    ejabberd_cluster:send({?MODULE, Node}, {confirms, node(), true}),
++    ok.
++
++%% (not there, as when ejabberd stops: nobody's loss)
++tell(Msg) ->
++    case whereis(?MODULE) of
++	undefined -> ok;
++	Pid -> Pid ! Msg, ok
++    end.
++
++-spec route_again([{integer(), reference()}]) -> any().
++route_again([]) ->
++    ok;
++route_again(Kept) ->
++    ?INFO_MSG("Routing ~B message(s) again that no session has dealt with",
++	      [length(Kept)]),
++    spawn(fun() ->
++		  [do_route(Packet)
++		   || {_, Ref} <- lists:sort(Kept),
++		      {_, _, _, _, Packet} <- ets:take(?HANDOVERS, Ref)]
++	  end).
++
+ %% The default list applies to the user as a whole,
+ %% and is processed if there is no active list set
+ %% for the target session/resource to which a stanza is addressed,
+@@ -825,7 +984,7 @@ route_message(#message{to = To, type = Type} = Packet) ->
+ 								   LResource,
+ 								   LMaxRes,
+ 								   P, MaxPrio),
+-				      ejabberd_c2s:route(Pid, {route, Packet1})
++				      hand_over(Pid, Packet1)
+ 				end;
+ 			    %% Ignore other priority:
+ 			    ({_Prio, _Res}) -> ok
+diff --git a/src/ejabberd_sm_mnesia.erl b/src/ejabberd_sm_mnesia.erl
+index de6d36d..96e90dd 100644
+--- a/src/ejabberd_sm_mnesia.erl
++++ b/src/ejabberd_sm_mnesia.erl
+@@ -122,9 +122,11 @@ handle_info({mnesia_system_event, {mnesia_down, Node}}, State) ->
+       fun(S) ->
+               mnesia:dirty_delete_object(S)
+       end, Sessions),
++    ejabberd_sm:node_left(Node),
+     {noreply, State};
+ handle_info({mnesia_system_event, {mnesia_up, Node}}, State) ->
+     ?INFO_MSG("Node ~p joined our Mnesia SM tables", [Node]),
++    ejabberd_sm:node_joined(Node),
+     {noreply, State};
+ handle_info(Info, State) ->
+     ?WARNING_MSG("Unexpected info: ~p", [Info]),

@@ -39,9 +39,9 @@ COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 IMAGE=${IMAGE:?IMAGE=<the Openfire image>: make image SERVER=openfire builds it}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
-MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4.0-rc2}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc3}
 TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:latest}
-DELTAGRAM_IMAGE=${DELTAGRAM_IMAGE:-dev.another.im/another-im/deltagram:latest}
+DELTAGRAM_IMAGE=${DELTAGRAM_IMAGE:-dev.another.im/another-im/deltagram:0.1-rc3} MAILHOST_IMAGE=${MAILHOST_IMAGE:-dev.another.im/another-im/deltagram-mail:0.1-rc3}
 # a JDK: the one the image is built with
 JAVA_IMAGE=${JAVA_IMAGE:-$("$root/upstream.sh" image openfire maven)}
 # a device's key pair, for the pushes
@@ -54,7 +54,7 @@ project_free
 cd "$root"
 
 mk() { make --no-print-directory -s "$@" DOMAIN=$DOMAIN; }
-menv() { mk env IP=$IP IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" MUX_IMAGE="$MUX_IMAGE" TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" DELTAGRAM_IMAGE="$DELTAGRAM_IMAGE" "$@" 2>&1; }
+menv() { mk env IP=$IP IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" MUX_IMAGE="$MUX_IMAGE" TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" DELTAGRAM_IMAGE="$DELTAGRAM_IMAGE" MAILHOST_IMAGE="$MAILHOST_IMAGE" "$@" 2>&1; }
 files() { export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):tests/compose.openfire.yaml:$(tests/noports.sh "$state")
     local p
     for p in mux tackygram deltagram; do case $COMPOSE_FILE in *":compose.openfire-$p.yaml"*) COMPOSE_FILE+=:tests/compose.openfire-$p.yaml ;; esac; done; }
@@ -112,20 +112,20 @@ patches=$("$ENGINE" run --rm --entrypoint cat "$IMAGE" /opt/openfire/patches.txt
 echo "      the image's patches: ${patches:-none}"
 
 # --- make env
-for s in MODE=cluster UPLOAD_DIR=/tmp USER_INVITES=1 HEAP=lots; do
+for s in CLUSTER_ENABLED=1 UPLOAD_DIR=/tmp ENV_VARS=HEAP=lots; do
     out=$(menv SERVER=openfire "$s" || true)
     check "make env SERVER=openfire $s is refused, saying why, and writes nothing" \
         eval 'matches "^make env: .*${s%%=*}" && [ ! -e "$state" ]'
 done
-menv SERVER=openfire REGISTRATION_TIMEOUT=infinity POW_DIFFICULTY=2 >/dev/null
+menv SERVER=openfire REGISTRATION_VIA=invite,captcha REGISTRATION_INTERVAL=infinity CAPTCHA_DIFFICULTY=2 >/dev/null
 menv >/dev/null
 check "a make env without SERVER keeps openfire and its settings" \
-    eval 'grep -qx SERVER=openfire "$state/compose.env" && grep -qx REGISTRATION_TIMEOUT=infinity "$state/settings.env"'
+    eval 'grep -qx SERVER=openfire "$state/compose.env" && grep -qx REGISTRATION_INTERVAL=infinity "$state/settings.env"'
 # the users' bookmarks are the Telegram gateway's from tackygram 0.7 on, known by the image's tag
 out=$(for i in x.test/tackygram:0.6 x.test/tackygram:0.6.6 localhost/tackygram:0.6.5-review x.test/tackygram:0.7.0-rc2 x.test:5000/tackygram:0.10 \
         x.test/tackygram@sha256:0000000000000000000000000000000000000000000000000000000000000000 localhost/mine x.test/tackygram:latest x.test/tackygram; do
-    menv TACKYGRAM=1 TG_API_ID=1 TG_API_HASH=x TACKYGRAM_IMAGE=$i >/dev/null; echo "$i $(sed -n 's/^TELEGRAM_BOOKMARKS=//p' "$state/settings.env")"; done | sed 's/^[^ ]*tackygram//')
-menv TACKYGRAM=0 TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" >/dev/null
+    menv WITH_TACKYGRAM=1 TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x TACKYGRAM_IMAGE=$i >/dev/null; echo "$i $(sed -n 's/^TELEGRAM_BOOKMARKS=//p' "$state/settings.env")"; done | sed 's/^[^ ]*tackygram//')
+menv WITH_TACKYGRAM=0 TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" >/dev/null
 check "make env: bookmarks for a Telegram gateway from 0.7 on, or by a digest or a local name ($(xargs <<<"$out" | tr -d '\n' | cut -c1-200))" \
     [ "$(awk '{print $NF}' <<<"$out" | xargs)" = "0 0 0 1 1 1 1 0 0" ]
 python3 - "$state/apushd/settings.json" <<'PY'
@@ -147,8 +147,13 @@ mk certs-selfsigned >/dev/null
 files
 mk up >/dev/null 2>&1 || true
 up() { mk status 2>&1 | grep 'Openfire is running' >/dev/null; }
+# an operator in a hurry: a name a second from the first second on. Who is told yes is there afterwards
+early=; for n in $(seq 60); do out=$(octl register "early$n" secret-e 2>&1 || true); ! matches "is registered" || early="$early early$n"; ! up || break; sleep 1; done
 check "make up, and make status finds Openfire running" wait_for 180 up
 [ "$fail" = 0 ] || { compose logs --tail 60 openfire; exit 1; }
+octl register earlyz secret-e >/dev/null 2>&1 || true; out=$(octl users)
+check "who was registered while it started, and was told so, is there (${early:- nobody was}; then earlyz)" eval '(for n in $early earlyz; do grep -qx $n <<<"$out" || exit 1; done)'
+for n in $early earlyz; do octl unregister $n >/dev/null 2>&1 || true; done
 wait_for 60 logged apushd msg=connected || true
 check "apushd connected as push.$DOMAIN" logged apushd msg=connected
 plugins=$(compose exec -T openfire sh -c 'cd /opt/openfire/plugins; ls *.jar | sed s/.jar$//' | sort | xargs)
@@ -234,6 +239,51 @@ check "a password change ends the old password and the old token" \
     eval 'matches "^the old password: refused" && has "the new password: accepted" && matches "^the token after the change: refused"'
 out=$(client wsscram localhost 5443 /ws/ ann@$DOMAIN secret-ann n 2>&1 || true)
 check "the WebSocket on 5443 ($out)" matches 'success'
+# as a client in a browser signs in, by its device's token
+SERVER=openfire web_tokens /ws/ ann@$DOMAIN secret-ann
+# --- what a client wants to have (XEP-0115)
+out=$(c capslost ann@$DOMAIN secret-ann 2>&1 || true)
+show
+check "the first client of a new version gets the last items of the nodes it follows" \
+    has "the first of a version, an item from before: asked yes, item yes"
+patched 27-caps-query "one that lost its line before it was asked is asked when it is there again, and gets what is new" \
+    has "its line lost, and there again: asked yes, item yes" "its line lost with stream management, and there again: asked yes, item yes"
+out=$(c avatar ann@$DOMAIN secret-ann bob@$DOMAIN secret-bob 10)
+show
+patched 29-avatar-before-answer "a nickname set at the answer to a new picture: both are kept" has "avatar, then nickname: both kept in 10 of 10"
+patched 14-disabled-avatar "a picture taken away is gone from the vCard, and stays away after a nickname" \
+    has "photo in the card at the answer: none" "a nickname after that: result" "photo in the card for its owner: none" \
+        "photo in the card for a contact: none" "metadata names a picture: no"
+
+# --- a deleted account's name given to somebody else: nothing of the old one's is there, and who wrote with them keeps it
+if ours; then
+for way in openfirectl SQL; do
+    n=heir; [ $way = openfirectl ] || n=heirtoo
+    octl register $n secret-old >/dev/null
+    sent=$(client upload1 localhost 5223 $n@$DOMAIN secret-old httpfileupload.$DOMAIN http://localhost:5445 2>&1 | sed -n 's/^get //p')
+    out=$(c leaves $n@$DOMAIN secret-old bob@$DOMAIN secret-bob "between $n and bob"); show
+    check "deleted by $way: (the account has an archive, nodes, private storage, a block list, a place on another's list)" \
+        eval '[ "$(grep -c ": result$" <<<"$out")" = 5 ] && matches "^archive: .*between $n and bob"'
+    pushes_of() { compose exec -T postgres psql -qAt -U openfire -d openfire -c "SELECT count(*) FROM ofAnotherimPush WHERE username = '$1'"; }
+    c fenable $n@$DOMAIN secret-old push.$DOMAIN tok-$n offline pushModule=demo apushEncryptionPublicKey=$PUB >/dev/null; sleep 1
+    check "deleted by $way: (and a push registration, in the database)" [ "$(pushes_of $n)" = 1 ]
+    if [ $way = openfirectl ]; then octl unregister $n >/dev/null
+    else compose exec -T postgres psql -qAt -U openfire -d openfire -c "DELETE FROM ofUser WHERE username = '$n'" >/dev/null; fi; t=$SECONDS
+    out=$(octl free $n 2>&1); show
+    check "deleted by $way: openfirectl free waits until what it left is cleared ($((SECONDS - t)) s)" matches "^$n may be registered again"
+    check "deleted by $way: and says that the file it sent stays and is nobody's" eval 'matches "The 1 files it sent stay, and count for nobody" && ! matches "Error"'
+    octl register $n secret-new >/dev/null
+    out=$(c finds $n@$DOMAIN secret-new bob@$DOMAIN); show
+    check "deleted by $way: whoever has the name next finds nothing" \
+        has "arrives: []" "archive: []" "nodes: []" "items: []" "private: []" "blocked: []" "contacts: []"
+    check "deleted by $way: nor a push registration" [ "$(pushes_of $n)" = 0 ]
+    check "deleted by $way: and has no place on another's list" matches "^another's list: error"
+    out=$(octl quota-files $n 2>&1; octl quota-list 2>&1; compose exec -T openfire curl -s -o /dev/null -w 'the link: %{http_code}\n' "http://127.0.0.1:5445${sent#https://upload.$DOMAIN:443}"); show
+    check "deleted by $way: the file is not theirs, is listed as nobody's, and its link still works" eval 'matches "null" && matches "^the link: 200"'
+    out=$(c finds bob@$DOMAIN secret-bob bob@$DOMAIN); show
+    check "deleted by $way: bob has what he and the old one wrote" matches "^archive: .*between $n and bob.*between $n and bob"
+done
+fi
 
 # --- messages, a room, personal nodes, an upload
 c send bob@$DOMAIN secret-bob ann@$DOMAIN "while you were away" >/dev/null
@@ -241,6 +291,9 @@ out=$(c recv ann@$DOMAIN secret-ann 3)
 show
 check "a message to someone offline is delivered" matches '^message bob@.*while you were away'
 check "and is in the archive" matches '^archived bob@.*while you were away'
+out=$(c info ann@$DOMAIN secret-ann $DOMAIN)
+xep0313=("the archive is offered by XEP-0313 alone" eval 'matches "urn:xmpp:mam:2" && ! matches "urn:xmpp:archive"')
+if [ -n "$patches" ]; then check "${xep0313[@]}"; else xfail "the Monitoring plugin has no 09-xep-0313-alone" "${xep0313[@]}"; fi
 out=$(client xchat 5223 ann@$DOMAIN secret-ann bob@$DOMAIN secret-bob localhost localhost localhost 2>&1 || true)
 show
 check "messages each way, carbons, the archive in pages" \
@@ -475,9 +528,9 @@ check "no stanza is in the log" eval '! logged openfire "<body>\|<message\|while
 
 # --- the parts whose images are here
 parts=()
-! "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1 || parts+=(ROOMS=mux CONVERTED=1 ROOMS_BY_JOIN=1)   # the rooms of its own are left behind
-! "$ENGINE" image inspect "$TACKYGRAM_IMAGE" >/dev/null 2>&1 || parts+=(TACKYGRAM=1 TG_API_ID=1 TG_API_HASH=x)
-! "$ENGINE" image inspect "$DELTAGRAM_IMAGE" >/dev/null 2>&1 || parts+=(DELTAGRAM=1)
+! "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1 || parts+=(ROOMS=mux GUESTS_ENABLED=1 CONVERTED=1 ROOMS_BY_JOIN=1)   # the rooms of its own are left behind
+! "$ENGINE" image inspect "$TACKYGRAM_IMAGE" >/dev/null 2>&1 || parts+=(WITH_TACKYGRAM=1 TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x)
+! "$ENGINE" image inspect "$DELTAGRAM_IMAGE" "$MAILHOST_IMAGE" >/dev/null 2>&1 || parts+=(WITH_DELTAGRAM=1 MAIL_ADMIN=ann MAIL_FOR_EVERYBODY=1)
 if [ ${#parts[@]} -gt 0 ]; then
     echo "      with ${parts[*]}"
     compose down >/dev/null 2>&1
@@ -523,7 +576,7 @@ case " ${parts[*]:-} " in *" ROOMS=mux "*)
         check "without our plugin the rooms take no guests" eval '! matches ANONYMOUS'
     fi ;;
 esac
-case " ${parts[*]:-} " in *" TACKYGRAM=1 "*)
+case " ${parts[*]:-} " in *" WITH_TACKYGRAM=1 "*)
     wait_for 60 logged tackygram "connected as telegram.$DOMAIN" || true
     check "the Telegram gateway is connected" logged tackygram "connected as telegram.$DOMAIN"
     out=$(c info ann@$DOMAIN secret-ann telegram.$DOMAIN)
@@ -560,13 +613,14 @@ case " ${parts[*]:-} " in *" TACKYGRAM=1 "*)
             [ "$out" = "$(printf 'grant: iq=namespaces message=outgoing roster=both\ngrant: message=outgoing\ngrant: ')" ]
     fi ;;
 esac
-case " ${parts[*]:-} " in *" DELTAGRAM=1 "*)
+case " ${parts[*]:-} " in *" WITH_DELTAGRAM=1 "*)
     wait_for 60 logged deltagram "connected as delta.$DOMAIN" || true
     check "the Delta Chat gateway is connected" logged deltagram "connected as delta.$DOMAIN"
     out=$(c info ann@$DOMAIN secret-ann delta.$DOMAIN)
     check "and answers a user ($out)" matches '^info: result'
-    check "its mail server answers" eval '"$ENGINE" run --rm --network "container:$(compose ps -q openfire)" "$PYTHON_IMAGE" python3 -c "
-import socket; assert socket.create_connection((\"127.0.0.1\", 2525), 5).recv(100).startswith(b\"220 \")"'
+    check "ordinary mail's component is connected too" logged deltagram "connected as email.$DOMAIN"
+    greets() { compose exec -T mailhost bash -c 'exec 3<>/dev/tcp/127.0.0.1/25; read -r -t 10 l <&3; [[ $l == 220* ]]' 2>/dev/null; }
+    check "its mail server answers" wait_for 120 greets
     if [[ " $plugins " = *" privilege "* ]]; then
         compose stop deltagram >/dev/null 2>&1
         out=$(client grants localhost 5347 delta.$DOMAIN "$(secret DELTA_SECRET)" 4)
@@ -574,6 +628,17 @@ import socket; assert socket.create_connection((\"127.0.0.1\", 2525), 5).recv(10
     fi ;;
 esac
 if [[ " ${parts[*]:-} " = *" ROOMS=mux "* && " $plugins " = *" anotherim "* ]]; then
+    # the parts' certificate: the sidecar writes where root alone may, and brings a new one after its restart
+    leaf() { compose exec -T "$1" openssl x509 -in /tls/cert.pem -noout -fingerprint -sha256 2>/dev/null; }
+    mk certs-selfsigned >/dev/null
+    want=$(compose exec -T openfire sh -c 'cat /certs/*.pem | openssl x509 -noout -fingerprint -sha256' 2>/dev/null)
+    for p in mux-tls tackygram-tls; do
+        [ -n "$(compose ps -q $p 2>/dev/null)" ] || continue
+        out=$(compose exec -T $p stat -c %u /tls 2>&1); check "$p: its volume is root's ($out)" [ "$out" = 0 ]
+        compose restart $p >/dev/null 2>&1
+        renewed() { [ -n "$want" ] && [ "$(leaf $p)" = "$want" ]; }
+        check "$p: a certificate that was replaced is there after its restart" wait_for 60 renewed
+    done
     # the last one: the plugin's jar is there, so that guests are wanted, and cannot be loaded
     compose exec -T openfire sh -c 'echo broken > /opt/openfire/plugins/anotherim.jar'
     compose restart openfire >/dev/null 2>&1

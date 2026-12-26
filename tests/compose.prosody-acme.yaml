@@ -1,4 +1,4 @@
-# tests/prosody.sh's CERTS=acme: a test CA in the service acme's network
+# tests/prosody.sh's TLS_CERTS=acme: a test CA in the service acme's network
 # (step-ca, as tests/compose.test.yaml has it for ejabberd, issuing for a
 # week and a minute), and acme.sh asking every fifteen seconds, so that each
 # time is a renewal (a week is less than lego's thirty days).

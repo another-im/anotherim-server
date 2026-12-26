@@ -1,23 +1,9 @@
-# Not yet: telephone calls, Delta Chat, Matrix
+# Not yet: Matrix
 
-They are not in anotherim-server yet. Leave their switches alone.
+It is not in anotherim-server yet. Leave its switch alone.
 
-## Telephone calls (SIP)
+## Matrix
 
-People will call ordinary numbers from their XMPP app and be called on one, over
-a telephone company of your choice.
-
-- One switch, `SIP=1|0`. `make env` answers `SIP=1` with "not available yet".
-- [FreeSWITCH](https://signalwire.com/freeswitch) will run beside the server as the
-  component `sip.<domain>`. A number is the address `+37251234567@sip.<domain>`.
-- **Nobody may call out until you allow it**, person by person: with which
-  number, to which countries, how many minutes a day.
-- Such a call is encrypted as far as your server and not end to end.
-
-## Delta Chat and Matrix
-
-Neither gateway is in it yet. `make env` answers `DELTAGRAM=1`,
-`MATRIGRAM=1` and the words `imap` and `matrix` of `PROTOCOLS` with "not
-available yet", unless you name an image of your own (`DELTAGRAM_IMAGE=`,
-`MATRIGRAM_IMAGE=`). Without them no mail runs and no Matrix server is
-reachable.
+The Matrix gateway has no released image. `make env` answers `WITH_MATRIGRAM=yes`
+with "not available yet", unless you name an image of your own (`MATRIGRAM_IMAGE=`).
+Without it no Matrix server is reachable.

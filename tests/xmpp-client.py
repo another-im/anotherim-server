@@ -15,12 +15,15 @@ call each check the `<what>: <outcome>` lines it prints):
   mamfill HOST PORT JID PASSWORD TO COUNT SIZE
   keep HOST PORT JID PASSWORD
   held HOST PORT JID PASSWORD
+  waiting HOST PORT JID PASSWORD OTHERJID OTHERPASSWORD
+  acked HOST PORT DOMAIN WRITERS READERS RATE
   publish1 HOST PORT JID PASSWORD NODE SIZE
   upload HOST PORT JID PASSWORD SERVICE BASE...
   slots HOST PORT JID PASSWORD SERVICE BASE [N*]SIZE[?|~SECONDS]...
   delfile HOST PORT JID PASSWORD OTHERJID OTHERPASSWORD SERVICE BASE SIZE
   compslots HOST PORT NAME SECRET FROM SERVICE BASE [N*]SIZE[?|~SECONDS]...
   peplast HOST PORT DOMAIN
+  capslost HOST PORT JID PASSWORD
   raw HOST PORT JID PASSWORD STANZA...
   kinds HOST PORT JID PASSWORD TO
   quiet HOST PORT JID PASSWORD TO BODY
@@ -74,9 +77,12 @@ call each check the `<what>: <outcome>` lines it prints):
   xwebroom HOST PORT OWNER OWNERPASSWORD JOINER JOINERPASSWORD ROOM
   xwebreg FORMBASE POSTBASE DOMAIN USER PASSWORD
   info HOST PORT JID PASSWORD TO
+  leaves HOST PORT JID PASSWORD OTHERJID OTHERPASSWORD BODY
+  finds HOST PORT JID PASSWORD OTHERJID
   iqset HOST PORT JID PASSWORD TO XML
   features HOST PORT JID PASSWORD TO
   stubcomp HOST,HOST... PORT NAME SECRET SECONDS
+  avatar HOST PORT JID PASSWORD OTHERJID OTHERPASSWORD ROUNDS
   offer HOST PORT DOMAIN [PLAINPORT]
   mechs HOST PORT JID PASSWORD MECHANISM...
   openlist HOST PORT JID PASSWORD READER READERPASSWORD
@@ -112,13 +118,20 @@ call each check the `<what>: <outcome>` lines it prints):
   handover HOST PORT JID PASSWORD SENDER SENDERPASSWORD [MANY]
   token HOST PORT JID PASSWORD DEVICE
   tokenlogin HOST PORT JID TOKEN DEVICE
+  pwends HOST[,HOST,HOST] PORT JID PASSWORD NEWPASSWORD PUSHJID
+  pwlate HOST PORT JID PASSWORD NEWPASSWORD
+  pwbegun HOST PORT JID PASSWORD NEW NEWER
+  webtoken HOST PORT wss:PATH@HOST WEBPORT JID PASSWORD
+      (login, offer, mechs, cam and the others over SASL2 take wss:PATH@HOST for HOST too)
   archive HOST PORT JID PASSWORD TO
   classic HOST PORT JID PASSWORD SECONDS
   roster HOST PORT JID PASSWORD [CONTACT NAME]
   closedroom HOST PORT OWNER PASSWORD ROOM ADMIN MEMBER
   roommembers HOST PORT OWNER PASSWORD ROOM
   wrongs HOST PORT JID PASSWORD COUNT
+  atonce HOST PORT JID PASSWORD COUNT
   iqto HOST PORT JID PASSWORD TO get|set XML
+  iqxml ...                                     the same, the answer printed as it is
   xguest PORT DOMAIN GUESTHOST ROOM MEMBER PASSWORD MEMBERHOST HOLD
   pepnodes HOST PORT NAME SECRET JID PASSWORD
       the component NAME (PORT its listener on HOST) asks pubsub things as JID (XEP-0356), whose own
@@ -137,6 +150,7 @@ from xml.sax.saxutils import escape, quoteattr
 NS_CLIENT = "jabber:client"
 NS_SASL2 = "urn:xmpp:sasl:2"
 NS_FAST = "urn:xmpp:fast:0"
+NS_FRAMING = "urn:ietf:params:xml:ns:xmpp-framing"
 NS_BIND2 = "urn:xmpp:bind:0"
 NS_SM = "urn:xmpp:sm:3"
 NS_PING = "urn:xmpp:ping"
@@ -145,6 +159,9 @@ NS_DISCO_INFO = "http://jabber.org/protocol/disco#info"
 
 NS_PUSH_WEBPUSH = "https://ns.another.im/push/webpush/0"   # apushd's
 NS_PUSH_FCM = "https://ns.another.im/push/fcm/0"
+
+
+PATIENCE = float(os.environ.get("PATIENCE") or 30)     # seconds to wait for what must come
 
 
 def q(ns, tag):
@@ -175,9 +192,9 @@ class Stream:
     def write(self, data):
         self.sock.sendall(data.encode())
 
-    def read(self, timeout=30):
+    def read(self, timeout=None):
         """The next top-level element of the stream, or None on timeout."""
-        deadline = time.time() + timeout
+        deadline = time.time() + (PATIENCE if timeout is None else timeout)
         while not self.pending:
             left = deadline - time.time()
             if left <= 0:
@@ -239,6 +256,60 @@ class Scram:
         return without_proof + ",p=" + base64.b64encode(proof).decode()
 
 
+class WebStream(Stream):
+    """The same over a WebSocket (RFC 7395), an element a message: HOST is
+    wss:PATH@HOST, or ws:PATH@HOST without TLS."""
+
+    def __init__(self, host, port, domain, from_=None):
+        scheme, where = host.split(":", 1)
+        path, host = where.split("@", 1)
+        self.ws = WebSocket(host, port, path, domain, scheme == "wss")
+        self.sock = self.ws.sock
+        self.domain = domain
+        self.from_ = from_
+        self.open()
+
+    def open(self):
+        self.write("<open xmlns='%s' version='1.0' to=%s%s/>" % (
+            NS_FRAMING, quoteattr(self.domain), " from=%s" % quoteattr(self.from_) if self.from_ else ""))
+
+    def write(self, data):
+        # an element without a namespace of its own is jabber:client's, which here no stream header declares
+        name = re.match(r"<([a-z]+)([^>]*)", data)
+        if name and name[1] in ("iq", "message", "presence") and " xmlns=" not in name[2]:
+            data = "<%s xmlns='jabber:client'%s" % (name[1], data[1 + len(name[1]):])
+        self.ws.send(data)
+
+    def read(self, timeout=30):
+        deadline = time.time() + timeout
+        while True:
+            left = deadline - time.time()
+            if left <= 0:
+                return None
+            self.sock.settimeout(left)
+            try:
+                el = self.ws.recv()
+            except (socket.timeout, TimeoutError):
+                return None
+            if el.tag == q(NS_FRAMING, "close"):
+                raise EOFError("stream closed by the server")
+            if el.tag == "{http://etherx.jabber.org/streams}error":
+                raise EOFError("stream error: %s" % " ".join(c.tag.split("}")[1] for c in el if not c.tag.endswith("}text")))
+            if el.tag != q(NS_FRAMING, "open"):
+                return el
+
+    def close(self):
+        try:
+            self.write("<close xmlns='%s'/>" % NS_FRAMING)
+            self.sock.close()
+        except OSError:
+            pass
+
+
+def stream(host, port, domain, from_=None):
+    return (WebStream if host.startswith(("wss:", "ws:")) else Stream)(host, port, domain, from_)
+
+
 def b64(s):
     return base64.b64encode(s if isinstance(s, bytes) else s.encode()).decode()
 
@@ -256,7 +327,7 @@ def sasl2(host, port, jid, mechanism, initial, respond, inline, user_agent, devi
     condition."""
     domain = jid.split("@", 1)[1]
     # ejabberd before 26.12 offers SASL2 only to a stream that says whose it is
-    s = Stream(host, port, domain, jid if name_user else None)
+    s = stream(host, port, domain, jid if name_user else None)
     s.expect("{http://etherx.jabber.org/streams}features")
     s.write("<authenticate xmlns='%s' mechanism='%s'><initial-response>%s</initial-response>"
             "<user-agent id='%s'><software>xmpp-client.py</software>%s</user-agent>%s"
@@ -280,8 +351,10 @@ def sasl2(host, port, jid, mechanism, initial, respond, inline, user_agent, devi
 
 def sasl2_password(host, port, jid, password, user_agent, want_token=False, device=None, inline="", bind_extra="",
                    name_user=True):
+    """WANT_TOKEN: a token for HT-SHA-256-NONE, or for the mechanism it names."""
     scram = Scram(jid.split("@", 1)[0], password)
-    inline += "<request-token xmlns='%s' mechanism='HT-SHA-256-NONE'/>" % NS_FAST if want_token else ""
+    inline += "<request-token xmlns='%s' mechanism='%s'/>" % (
+        NS_FAST, "HT-SHA-256-NONE" if want_token is True else want_token) if want_token else ""
     return sasl2(host, port, jid, "SCRAM-SHA-256", scram.first, scram.final, inline, user_agent, device, bind_extra,
                  name_user)
 
@@ -774,7 +847,7 @@ NS_POW = "https://ns.another.im/pow/0"
 
 
 def pow_solve(prefix, label):
-    """The registration's hashcash (mod_register_pow, captcha_pow): the
+    """The registration's hashcash (mod_registration, captcha_pow): the
     first counter whose SHA-256(prefix counter), in lowercase hex, ends
     with label."""
     n = 0
@@ -854,7 +927,7 @@ def anonymous_login2(host, port, domain, mode="pow", bind=True):
     anonymous session must not get.
     Returns (stream, what the features and the <success/> held); raises
     Refused with the failure's condition and text."""
-    s = Stream(host, port, domain)
+    s = stream(host, port, domain)
     feats = s.expect("{http://etherx.jabber.org/streams}features")
     pw = feats.find(q(NS_POW, "pow"))
     auth = feats.find(q(NS_SASL2, "authentication"))
@@ -1651,6 +1724,65 @@ class Session:
                 self.events.append(el)
 
 
+def avatar(host, port, jid, password, other, other_password, rounds):
+    """A picture (XEP-0084) and the vCard: ROUNDS times a new picture and, at the answer, a nickname, set as a client does
+    that reads its card, changes it and sends it whole; then the picture taken away, and a nickname after that. What the
+    card and the nodes hold is said, to its owner and to a contact."""
+    s, c = Session(host, port, jid, password), Session(host, port, other, other_password)
+    ps, av, bare = "http://jabber.org/protocol/pubsub", "urn:xmpp:avatar:", jid.split("/")[0]
+
+    def publish(node, item, payload):
+        return outcome(s.ask("<pubsub xmlns='%s'><publish node='%s%s'><item id='%s'>%s</item></publish></pubsub>"
+                             % (ps, av, node, item, payload), "set", bare))
+
+    def picture(n):
+        data = ("picture %s " % n).encode() * 400
+        id_ = hashlib.sha1(data).hexdigest()
+        said = [publish("data", id_, "<data xmlns='%sdata'>%s</data>" % (av, b64(data))),
+                publish("metadata", id_, "<metadata xmlns='%smetadata'><info id='%s' type='image/png' bytes='%d'/></metadata>"
+                        % (av, id_, len(data)))]
+        return id_, said
+
+    def card(who):
+        v = who.ask("<vCard xmlns='vcard-temp'/>", to=bare).find("{vcard-temp}vCard")
+        return v if v is not None else ET.Element("{vcard-temp}vCard")
+
+    def photo(v):
+        b = v.findtext("{vcard-temp}PHOTO/{vcard-temp}BINVAL")
+        return hashlib.sha1(base64.b64decode(b)).hexdigest() if b and b.strip() else "none"
+
+    def nickname(name):
+        v = card(s)
+        for e in v.findall("{vcard-temp}NICKNAME"):
+            v.remove(e)
+        ET.SubElement(v, "{vcard-temp}NICKNAME").text = name
+        return outcome(s.ask(ET.tostring(v, encoding="unicode"), "set", bare))
+
+    def items(node):
+        a = s.ask("<pubsub xmlns='%s'><items node='%s%s'/></pubsub>" % (ps, av, node), to=bare)
+        return [i.get("id") if len(i) and (node == "data" or len(i[0])) else "empty" for i in a.iter(q(ps, "item"))]
+
+    good = 0
+    for n in range(int(rounds)):
+        id_, said = picture(n)
+        said.append(nickname("nick %d" % n))
+        time.sleep(0.5)
+        v = card(s)
+        if said == ["result"] * 3 and photo(v) == id_ and v.findtext("{vcard-temp}NICKNAME") == "nick %d" % n:
+            good += 1
+    print("avatar, then nickname: both kept in %d of %s" % (good, rounds))
+    id_, said = picture("last")
+    print("the picture is taken away: %s" % publish("metadata", "none", "<metadata xmlns='%smetadata'/>" % av))
+    print("photo in the card at the answer: %s" % photo(card(s)))
+    print("a nickname after that: %s" % nickname("no picture"))
+    time.sleep(1)
+    for name, who in ("its owner", s), ("a contact", c):
+        print("photo in the card for %s: %s" % (name, photo(card(who))))
+    now = items("metadata")
+    print("metadata names a picture: %s" % ("yes" if [i for i in now if i != "empty"] else "no"))
+    print("data: %s" % ("the last picture" if id_ in items("data") else items("data") or "none"), flush=True)
+
+
 def message_line(m):
     body = m.find(q(NS_CLIENT, "body"))
     silent = " silent" if m.find(q(NS_HINTS, "silent")) is not None else ""
@@ -1730,11 +1862,13 @@ class WebSocket:
     """A client WebSocket (RFC 6455) speaking RFC 7395's framing: one XML
     element per text message."""
 
-    def __init__(self, host, port, path, domain):
-        ctx = ssl.create_default_context()
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
-        self.sock = ctx.wrap_socket(socket.create_connection((host, port), timeout=30), server_hostname=domain)
+    def __init__(self, host, port, path, domain, tls=True):
+        self.sock = socket.create_connection((host, port), timeout=30)
+        if tls:
+            ctx = ssl.create_default_context()
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            self.sock = ctx.wrap_socket(self.sock, server_hostname=domain)
         key = base64.b64encode(os.urandom(16)).decode()
         self.sock.sendall(("GET /%s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                            "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n"
@@ -1780,7 +1914,10 @@ class WebSocket:
             elif op == 0x8:
                 raise EOFError("WebSocket closed by the server")
             elif op == 0x1:
-                return ET.fromstring(payload.decode())
+                text = payload.decode()
+                if "xmlns:stream=" not in text:     # Prosody's stream errors come without
+                    text = re.sub(r"^<(stream:\w+)", r"<\1 xmlns:stream='http://etherx.jabber.org/streams'", text)
+                return ET.fromstring(text)
 
 
 def wsscram(host, port, path, jid, password, flag):
@@ -1837,6 +1974,84 @@ def recv(host, port, jid, password, seconds):
                 print("archived %s %s" % (m.get("from"), message_line(m)), flush=True)
     print("done" if outcome(r) == "result" else "mam: " + outcome(r), flush=True)
     c.s.close()
+
+
+def waiting(host, port, jid, password, other, other_password):
+    """Two phones of JID whose connections break, so that their sessions wait
+    to be resumed. OTHER writes to JID before that and after; neither phone
+    acknowledges anything."""
+    phones = [sasl2_password(host, port, jid, password, str(uuid.uuid4()),
+                             bind_extra="<enable xmlns='%s' resume='true'/>" % NS_SM)[0] for _ in range(2)]
+    for p in phones:
+        p.write("<presence/>")
+    w = Session(host, port, other, other_password)
+    time.sleep(1)
+    for when in "before", "after":
+        w.s.write("<message to=%s type='chat' id='%s'><body>written %s</body></message>" % (quoteattr(jid), when, when))
+        time.sleep(1)
+        for p in phones:
+            p.sock.close()
+        time.sleep(1)
+    w.s.close()
+    print("waiting", flush=True)
+
+
+def acked(host, port, domain, writers, readers, rate):
+    """WRITERS people w0.. write RATE messages a second each to READERS people
+    r0.. until the server ends their streams (every password is `secret`): a
+    line `acked rN ID` for each message it has said it has (XEP-0198)."""
+    import threading
+    ready, lines, lock = threading.Barrier(writers + readers + 1, timeout=60), [], threading.Lock()
+
+    def reader(i):
+        s, _ = sasl2_password(host, port, "r%d@%s" % (i, domain), "secret", str(uuid.uuid4()))
+        s.write("<presence/>")
+        ready.wait()
+        try:
+            while True:
+                s.read()
+        except (OSError, EOFError):
+            pass
+
+    def writer(i):
+        s, _ = sasl2_password(host, port, "w%d@%s" % (i, domain), "secret", str(uuid.uuid4()),
+                              bind_extra="<enable xmlns='%s'/>" % NS_SM)
+        s.write("<presence/>")
+        over, sent, h = threading.Event(), [], [0]
+
+        def listen():
+            try:
+                while True:
+                    el = s.read()
+                    if el is not None and el.tag == q(NS_SM, "a"):
+                        h[0] = int(el.get("h"))
+            except (OSError, EOFError):
+                over.set()
+        threading.Thread(target=listen, daemon=True).start()
+        ready.wait()
+        try:
+            while not over.is_set():
+                to, id_ = "r%d" % ((i + len(sent)) % readers), "w%d-%d" % (i, len(sent))
+                sent.append((to, id_))
+                s.write("<message type='chat' id='%s' to='%s@%s'><body>%s</body></message><r xmlns='%s'/>"
+                        % (id_, to, domain, id_, NS_SM))
+                time.sleep(1 / rate)
+        except OSError:
+            pass
+        over.wait(30)
+        with lock:      # (h counts the presence too)
+            lines.extend("acked %s %s" % m for m in sent[:max(0, h[0] - 1)])
+
+    for i in range(readers):
+        threading.Thread(target=reader, args=(i,), daemon=True).start()
+    threads = [threading.Thread(target=writer, args=(i,)) for i in range(writers)]
+    for t in threads:
+        t.start()
+    ready.wait()
+    print("writing", flush=True)
+    for t in threads:
+        t.join()
+    print("\n".join(lines + ["done"]), flush=True)
 
 
 def inbox(host, port, jid, password, seconds):
@@ -2105,7 +2320,11 @@ def register(host, port, domain, user, password, token=None):
         if r.get("type") != "result":
             print("register %s: preauth %s" % (user, outcome(r)), flush=True)
             return
-    got = ask(s, "<query xmlns='%s'/>" % NS_REGISTER, "r1")
+    try:
+        got = ask(s, "<query xmlns='%s'/>" % NS_REGISTER, "r1")
+    except EOFError:
+        print("register %s: no form: the server ended the stream" % user, flush=True)
+        return
     form = got.find(".//" + q(NS_XDATA, "x"))
     if form is None and got.find(".//" + q(NS_REGISTER, "username")) is not None:
         # the plain form (an invitation's: no proof of work)
@@ -2116,6 +2335,10 @@ def register(host, port, domain, user, password, token=None):
             text = r.find(".//{urn:ietf:params:xml:ns:xmpp-stanzas}text")
             line += " " + (text.text if text is not None else "")
         print("register %s: %s" % (user, line), flush=True)
+        s.close()
+        return
+    if form is None:
+        print("register %s: no form: %s" % (user, outcome(got)), flush=True)
         s.close()
         return
     fields = []
@@ -2216,7 +2439,7 @@ def legacy_login(host, port, jid, password, bind=True):
     (SCRAM-SHA-256, still SASL as RFC 6120 has it, where the server offers no PLAIN: our image),
     a resource bound (or not, to resume a session there)."""
     user, domain = jid.split("@", 1)
-    s = Stream(host, port, domain)
+    s = stream(host, port, domain)
     offered = [m.text for m in s.expect(q(NS_STREAMS, "features")).iter(q(NS_SASL, "mechanism"))]
     if "PLAIN" in offered or "SCRAM-SHA-256" not in offered:
         s.write("<auth xmlns='%s' mechanism='PLAIN'>%s</auth>" % (NS_SASL, b64("\0%s\0%s" % (user, password))))
@@ -2904,6 +3127,67 @@ def peplast(host, port, domain):
     dora.close()
 
 
+def capslost(host, port, jid, password):
+    """A client of a version the server has not met (XEP-0115): the first of it
+    signs in and gets the last item of a node it wants; of another version, the
+    line is lost before it answers what it can do, with stream management
+    (XEP-0198) and without, and it signs in again as the same device. A line
+    each: whether it was asked, and what it got."""
+    node = "urn:test:caps:" + uuid.uuid4().hex
+    writer, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    writer.write("<presence/>")
+    count = [0]
+
+    def publish():
+        count[0] += 1
+        ask(writer, "<pubsub xmlns='%s'><publish node='%s'><item id='i%d'><x xmlns='%s'/></item></publish></pubsub>"
+            % (NS_PUBSUB, node, count[0], node), "w%d" % count[0], "set")
+        return "i%d" % count[0]
+
+    def sign_in(agent, feats, extra=""):
+        s, _ = sasl2_password(host, port, jid, password, agent, bind_extra=extra)
+        ver = b64(hashlib.sha1("".join(["client/pc//caps<"] + [f + "<" for f in feats]).encode()).digest())
+        s.write("<presence><c xmlns='%s' hash='sha-1' node='https://test.example/caps' ver='%s'/></presence>" % (NS_CAPS, ver))
+        return s
+
+    def pump(s, feats, seconds, want):
+        """Answers the question; (asked, whether item WANT came), at most SECONDS."""
+        asked, end = False, time.time() + seconds
+        while time.time() < end:
+            el = s.read(max(0.1, end - time.time()))
+            if el is None:
+                break
+            query = el.find(q(NS_DISCO_INFO, "query"))
+            if el.tag == q(NS_CLIENT, "iq") and el.get("type") == "get" and query is not None:
+                asked = True
+                s.write("<iq type='result' id=%s to=%s><query xmlns='%s' node=%s><identity category='client' type='pc' name='caps'/>%s</query></iq>"
+                        % (quoteattr(el.get("id")), quoteattr(el.get("from")), NS_DISCO_INFO, quoteattr(query.get("node", "")),
+                           "".join("<feature var=%s/>" % quoteattr(f) for f in feats)))
+            elif any(i.get("id") == want for i in el.iter("{%s}item" % NS_PUBSUB_EVENT)):
+                return asked, True
+        return asked, False
+
+    said = lambda what, got: print("%s: asked %s, item %s" % (what, *("yes" if x else "no" for x in got)), flush=True)
+    kept = publish()
+    feats = sorted([NS_DISCO_INFO, node + "+notify"])
+    s = sign_in(str(uuid.uuid4()), feats)
+    said("the first of a version, an item from before", pump(s, feats, 8, kept))
+    s.close()
+    for what, extra in (("", ""), (" with stream management", "<enable xmlns='%s' resume='true'/>" % NS_SM)):
+        agent = str(uuid.uuid4())
+        feats = sorted([NS_DISCO_INFO, node + "+notify", "urn:test:" + agent])
+        s = sign_in(agent, feats, extra)
+        while (el := s.read()) is not None and el.find(q(NS_DISCO_INFO, "query")) is None:
+            pass    # until the question: nothing is lost with the line but the answer
+        s.sock.shutdown(socket.SHUT_RDWR)
+        s.sock.close()
+        s = sign_in(agent, feats, extra)
+        asked, _ = pump(s, feats, 3, "none")
+        said("its line lost%s, and there again" % what, (asked, pump(s, feats, 8, publish())[1]))
+        s.close()
+    writer.close()
+
+
 # The cluster's checks (tests/cluster.sh): sessions of one test on several
 # nodes at once, HOST being a node's address.
 
@@ -2939,9 +3223,10 @@ def yes(x):
     return "yes" if x is not None else "no"
 
 
-def mam_bodies(c, to, form="", page=None):
+def mam_bodies(c, to, form="", page=None, ids=None, most=50):
     """The bodies of an archive's query (TO's, FORM's fields), paged by
-    PAGE results when given: (bodies, pages)."""
+    PAGE results when given, MOST pages and one more: (bodies, pages). IDS, a
+    list, gets the archive's id of each."""
     bodies, after, pages = [], None, 0
     while True:
         rsm = ("<set xmlns='%s'><max>%d</max>%s</set>" % (NS_RSM, page, "<after>%s</after>" % after if after else "")
@@ -2955,8 +3240,10 @@ def mam_bodies(c, to, form="", page=None):
             m = el.find("%s/%s/%s" % (q(NS_MAM, "result"), q(NS_FORWARD, "forwarded"), q(NS_CLIENT, "message")))
             if m is not None and m.findtext(q(NS_CLIENT, "body")):
                 bodies.append(m.findtext(q(NS_CLIENT, "body")))
+                if ids is not None:
+                    ids.append(el.find(q(NS_MAM, "result")).get("id"))
         fin = r.find(q(NS_MAM, "fin"))
-        if not page or fin is None or fin.get("complete") == "true" or pages > 50:
+        if not page or fin is None or fin.get("complete") == "true" or pages > most:
             return bodies, pages
         after = fin.findtext("%s/%s" % (q(NS_RSM, "set"), q(NS_RSM, "last")))
         if not after:
@@ -3183,13 +3470,62 @@ def features(host, port, jid, password, to):
     s.close()
 
 
+def leaves(host, port, jid, password, other, other_password, body):
+    """JID writes OTHER and hears from them, publishes bookmarks and a list of
+    keys, keeps something in private storage, blocks somebody, is given a place
+    on the list of a node of OTHER's: what a deleted account leaves."""
+    c, o = Session(host, port, jid, password), Session(host, port, other, other_password)
+    for s, to in ((c, other), (o, jid)):
+        s.s.write("<presence/>")
+        s.s.write("<message to=%s type='chat'><body>%s</body></message>" % (quoteattr(to), escape(body)))
+    pub = "<pubsub xmlns='%s'><publish node='%s'><item id='old'><x xmlns='urn:test:old'>old</x></item></publish></pubsub>"
+    for node in ("urn:xmpp:bookmarks:1", "eu.siacs.conversations.axolotl.devicelist"):
+        print("%s: %s" % (node, outcome(c.ask(pub % (NS_PUBSUB, node), "set", jid))), flush=True)
+    print("private: %s" % outcome(c.ask("<query xmlns='jabber:iq:private'><x xmlns='urn:test:old'>old</x></query>", "set")), flush=True)
+    print("block: %s" % outcome(c.ask("<block xmlns='urn:xmpp:blocking'><item jid='foe@example.org'/></block>", "set")), flush=True)
+    o.ask(pub % (NS_PUBSUB, "urn:test:list"), "set", other)
+    print("a place on a list: %s" % outcome(o.ask("<pubsub xmlns='%s#owner'><affiliations node='urn:test:list'><affiliation jid=%s affiliation='publisher'/>"
+                                                  "</affiliations></pubsub>" % (NS_PUBSUB, quoteattr(jid)), "set", other)), flush=True)
+    time.sleep(3)
+    print("archive: %s" % mam_bodies(c, jid)[0], flush=True)
+    c.s.close()
+    o.s.close()
+
+
+def finds(host, port, jid, password, other):
+    """What JID has: its archive, its nodes and their items, private storage, the
+    block list, the contacts, and whether it may write into OTHER's node."""
+    c = Session(host, port, jid, password)
+    c.s.write("<presence/>")
+    c.drain(3)
+    print("arrives: %s" % [e.findtext(q(NS_CLIENT, "body")) for e in c.events if e.tag == q(NS_CLIENT, "message") and e.findtext(q(NS_CLIENT, "body"))], flush=True)
+    print("archive: %s" % mam_bodies(c, jid)[0], flush=True)
+    r = c.ask("<query xmlns='http://jabber.org/protocol/disco#items'/>", "get", jid)
+    print("nodes: %s" % sorted(i.get("node") for i in r.iter("{http://jabber.org/protocol/disco#items}item") if i.get("node")), flush=True)
+    items = []
+    for node in ("urn:xmpp:bookmarks:1", "eu.siacs.conversations.axolotl.devicelist"):
+        r = c.ask("<pubsub xmlns='%s'><items node='%s'/></pubsub>" % (NS_PUBSUB, node), "get", jid)
+        items += [i.get("id") for i in r.iter("{%s}item" % NS_PUBSUB)] if r.get("type") == "result" else []
+    print("items: %s" % items, flush=True)
+    r = c.ask("<query xmlns='jabber:iq:private'><x xmlns='urn:test:old'/></query>", "get")
+    print("private: %s" % [e.text for e in r.iter("{urn:test:old}x") if e.text], flush=True)
+    r = c.ask("<blocklist xmlns='urn:xmpp:blocking'/>", "get")
+    print("blocked: %s" % [i.get("jid") for i in r.iter("{urn:xmpp:blocking}item")], flush=True)
+    r = c.ask("<query xmlns='jabber:iq:roster'/>", "get")
+    print("contacts: %s" % [i.get("jid") for i in r.iter("{jabber:iq:roster}item")], flush=True)
+    r = c.ask("<pubsub xmlns='%s'><publish node='urn:test:list'><item id='mine'><x xmlns='urn:test:new'/></item></publish></pubsub>" % NS_PUBSUB, "set", other)
+    print("another's list: %s" % outcome(r), flush=True)
+    c.s.close()
+
+
 def info(host, port, jid, password, to):
-    """disco#info of TO: `info: <the outcome> <the identity's name>`."""
+    """disco#info of TO: `info: <the outcome> <the identity's name>`, and `has:` with its features."""
     c = Session(host, port, jid, password)
     try:
         r = c.ask("<query xmlns='%s'/>" % NS_DISCO_INFO, "get", to)
         ident = r.find("%s/%s" % (q(NS_DISCO_INFO, "query"), q(NS_DISCO_INFO, "identity")))
         print("info: %s %s" % (outcome(r), ident.get("name") if ident is not None else "-"), flush=True)
+        print("has: " + " ".join(sorted(f.get("var", "") for f in r.iter(q(NS_DISCO_INFO, "feature")))), flush=True)
     except RuntimeError as e:
         print("info: %s" % e, flush=True)
     c.s.close()
@@ -3198,7 +3534,7 @@ def info(host, port, jid, password, to):
 def offer(host, port, domain, plain_port=None):
     """What a stream is offered to authenticate with: SASL1's mechanisms,
     SASL2's, FAST's; on PLAINPORT, before STARTTLS, whether anything is."""
-    s = Stream(host, port, domain, "someone@" + domain)
+    s = stream(host, port, domain, "someone@" + domain)
     f = s.expect("{http://etherx.jabber.org/streams}features")
     sasl2_ = f.find(q(NS_SASL2, "authentication"))
     for what, el, tag in (("sasl", f.find("{urn:ietf:params:xml:ns:xmpp-sasl}mechanisms"), "{urn:ietf:params:xml:ns:xmpp-sasl}mechanism"),
@@ -3315,6 +3651,8 @@ def cinvite(host, port, jid, password):
     r = ask(s, "<command xmlns='%s' node='urn:xmpp:invite#invite' action='execute'/>" % NS_COMMANDS, "i1", "set",
             jid.split("@", 1)[1])
     uri = next((v.text for v in r.iter("{jabber:x:data}value") if (v.text or "").startswith("xmpp:")), None)
+    if uri:
+        print("token: %s" % uri.split("preauth=", 1)[-1].split(";")[0])
     print("invite: %s" % (outcome(r) if uri is None else "account too" if "ibr=y" in uri else "contact only"), flush=True)
     s.close()
 
@@ -4113,20 +4451,273 @@ def stubcomp(hosts, port, name, secret, seconds):
     print("done", flush=True)
 
 
+def device_id(device):
+    """The same id for the same DEVICE in each run; of version 4, as XEP-0388 wants it and Openfire insists."""
+    return str(uuid.UUID(bytes=uuid.uuid5(uuid.NAMESPACE_DNS, device).bytes, version=4))
+
+
 def token(host, port, jid, password, device):
     """DEVICE's FAST token (XEP-0484), for tokenlogin in a later run."""
-    s, ok = sasl2_password(host, port, jid, password, str(uuid.uuid5(uuid.NAMESPACE_DNS, device)), want_token=True)
+    s, ok = sasl2_password(host, port, jid, password, device_id(device), want_token=True)
     print("token %s" % ok.find(q(NS_FAST, "token")).get("token"), flush=True)
     s.close()
 
 
 def tokenlogin(host, port, jid, tok, device):
     try:
-        s, _ = sasl2_token(host, port, jid, tok, str(uuid.uuid5(uuid.NAMESPACE_DNS, device)))
+        s, _ = sasl2_token(host, port, jid, tok, device_id(device))
         s.close()
         print("token login: accepted", flush=True)
     except Refused as e:
         print("token login: refused %s" % e, flush=True)
+
+
+def webtoken(host, port, web, webport, jid, password):
+    """A device's token on the WebSocket WEB (wss:PATH@HOST) and on direct TLS
+    (HOST PORT): one made on either, used on the other; one that is bound to
+    its TLS connection, which a browser has nothing to prove, on the
+    WebSocket, by its own mechanism and by the one without binding."""
+    tls = (host, port)
+    ws = (web, webport)
+
+    def made(where, mech):
+        agent = str(uuid.uuid4())
+        s, ok = sasl2_password(*where, jid, password, agent, want_token=mech)
+        s.close()
+        return ok.find(q(NS_FAST, "token")).get("token"), agent
+
+    def used(what, where, tok, agent, mech="HT-SHA-256-NONE"):
+        initial = jid.split("@", 1)[0].encode() + b"\0" + hmac.new(tok.encode(), b"Initiator", hashlib.sha256).digest()
+        try:
+            s, _ = sasl2(*where, jid, mech, initial, None, "<fast xmlns='%s'/>" % NS_FAST, agent)
+            s.close()
+            print("%s: accepted" % what, flush=True)
+        except (Refused, EOFError) as e:
+            print("%s: refused %s" % (what, e), flush=True)
+
+    t = made(ws, "HT-SHA-256-NONE")
+    used("made on the web, used there", ws, *t)
+    used("made on the web, used over TLS", tls, *t)
+    used("by another device", ws, t[0], str(uuid.uuid4()))
+    used("made over TLS, used on the web", ws, *made(tls, "HT-SHA-256-NONE"))
+    # by the exporter, or by the certificate where the server has that alone (Openfire)
+    f = stream(*tls, jid.split("@", 1)[1], jid).expect(q(NS_STREAMS, "features"))
+    offered = [m.text for m in f.iter(q(NS_FAST, "mechanism"))]
+    bound = next(m for m in ("HT-SHA-256-EXPR", "HT-SHA-256-ENDP") if m in offered)
+    t = made(tls, bound)
+    used("a bound one on the web", ws, *t, bound)
+    used("a bound one on the web as if unbound", ws, *t)
+
+
+def pwends(host, port, jid, password, new, push_jid):
+    """A password changed on one device (XEP-0077) ends the others: the laptop
+    changes it; the tablet is online, the phone's line is lost and its session
+    held (XEP-0198), both with tokens; all three have a push registration at
+    PUSH_JID, nodes laptop-node, tablet-node, phone-node. A change that is
+    refused comes first. A line each; at the end the laptop signs out.
+    HOST: one, or one each for laptop, tablet and phone, commas between."""
+    domain = jid.split("@")[1]
+    agents, tokens, streams = {}, {}, {}
+    at = dict(zip(("laptop", "tablet", "phone"), host.split(",") * 3))
+    for d in ("laptop", "tablet", "phone"):
+        agents[d] = str(uuid.uuid4())
+        s, ok = sasl2_password(at[d], port, jid, password, agents[d], want_token=True, device=d,
+                               bind_extra="<enable xmlns='%s' resume='true'/>" % NS_SM)
+        streams[d], tokens[d] = s, ok.find(q(NS_FAST, "token")).get("token")
+        if d == "phone":
+            previd = ok.find(".//" + q(NS_SM, "enabled")).get("id")
+        s.write("<presence/>")
+        r = ask(s, "<enable xmlns='urn:xmpp:push:0' jid=%s node='%s-node'><x xmlns='jabber:x:data' type='submit'>"
+                "<field var='FORM_TYPE'><value>http://jabber.org/protocol/pubsub#publish-options</value></field>"
+                "<field var='apushCalls'><value>also</value></field></x></enable>" % (quoteattr(push_jid), d), "push", "set")
+        if outcome(r) != "result":
+            raise RuntimeError("push enable: %s" % outcome(r))
+    streams["phone"].sock.shutdown(socket.SHUT_RDWR)
+    streams["phone"].sock.close()
+    time.sleep(2)
+    laptop, tablet = streams["laptop"], streams["tablet"]
+    change = lambda pw, id_: outcome(ask(laptop, "<query xmlns='jabber:iq:register'><username>%s</username><password>%s</password></query>"
+                                         % (escape(jid.split("@")[0]), escape(pw)), id_, "set", domain))
+
+    def end_of(s, seconds):
+        """How the stream ended, or `open`."""
+        end = time.time() + seconds
+        try:
+            while time.time() < end:
+                el = s.read(max(0.05, end - time.time()))
+                if el is not None and el.tag == "{http://etherx.jabber.org/streams}error":
+                    return "stream error " + " ".join(c.tag.split("}")[1] for c in el if not c.tag.endswith("}text"))
+        except (EOFError, OSError):
+            return "closed"
+        return "open"
+    print("a refused change: %s" % ("refused" if change("", "p0") != "result" else "done"), flush=True)
+    print("the tablet after it: %s" % end_of(tablet, 2), flush=True)
+    t = time.time()
+    print("the change: %s" % change(new, "p1"), flush=True)
+    end = end_of(tablet, 10)
+    print("the tablet: %s, %s" % (end, "within a second" if time.time() - t < 1 else "after %.1f s" % (time.time() - t)), flush=True)
+    for d in ("tablet", "phone"):
+        try:
+            sasl2_token(at[d], port, jid, tokens[d], agents[d], device=d)[0].close()
+            print("the %s's token: accepted" % d, flush=True)
+        except Refused:
+            print("the %s's token: refused" % d, flush=True)
+    s, ok = sasl2_password(at["phone"], port, jid, new, str(uuid.uuid4()),
+                           inline="<resume xmlns='%s' previd=%s h='0'/>" % (NS_SM, quoteattr(previd)))
+    print("the phone's held session: %s" % ("resumed" if ok.find(".//" + q(NS_SM, "resumed")) is not None else "gone"), flush=True)
+    s.close()
+    info = ask(laptop, "<query xmlns='http://jabber.org/protocol/disco#info'/>", "alive", to=domain)
+    print("the laptop: %s" % ("online" if outcome(info) == "result" else outcome(info)), flush=True)
+    laptop.close()
+
+
+def pwlate(host, port, jid, password, new):
+    """Who signs in at the moment of a change: a stream open before it signs in
+    after it with the old password and asks for a token; one that signed in
+    before it, with a token, binds a resource four seconds after it; another
+    device signs in with the new password. How each fares: `refused`, `open`
+    or how its stream ended; and whether a token of the first two is good."""
+    user, domain = jid.split("@", 1)
+    one, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    late = stream(host, port, domain, jid)
+    late.expect(q(NS_STREAMS, "features"))
+    agents = {"late": str(uuid.uuid4()), "unbound": str(uuid.uuid4())}
+    tokens = {}
+
+    def authenticate(s, agent, extra=""):
+        """The answer to a login with the old password, a token asked for."""
+        scram = Scram(user, password)
+        s.write("<authenticate xmlns='%s' mechanism='SCRAM-SHA-256'><initial-response>%s</initial-response><user-agent id='%s'/>"
+                "<request-token xmlns='%s' mechanism='HT-SHA-256-NONE'/>%s</authenticate>"
+                % (NS_SASL2, b64(scram.first), agents[agent], NS_FAST, extra))
+        el = s.read()
+        if el is not None and el.tag == q(NS_SASL2, "challenge"):
+            s.write("<response xmlns='%s'>%s</response>" % (NS_SASL2, b64(scram.final(base64.b64decode(el.text).decode()))))
+            el = s.read()
+        t = el.find(q(NS_FAST, "token")) if el is not None else None
+        if t is not None:
+            tokens[agent] = t.get("token")
+        return el
+    unbound = stream(host, port, domain, jid)
+    unbound.expect(q(NS_STREAMS, "features"))
+    if authenticate(unbound, "unbound").tag != q(NS_SASL2, "success"):
+        raise RuntimeError("the login before the change")
+    r = ask(one, "<query xmlns='jabber:iq:register'><username>%s</username><password>%s</password></query>"
+            % (escape(user), escape(new)), "p1", "set", domain)
+    print("the change: %s" % outcome(r), flush=True)
+    el = authenticate(late, "late", "<bind xmlns='%s'><tag>late</tag></bind>" % NS_BIND2)
+    inside = el is not None and el.tag == q(NS_SASL2, "success")
+    other, _ = sasl2_password(host, port, jid, new, str(uuid.uuid4()))
+    time.sleep(4)
+    try:
+        unbound.write("<iq type='set' id='b1'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'><resource>unbound</resource></bind></iq>")
+    except OSError:
+        pass
+    time.sleep(2)
+
+    def fares(s):
+        try:
+            while (el := s.read(0.5)) is not None:
+                if el.tag == q(NS_STREAMS, "error"):
+                    return "stream error " + " ".join(c.tag.split("}")[1] for c in el if not c.tag.endswith("}text"))
+        except (EOFError, OSError):
+            return "closed"
+        return "open"
+    print("the old password on a stream from before: %s" % (fares(late) if inside else "refused"), flush=True)
+    print("signed in before, bound after: %s" % fares(unbound), flush=True)
+    for agent, token in sorted(tokens.items()):
+        try:
+            sasl2_token(host, port, jid, token, agents[agent])[0].close()
+            print("the %s one's token: accepted" % agent, flush=True)
+        except (Refused, EOFError):
+            print("the %s one's token: refused" % agent, flush=True)
+    print("the new password: %s" % fares(other), flush=True)
+    print("the device that changed it: %s" % fares(one), flush=True)
+def pwbegun(host, port, jid, password, new, newer):
+    """Logins under way while the password is changed on another device
+    (from PASSWORD to NEW, on by way of others, at the end NEWER), a line
+    each: SASL2 between SCRAM's two steps, with a FAST token asked for, and
+    the same stream once more with the new password; the same with an
+    <authenticate/> in between that begins nothing, and with a held session
+    (XEP-0198) to be resumed; SASL signed in with no resource bound yet; and
+    one of each whose login began after the change."""
+    user, domain = jid.split("@")
+    desk, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
+    desk.write("<presence/>")
+    now, count = password, 0
+
+    def change(pw):
+        nonlocal now, count
+        count += 1
+        got = outcome(ask(desk, "<query xmlns='jabber:iq:register'><username>%s</username><password>%s</password></query>"
+                          % (escape(user), escape(pw)), "p%d" % count, "set", domain))
+        if got != "result":
+            raise RuntimeError("the password is not changed: %s" % got)
+        now = pw
+
+    def step1(s, pw, inline=""):
+        scram = Scram(user, pw)
+        s.write("<authenticate xmlns='%s' mechanism='SCRAM-SHA-256'><initial-response>%s</initial-response><user-agent id='%s'/>"
+                "<request-token xmlns='%s' mechanism='HT-SHA-256-NONE'/>%s<bind xmlns='%s'><tag>late</tag></bind></authenticate>"
+                % (NS_SASL2, b64(scram.first), uuid.uuid4(), NS_FAST, inline, NS_BIND2))
+        return scram, s.expect(q(NS_SASL2, "challenge"))
+
+    def step2(s, scram, challenge):
+        s.write("<response xmlns='%s'>%s</response>" % (NS_SASL2, b64(scram.final(base64.b64decode(challenge.text).decode()))))
+        el = s.read()
+        if el is None or el.tag != q(NS_SASL2, "success"):
+            return "refused"
+        return "in, %s token%s" % ("a" if el.find(q(NS_FAST, "token")) is not None else "no",
+                                   ", resumed" if el.find(".//" + q(NS_SM, "resumed")) is not None else "")
+
+    def opened():
+        s = stream(host, port, domain, jid)
+        s.expect("{http://etherx.jabber.org/streams}features")
+        return s
+
+    def bound(s):
+        return outcome(ask(s, "<bind xmlns='%s'><resource>late-%s</resource></bind>" % (NS_BIND, uuid.uuid4().hex[:8]), "bind", "set"))
+    s = opened()
+    begun = step1(s, password)
+    unbound = legacy_login(host, port, jid, password, bind=False)
+    change(new)
+    got = step2(s, *begun)
+    print("SASL2, begun with the old password: %s" % got, flush=True)
+    if got == "refused":
+        print("the same stream, with the new one: %s" % step2(s, *step1(s, new)), flush=True)
+    print("SASL, signed in with the old password, binds: %s" % bound(unbound), flush=True)
+
+    for what, between, answer in (
+            ("one with no mechanism", "<authenticate xmlns='%s'/>" % NS_SASL2, False),
+            ("one with a token it does not have", "<authenticate xmlns='%s' mechanism='HT-SHA-256-NONE'><fast xmlns='%s'/></authenticate>"
+             % (NS_SASL2, NS_FAST), True)):
+        s = opened()
+        begun = step1(s, now)
+        change("%s-%d" % (new, count))
+        s.write(between)
+        if answer:
+            s.expect(q(NS_SASL2, "failure"))
+        print("the old password, and %s in between: %s" % (what, step2(s, *begun)), flush=True)
+
+    held, ok = sasl2_password(host, port, jid, now, str(uuid.uuid4()), bind_extra="<enable xmlns='%s' resume='true'/>" % NS_SM)
+    resume = "<resume xmlns='%s' previd=%s h='0'/>" % (NS_SM, quoteattr(ok.find(".//" + q(NS_SM, "enabled")).get("id")))
+    held.sock.shutdown(socket.SHUT_RDWR)
+    held.sock.close()
+    time.sleep(1)
+    s = opened()
+    begun = step1(s, now, resume)
+    change(newer)
+    got = step2(s, *begun)
+    print("the old password, to resume a held session: %s" % got, flush=True)
+    if got == "refused":
+        print("the same with the new one: %s" % step2(s, *step1(s, newer, resume)), flush=True)
+
+    sasl2_password(host, port, jid, newer, str(uuid.uuid4()))[0].close()
+    print("SASL2 begun after the change: in", flush=True)
+    legacy_login(host, port, jid, newer).close()
+    print("SASL begun after it: in", flush=True)
+    print("the device that changed it: %s" % outcome(ask(desk, "<query xmlns='http://jabber.org/protocol/disco#info'/>", "alive", to=domain)), flush=True)
+    desk.close()
 
 
 def order_of(sent, back):
@@ -4181,11 +4772,14 @@ def archive(host, port, jid, password, to):
     print("done", flush=True)
 
 
-def iqto(host, port, jid, password, to, type_, xml):
-    """One iq to TO: its outcome and what is in the answer."""
+def iqto(host, port, jid, password, to, type_, xml, whole=False):
+    """One iq to TO: its outcome and what is in the answer; or the answer itself."""
     c = Session(host, port, jid, password)
     try:
         r = c.ask(xml, type_, to)
+        if whole:
+            print("iq: %s\n%s" % (outcome(r), ET.tostring(r, "unicode")), flush=True)
+            return
         print("iq: %s %s" % (outcome(r), " ".join(e.tag.split("}")[-1] for e in r.iter() if e is not r)[:300]), flush=True)
     except RuntimeError as e:
         print("iq: %s" % e, flush=True)
@@ -4405,7 +4999,7 @@ def mechs(host, port, jid, password, *wanted):
     user, domain = jid.split("@", 1)
     for ns, what in ((NS_SASL, "sasl"), (NS_SASL2, "sasl2")):
         for mech in wanted:
-            s = Stream(host, port, domain, jid if ns == NS_SASL2 else None)
+            s = stream(host, port, domain, jid if ns == NS_SASL2 else None)
             feats = s.expect(q(NS_STREAMS, "features"))
             offered = [m.text for m in feats.iter(q(ns, "mechanism"))]
             cbs = [c.get("type") for c in feats.iter("{urn:xmpp:sasl-cb:0}channel-binding")]
@@ -4563,6 +5157,30 @@ def wrongs(host, port, jid, password, count):
     if first is not None:
         print("first shut out at try %d: %s" % (first + 1, ends[first]), flush=True)
     print("right password: %s" % attempt(password), flush=True)
+
+
+def atonce(host, port, jid, password, count):
+    """COUNT logins at once over SASL2, each a device of its own: how many
+    ended how (`accepted`, `refused CONDITION`, `no answer`)."""
+    import collections, threading
+    ends = collections.Counter()
+
+    def one():
+        try:
+            sasl2_password(host, port, jid, password, str(uuid.uuid4()))[0].close()
+            end = "accepted"
+        except Refused as e:
+            end = "refused %s" % e
+        except Exception:
+            end = "no answer"
+        ends[end] += 1
+    threads = [threading.Thread(target=one) for _ in range(int(count))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    for end, n in sorted(ends.items()):
+        print("at once: %d %s" % (n, end), flush=True)
 
 
 # --- rooms as other clients make them, and messages at the moment of a login (tests/openfire.sh)
@@ -4871,6 +5489,14 @@ if __name__ == "__main__":
         turn(args[0], int(args[1]), *args[2:])
     elif cmd == "login" and len(args) == 5:
         login_steps(args[0], int(args[1]), *args[2:])
+    elif cmd == "pwlate" and len(args) == 5:
+        pwlate(args[0], int(args[1]), *args[2:])
+    elif cmd == "pwends" and len(args) == 6:
+        pwends(args[0], int(args[1]), *args[2:])
+    elif cmd == "pwbegun" and len(args) == 6:
+        pwbegun(args[0], int(args[1]), *args[2:])
+    elif cmd == "webtoken" and len(args) == 6:
+        webtoken(args[0], int(args[1]), args[2], int(args[3]), *args[4:])
     elif cmd in ("token", "tokenlogin", "archive") and len(args) == 5:
         {"token": token, "tokenlogin": tokenlogin, "archive": archive}[cmd](args[0], int(args[1]), *args[2:])
     elif cmd == "services" and len(args) == 4:
@@ -4889,6 +5515,8 @@ if __name__ == "__main__":
         publish1(args[0], int(args[1]), *args[2:])
     elif cmd == "pepquota" and len(args) in (4, 5, 6):
         pepquota(args[0], int(args[1]), *args[2:4], *[int(a) for a in args[4:]])
+    elif cmd == "capslost" and len(args) == 4:
+        capslost(args[0], int(args[1]), *args[2:])
     elif cmd == "peplast" and len(args) == 3:
         peplast(args[0], int(args[1]), args[2])
     elif cmd == "upload" and len(args) >= 6:
@@ -4977,6 +5605,8 @@ if __name__ == "__main__":
         bounces(args[0], int(args[1]), *args[2:])
     elif (cmd, len(args)) in (("closedroom", 7), ("roommembers", 5)):
         globals()[cmd](args[0], int(args[1]), *args[2:])
+    elif cmd == "atonce" and len(args) == 5:
+        atonce(args[0], int(args[1]), *args[2:])
     elif cmd == "wrongs" and len(args) == 5:
         wrongs(args[0], int(args[1]), *args[2:])
     elif cmd == "roster" and len(args) in (4, 6):
@@ -5009,6 +5639,10 @@ if __name__ == "__main__":
         xmuc(int(args[0]), *args[1:])
     elif cmd == "mucafter" and len(args) == 9:
         mucafter(int(args[0]), *args[1:])
+    elif cmd == "waiting" and len(args) == 6:
+        waiting(args[0], int(args[1]), *args[2:])
+    elif cmd == "acked" and len(args) == 6:
+        acked(args[0], int(args[1]), args[2], int(args[3]), int(args[4]), float(args[5]))
     elif cmd == "hold" and len(args) >= 5:
         hold(args[0], int(args[1]), *args[2:])
     elif cmd == "xwebroom" and len(args) == 7:
@@ -5017,6 +5651,8 @@ if __name__ == "__main__":
         xwebreg(*args)
     elif cmd == "iqto" and len(args) == 7:
         iqto(args[0], int(args[1]), *args[2:])
+    elif cmd == "iqxml" and len(args) == 7:
+        iqto(args[0], int(args[1]), *args[2:], whole=True)
     elif cmd == "xguest" and len(args) == 8:
         xguest(int(args[0]), *args[1:])
     elif cmd == "xroster" and len(args) == 9:
@@ -5029,8 +5665,14 @@ if __name__ == "__main__":
         iqset(args[0], int(args[1]), *args[2:])
     elif cmd == "features" and len(args) == 5:
         features(args[0], int(args[1]), *args[2:])
+    elif cmd == "leaves" and len(args) == 7:
+        leaves(args[0], int(args[1]), *args[2:])
+    elif cmd == "finds" and len(args) == 5:
+        finds(args[0], int(args[1]), *args[2:])
     elif cmd == "info" and len(args) == 5:
         info(args[0], int(args[1]), *args[2:])
+    elif cmd == "avatar" and len(args) == 7:
+        avatar(args[0], int(args[1]), *args[2:])
     elif cmd == "stubcomp" and len(args) == 5:
         stubcomp(args[0], int(args[1]), *args[2:])
     else:

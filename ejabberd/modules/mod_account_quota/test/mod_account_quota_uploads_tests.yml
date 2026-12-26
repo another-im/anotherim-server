@@ -29,6 +29,7 @@ modules:
   mod_account_quota:
     limit: 2000
     uploads_limit: 1000
+    board: "@DIR@/board"
     access: quota
 host_config:
   nouploads.example:

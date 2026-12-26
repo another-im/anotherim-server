@@ -1,0 +1,588 @@
+Subject: answers who publishes an avatar once the vCard has its photo
+Why: a client that set a picture and, at the answer, a nickname read its card without the photo yet, and its own
+  card then put the old photo back
+Upstream: not offered yet; no ticket found
+Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
+
+Avatar: have the vCard changed before a publisher is answered
+
+An avatar that is published through PEP is copied to the vCard of the user
+(XEP-0398). That was done after the publisher was answered, and after all
+subscribers were notified. A client that changed the vCard upon the answer read
+the one with the old photo, and restored that photo by storing its change. The
+listeners of published items are now invoked before the publisher is answered.
+Subscribers are still notified after that, so that the publisher does not wait
+for them.
+
+The vCard was read, changed and stored without a lock: a change made by the user
+in between was lost. The lock that is now held while a vCard is stored is also
+held for that.
+
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/LeafNode.java b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/LeafNode.java
+index 0a5b1bb..f191d91 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/LeafNode.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/LeafNode.java
+@@ -291,6 +291,17 @@ public class LeafNode extends Node {
+      * @param itemElements list of dom4j elements that contain info about the published items.
+      */
+     public void publishItems(JID publisher, List<Element> itemElements) {
++        publishItems(publisher, itemElements, () -> {});
++    }
++
++    /**
++     * Publishes items, as {@link #publishItems(JID, List)} does.
++     *
++     * @param publisher the full JID of the user that sent the new published event.
++     * @param itemElements list of dom4j elements that contain info about the published items.
++     * @param onPublished invoked when the items are stored and event listeners were invoked, before subscribers are notified (which can take long).
++     */
++    void publishItems(JID publisher, List<Element> itemElements, Runnable onPublished) {
+         Log.trace("Publisher '{}' is publishing {} item(s)", publisher, itemElements.size());
+         List<PublishedItem> newPublishedItems = new ArrayList<>();
+         if (isItemRequired()) {
+@@ -327,6 +338,11 @@ public class LeafNode extends Node {
+             }
+         }
+ 
++        // Invoke event listeners. The publisher is answered after that: what a listener changes, such as the vCard for an avatar, is
++        // there when the publisher acts on the answer.
++        PubSubEventDispatcher.dispatchItemsPublished(this.getUniqueIdentifier(), newPublishedItems);
++        onPublished.run();
++
+         // Build event notification packet to broadcast to subscribers
+         Message message = new Message();
+         Element event = message.addChildElement("event", "http://jabber.org/protocol/pubsub#event");
+@@ -338,9 +354,6 @@ public class LeafNode extends Node {
+         for (NodeAffiliate affiliate : affiliatesToNotify) {
+             affiliate.sendPublishedNotifications(message, event, this, newPublishedItems);
+         }
+-
+-        // Invoke event listeners.
+-        PubSubEventDispatcher.dispatchItemsPublished(this.getUniqueIdentifier(), newPublishedItems);
+     }
+ 
+     /**
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java
+index 21a0b92..8196d06 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java
+@@ -638,10 +638,8 @@ public class PubSubEngine
+             items.add(item);
+         }
+ 
+-        // Return success operation
+-        router.route(IQ.createResultIQ(iq));
+-        // Publish item and send event notifications to subscribers
+-        leafNode.publishItems(from, items);
++        // Publish item, return success operation, and send event notifications to subscribers
++        leafNode.publishItems(from, items, () -> router.route(IQ.createResultIQ(iq)));
+     }
+ 
+     /**
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEventDispatcher.java b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEventDispatcher.java
+index 5e16719..00edf3e 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEventDispatcher.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEventDispatcher.java
+@@ -69,7 +69,7 @@ public class PubSubEventDispatcher
+         {
+             try {
+                 listener.itemsPublished(nodeId, items);
+-            } catch (Exception e) {
++            } catch (Throwable e) { // Also an Error: the publisher is still to be answered, and subscribers notified.
+                 Log.warn("An exception occurred while dispatching a 'itemsPublished' event for node '{}'!", nodeId, e);
+             }
+         }
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/vcard/VCardManager.java b/xmppserver/src/main/java/org/jivesoftware/openfire/vcard/VCardManager.java
+index 35bcc03..16ee700 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/vcard/VCardManager.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/vcard/VCardManager.java
+@@ -20,6 +20,7 @@ import java.util.Collections;
+ import java.util.Iterator;
+ import java.util.Map;
+ import java.util.StringTokenizer;
++import java.util.concurrent.locks.Lock;
+ 
+ import org.dom4j.Element;
+ import org.dom4j.tree.DefaultElement;
+@@ -163,37 +164,43 @@ public class VCardManager extends BasicModule implements ServerFeaturesProvider
+         if (provider.isReadOnly()) {
+             throw new UnsupportedOperationException("VCard provider is read-only.");
+         }
+-        Element oldVCard = getOrLoadVCard(username);
+         Element newvCard = null;
+-        // See if we need to update the vCard or insert a new one.
+-        if (oldVCard != null) {
+-            // Only update the vCard in the database if the vCard has changed.
+-            if (!oldVCard.equals(vCardElement)) {
+-                try {
+-                    newvCard = provider.updateVCard(username, vCardElement);
+-                    vcardCache.put(username, (DefaultElement) newvCard);
+-                    updated = true;
++        final Lock lock = getLock(username);
++        lock.lock();
++        try {
++            Element oldVCard = getOrLoadVCard(username);
++            // See if we need to update the vCard or insert a new one.
++            if (oldVCard != null) {
++                // Only update the vCard in the database if the vCard has changed.
++                if (!oldVCard.equals(vCardElement)) {
++                    try {
++                        newvCard = provider.updateVCard(username, vCardElement);
++                        vcardCache.put(username, (DefaultElement) newvCard);
++                        updated = true;
++                    }
++                    catch (NotFoundException e) {
++                        Log.warn("Tried to update a vCard that does not exist", e);
++                        newvCard = provider.createVCard(username, vCardElement);
++                        vcardCache.put(username, (DefaultElement) newvCard);
++                        created = true;
++                    }
+                 }
+-                catch (NotFoundException e) {
+-                    Log.warn("Tried to update a vCard that does not exist", e);
++            }
++            else {
++                try {
+                     newvCard = provider.createVCard(username, vCardElement);
+                     vcardCache.put(username, (DefaultElement) newvCard);
+                     created = true;
+                 }
++                catch (AlreadyExistsException e) {
++                    Log.warn("Tried to create a vCard when one already exist", e);
++                    newvCard = provider.updateVCard(username, vCardElement);
++                    vcardCache.put(username, (DefaultElement) newvCard);
++                    updated = true;
++                }
+             }
+-        }
+-        else {
+-            try {
+-                newvCard = provider.createVCard(username, vCardElement);
+-                vcardCache.put(username, (DefaultElement) newvCard);
+-                created = true;
+-            }
+-            catch (AlreadyExistsException e) {
+-                Log.warn("Tried to create a vCard when one already exist", e);
+-                newvCard = provider.updateVCard(username, vCardElement);
+-                vcardCache.put(username, (DefaultElement) newvCard);
+-                updated = true;
+-            }
++        } finally {
++            lock.unlock();
+         }
+         // Dispatch vCard events
+         if (created) {
+@@ -205,6 +212,16 @@ public class VCardManager extends BasicModule implements ServerFeaturesProvider
+         }
+     }
+ 
++    /**
++     * Returns the lock that is held while the vCard of a user is stored. Hold it to change a vCard that was read before.
++     *
++     * @param username The username of the user.
++     * @return a (reentrant) lock.
++     */
++    public Lock getLock(String username) {
++        return vcardCache.getLock(username);
++    }
++
+     /**
+      * Deletes the user's vCard from the user account.
+      *
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertor.java b/xmppserver/src/main/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertor.java
+index 4a581ab..1e76529 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertor.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertor.java
+@@ -44,6 +44,7 @@ import java.io.ByteArrayInputStream;
+ import java.io.IOException;
+ import java.util.*;
+ import java.util.concurrent.TimeUnit;
++import java.util.concurrent.locks.Lock;
+ 
+ /**
+  * Utility methods that help convert various User Avatar representations into each-other.
+@@ -117,6 +118,18 @@ public class UserAvatarToVCardConvertor implements VCardListener, PubSubListener
+ 
+         final String owner = pepService.getAddress().getNode();
+ 
++        // The vCard is read, changed and stored: a change by its owner should not get lost in between.
++        final Lock lock = VCardManager.getInstance().getLock(owner);
++        lock.lock();
++        try {
++            updateVCard(pepService, owner, items);
++        } finally {
++            lock.unlock();
++        }
++    }
++
++    private static void updateVCard(@Nonnull final PEPService pepService, @Nonnull final String owner, @Nonnull final Collection<PublishedItem> items)
++    {
+         // Check if there's a suitable 'info' within an 'item'.
+         item: for (final PublishedItem item : items)
+         {
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/pubsub/PublishAnswerTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/pubsub/PublishAnswerTest.java
+new file mode 100644
+index 0000000..3761d4d
+--- /dev/null
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/pubsub/PublishAnswerTest.java
+@@ -0,0 +1,135 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.jivesoftware.openfire.pubsub;
++
++import org.jivesoftware.Fixtures;
++import org.jivesoftware.openfire.PacketRouter;
++import org.jivesoftware.openfire.XMPPServer;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.BeforeAll;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++import org.xmpp.packet.IQ;
++import org.xmpp.packet.JID;
++
++import java.util.List;
++import java.util.concurrent.CopyOnWriteArrayList;
++import java.util.concurrent.TimeUnit;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.Mockito.*;
++
++/**
++ * Verifies when an entity that publishes an item is answered.
++ */
++public class PublishAnswerTest
++{
++    private static final JID OWNER = new JID("owner@example.org");
++
++    @BeforeAll
++    public static void setUpClass() throws Exception
++    {
++        Fixtures.reconfigureOpenfireHome();
++        Fixtures.disableDatabasePersistence();
++    }
++
++    @BeforeEach
++    public void setUp()
++    {
++        //noinspection deprecation
++        XMPPServer.setInstance(Fixtures.mockXMPPServer());
++    }
++
++    @AfterEach
++    public void tearDown()
++    {
++        //noinspection deprecation
++        XMPPServer.setInstance(null);
++        Fixtures.clearExistingProperties();
++    }
++
++    /**
++     * Asserts that the publisher is answered after event listeners were invoked (what these change can be relied on), and does not
++     * wait for subscribers to be notified.
++     */
++    @Test
++    public void testAnswerFollowsListenersAndPrecedesNotifications() throws Exception
++    {
++        assertEquals(List.of("listener", "answer result", "notification"), publish(null));
++    }
++
++    /**
++     * Asserts that the publisher is answered, and subscribers are notified, when an event listener fails.
++     */
++    @Test
++    public void testFailingListenerDoesNotPreventAnswer() throws Exception
++    {
++        assertEquals(List.of("listener", "answer result", "notification"), publish(new IllegalStateException("Thrown by the test.")));
++        assertEquals(List.of("listener", "answer result", "notification"), publish(new OutOfMemoryError("Thrown by the test.")));
++    }
++
++    /**
++     * Publishes an item.
++     *
++     * @param failure what an event listener throws, or null.
++     * @return what happened, in order.
++     */
++    private static List<String> publish(final Throwable failure) throws Exception
++    {
++        // Setup test fixture.
++        final List<String> events = new CopyOnWriteArrayList<>();
++        final PubSubService service = mock(PubSubService.class);
++        when(service.getServiceID()).thenReturn("service");
++        when(service.isServiceAdmin(any())).thenReturn(true);
++        final DefaultNodeConfiguration configuration = new DefaultNodeConfiguration(true);
++        configuration.setPersistPublishedItems(false);
++        configuration.setDeliverPayloads(true);
++        final LeafNode node = spy(new LeafNode(new PubSubService.UniqueIdentifier("service"), null, "node", OWNER, configuration));
++        node.setMaxPayloadSize(5120);
++        doReturn(service).when(node).getService();
++        when(service.getNode("node")).thenReturn(node);
++        final NodeAffiliate subscriber = mock(NodeAffiliate.class);
++        when(subscriber.getJID()).thenReturn(OWNER);
++        doAnswer(invocation -> events.add("notification")).when(subscriber).sendPublishedNotifications(any(), any(), any(), any());
++        node.addAffiliate(subscriber);
++        final PacketRouter router = mock(PacketRouter.class);
++        doAnswer(invocation -> events.add("answer " + invocation.<IQ>getArgument(0).getType())).when(router).route(any(IQ.class));
++        final PubSubListener listener = mock(PubSubListener.class);
++        doAnswer(invocation -> {
++            events.add("listener");
++            if (failure != null) {
++                throw failure;
++            }
++            return null;
++        }).when(listener).itemsPublished(any(), any());
++
++        // Execute system under test.
++        final IQ request = new IQ(IQ.Type.set);
++        request.setFrom(new JID("owner@example.org/res"));
++        request.setTo(OWNER);
++        request.setChildElement("pubsub", "http://jabber.org/protocol/pubsub").addElement("publish").addAttribute("node", "node")
++            .addElement("item").addAttribute("id", "id").addElement("payload", "urn:example");
++        PubSubEventDispatcher.addListener(listener);
++        try {
++            new PubSubEngine(router).process(service, request).get(10, TimeUnit.SECONDS);
++        } finally {
++            PubSubEventDispatcher.removeListener(listener);
++        }
++
++        return events;
++    }
++}
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/pubsub/PublishedItemIdLengthTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/pubsub/PublishedItemIdLengthTest.java
+index 6619421..2e88c0d 100644
+--- a/xmppserver/src/test/java/org/jivesoftware/openfire/pubsub/PublishedItemIdLengthTest.java
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/pubsub/PublishedItemIdLengthTest.java
+@@ -130,15 +130,18 @@ public class PublishedItemIdLengthTest
+         node.setMaxPayloadSize(5120);
+         final LeafNode target = spy(node);
+         doReturn(true).when(target).isAdmin(any());
+-        doNothing().when(target).publishItems(any(), any());
++        doAnswer(invocation -> {
++            invocation.<Runnable>getArgument(2).run();
++            return null;
++        }).when(target).publishItems(any(), any(), any());
+ 
+         final IQ refused = publish(target, LONG_ID);
+         assertEquals(PacketError.Condition.not_acceptable, refused.getError().getCondition());
+-        verify(target, never()).publishItems(any(), any());
++        verify(target, never()).publishItems(any(), any(), any());
+ 
+         final IQ accepted = publish(target, "x".repeat(100));
+         assertNull(accepted.getError());
+-        verify(target).publishItems(any(), any());
++        verify(target).publishItems(any(), any(), any());
+     }
+ 
+     private static IQ publish(final LeafNode target, final String id) throws Exception
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertorConcurrencyTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertorConcurrencyTest.java
+new file mode 100644
+index 0000000..e79c3e0
+--- /dev/null
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertorConcurrencyTest.java
+@@ -0,0 +1,173 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.jivesoftware.openfire.vcard.xep0398;
++
++import org.dom4j.DocumentHelper;
++import org.dom4j.Element;
++import org.jivesoftware.Fixtures;
++import org.jivesoftware.openfire.XMPPServer;
++import org.jivesoftware.openfire.pep.IQPEPHandler;
++import org.jivesoftware.openfire.pep.PEPService;
++import org.jivesoftware.openfire.pep.PEPServiceManager;
++import org.jivesoftware.openfire.pubsub.Node;
++import org.jivesoftware.openfire.pubsub.PubSubService;
++import org.jivesoftware.openfire.pubsub.PublishedItem;
++import org.jivesoftware.openfire.vcard.VCardManager;
++import org.jivesoftware.openfire.vcard.VCardProvider;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.BeforeAll;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++import org.xmpp.packet.JID;
++
++import java.util.List;
++import java.util.concurrent.CompletableFuture;
++import java.util.concurrent.TimeUnit;
++import java.util.concurrent.TimeoutException;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.ArgumentMatchers.eq;
++import static org.mockito.Mockito.*;
++
++/**
++ * Verifies that a change that a user makes to its vCard is not lost when {@link UserAvatarToVCardConvertor} changes that at the
++ * same time.
++ */
++public class UserAvatarToVCardConvertorConcurrencyTest
++{
++    private static final String AVATAR = "urn:xmpp:avatar:";
++
++    /**
++     * Keeps one vCard. While that is first being read, its owner sets another one.
++     */
++    public static class Provider implements VCardProvider
++    {
++        private static Element stored;
++        private static CompletableFuture<Void> change;
++
++        @Override
++        public Element loadVCard(final String username)
++        {
++            final Element result = stored;
++            if (change == null) {
++                change = new CompletableFuture<>();
++                new Thread(() -> {
++                    try {
++                        VCardManager.getInstance().setVCard(username, parse("<vCard xmlns='vcard-temp'><NICKNAME>new</NICKNAME></vCard>"));
++                        change.complete(null);
++                    } catch (Exception e) {
++                        change.completeExceptionally(e);
++                    }
++                }).start();
++                try {
++                    change.get(500, TimeUnit.MILLISECONDS);
++                } catch (TimeoutException e) {
++                    // It waits for the change that is being made here.
++                } catch (Exception e) {
++                    throw new IllegalStateException(e);
++                }
++            }
++            return result;
++        }
++
++        @Override
++        public Element createVCard(final String username, final Element vCard)
++        {
++            return updateVCard(username, vCard);
++        }
++
++        @Override
++        public Element updateVCard(final String username, final Element vCard)
++        {
++            stored = vCard;
++            return vCard;
++        }
++
++        @Override
++        public void deleteVCard(final String username)
++        {
++        }
++
++        @Override
++        public boolean isReadOnly()
++        {
++            return false;
++        }
++    }
++
++    @BeforeAll
++    public static void setUpClass() throws Exception
++    {
++        Fixtures.reconfigureOpenfireHome();
++        Fixtures.disableDatabasePersistence();
++    }
++
++    @BeforeEach
++    public void setUp() throws Exception
++    {
++        final XMPPServer xmppServer = Fixtures.mockXMPPServer();
++        doReturn(mock(UserAvatarToVCardConvertor.class)).when(xmppServer).getUserAvatarToVCardConvertor();
++        final PublishedItem data = mock(PublishedItem.class);
++        when(data.getPayload()).thenReturn(parse("<data xmlns='" + AVATAR + "data'>AAAA</data>"));
++        final Node dataNode = mock(Node.class);
++        when(dataNode.getPublishedItem("id")).thenReturn(data);
++        final PEPService pepService = mock(PEPService.class);
++        when(pepService.getAddress()).thenReturn(new JID("john", Fixtures.XMPP_DOMAIN, null));
++        when(pepService.getNode(AVATAR + "data")).thenReturn(dataNode);
++        final PEPServiceManager serviceManager = mock(PEPServiceManager.class);
++        when(serviceManager.getPEPService(any(PubSubService.UniqueIdentifier.class), eq(false))).thenReturn(pepService);
++        final IQPEPHandler pepHandler = mock(IQPEPHandler.class);
++        when(pepHandler.getServiceManager()).thenReturn(serviceManager);
++        doReturn(pepHandler).when(xmppServer).getIQPEPHandler();
++        //noinspection deprecation
++        XMPPServer.setInstance(xmppServer);
++
++        Provider.stored = parse("<vCard xmlns='vcard-temp'><NICKNAME>old</NICKNAME></vCard>");
++        Provider.change = null;
++        VCardManager.VCARD_PROVIDER.setValue(Provider.class);
++        new VCardManager().initialize(xmppServer);
++    }
++
++    @AfterEach
++    public void tearDown()
++    {
++        //noinspection deprecation
++        XMPPServer.setInstance(null);
++        Fixtures.clearExistingProperties();
++    }
++
++    @Test
++    public void testChangeByOwnerIsNotLost() throws Exception
++    {
++        // Setup test fixture.
++        final PublishedItem metadata = mock(PublishedItem.class);
++        when(metadata.getID()).thenReturn("id");
++        when(metadata.getPayload()).thenReturn(parse("<metadata xmlns='" + AVATAR + "metadata'><info id='id' type='image/png'/></metadata>"));
++
++        // Execute system under test.
++        new UserAvatarToVCardConvertor().itemsPublished(new Node.UniqueIdentifier(new PubSubService.UniqueIdentifier("john"), AVATAR + "metadata"), List.of(metadata));
++        Provider.change.get(10, TimeUnit.SECONDS);
++
++        // Verify results.
++        assertEquals("new", Provider.stored.elementText("NICKNAME"));
++    }
++
++    private static Element parse(final String xml) throws Exception
++    {
++        return DocumentHelper.parseText(xml).getRootElement();
++    }
++}
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertorDisableTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertorDisableTest.java
+index 1e6a897..bf628be 100644
+--- a/xmppserver/src/test/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertorDisableTest.java
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertorDisableTest.java
+@@ -35,6 +35,7 @@ import org.mockito.MockedStatic;
+ import org.xmpp.packet.JID;
+ 
+ import java.util.List;
++import java.util.concurrent.locks.ReentrantLock;
+ 
+ import static org.junit.jupiter.api.Assertions.assertEquals;
+ import static org.junit.jupiter.api.Assertions.assertNull;
+@@ -75,6 +76,7 @@ public class UserAvatarToVCardConvertorDisableTest
+         XMPPServer.setInstance(xmppServer);
+ 
+         vCardManager = mock(VCardManager.class);
++        when(vCardManager.getLock(any())).thenReturn(new ReentrantLock());
+         vCardManagerClass = mockStatic(VCardManager.class);
+         vCardManagerClass.when(VCardManager::getInstance).thenReturn(vCardManager);
+     }

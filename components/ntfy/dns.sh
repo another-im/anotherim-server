@@ -1,4 +1,4 @@
-# make check for the UnifiedPush server (NTFY=1): what answers at
+# make check for the UnifiedPush server (WITH_NTFY=yes): what answers at
 # https://ntfy.<domain>/, and that a stranger can read nothing there.
 ntfy_check_dns() {
     echo "--- the UnifiedPush server"

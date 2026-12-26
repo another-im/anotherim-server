@@ -10,7 +10,7 @@ It stands alone, for any component, and needs no patched Openfire.
 It is made for the version our image is built from. GPL-3 (`LICENSE`); nothing is bundled. It was
 written with the Openfire plugin of tackygram, by og9jcr2gy and under the
 GPL-3, as its model, and keeps that licence; it is the one module of
-anotherim-server that is not under the MIT License.
+anotherim-server that is not under the MPL 2.0.
 
 `M2=<a Maven repository with that Openfire's artifacts> build.sh [OUT]`
 builds `privilege.jar` and runs its unit tests in a container.

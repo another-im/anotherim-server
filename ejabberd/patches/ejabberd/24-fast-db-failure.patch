@@ -1,0 +1,62 @@
+Subject: the same for a login by a device's token (FAST)
+Why: an app told that its token is wrong throws it away
+Upstream: not offered; needs `ejabberd/patches/xmpp/01-fast-temporary-failure.patch` in the xmpp library first
+Applies-to: ejabberd 26.12
+
+mod_auth_fast: a database that does not answer is no wrong token
+
+mod_auth_fast_sql:get_tokens/3 returned no tokens when the query failed, and
+the client was told 'not-authorized', after which it drops its token. Now
+the login fails with 'temporary-auth-failure'.
+
+diff --git a/src/mod_auth_fast.erl b/src/mod_auth_fast.erl
+index 2b989c9..290f1ca 100644
+--- a/src/mod_auth_fast.erl
++++ b/src/mod_auth_fast.erl
+@@ -38,7 +38,7 @@
+ -include("translate.hrl").
+ 
+ -callback get_tokens(binary(), binary(), binary()) ->
+-    [{current | next, binary(), non_neg_integer()}].
++    [{current | next, binary(), non_neg_integer()}] | {error, db_failure}.
+ -callback rotate_token(binary(), binary(), binary()) ->
+     ok | {error, atom()}.
+ -callback del_token(binary(), binary(), binary(), current | next) ->
+@@ -152,7 +152,14 @@ get_tokens(_LServer, _LUser, undefined, _Mech) ->
+ get_tokens(LServer, LUser, UA, Mech) ->
+     Mod = gen_mod:db_mod(LServer, ?MODULE),
+     ToRefresh = erlang:system_time(second) - (mod_auth_fast_opt:token_refresh_age(LServer) div 1000),
+-    [{{Type, CreatedAt < ToRefresh}, Token} || {Type, Token, CreatedAt} <- Mod:get_tokens(LServer, LUser, ua_hash(UA, Mech))].
++    case Mod:get_tokens(LServer, LUser, ua_hash(UA, Mech)) of
++	{error, _} ->
++	    %% Not known whether the token is good: no reason to drop it
++	    ejabberd_auth:db_failure();
++	Tokens ->
++	    [{{Type, CreatedAt < ToRefresh}, Token}
++	     || {Type, Token, CreatedAt} <- Tokens]
++    end.
+ 
+ c2s_inline_features(Acc, _Host, #{sasl2_stream_from := undefined}) ->
+     %% The stream names no user, whose tokens FAST would need
+diff --git a/src/mod_auth_fast_sql.erl b/src/mod_auth_fast_sql.erl
+index b80fb56..fbeaace 100644
+--- a/src/mod_auth_fast_sql.erl
++++ b/src/mod_auth_fast_sql.erl
+@@ -68,7 +68,7 @@ sql_schemas() ->
+ 
+ 
+ -spec get_tokens(binary(), binary(), binary()) ->
+-          [{current | next, binary(), non_neg_integer()}].
++          [{current | next, binary(), non_neg_integer()}] | {error, db_failure}.
+ get_tokens(LServer, LUser, UA) ->
+     Now = calendar:now_to_datetime(erlang:timestamp()),
+     UAs = base64:encode(UA),
+@@ -103,7 +103,7 @@ get_tokens(LServer, LUser, UA) ->
+         {atomic, Ret} ->
+             Ret;
+         _ ->
+-            []
++            {error, db_failure}
+     end.
+ 
+ 

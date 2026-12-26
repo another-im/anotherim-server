@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.push;
 
@@ -29,9 +29,9 @@ final class Summary {
         return new JSONObject().put("v", 2).put("kind", kind).put("account", account);
     }
 
-    /** The JSON within the limit: less its name, nick and ids as far as needed; a wake when the chat alone is too long. */
+    /** The JSON within the limit: less its claimed name, name, nick and ids as far as needed; a wake when the chat alone is too long. */
     static JSONObject fitted(JSONObject summary) {
-        for (String field : List.of("name", "nick", "status", "archive_id", "id")) {
+        for (String field : List.of("claimed", "name", "nick", "status", "archive_id", "id")) {
             if (bytes(summary).length <= PLAIN_MAX) {
                 return summary;
             }

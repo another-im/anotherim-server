@@ -1,0 +1,93 @@
+# The ejabberd mod_registration_tests starts: a host for each choice of make
+# env's REGISTRATION, each with the options ejabberd.yml gets from the entry
+# point for it.
+hosts: [invite.example, captcha.example, lan.example, both.example, open.example, closed.example]
+loglevel: warning
+default_db: mnesia
+listen: []
+captcha_pow: 1
+registration_timeout: infinity
+acl:
+  local:
+    user_regexp: ""
+  root:
+    user: root
+access_rules:
+  invite:
+    allow: local
+  names:
+    - deny: root
+    - allow: all
+modules: {}
+host_config:
+  invite.example:
+    modules:
+      mod_adhoc: {}
+      mod_registration:
+        ways: [invite]
+      mod_register:
+        captcha_protected: true
+        access: names
+      mod_invites:
+        access_create_account: invite
+        captcha_if_inviter_invited: false
+        max_invites: 2
+  captcha.example:
+    modules:
+      mod_adhoc: {}
+      mod_registration:
+        ways: [captcha]
+      mod_register:
+        captcha_protected: true
+        access: names
+      mod_invites:
+        access_create_account: none
+        captcha_if_inviter_invited: true
+  lan.example:
+    modules:
+      mod_adhoc: {}
+      mod_registration:
+        ways: [lan]
+        lan: ["192.168.0.0/16", "10.0.0.0/8", "fd00::/8"]
+        not_lan: ["10.89.0.0/24", "fd00:0089:0000:0000:0000:0000:0000:0000/64", "192.168.1.1", "192.168.1.5", "fd00:1::1"]
+      mod_register:
+        captcha_protected: true
+        access: names
+      mod_invites:
+        access_create_account: none
+        captcha_if_inviter_invited: true
+  both.example:
+    modules:
+      mod_adhoc: {}
+      mod_registration:
+        ways: [invite, captcha, lan]
+        lan: ["192.168.0.0/16"]
+        not_lan: ["10.89.0.0/24"]
+      mod_register:
+        captcha_protected: true
+        access: names
+      mod_invites:
+        access_create_account: invite
+        captcha_if_inviter_invited: true
+  open.example:
+    modules:
+      mod_adhoc: {}
+      mod_registration:
+        ways: [open]
+      mod_register:
+        captcha_protected: false
+        access: names
+      mod_invites:
+        access_create_account: invite
+        captcha_if_inviter_invited: true
+  closed.example:
+    modules:
+      mod_adhoc: {}
+      mod_registration:
+        ways: []
+      mod_register:
+        captcha_protected: true
+        access: none
+      mod_invites:
+        access_create_account: none
+        captcha_if_inviter_invited: true

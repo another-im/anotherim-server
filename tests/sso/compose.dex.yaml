@@ -1,0 +1,12 @@
+# the company's own provider, of another make: Dex, with the directory behind it
+services:
+  dex:
+    image: ${DEX_IMAGE:?}
+    command: [dex, serve, /rig/dex.yaml]
+    environment: {SSL_CERT_FILE: /rig/ca.pem}
+    volumes:
+      - ${RIG:?}:/rig:ro,z
+    networks: [sso]
+  ldap:
+    networks: !override
+      sso: {aliases: ["ldap.${DOMAIN}"]}

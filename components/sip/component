@@ -1,6 +1,25 @@
-# Not in this release: telephone calls. Here so that asking for it is
-# answered plainly; docs/components.md, "A part that is planned".
-title=telephone calls (SIP)
-switch=SIP
-order=60
-planned=telephone calls (SIP) are not in anotherim-server yet (docs/not-yet.md)
+# The telephone: FreeSWITCH as the component sip.<domain> (mod_jingle, in this
+# directory with its image). docs/sip.md; docs/components.md describes the keys.
+title=the telephone (SIP)
+switch=WITH_SIP
+yesno=SIP_SRTP SIP_FOLLOW
+order=45
+between=xmpp sip
+# of the server: a component port, nothing else (no privilege)
+needs=component
+image=SIP_IMAGE
+# made here: make sip-image
+image_default=anotherim-server-sip:0.1
+# the server's hosts map for its listener: macro, the secret's first letter, the name
+secret=SIP_COMPONENT p sip
+# made when the part is first on: a deployment without it has no line of it.
+# So the first time restarts ejabberd; off and on again does not
+secret_on=1
+component_port=5353
+compose_ejabberd=compose.sip.yaml
+compose_ejabberd_cluster=compose.sip-cluster.yaml
+compose_prosody=compose.prosody-sip.yaml
+compose_openfire=compose.openfire-sip.yaml
+# (its range is a setting; env.sh here checks it against the others')
+port=SIP_RTP_PORTS/udp the telephone calls' sound
+domains_note=telephone numbers are accounts' of any of them, at sip.<the first domain>

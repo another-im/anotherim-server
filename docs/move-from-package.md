@@ -28,7 +28,7 @@ A call in progress may drop.
 ### Do not use this plan if
 
 - **your ejabberd is not 26.12.** The image has 26.12. Update the package first,
-  on another day ([from 26.09](https://dev.another.im/another-im/anotherim-server/src/tag/202612.1/docs/ejabberd.md#from-2609-to-2612-with-packages));
+  on another day ([from 26.09](https://dev.another.im/another-im/anotherim-server/src/commit/e51ab2411681150aa3e9f09e25b588955921346a/docs/ejabberd.md#from-2609-to-2612-with-packages));
 - you run a cluster. We have not tried it;
 - accounts come from PAM, or the database is reached over ODBC;
 - `ejabberd.yml` starts a program of yours (`captcha_cmd`, `extauth_program`).
@@ -50,7 +50,7 @@ stop and find out why before you go on.
 
 ```sh
 E=podman                                      # or docker
-IMAGE=dev.another.im/another-im/anotherim-server:202612.2
+IMAGE=dev.another.im/another-im/anotherim-server:2026.12-3
 H=$(readlink -f /opt/ejabberd); U=$(id -u ejabberd); G=$(id -g ejabberd)
 M=$(ps -ww -o args= -C beam.smp | grep -o -- '-mnesia dir [^ ]*' | tr -d '"' | awk '{ print $3 }')
 B=/srv/chat/backup

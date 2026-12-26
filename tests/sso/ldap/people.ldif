@@ -1,0 +1,46 @@
+dn: dc=corp,dc=test
+objectClass: dcObject
+objectClass: organization
+o: Corp
+dc: corp
+
+dn: ou=people,dc=corp,dc=test
+objectClass: organizationalUnit
+ou: people
+
+dn: ou=gone,dc=corp,dc=test
+objectClass: organizationalUnit
+ou: gone
+
+dn: cn=reader,dc=corp,dc=test
+objectClass: organizationalRole
+objectClass: simpleSecurityObject
+cn: reader
+userPassword: reader-pw
+
+dn: uid=lea,ou=people,dc=corp,dc=test
+objectClass: inetOrgPerson
+uid: lea
+cn: Lea
+sn: Lind
+givenName: Lea
+mail: lea@corp.test
+userPassword: lea-pw
+
+dn: uid=max,ou=people,dc=corp,dc=test
+objectClass: inetOrgPerson
+uid: max
+cn: Max
+sn: Moll
+givenName: Max
+mail: max@corp.test
+userPassword: max-pw
+
+dn: uid=eva,ou=people,dc=corp,dc=test
+objectClass: inetOrgPerson
+uid: eva
+cn: Eva
+sn: Ernst
+givenName: Eva
+mail: eva@corp.test
+userPassword: eva-pw

@@ -1,0 +1,11 @@
+# The servers this release offers. One that is not ready says in place of
+# `here` which release it comes with.
+# Read by the frame (make env, make up, make show) and by the Makefile. The
+# code of a server that is not offered stays in the tree; make refuses it, and
+# leaves a deployment that runs on it as it is, for the release it is on.
+# To work on such a server: SERVERS="ejabberd prosody openfire" in the environment.
+#
+# SERVER    here, or the release
+ejabberd    here
+prosody     here
+openfire    here

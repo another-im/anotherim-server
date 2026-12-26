@@ -1,0 +1,9 @@
+# The telephone in a cluster (CLUSTER_ENABLED=yes), in place of
+# compose.sip.yaml: the same one service, on the host with CLUSTER_PARTS=yes.
+# Its server is `nodes` (state/<domain>/sip/env), which
+# state/<domain>/compose.nodes.yaml makes the private addresses of all the
+# nodes: one that takes it, and when that goes, the next. The calls' sound
+# does not go by a node; its ports are published on this host.
+services:
+  sip:
+    extends: {file: compose.sip.yaml, service: sip}

@@ -1,0 +1,60 @@
+# Web mail (Roundcube), with WITH_DELTAGRAM=yes WEBMAIL_ENABLED=yes at make env, with any
+# server: https://webmail.<domain>/ is your HTTPS proxy to
+# 127.0.0.1:WEBMAIL_PORT (docs/deltagram.md).
+#
+# It is outside the deployment's network, where the XMPP server and the
+# database are, on two small ones of its own, both in WEBMAIL_NET: `webmail`,
+# closed, with the mail server alone, which knows it there by its address (.3,
+# WEBMAIL_ADDRESS) and only from it believes a visitor's address, by which it
+# bounds the guessing; and `webmail-out`, where its port is published and your proxy
+# on this host comes from the gateway's address (.129). It signs in and sends
+# as any mail program does, at the mail host's name, which is the mail server
+# there.
+#
+# A session holds the password while somebody is signed in: in /run, a
+# memory disk. The volume webmail has the settings and address books.
+services:
+  mailhost:
+    networks:
+      webmail:
+        ipv4_address: ${WEBMAIL_NET:?}.2
+        aliases: ["${MAIL_NAME:?}"]
+  webmail:
+    image: ${WEBMAIL_IMAGE:?}
+    depends_on: [mailhost]
+    environment:
+      MAIL_DOMAIN: ${DOMAIN:?}
+      MAIL_HOSTNAME: ${MAIL_NAME:?}
+      WEBMAIL_PROXY: ${WEBMAIL_NET:?}.129
+    ports:
+      - "127.0.0.1:${WEBMAIL_PORT:?}:8080"
+    tmpfs: [/run]
+    volumes:
+      - webmail:/var/lib/webmail
+    networks:
+      webmail-out:
+      webmail:
+        ipv4_address: ${WEBMAIL_NET:?}.3
+    healthcheck:
+      test: ["CMD", "/bin/bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+    mem_limit: 512m
+    restart: unless-stopped
+
+networks:
+  webmail-out:
+    driver_opts: {isolate: strict}
+    ipam:
+      config:
+        - subnet: ${WEBMAIL_NET:?}.128/25
+          gateway: ${WEBMAIL_NET:?}.129
+  webmail:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${WEBMAIL_NET:?}.0/25
+
+volumes:
+  webmail:

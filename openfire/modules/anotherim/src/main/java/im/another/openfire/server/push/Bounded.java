@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.push;
 
@@ -53,6 +53,11 @@ final class Bounded<V> {
     V remove(String key, long now) {
         Entry<V> e = map.remove(key);
         return e == null || e.until <= now ? null : e.value;
+    }
+
+    /** All of a first part; a key by its hash stays for its time. */
+    void forget(String first) {
+        map.keySet().removeIf(key -> key.startsWith(first + "\0"));
     }
 
     int size() {

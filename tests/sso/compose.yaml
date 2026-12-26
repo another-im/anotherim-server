@@ -1,0 +1,24 @@
+# tests/sso.sh's additions: nothing published, every network closed (so the
+# whole works in a LAN without the internet, or the test is red), the
+# provider asked every ten seconds, the operator's TLS proxy. The files of
+# the rig (its CA, keys, the directory's people) are in RIG.
+services:
+  sso:
+    ports: !reset []
+    environment: {SSO_CHECK_EVERY: 10s, SSO_SILENT_FOR: 40s}
+    logging: {driver: "${LOG_DRIVER:-json-file}"}     # not journald, which drops lines under load
+  proxy:
+    image: docker.io/library/nginx:1.28-alpine
+    command:
+      - sh
+      - -c
+      - sed "s/@D@/$DOMAIN/; s/@DNS@/$$(awk '/^nameserver/ {print $$2; exit}' /etc/resolv.conf)/" /etc/rig.conf > /tmp/n.conf && exec nginx -c /tmp/n.conf -g 'daemon off;'
+    volumes:
+      - ./tests/sso/nginx.conf:/etc/rig.conf:ro,z
+      - ${RIG:?}:/rig:ro,z
+    networks:
+      rig: {aliases: ["sso.${DOMAIN}", "id.${DOMAIN}", "cloud.${DOMAIN}", "corp.${DOMAIN}"]}
+      sso: {aliases: ["corp.${DOMAIN}"]}
+networks:
+  sso: {internal: true}
+  rig: {internal: true}

@@ -3,7 +3,8 @@
 # Google. Somebody else's image as it is, closed to all but UnifiedPush by
 # its settings (compose.ntfy.yaml). docs/ntfy.md; the keys: docs/components.md.
 title=the UnifiedPush server (ntfy)
-switch=NTFY
+switch=WITH_NTFY
+yesno=NTFY_ACCOUNTS
 order=50
 image=NTFY_IMAGE
 # v2.39.0

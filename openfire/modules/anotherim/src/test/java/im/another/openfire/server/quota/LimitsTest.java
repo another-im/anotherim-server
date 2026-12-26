@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.quota;
 
@@ -8,6 +8,9 @@ import org.dom4j.DocumentHelper;
 import org.dom4j.Element;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** The words for a limit, a slot as the plugin reads and writes it, and which slots are given. */
@@ -75,7 +78,57 @@ class LimitsTest {
     }, (id, owner, size) -> {
         given += id + " " + owner + " " + size + ";";
         stored += size;
-    }, () -> clock * 1_000_000_000L);
+    }, () -> clock * 1_000_000_000L, new Accounting.Elsewhere() {
+        @Override
+        public Map<String, Long> others(String owner) {
+            return others.size() > 1 ? others.remove(0) : others.get(0);
+        }
+
+        @Override
+        public void tell(String owner, long bytes) {
+            told += bytes + ";";
+        }
+    });
+    /** What the others have at each look; the last stays. */
+    private final List<Map<String, Long>> others = new ArrayList<>(List.of(Map.of()));
+    private String told = "";
+
+    @Test
+    void whatOthersHaveCounts() throws Exception {
+        assertTrue(ask("0", 100));
+        assertEquals("", told, "whom nobody else has is not told of");
+        others.set(0, Map.of("cloud", 300L));
+        assertTrue(ask("1", 600), "to the byte");
+        assertFalse(ask("2", 1));
+        assertEquals("700;", told);
+        assertEquals(700, accounting.bytes("ann"));
+        // room at the first look, none at the second
+        others.set(0, Map.of("cloud", 0L));
+        others.add(Map.of("cloud", 300L));
+        assertEquals(Accounting.Answer.FULL, accounting.ask("ann", "3", 1, 1000));
+        assertEquals("700;701;700;", told, "taken back");
+        accounting.delete("ann", "f", (o, i) -> new Uploads.Deletion(Uploads.Deleted.DONE, 600));
+        stored = 10;
+        accounting.answer("ann", "0", null);
+        accounting.answer("ann", "1", null);
+        assertEquals(List.of("ann"), accounting.open());
+        accounting.tell("ann");
+        assertEquals(List.of(), accounting.open());
+        assertTrue(told.endsWith(";10;"), told);
+        stored = 11; // changed by hand
+        accounting.tell("ann");
+        others.set(0, Map.of());
+        accounting.tell("ann");
+        assertTrue(told.endsWith(";10;11;"), told);
+        assertEquals(0, accounting.bytes("eve"));
+    }
+
+    @Test
+    void theRefusalNamesTheParts() {
+        assertEquals("Your storage for files on this server is full (1 GiB)", UploadsModule.full(1L << 30, 5, Map.of("cloud", 0L)));
+        assertEquals("Your storage for files on this server is full (1 GiB: chats 700 MiB, Nextcloud 324 MiB, voicemail 1 KiB)",
+            UploadsModule.full(1L << 30, 700L << 20, new java.util.TreeMap<>(Map.of("cloud", 324L << 20, "voicemail", 1024L))));
+    }
 
     private boolean ask(String key, long size) throws Exception {
         return accounting.ask("ann", key, size, 1000) == Accounting.Answer.YES;

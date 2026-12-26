@@ -1,0 +1,7 @@
+# ... and in a cluster (ejabberd.yaml beside this): the board lies in the directory of the uploads, UPLOAD_DIR/.board,
+# and mod_http_upload gives out what is in that directory. So where it looks there is an empty one, state/<domain>/files,
+# which has the board where there is no cluster (not a tmpfs: Podman fills that with what lies beneath)
+services:
+  ejabberd:
+    volumes:
+      - ./state/${DOMAIN:?}/files:/opt/ejabberd/upload/.board:ro,z

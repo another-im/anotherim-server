@@ -1,4 +1,4 @@
-# PUSH_SERVICE=fpush or empty at make env: our push service is not run; what it kept
+# PUSH_SERVICE=fpush or PUSH_ENABLED=no at make env: our push service is not run; what it kept
 # (state/<domain>/apushd) stays. docs/push.md says what push is then, and
 # how another App Server takes its place.
 services:

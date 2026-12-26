@@ -1,0 +1,38 @@
+# The telephone beside the three nodes of tests/compose.cluster-test.yaml
+# (tests/sip-cluster.sh): the gateway as on the host with CLUSTER_PARTS=1,
+# connected to `nodes`, which names the three; an Asterisk that plays the
+# telephone company; the people's devices. A network with no way out.
+networks:
+  default: {internal: true, ipam: {config: [{subnet: "${SUBNET:-10.98.78}.0/24"}]}}
+services:
+  ejabberd1: {networks: {default: {aliases: [nodes]}}}
+  ejabberd2: {networks: {default: {aliases: [nodes]}}}
+  ejabberd3: {networks: {default: {aliases: [nodes]}}}
+  sip:
+    image: ${SIP_IMAGE:?}
+    env_file: ["${STATE:?}/sip/env"]
+    environment: {XMPP_SERVER: nodes}
+    volumes: ["${STATE:?}/sip/table:/etc/sip:ro,z", "${STATE:?}/tls-ca:/ca:ro,z"]
+    networks: {default: {ipv4_address: "${SUBNET:-10.98.78}.50"}}
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges"]
+    read_only: true
+    tmpfs: ["/run/freeswitch:mode=1777,size=64m", /tmp]
+    logging: {driver: "${RIG_LOG:-k8s-file}"}
+    cpus: 1
+    mem_limit: 512m
+    restart: unless-stopped
+  operator:
+    image: ${OPERATOR_IMAGE:?}
+    networks: {default: {ipv4_address: "${SUBNET:-10.98.78}.60"}}
+    volumes: ["${ROOT:?}/tests/sip/tone.py:/tone.py:ro,z"]
+    cpus: 0.5
+    mem_limit: 512m
+  device:
+    image: ${DEVICE_IMAGE:?}
+    command: [sleep, infinity]
+    init: true
+    environment: {HOME: /tmp, SERVER: ejabberd1, CA: /ca.pem}
+    volumes: ["${LIBTACKY:?}:/src:ro", "${ROOT:?}/tests/sip:/rig:ro,z", "${STATE:?}/rigca/ca.pem:/ca.pem:ro,z"]
+    cpus: 1
+    mem_limit: 1500m

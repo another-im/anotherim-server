@@ -1,4 +1,4 @@
--- Copyright (C) 2026 Paavel A. SPDX-License-Identifier: MIT
+-- Copyright (c) 2026 Another Foundation MTÜ. SPDX-License-Identifier: MPL-2.0
 -- For a component that is for this server's own accounts and components
 -- alone: what comes from another server is refused. anotherim-server loads
 -- it on push.<domain>.

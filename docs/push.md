@@ -8,9 +8,9 @@ in every deployment, and nothing outside can reach it.
 
 | service | for | what you do |
 |---|---|---|
-| Web Push | the web app, Android with UnifiedPush | nothing; `NTFY=1` runs a UnifiedPush server of your own ([ntfy.md](ntfy.md)) |
-| APNs | iPhones, with calls | put Apple's key at `state/<domain>/apushd/apns.p8`, then `make env ... APNS_KEY_ID= APNS_TEAM_ID= IOS_BUNDLE=`. Give the three at every later `make env` too |
-| FCM | Android with Google | `make env ... FCM_KEY=/path/to/key.json` once |
+| Web Push | the web app, Android with UnifiedPush | nothing; `WITH_NTFY=yes` runs a UnifiedPush server of your own ([ntfy.md](ntfy.md)) |
+| APNs | iPhones, with calls | `make env ... PUSH_APNS_KEY=/path/to/AuthKey.p8 PUSH_APNS_KEY_ID= PUSH_APNS_TEAM_ID= PUSH_APNS_BUNDLE=` once |
+| FCM | Android with Google | `make env ... PUSH_FCM_KEY=/path/to/key.json` once |
 
 apushd reads its settings when it starts, and `make up` does not restart it for
 a new key. After `make env` on a running deployment:
@@ -80,11 +80,11 @@ and option is in the modules' own pages:
 
 A deployment has one push service or none, `push.<domain>`:
 
-| `PUSH_SERVICE=` | | for whom |
+| `PUSH_SERVICE` | | for whom |
 |---|---|---|
 | `apushd` (the default) | ours | another.im's apps, this server's accounts |
 | `fpush` | [Monal's](https://github.com/monal-im/fpush) (MIT) | an app of your own that you publish yourself |
-| empty | none | |
+| (`PUSH_ENABLED=no`) | none | |
 
 `push.<domain>` is for this server's accounts alone, always: it is closed to other
 servers. A public push service, for accounts on any server, is not part of a
@@ -95,7 +95,7 @@ pushed there, over federation: Monal's and Conversations' users need nothing
 here.
 
 ```sh
-make env DOMAIN=<domain> IP=<address> PUSH_SERVICE=
+make env DOMAIN=<domain> IP=<address> PUSH_ENABLED=no
 make up  DOMAIN=<domain>
 ```
 
@@ -128,12 +128,12 @@ fpush needs your own app's keys: Apple's certificate as a `.p12` file (not the
 The file names are those in your directory, behind `/etc/fpush/`. Then:
 
 ```sh
-make env DOMAIN=<domain> IP=<address> PUSH_SERVICE=fpush FPUSH_KEYS=/path/to/directory
+make env DOMAIN=<domain> IP=<address> PUSH_SERVICE=fpush PUSH_FPUSH_KEYS=/path/to/directory
 make up  DOMAIN=<domain>
 ```
 
 `make env` copies the files to `state/<domain>/fpush/`, where the backup finds
-them. Give `FPUSH_KEYS` again only when a key has changed, and restart fpush
+them. Give `PUSH_FPUSH_KEYS` again only when a key has changed, and restart fpush
 then:
 
 ```sh

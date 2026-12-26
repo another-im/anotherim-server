@@ -17,10 +17,14 @@ listen: []
 acl:
   free:
     user: zed
+  provider:
+    server: sso.example.com
 access_rules:
   quota:
     - deny: free
     - allow: all
+  provider:
+    - allow: provider
 modules:
   mod_mam:
     default: always
@@ -34,7 +38,9 @@ modules:
   mod_account_quota:
     limit: 2000
     uploads_limit: 1000
+    board: "@DIR@/board"
     access: quota
+    provider_access: provider
 host_config:
   nouploads.example:
     modules:

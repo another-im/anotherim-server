@@ -3,7 +3,7 @@
 # the Matrix federation. It goes with every server.
 # docs/components.md describes the keys.
 title=the Matrix gateway (matrigram)
-switch=MATRIGRAM
+switch=WITH_MATRIGRAM
 order=41
 between=xmpp matrix
 serves=matrix
@@ -14,7 +14,7 @@ needs=component
 federation=on
 peers=every Matrix server
 image=MATRIGRAM_IMAGE
-# no released image yet: MATRIGRAM=1 is taken with MATRIGRAM_IMAGE given (or
+# no released image yet: WITH_MATRIGRAM=yes is taken with MATRIGRAM_IMAGE given (or
 # as the deployment has it) and else answered "not available yet"
 awaits=matrigram, the Matrix gateway, has no released image yet
 # the server's hosts map for its listener: macro, the secret's first letter, the name
@@ -24,6 +24,8 @@ secret_on=1
 component_port=5352
 compose_ejabberd=compose.matrigram.yaml
 compose_ejabberd_acme=compose.matrigram-acme.yaml
+compose_ejabberd_cluster=compose.matrigram-cluster.yaml
+cluster_name=matrix
 compose_prosody=compose.prosody-matrigram.yaml
 compose_openfire=compose.openfire-matrigram.yaml
 port=8448/tcp Matrix federation: the gateway's own listener

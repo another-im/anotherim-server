@@ -1,0 +1,401 @@
+Subject: asks every client that announces an unknown version what it can do
+Why: while one client was being asked, or for a minute after its line was lost, another of the same version was not, and got no pins, drafts or read marks live
+Upstream: not offered yet; no ticket found
+Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
+
+Entity capabilities: query each entity that advertises capabilities that are not recognized
+
+While a disco#info query for a 'ver' hash (XEP-0115) was in-flight, other
+entities that advertised the same hash were ignored. Their capabilities were
+not registered when the answer arrived either, so that they did not receive
+PEP notifications until they sent another presence. The same applied to an
+entity of which the connection was lost before it answered, when it returned
+within the minute in which the query times out.
+
+An entity is still queried only once at a time, which is what OF-3194 is
+about, but no longer on behalf of another one. A query ends when the entity
+becomes unavailable, and does not count for a session that replaced the one
+that was queried.
+
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/entitycaps/EntityCapabilitiesManager.java b/xmppserver/src/main/java/org/jivesoftware/openfire/entitycaps/EntityCapabilitiesManager.java
+index 8ca251b..c8fa249 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/entitycaps/EntityCapabilitiesManager.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/entitycaps/EntityCapabilitiesManager.java
+@@ -23,11 +23,13 @@ import com.google.common.collect.SetMultimap;
+ import org.dom4j.Element;
+ import org.dom4j.QName;
+ import org.jivesoftware.openfire.IQRouter;
++import org.jivesoftware.openfire.StreamID;
+ import org.jivesoftware.openfire.XMPPServer;
+ import org.jivesoftware.openfire.container.BasicModule;
+ import org.jivesoftware.openfire.disco.ServerFeaturesProvider;
+ import org.jivesoftware.openfire.event.UserEventDispatcher;
+ import org.jivesoftware.openfire.event.UserEventListener;
++import org.jivesoftware.openfire.session.Session;
+ import org.jivesoftware.openfire.user.User;
+ import org.jivesoftware.util.StringUtils;
+ import org.jivesoftware.util.cache.Cache;
+@@ -151,20 +153,33 @@ public class EntityCapabilitiesManager extends BasicModule implements IQResultLi
+     private Map<String, EntityCapabilities> verAttributes;
+ 
+     /**
+-     * Tracks 'ver' hashes for which a disco#info query is currently in-flight.
++     * Tracks the disco#info queries that are currently in-flight: the entity and the 'ver' hash that it advertised,
++     * with the packet ID of the query and the session to which it was sent.
+      *
+-     * When a presence packet is received with an unrecognised 'ver' hash, a disco#info request is dispatched and the
+-     * hash is added to this set. Subsequent presence packets advertising the same 'ver' hash (from other contacts of
+-     * the same entity) will find the hash already present and skip sending a duplicate request.
++     * When a presence packet is received with an unrecognised 'ver' hash, a disco#info request is dispatched to its
++     * sender. Subsequent presence packets of that entity with the same 'ver' hash (as received by its other contacts)
++     * will find the query here and skip sending a duplicate request. Another entity that advertises the same 'ver'
++     * hash is queried itself: otherwise, its capabilities would not be registered.
+      *
+      * The entry is removed once a response (or timeout) is received, at which point the resolved capabilities will have
+-     * been written into {@link #entityCapabilitiesMap} and future lookups will hit the cache directly.
++     * been written into {@link #entityCapabilitiesMap} and future lookups will hit the cache directly. It is also
++     * removed when the entity becomes unavailable: the response might have been lost, and the entity is to be queried
++     * again when it returns. A session that is replaced by another one with the same address does not become
++     * unavailable: a query that was sent to another session than the present one is not considered to be in-flight.
+      *
+-     * Access to this set must be guarded by synchronizing on it.
++     * Access to this map must be guarded by synchronizing on it.
+      *
+      * @see <a href="https://igniterealtime.atlassian.net/browse/OF-3194">OF-3194</a>
+      */
+-    private final Set<String> pendingVerAttributes = new HashSet<>();
++    private final Map<Map.Entry<JID, String>, PendingQuery> pendingQueries = new HashMap<>();
++
++    /**
++     * A disco#info query that is in-flight.
++     *
++     * @param packetId Packet ID of the request.
++     * @param streamID Identifies the session of the entity, null for an entity that has no session on this server.
++     */
++    private record PendingQuery(String packetId, @Nullable StreamID streamID) {}
+ 
+     /**
+      * Listeners that are invoked when new or changed capabilities for an entity are detected.
+@@ -205,6 +220,10 @@ public class EntityCapabilitiesManager extends BasicModule implements IQResultLi
+     public void process(Presence packet) {
+         if (Presence.Type.unavailable == packet.getType()) {
+             if (packet.getFrom() != null ) {
++                synchronized (pendingQueries) {
++                    pendingQueries.keySet().removeIf(entry -> entry.getKey().equals(packet.getFrom()));
++                }
++
+                 final String oldVer;
+ 
+                 final Lock lock = this.entityCapabilitiesUserMap.getLock(packet.getFrom().asBareJID());
+@@ -268,15 +287,22 @@ public class EntityCapabilitiesManager extends BasicModule implements IQResultLi
+                 return;
+             }
+ 
+-            // Guard against sending duplicate disco#info requests for the same 'ver' hash. Multiple local contacts may
+-            // receive presence from the same entity simultaneously, each triggering this method before any response has
+-            // been received and cached. Without this check, every such invocation would dispatch its own query. OF-3194
+-            synchronized (pendingVerAttributes) {
+-                if (pendingVerAttributes.contains(newVerAttribute)) {
++            // Guard against sending duplicate disco#info requests for the same 'ver' hash to the same entity. Multiple
++            // local contacts may receive presence from the same entity simultaneously, each triggering this method before
++            // any response has been received and cached. Without this check, every such invocation would dispatch its own
++            // query. OF-3194
++            final IQ iq = new IQ(IQ.Type.get);
++            final String packetId = iq.getID();
++            final Session session = XMPPServer.getInstance().getSessionManager().getSession(packet.getFrom());
++            final PendingQuery query = new PendingQuery(packetId, session == null ? null : session.getStreamID());
++            synchronized (pendingQueries) {
++                final PendingQuery pending = pendingQueries.putIfAbsent(Map.entry(packet.getFrom(), newVerAttribute), query);
++                if (pending != null && !Objects.equals(pending.streamID(), query.streamID())) {
++                    pendingQueries.put(Map.entry(packet.getFrom(), newVerAttribute), query);
++                } else if (pending != null) {
+                     Log.trace( "Skipping disco#info query for '{}': a query for ver '{}' is already in-flight", packet.getFrom(), newVerAttribute );
+                     return;
+                 }
+-                pendingVerAttributes.add(newVerAttribute);
+             }
+ 
+             try {
+@@ -294,7 +320,6 @@ public class EntityCapabilitiesManager extends BasicModule implements IQResultLi
+ 
+                 // The 'ver' hash is not in the cache so send out a disco#info query
+                 // so that we may begin recognizing this 'ver' hash.
+-                IQ iq = new IQ(IQ.Type.get);
+                 iq.setTo(packet.getFrom());
+ 
+                 String serverName = XMPPServer.getInstance().getServerInfo().getXMPPDomain();
+@@ -307,8 +332,6 @@ public class EntityCapabilitiesManager extends BasicModule implements IQResultLi
+                     queryElement.addAttribute("node", nodeAttribute + "#" + newVerAttribute);
+                 }
+ 
+-                String packetId = iq.getID();
+-
+                 caps = new EntityCapabilities();
+                 caps.setHashAttribute(hashAttribute);
+                 caps.setVerAttribute(newVerAttribute);
+@@ -320,9 +343,7 @@ public class EntityCapabilitiesManager extends BasicModule implements IQResultLi
+                 iqRouter.route(iq);
+             } catch ( RuntimeException e ) {
+                 // If any subsequent step fails, the pending marker must be removed so that future presence packets for this 'ver' hash are not permanently suppressed.
+-                synchronized (pendingVerAttributes) {
+-                    pendingVerAttributes.remove(newVerAttribute);
+-                }
++                queryEnded(packetId);
+                 throw e;
+             }
+         }
+@@ -530,11 +551,18 @@ public class EntityCapabilitiesManager extends BasicModule implements IQResultLi
+     public void answerTimeout(String packetId) {
+         // If we never received an answer, we can discard the cached
+         // 'ver' attribute.
+-        final EntityCapabilities timedOut = verAttributes.remove(packetId);
+-        if (timedOut != null) {
+-            synchronized (pendingVerAttributes) {
+-                pendingVerAttributes.remove(timedOut.getVerAttribute());
+-            }
++        verAttributes.remove(packetId);
++        queryEnded(packetId);
++    }
++
++    /**
++     * Removes a query from the ones that are in-flight, unless its entity was queried anew since.
++     *
++     * @param packetId Packet ID of the disco#info request.
++     */
++    private void queryEnded(final String packetId) {
++        synchronized (pendingQueries) {
++            pendingQueries.values().removeIf(query -> query.packetId().equals(packetId));
+         }
+     }
+ 
+@@ -568,12 +596,8 @@ public class EntityCapabilitiesManager extends BasicModule implements IQResultLi
+         }
+ 
+         // Remove cached 'ver' attribute.
+-        final EntityCapabilities answered = verAttributes.remove(packetId);
+-        if (answered != null) {
+-            synchronized (pendingVerAttributes) {
+-                pendingVerAttributes.remove(answered.getVerAttribute());
+-            }
+-        }
++        verAttributes.remove(packetId);
++        queryEnded(packetId);
+     }
+ 
+     /**
+@@ -997,7 +1021,7 @@ public class EntityCapabilitiesManager extends BasicModule implements IQResultLi
+         entityCapabilitiesUserMap.clear();
+         verAttributes.clear();
+         capabilitiesBeingUpdated.clear();
+-        pendingVerAttributes.clear();
++        pendingQueries.clear();
+     }
+ 
+     @Override
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/entitycaps/EntityCapabilitiesQueryTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/entitycaps/EntityCapabilitiesQueryTest.java
+new file mode 100644
+index 0000000..ca9cb57
+--- /dev/null
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/entitycaps/EntityCapabilitiesQueryTest.java
+@@ -0,0 +1,201 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.jivesoftware.openfire.entitycaps;
++
++import org.dom4j.Element;
++import org.jivesoftware.Fixtures;
++import org.jivesoftware.openfire.IQRouter;
++import org.jivesoftware.openfire.SessionManager;
++import org.jivesoftware.openfire.XMPPServer;
++import org.jivesoftware.openfire.session.ClientSession;
++import org.jivesoftware.openfire.spi.BasicStreamIDFactory;
++import org.jivesoftware.util.cache.CacheFactory;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.BeforeAll;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++import org.mockito.ArgumentCaptor;
++import org.xmpp.packet.IQ;
++import org.xmpp.packet.JID;
++import org.xmpp.packet.Presence;
++
++import java.util.List;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.Mockito.*;
++
++/**
++ * Verifies which entities are queried by {@link EntityCapabilitiesManager} for the capabilities that they advertise.
++ */
++public class EntityCapabilitiesQueryTest
++{
++    private static final JID PHONE = new JID("john", "example.org", "phone");
++    private static final JID DESKTOP = new JID("jane", "example.org", "desktop");
++
++    private IQRouter router;
++    private SessionManager sessions;
++    private EntityCapabilitiesManager manager;
++
++    @BeforeAll
++    public static void beforeClass() throws Exception {
++        Fixtures.reconfigureOpenfireHome();
++        Fixtures.disableDatabasePersistence();
++        CacheFactory.initialize();
++    }
++
++    @BeforeEach
++    public void setUp() {
++        final XMPPServer server = Fixtures.mockXMPPServer();
++        router = mock(IQRouter.class);
++        doReturn(router).when(server).getIQRouter();
++        sessions = mock(SessionManager.class);
++        doReturn(sessions).when(server).getSessionManager();
++        //noinspection deprecation
++        XMPPServer.setInstance(server);
++
++        manager = new EntityCapabilitiesManager();
++        manager.initialize(server);
++        manager.clearCaches();
++    }
++
++    @AfterEach
++    public void tearDown() {
++        manager.destroy();
++        Fixtures.clearExistingProperties();
++    }
++
++    /** An entity that is queried already is not queried again, as its presence is received by each of its contacts. */
++    @Test
++    public void entityIsQueriedOnce()
++    {
++        manager.process(presence(PHONE));
++        manager.process(presence(PHONE));
++
++        assertEquals(1, queries().size());
++    }
++
++    /** Two entities use the same client, and advertise it before either was recognized. */
++    @Test
++    public void capabilitiesOfEachEntityAreRegistered()
++    {
++        manager.process(presence(PHONE));
++        manager.process(presence(DESKTOP));
++
++        assertEquals(List.of(PHONE, DESKTOP), queries().stream().map(IQ::getTo).toList());
++        queries().forEach(query -> manager.receivedAnswer(answer(query)));
++        assertNotNull(manager.getEntityCapabilities(PHONE));
++        assertNotNull(manager.getEntityCapabilities(DESKTOP));
++    }
++
++    /** The connection of an entity is lost before it answered. It is queried again when it returns. */
++    @Test
++    public void entityThatReturnsIsQueriedAgain()
++    {
++        manager.process(presence(PHONE));
++        final Presence gone = new Presence(Presence.Type.unavailable);
++        gone.setFrom(PHONE);
++        manager.process(gone);
++        manager.process(presence(PHONE));
++
++        assertEquals(2, queries().size());
++
++        // The first query timing out does not end the second one.
++        manager.answerTimeout(queries().get(0).getID());
++        manager.process(presence(PHONE));
++        assertEquals(2, queries().size());
++
++        manager.receivedAnswer(answer(queries().get(1)));
++        assertNotNull(manager.getEntityCapabilities(PHONE));
++    }
++
++    /** The session of an entity is replaced by another one with the same address, without becoming unavailable. */
++    @Test
++    public void sessionThatReplacesAnotherIsQueried()
++    {
++        final ClientSession first = session("1");
++        final ClientSession second = session("2");
++        when(sessions.getSession(PHONE)).thenReturn(first);
++        manager.process(presence(PHONE));
++        manager.process(presence(PHONE));
++        assertEquals(1, queries().size());
++
++        when(sessions.getSession(PHONE)).thenReturn(second);
++        manager.process(presence(PHONE));
++        manager.process(presence(PHONE));
++        assertEquals(2, queries().size());
++
++        // The first query timing out does not end the second one.
++        manager.answerTimeout(queries().get(0).getID());
++        manager.process(presence(PHONE));
++        assertEquals(2, queries().size());
++
++        manager.receivedAnswer(answer(queries().get(1)));
++        assertNotNull(manager.getEntityCapabilities(PHONE));
++    }
++
++    /** An entity that did not answer in time, or not with what it advertised, is queried again by its next presence. */
++    @Test
++    public void entityWithoutAnAnswerIsQueriedAgain()
++    {
++        manager.process(presence(PHONE));
++        manager.answerTimeout(queries().get(0).getID());
++        manager.process(presence(PHONE));
++        assertEquals(2, queries().size());
++
++        manager.receivedAnswer(IQ.createResultIQ(queries().get(1)));
++        manager.process(presence(PHONE));
++        assertEquals(3, queries().size());
++    }
++
++    private static ClientSession session(final String id)
++    {
++        final ClientSession result = mock(ClientSession.class);
++        when(result.getStreamID()).thenReturn(BasicStreamIDFactory.createStreamID(id));
++        return result;
++    }
++
++    private List<IQ> queries()
++    {
++        final ArgumentCaptor<IQ> queries = ArgumentCaptor.forClass(IQ.class);
++        verify(router, atLeast(0)).route(queries.capture());
++        return queries.getAllValues();
++    }
++
++    private static Presence presence(final JID entity)
++    {
++        final Presence result = new Presence();
++        result.setFrom(entity);
++        result.addChildElement("c", "http://jabber.org/protocol/caps")
++            .addAttribute("hash", "sha-1")
++            .addAttribute("node", "https://client.example.org")
++            .addAttribute("ver", EntityCapabilitiesManager.generateVerHash(described(new IQ(IQ.Type.result)), "sha-1"));
++        return result;
++    }
++
++    private static IQ answer(final IQ query)
++    {
++        return described(IQ.createResultIQ(query));
++    }
++
++    private static IQ described(final IQ iq)
++    {
++        final Element query = iq.setChildElement("query", "http://jabber.org/protocol/disco#info");
++        query.addElement("identity").addAttribute("category", "client").addAttribute("type", "phone").addAttribute("name", "Test");
++        query.addElement("feature").addAttribute("var", "http://jabber.org/protocol/disco#info");
++        return iq;
++    }
++}

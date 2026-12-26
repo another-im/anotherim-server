@@ -7,37 +7,44 @@
 # IP, IP6 and NODES are as for make dns; not given, IP and IP6 are those of
 # the last make dns (the first line of state/<domain>/dns.zone). What is
 # needed is the zone make dns writes for the deployment as it is in
-# state/<domain>/ (with the mail records when the Delta Chat gateway is on,
-# whether DELTAGRAM=1 is given here or not), and then:
+# state/<domain>/ (with the mail records when the mail side is on,
+# whether WITH_DELTAGRAM=yes is given here or not), and then:
 #
-#   records   every A, AAAA, SRV, MX and TXT record of that zone; the PTR of
-#             IP and IP6 when mail is on; that there is no record a client
+#   records   every A, AAAA, SRV, MX and TXT record of that zone; that there is no record a client
 #             or server would follow elsewhere (_xmpps-server: the servers
 #             have no direct TLS port here); what a part adds
-#             (<part>_check_dns in components/<part>/dns.sh)
+#             (<part>_check_dns in components/<part>/dns.sh: the mail side:
+#             the PTR of IP and IP6, and the mail ports' certificate)
 #   ports     every TCP port of the server and the parts that are on, at IP:
 #             does it take a connection. UDP cannot be seen from here.
 #             And the uploads' address (UPLOAD_URL): does anything answer
+#   registration   REGISTRATION as it is set, and what the server offers a stream
+#             from this host, which is never one of REGISTRATION_LAN's
 #   certificate   the names it must cover: in the files of
-#             state/<domain>/certs (CERTS=files), where its own key must be
+#             state/<domain>/certs (TLS_CERTS=files), where its own key must be
 #             too, and as the server presents it on its ports when they answer
 #
 # Each line is `ok`, `WRONG` (what is there; what is needed) or `--` (not
 # checkable from here, and why). The exit status is 1 when a line is WRONG.
 #
 # Who is asked: DNS and the deployment's own names and address, nobody
-# else. DNS through dig, drill or host, the first there is; without any, a
+# else, but with mail on the mail server MAIL_CHECK_TO names, where it is
+# given: whether its port 25 can be reached. DNS through dig, drill or host, the first there is; without any, a
 # small query inside the server's image (<server>/dns.sh; ENGINE and the
 # deployment's IMAGE). The zone's own name servers are asked where they
 # answer, so that a fresh change is not judged by a resolver's cache, else
 # the resolver of this machine; the first line says which. An outside
 # checking service is never called: its address is printed for you to open.
 #
+# With BEFORE=1 (make setup) only the records and the files of the certificate.
+#
 # For tests: DNSQ, a command `DNSQ TYPE NAME [NAMESERVER]` printing the
 # records' data a line each as dig +short does (exit 2: no answer from the
 # server); PROBE, a command `PROBE HOST PORT HOW NAME` printing the
 # certificate presented (PEM) or nothing, failing when nothing answers;
-# FETCH, a command `FETCH HOST PATH` printing what https://HOST/PATH gives.
+# FETCH, a command `FETCH HOST PATH` printing what https://HOST/PATH gives;
+# REGFORM, a command `REGFORM HOST DOMAIN` printing the answer to the
+# registration's form.
 wrong=0
 say() {     # say STATUS WHAT DETAIL
     printf '%-6s %-44s %s\n' "$1" "$2" "$3"
@@ -105,6 +112,8 @@ fqdn() {    # fqdn LABEL: the label of the zone of $zdom as a full name
 txt() {     # stdin: TXT data lines; each one's strings joined, quotes off
     sed 's/" *"//g; s/^"//; s/"$//'
 }
+# the names of the parts that work when the operator gets to them (later=1): without their records nothing is wrong
+later_names=$(for c in $(components); do ! is_on "$c" || ! cget "$c" later >/dev/null || for l in $(names_of "$c" host); do echo "$l.$DOMAIN"; done; done)
 # same TYPE NAME NEEDED...: the records of NAME are exactly NEEDED (lines)
 same() {
     _t=$1 _n=$2; shift 2
@@ -112,6 +121,7 @@ same() {
     if ! _got=$(ask "$_t" "$_n"); then say -- "$_t $_n" "no answer from DNS"; return; fi
     _got=$(printf '%s\n' "$_got" | sort -u)
     if [ "$_got" = "$_need" ]; then say ok "$_t $_n" "$(echo $_need)"
+    elif has_word "$_n" $later_names; then say -- "$_t $_n" "not set up yet: is $(echo ${_got:-nothing}); $(echo $_need) when you want it"
     else say WRONG "$_t $_n" "is: $(echo ${_got:-nothing}); needed: $(echo $_need)"; fi
 }
 
@@ -132,7 +142,7 @@ records() {
         done
     done
 }
-# the other domains first (MORE_DOMAINS), the deployment's own last: its
+# the other domains first (DOMAINS), the deployment's own last: its
 # TXT records are looked at below
 for d in $more; do
     zone_more "$d" > "$state/dns.need.tmp"
@@ -168,30 +178,13 @@ awk -F'\t' '$1 == "TXT" { print $2 "\t" $3 }' "$state/dns.recs.tmp" | while IFS=
 done > "$state/dns.txt.tmp"
 cat "$state/dns.txt.tmp"; ! grep -q '^WRONG' "$state/dns.txt.tmp" || wrong=1
 rm -f "$state/dns.txt.tmp" "$state/dns.recs.tmp"
-# mail: the address must point back at the domain
-if is_on deltagram 2>/dev/null; then
-    for addr in $IP $IP6; do
-        # the reverse name of an IPv4 address; an IPv6 one's is left to dig, drill and host
-        case $addr in
-            *:*) case $tool in dig|drill) got=$($tool -x "$addr" $([ $tool != dig ] || echo +short) 2>/dev/null | awk '!/^;/ && NF { print $NF }' | low | sed 's/\.$//') || got= ;;
-                    host) got=$(host -W 3 "$addr" 2>/dev/null | sed -n 's/.* domain name pointer //p' | low | sed 's/\.$//') || got= ;;
-                    *) got=unasked ;; esac ;;
-            *) got=$(q PTR "$(echo "$addr" | awk -F. '{ print $4 "." $3 "." $2 "." $1 ".in-addr.arpa" }')") || got=unasked ;;
-        esac
-        case $got in
-            unasked) say -- "PTR $addr" "the reverse name could not be asked ($how)" ;;
-            "$DOMAIN") say ok "PTR $addr" "$got" ;;
-            *) say WRONG "PTR $addr" "is: ${got:-nothing}; needed: $DOMAIN. (ask the hosting provider; mail receivers check it)" ;;
-        esac
-    done
-fi
 # no direct TLS port for servers here: a record would send them to a closed door
 if got=$(ask SRV "_xmpps-server._tcp.$DOMAIN"); then
     if [ -z "$got" ]; then say ok "SRV _xmpps-server._tcp.$DOMAIN" "none, as needed (servers use STARTTLS on 5269)"
     else say WRONG "SRV _xmpps-server._tcp.$DOMAIN" "is: $(echo $got); needed: none (the server has no direct TLS port for servers)"; fi
 else say -- "SRV _xmpps-server._tcp.$DOMAIN" "no answer from DNS"; fi
 
-# --- ports
+# --- ports (not before the first start: BEFORE=1, setup.sh's, looks at the records and the certificate's files)
 probe() {   # probe HOST PORT HOW NAME: the certificate presented (PEM; none for HOW=tcp); fails when nothing answers
     if [ -n "${PROBE:-}" ]; then $PROBE "$@"; return; fi
     case $3 in
@@ -207,8 +200,9 @@ fetch() {   # fetch HOST PATH: what https://HOST/PATH gives, headers and all; no
     printf 'GET %s HTTP/1.0\r\nHost: %s\r\n\r\n' "$2" "$1" |
         timeout 8 openssl s_client -quiet -connect "$1:443" -servername "$1" 2>/dev/null || :
 }
-echo "--- ports at $IP"
 up=
+if [ "${BEFORE:-}" != 1 ]; then
+echo "--- ports at $IP"
 { getall "$here/$SERVER/server" port
   for c in $(components); do ! is_on "$c" || getall "$here/components/$c/component" port; done
 } > "$state/ports.tmp"
@@ -232,10 +226,39 @@ if [ -n "$u" ]; then
     else say WRONG "$u" "nothing answers there, so nobody can send a file or a picture; needed: your TLS proxy to 127.0.0.1:$(saved compose.env UPLOAD_PORT || echo 5445) (docs/uploads.md)"; fi
 fi
 
+# --- who may register: what a stream from this host is offered, whose address the server never takes for the operator's network
+reg_form() { # the answer to the registration's form, asked over direct TLS
+    if [ -n "${REGFORM:-}" ]; then $REGFORM "$IP" "$DOMAIN"; return; fi
+    { printf "<?xml version='1.0'?><stream:stream to='%s' xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams' version='1.0'>" "$DOMAIN"
+      sleep 2; printf "<iq type='get' id='check' to='%s'><query xmlns='jabber:iq:register'/></iq>" "$DOMAIN"; sleep 3; } |
+        timeout 10 openssl s_client -quiet -connect "$IP:5223" -servername "$DOMAIN" 2>/dev/null || :
+}
+if registration=$(saved settings.env REGISTRATION); then
+    echo "--- registration"
+    ways=$(saved settings.env REGISTRATION_VIA || :)
+    what="REGISTRATION=$registration${ways:+, by $ways}"
+    ! has_word lan $ways || say -- "REGISTRATION_LAN" "$(saved settings.env REGISTRATION_LAN); never the container's own networks, nor $(saved settings.env REGISTRATION_NOT_LAN)"
+    if ! has_word 5223 $up; then say -- "$what" "nothing answers on 5223, so it cannot be asked"
+    else
+        case $(reg_form | tr -d '\n') in
+            *var=?SHA-256*) is=proof ;; *"<password"*) is=plain ;; *"type='error'"*|*'type="error"'*|*"<not-authorized"*) is=none ;; *) is=unknown ;;
+        esac
+        need=none; [ "$registration" != open ] || need=plain; ! has_word captcha $ways || need=proof
+        case $is/$need in
+            unknown/*) say -- "$what" "the server's answer was not understood" ;;
+            plain/none|plain/proof) say WRONG "$what" "an account is offered to this host for a name and a password alone; needed: $([ $need = proof ] && echo "the proof of work first" || echo "a refusal"). Where clients' addresses are hidden the whole world would get the same" ;;
+            "$need/$need") say ok "$what" "$(case $is in none) echo "nobody else is let in from here" ;; proof) echo "the proof of work is asked" ;; plain) echo "everybody is let in" ;; esac)" ;;
+            *) say WRONG "$what" "is: $is; needed: $need" ;;
+        esac
+    fi
+fi
+fi
+
 # --- the certificate
 echo "--- certificate"
 # covers NAME [KEYS]: stdin, PEM certificates. 0: one of them is for NAME
-# and has not run out; 3: the same, and it is self-signed; 2: one is for
+# and has not run out; 3: the same, and it is self-signed, or signed by the
+# CA that make certs-selfsigned made for it; 2: one is for
 # NAME but has expired; 4: one is for NAME, but its public key is not among
 # KEYS (given: those of the private keys there are); 1: none is for NAME
 covers() {
@@ -247,9 +270,12 @@ covers() {
             if ! openssl x509 -in "$_f" -noout -checkend 0 >/dev/null 2>&1; then [ $_r != 1 ] || _r=2
             elif [ $# = 2 ] && case $2 in *"$(openssl x509 -in "$_f" -noout -pubkey 2>/dev/null)"*) false ;; esac; then
                 case $_r in 1|2) _r=4 ;; esac
-            elif [ "$(openssl x509 -in "$_f" -noout -issuer 2>/dev/null | sed 's/^issuer=//')" = "$(openssl x509 -in "$_f" -noout -subject 2>/dev/null | sed 's/^subject=//')" ]; then
-                case $_r in 1|2|4) _r=3 ;; esac
-            else _r=0; fi
+            else
+                _i=$(openssl x509 -in "$_f" -noout -issuer 2>/dev/null | sed 's/^issuer=//')
+                if [ "$_i" = "$(openssl x509 -in "$_f" -noout -subject 2>/dev/null | sed 's/^subject=//')" ] || [ "${_i%make certs-selfsigned}" != "$_i" ]; then
+                    case $_r in 1|2|4) _r=3 ;; esac
+                else _r=0; fi
+            fi
         fi
         rm -f "$_f"
     done
@@ -266,7 +292,7 @@ said() {
 }
 mkdir -p "$state/cert.tmp"
 names=$(cert_names)
-if [ "$(saved compose.env CERTS || echo files)" = files ]; then
+if [ "$(saved compose.env TLS_CERTS || echo files)" = files ]; then
     if cat "$state"/certs/*.pem >/dev/null 2>&1; then
         keys=$(for f in "$state"/certs/*.pem; do openssl pkey -in "$f" -passin pass: -pubout 2>/dev/null || :; done)
         for n in $names; do
@@ -275,8 +301,8 @@ if [ "$(saved compose.env CERTS || echo files)" = files ]; then
             else said "certs/ covers $n" "" $_c; fi
         done
     else say WRONG "certs/" "state/$DOMAIN/certs holds no readable .pem; needed: the certificate and key for $(echo $names | sed 's/ /, /g')"; fi
-else say -- "certs/" "CERTS=acme: the certificate is in the server's volume; see the lines below"; fi
-for n in $names; do
+else say -- "certs/" "TLS_CERTS=acme: the certificate is in the server's volume; see the lines below"; fi
+[ "${BEFORE:-}" = 1 ] || for n in $names; do
     # the domain as clients see it (direct TLS), the other names as servers do (STARTTLS)
     if has_word "$n" "$DOMAIN" $more; then port=5223 kind=tls; else port=5269 kind=starttls-server; fi
     has_word $port $up || { say -- "$n on $port" "nothing answers there, so the certificate presented cannot be seen"; continue; }
@@ -290,8 +316,8 @@ for n in $names; do
 done
 rmdir "$state/cert.tmp" 2>/dev/null || :
 
-# --- what the parts add
-for c in $(components); do ! is_on "$c" || hook "${c}_check_dns"; done
+# --- what the parts add (each asks its part as it runs, so not before the first start: there it would be WRONG for ever)
+[ "${BEFORE:-}" = 1 ] || for c in $(components); do ! is_on "$c" || hook "${c}_check_dns"; done
 
 echo "---"
 [ $wrong = 0 ] && echo "make check: nothing wrong was found" || echo "make check: see the lines marked WRONG"

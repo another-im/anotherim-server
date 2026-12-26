@@ -1,0 +1,37 @@
+# The telephone (WITH_SIP=yes at make env): FreeSWITCH as the component sip.<domain>.
+# It reaches its own component listener at ejabberd:5353 and the operator's
+# SIP server; docs/sip.md says what is open to the world.
+#
+# Published is the sound's UDP range alone, one to one: people's devices and
+# the operator send it there. The SIP port is not: the operator's calls come
+# down the connection the registration opened.
+#
+# It keeps nothing: no volume, a read-only root, its one configuration file in
+# memory. Who may call is state/<domain>/sip/table/people, the operator's file.
+services:
+  sip:
+    image: ${SIP_IMAGE:?}
+    labels: {tls-ca: "${TLS_CA_SUM:-}"}     # another TLS_CA_BUNDLE: make up makes it anew
+    ports:
+      - "${SIP_RTP_PORTS:?}:${SIP_RTP_PORTS:?}/udp"
+    depends_on: [ejabberd]
+    env_file:
+      - state/${DOMAIN:?}/sip/env
+    volumes:
+      # the directory, not the file: an editor puts a new file in the old one's place
+      - ./state/${DOMAIN:?}/sip/table:/etc/sip:ro,z
+      - ./state/${DOMAIN:?}/tls-ca:/ca:ro,z      # TLS_CA_BUNDLE
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges"]
+    read_only: true
+    tmpfs:
+      - /run/freeswitch:mode=1777,size=64m
+      - /tmp
+    # connected to the server, and the operator's address known. (Here, since an image that Podman builds has no HEALTHCHECK)
+    healthcheck:
+      test: [CMD, /usr/share/sip/start.sh, check]
+      interval: 30s
+      timeout: 10s
+      start_period: 20s
+    stop_grace_period: 25s
+    restart: unless-stopped

@@ -1,4 +1,4 @@
-# Let's Encrypt by ejabberd itself (CERTS=acme at make env): the host's port
+# Let's Encrypt by ejabberd itself (TLS_CERTS=acme at make env): the host's port
 # 80 to ejabberd's ACME listener, for the HTTP-01 challenges of the domain
 # and conference.<domain>; make dns's records bring both names here. `make
 # up` asks for the certificate once, and ejabberd renews it (acme in

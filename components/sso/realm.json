@@ -1,0 +1,9 @@
+{
+  "realm": "main",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "editUsernameAllowed": false,
+  "resetPasswordAllowed": false,
+  "bruteForceProtected": true
+}

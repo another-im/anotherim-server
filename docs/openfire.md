@@ -1,15 +1,12 @@
 # Openfire
 
 ```sh
-make env   SERVER=openfire DOMAIN=chat.example.org IP=203.0.113.7 CERTS=acme
-make dns   DOMAIN=chat.example.org IP=203.0.113.7       # enter the records
-make up    DOMAIN=chat.example.org
-make check DOMAIN=chat.example.org
+make setup SERVER=openfire DOMAIN=chat.example.org IP=203.0.113.7 ADMIN_USERNAME=ann TLS_CERTS=acme
 ```
 
-The account `admin` is there from the first start; its password is
-`ADMIN_PASSWORD` in `state/<domain>/openfire.env`. `HEAP=1g` at `make env`
-bounds the Java heap (512m unless given).
+What it does: [install.md](install.md#what-make-setup-does). `ADMIN_USERNAME` is the
+administrator of the console too ([accounts.md](accounts.md#the-administrator)).
+`ENV_VARS=HEAP=1g` bounds the Java heap (512m unless given).
 
 It is built from Openfire's main branch (5.2.0 to be),
 with patches and our plugin, and has the gaps listed in
@@ -17,6 +14,11 @@ with patches and our plugin, and has the gaps listed in
 own; mind that its uploads' path is `/httpfileupload/`: [uploads.md](uploads.md).
 Keep `openfire.env` and `secrets.env`: the key of what is encrypted in the
 database is in them, and is lost with them.
+
+One of 202612.2 goes to 2026.12-3 as [update-backup.md](update-backup.md) says. What people
+send can go to an S3 store: `UPLOAD_STORE=s3`
+([uploads.md](uploads.md#in-an-s3-store)). A client in a browser signs in by its
+device's token over the WebSocket, `wss://<domain>:5443/ws/`.
 
 Commands in the container (`docker compose --env-file
 state/<domain>/compose.env exec openfire openfirectl ...`):
@@ -40,10 +42,10 @@ its history unless its owner turns archiving off.
 A room can be put behind a CAPTCHA, as on ejabberd:
 [rooms.md](rooms.md#a-room-behind-a-proof-of-work).
 
-A room rings a phone whose app is closed while the person has it bookmarked to
-be entered by itself. This is for another.im's apps. Any other client is pushed
-for a room as before: while its session, or another device of the person's, is
-in it.
+An account can follow a room, and its phone is rung for it with the app closed;
+another.im's apps follow every room they enter
+([rooms.md](rooms.md#following-a-room)). Any other client is pushed for a room as
+before: while its session, or another device of the person's, is in it.
 
 Messages for somebody who is away wait up to 1 MiB a person; what goes over
 that is kept in the archive alone, and an app that does not read the archive

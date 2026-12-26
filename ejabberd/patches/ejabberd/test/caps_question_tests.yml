@@ -1,0 +1,14 @@
+# The ejabberd caps_question_tests starts: mod_caps and mod_pubsub's PEP,
+# in Mnesia.
+hosts:
+  - example.com
+loglevel: critical
+default_db: mnesia
+listen: []
+modules:
+  mod_caps: {}
+  mod_roster: {}
+  mod_pubsub:
+    plugins:
+      - flat
+      - pep

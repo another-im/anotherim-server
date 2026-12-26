@@ -1,4 +1,4 @@
-# The Matrix gateway (MATRIGRAM=1) with SERVER=prosody:
+# The Matrix gateway (WITH_MATRIGRAM=yes) with SERVER=prosody:
 # compose.matrigram.yaml's services, reaching Prosody.
 services:
   matrigram:

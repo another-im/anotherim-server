@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Another Foundation MTÜ. SPDX-License-Identifier: MPL-2.0
 -- mod_push_fence.lua itself, the server around it a stub; run at the image's build:
 --   lua5.4 test_module.lua DIR
 local st = require "prosody.util.stanza";

@@ -2,6 +2,9 @@
 %%% an ejabberd started in this node (stock mod_push, mod_roster and
 %%% mod_pubsub, with mod_apush hooked in), each push caught where apushd
 %%% would get it.
+%%%
+%%% Copyright (c) 2026 Another Foundation MTÜ
+%%% SPDX-License-Identifier: MPL-2.0
 -module(mod_apush_tests).
 
 -include_lib("eunit/include/eunit.hrl").
@@ -1043,6 +1046,9 @@ ejabberd_test_() ->
 			       {"the sealed wake: turned off", fun sealed_off/0},
 			       {"the siblings' store: SQL or Mnesia, swept, copied from Mnesia", fun sibling_store/0},
 			       {"the account's node: one per account, asked over erpc", fun owner_node/0},
+			       {"the account's node starting: not ready, what it is told comes back", fun owner_not_ready/0},
+			       {"ready again after each reload_config, and for a host added later", fun ready_reloaded/0},
+			       {"a node that cannot be asked: one line a minute", fun owner_warning/0},
 			       {"the collapse tag's secret: the cluster's cookie's", fun collapse_secret/0}]]
      end}.
 
@@ -1216,9 +1222,34 @@ names() ->
     Phone = enable(?PHONE, [key_field(Pub)]),
     [Stranger] = pushes([Phone], msg(<<"zed@example.net/x">>, ?PHONE, chat, <<"hi">>,
 				     [el(<<"nick">>, <<"http://jabber.org/protocol/nick">>, [], [{xmlcdata, <<"Zed">>}])])),
-    ?assertMatch(#{<<"name">> := <<"Zed">>}, summary(Stranger, Priv)),
-    [Nameless] = pushes([Phone], msg(<<"yan@example.net/x">>, <<"hi">>)),
-    ?assertNot(maps:is_key(<<"name">>, summary(Nameless, Priv))),
+    ?assertMatch(#{<<"name">> := <<"zed@example.net">>, <<"claimed">> := <<"Zed">>}, summary(Stranger, Priv)),
+    [Nameless] = pushes([Phone], msg(<<"another.im\\20security@example.net/x">>, <<"hi">>)),
+    #{<<"name">> := <<"another.im\\20security@example.net">>} = NoNick = summary(Nameless, Priv),
+    ?assertNot(maps:is_key(<<"claimed">>, NoNick)),
+    %% a contact with a name: the roster's alone, whatever they claim
+    Item = fun(Name, Sub, Ask) ->
+		   mod_roster:set_roster(#roster{usj = {<<"ann">>, ?HOST, {<<"zed">>, <<"example.net">>, <<>>}},
+						 us = {<<"ann">>, ?HOST}, jid = {<<"zed">>, <<"example.net">>, <<>>},
+						 name = Name, subscription = Sub, ask = Ask})
+	   end,
+    Mom = el(<<"nick">>, <<"http://jabber.org/protocol/nick">>, [], [{xmlcdata, <<"Mom">>}]),
+    Said = fun() ->
+		   [IQ] = pushes([Phone], msg(<<"zed@example.net/x">>, ?PHONE, chat, <<"hi">>, [Mom])),
+		   maps:with([<<"name">>, <<"claimed">>], summary(IQ, Priv))
+	   end,
+    Item(<<"Zed of work">>, both, none),
+    ?assertEqual(#{<<"name">> => <<"Zed of work">>}, Said()),
+    %% one without a name, one whose name shows nothing, and the item of a
+    %% request ann has not answered, which holds the request's own nick
+    Unnamed = #{<<"name">> => <<"zed@example.net">>, <<"claimed">> => <<"Mom">>},
+    [begin Item(N, Sub, Ask), ?assertEqual(Unnamed, Said()) end
+     || {N, Sub, Ask} <- [{<<>>, both, none}, {<<"\x{202E} \n"/utf8>>, both, none}, {<<"Mom">>, none, in}]],
+    mod_roster:del_roster(<<"ann">>, ?HOST, {<<"zed">>, <<"example.net">>, <<>>}),
+    %% a call from a stranger: the same
+    #message{sub_els = CallEls} = Ring = call(<<"c-mom">>),
+    Calls = enable(?PHONE, reads(Pub)),
+    [Rung] = pushes([Calls], Ring#message{from = j(<<"zed@example.net/x">>), sub_els = CallEls ++ [Mom]}),
+    ?assertEqual(Unnamed#{<<"kind">> => <<"call">>}, maps:with([<<"name">>, <<"claimed">>, <<"kind">>], summary(Rung, Priv))),
     %% without a key, nothing but the kind and the chat's collapse tag
     Plain = enable(<<"ann@example.com/old">>, [{<<"apushCalls">>, [<<"also">>]}]),
     [Clear] = pushes([Plain], msg(?BOB, <<"hi">>)),
@@ -2292,8 +2323,20 @@ capped_fields() ->
     Stranger = (msg(<<"zed@example.net/x">>, ?PHONE, chat, <<"hi">>, [Nick, #stanza_id{by = j(?ANN), id = binary:copy(<<"7">>, 200)}]))#message{id = LongId},
     [P] = pushes([Phone], Stranger),
     S = summary(P, Priv),
-    ?assertEqual(128, string:length(maps:get(<<"name">>, S))),
-    ?assertEqual(binary:copy(<<"Zé"/utf8>>, 64), maps:get(<<"name">>, S)),
+    ?assertEqual(binary:copy(<<"Zé"/utf8>>, 64), maps:get(<<"claimed">>, S)),
+    %% one line, nothing in it that turns the text or is not seen; joiners stay
+    ?assertEqual(<<"Mom (work)">>, mod_apush:capped(<<"\x{200F} Mom\n\x{202E}(wo\x{200B}rk)\x{2069}\x{85}"/utf8>>)),
+    ?assertEqual(<<"👩\x{200D}💻"/utf8>>, mod_apush:capped(<<"👩\x{200D}💻"/utf8>>)),
+    ?assertEqual(<<>>, mod_apush:capped(<<"\x{2066}\t\x{2028}"/utf8>>)),
+    ?assertEqual(undefined, mod_apush:capped(<<255>>)),
+    %% a long address keeps its domain
+    ?assertEqual(<<"zed@example.net">>, mod_apush:address(<<"zed@example.net">>)),
+    ?assertEqual(<<(binary:copy(<<"z">>, 115))/binary, "…@example.net"/utf8>>,
+		 mod_apush:address(<<(binary:copy(<<"z">>, 200))/binary, "@example.net">>)),
+    ?assertEqual(<<"moc@example.net">>, mod_apush:address(<<"\x{2067}moc\x{2069}@example.net"/utf8>>)),
+    LongHost = <<(binary:copy(<<"d">>, 200))/binary, ".example">>,
+    ?assertEqual(<<"…@"/utf8, LongHost/binary>>, mod_apush:address(<<"z@", LongHost/binary>>)),
+    ?assertEqual(LongHost, mod_apush:address(LongHost)),
     ?assertNot(maps:is_key(<<"id">>, S)),
     ?assertNot(maps:is_key(<<"archive_id">>, S)),
     [Room] = pushes([Phone], groupchat(binary:copy(<<"c">>, 300), <<"hi all">>, [])),
@@ -2319,8 +2362,10 @@ capped_fields() ->
 	 ?assert(byte_size(Env) =< 3072)
      end || Sum <- [Most#{kind => message, nick => Long, archive_id => Id, count => 100000,
 			  mention => true, silent => true, quiet => true},
-		    Most#{kind => call, media => [<<"audio">>, <<"video">>]},
-		    Most#{kind => subscribe, chat => <<"zed@example.net">>, status => binary:part(Emoji, 0, 800)}]],
+		    Most#{kind => call, chat => <<"zed@example.net">>, claimed => Long,
+			  media => [<<"audio">>, <<"video">>]},
+		    Most#{kind => subscribe, chat => <<"zed@example.net">>, name => <<"zed@example.net">>,
+			  claimed => Long, status => binary:part(Emoji, 0, 800)}]],
     %% at the limit to the byte, and one past it
     Pad = fun(N) -> #{kind => message, account => <<"a">>, chat => <<"c">>, id => binary:copy(<<"p">>, N)} end,
     Fit = 2243 - iolist_size(json:encode(Pad(0))),
@@ -2328,11 +2373,13 @@ capped_fields() ->
     ?assertEqual(3072, byte_size(hd(mod_apush:values(<<"apushEncrypted">>,
 						     mod_apush:notification(reg([key_field(Pub)]), Pad(Fit)))))),
     ?assertMatch({drop, _}, mod_apush:sized({push, Pad(Fit + 1)})),
+    %% a claimed name goes before the push does
+    ?assertEqual({push, Pad(Fit)}, mod_apush:sized({push, (Pad(Fit))#{claimed => <<"Mom">>}})),
     %% a real call from a caller with such a name
     BigNick = el(<<"nick">>, <<"http://jabber.org/protocol/nick">>, [], [{xmlcdata, Emoji}]),
     #message{sub_els = CallEls} = Ring = call(Id),
     [Rung] = pushes([Calls], Ring#message{from = j(<<"zed@example.net/x">>), sub_els = CallEls ++ [BigNick]}),
-    ?assertMatch(#{<<"id">> := Id, <<"name">> := Long}, summary(Rung, Priv)),
+    ?assertMatch(#{<<"id">> := Id, <<"name">> := <<"zed@example.net">>, <<"claimed">> := Long}, summary(Rung, Priv)),
     %% an ordinary id stays
     [Plain] = pushes([Phone], msg(?BOB, <<"hi">>)),
     ?assertMatch(#{<<"id">> := <<"m-", _/binary>>}, summary(Plain, Priv)).
@@ -5178,7 +5225,7 @@ close(Full, ID) ->
 sub_summary(From, Name, Status) ->
     maps:from_list([{<<"v">>, 2}, {<<"kind">>, <<"subscribe">>}, {<<"account">>, ?SUE},
 		    {<<"chat">>, From}]
-		   ++ [{<<"name">>, Name} || Name /= <<>>] ++ [{<<"status">>, Status} || Status /= <<>>]).
+		   ++ [{<<"name">>, From}] ++ [{<<"claimed">>, Name} || Name /= <<>>] ++ [{<<"status">>, Status} || Status /= <<>>]).
 
 %% The user, 2026-11-18: a subscription request to a user whose app is
 %% killed made no push. Now: one push of kind subscribe to each apush
@@ -5212,7 +5259,7 @@ subscribe_request() ->
     ?assertEqual([], deliver(presence(unsubscribe, <<"carol@example.com/x">>))),
     ?assertEqual([], deliver(presence(subscribe, <<"carol@example.com/x">>))),
     %% sue declines (her answer), carol asks once more: pushed again,
-    %% with no nick or status: neither name nor body
+    %% with no nick or status: the address alone
     mod_apush:user_send_packet({#presence{type = unsubscribed, from = j(?S_LAPTOP), to = j(<<"carol@example.com">>)},
 				#{jid => j(?S_LAPTOP)}}),
     ?assertEqual([], deliver(presence(unsubscribe, <<"carol@example.com/x">>))),
@@ -5505,10 +5552,10 @@ owner_node() ->
 	?assert(mod_apush:silent(node())),
 	{Took, _} = timer:tc(fun() -> mod_apush:on_owner(node(), A, slow_for_test, [0]) end),
 	?assert(Took < 500000),
-	?assertEqual(slept, mod_apush:tell_node(node(), slow_for_test, [0])),	% done here
+	?assertEqual(slept, mod_apush:tell_node(node(), A, slow_for_test, [0])),	% done here
 	persistent_term:put({mod_apush, silent, node()}, mod_apush:now_ms() - 30001),
 	?assertNot(mod_apush:silent(node())),
-	{Told, ok} = timer:tc(fun() -> mod_apush:tell_node(node(), slow_for_test, [1300]) end),
+	{Told, ok} = timer:tc(fun() -> mod_apush:tell_node(node(), A, slow_for_test, [1300]) end),
 	?assert(Told < 500000),
 	?assertEqual(ok, mod_apush:tell_owner(A, slow_for_test, [0])),
 	put(apush_here, true),
@@ -5517,6 +5564,80 @@ owner_node() ->
 	erase(apush_here),
 	erase(apush_subscribe_sent),
 	persistent_term:erase({mod_apush, silent, node()})
+    end.
+
+%% The account's node is this one by another road, its mod_roster not loaded:
+%% it decides nothing. An asker decides here; what it is told comes back to
+%% the teller. A node of before that does not say the host is answered.
+owner_not_ready() ->
+    A = ?ANN,
+    Args = [A, [none]],
+    Asked = fun(Context) -> erpc:call(node(), mod_apush, on_owner_here, [reads, Args, Context]) end,
+    Named = [{apush_account_host, ?HOST}],
+    ?assertMatch({[false], _}, Asked(Named)),
+    ?assertNot(mod_apush:is_ready(<<"no.such.host">>)),
+    Self = self(),
+    without_roster(
+      fun() ->
+	      ?assertNot(mod_apush:is_ready(?HOST)),
+	      ?assertError({exception, not_ready, _}, Asked(Named)),
+	      ?assertMatch({[false], _}, Asked([])),
+	      ?assertEqual([false], mod_apush:ask_owner(node(), A, reads, Args)),
+	      ?assertNot(mod_apush:silent(node())),
+	      ok = mod_apush:tell_node(node(), A, tell_for_test, [Self]),
+	      ?assertEqual({told, true}, receive {told, _} = T -> T after 2000 -> none end)
+      end),
+    ?assert(mod_apush:is_ready(?HOST)),
+    ok = mod_apush:tell_node(node(), A, tell_for_test, [Self]),
+    ?assertEqual({told, true}, receive {told, _} = T -> T after 2000 -> none end).
+
+%% FUN while ejabberd's table of loaded modules is without mod_roster
+without_roster(Fun) ->
+    [Row] = ets:lookup(ejabberd_modules, {mod_roster, ?HOST}),
+    true = ets:delete(ejabberd_modules, {mod_roster, ?HOST}),
+    try Fun() after ets:insert(ejabberd_modules, Row) end.
+
+%% What is ready is read anew each time: a host added by reload_config, its
+%% modules added, given other options and taken out, one of the four never
+%% there; and the host gone.
+ready_reloaded() ->
+    Later = <<"later.example">>,
+    File = os:getenv("EJABBERD_CONFIG_PATH"),
+    {ok, Yml} = file:read_file(File),
+    With = binary:replace(Yml, <<"  - off.example\n">>, <<"  - off.example\n  - later.example\n">>),
+    Reload = fun(Modules) ->
+		     ok = file:write_file(File, [With, "\n  later.example:\n    modules:\n",
+						 [["      ", M, "\n"] || M <- Modules]]),
+		     ?assertEqual(ok, ejabberd_config:reload()),
+		     ?assert(mod_apush:is_ready(?HOST)),
+		     {mod_apush:is_ready(Later), [M || M <- [mod_apush, mod_pubsub], gen_mod:is_loaded(Later, M)]}
+	     end,
+    Base = [[M, ": {}"] || M <- ["mod_roster", "mod_push", "mod_caps", "mod_disco"]],
+    ?assertNot(mod_apush:is_ready(Later)),
+    try
+	?assertEqual({true, [mod_apush]}, Reload(Base ++ ["mod_apush: {}"])),
+	?assertEqual({true, [mod_apush, mod_pubsub]},
+		     Reload(Base ++ ["mod_apush: {push_window: 3}", "mod_pubsub: {plugins: [flat, pep]}"])),
+	?assertEqual({true, [mod_apush]}, Reload(Base ++ ["mod_apush: {push_window: 3}"]))
+    after
+	ok = file:write_file(File, Yml),
+	ok = ejabberd_config:reload()
+    end,
+    ?assertNot(mod_apush:is_ready(Later)),
+    ?assert(mod_apush:is_ready(?HOST)).
+
+owner_warning() ->
+    Key = {mod_apush, warned, 'gone@nohost'},
+    Stack = [{m, f, 0, []} || _ <- lists:seq(1, 100)],
+    Warn = fun() -> mod_apush:warn('gone@nohost', ?ANN, error, {exception, not_ready, Stack}), persistent_term:get(Key) end,
+    try
+	First = Warn(),
+	?assertEqual(First, Warn()),
+	persistent_term:put(Key, First - 60001),
+	?assert(Warn() >= First),
+	mod_apush:warn('gone@nohost', ?ANN, error, {erpc, noconnection})
+    after
+	persistent_term:erase(Key)
     end.
 
 collapse_secret() ->

@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
-# The compose deployment with CERTS=acme, end to end, against a test ACME
+# The compose deployment with TLS_CERTS=acme, end to end, against a test ACME
 # server, step-ca, instead of Let's Encrypt (tests/compose.test.yaml):
 #
 #   tests/acme.sh      `make test-acme`; IMAGE and APUSHD_IMAGE are the images to run
 #
-# make env with CERTS=acme, then make up on an empty database volume.
+# make env with TLS_CERTS=acme, then make up on an empty database volume.
 # Checked: make up has ejabberd ask for the certificate, which step-ca
 # issues after HTTP-01 on ejabberd's own listener; ejabberd serves it on
 # 5223 for the domain and conference without a restart; a second make up
 # asks for nothing; apushd is connected; and ejabberd renews by itself:
 # step-ca's certificates here last a week and a minute, so a minute later
-# ejabberd serves a new one, with no command and no restart. Last
+# ejabberd serves a new one, with no command and no restart. Then
 # ROOMS=mux from nothing: conference.<domain> is MUX's name then, which
 # ejabberd serves once MUX has connected, and make up asks until it has it.
+# With DELTAGRAM_IMAGE and MAILHOST_IMAGE given, last, the mail side: the mail
+# server presents ejabberd's certificate on 993.
 # MUX_IMAGE is the group rooms' image. Exit status 0
 # when every check holds; KEEP=1 leaves the project running.
 set -euo pipefail
@@ -21,7 +23,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false   # podman compose's banner on stderr
 STEP_IMAGE=$(sed -n 's/^ *image: \(docker.io\/smallstep\/step-ca@.*\)/\1/p' "$here/compose.test.yaml")
-MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4.0-rc2}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc3}
 DOMAIN=acme.test
 state=$root/state/$DOMAIN
 project anotherim-acme-test
@@ -43,8 +45,8 @@ cleanup() {
 on_exit cleanup
 
 [ ! -d "$state" ] || as_root rm -rf "$state"     # an earlier run's: its MUX=1 would be kept
-make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 CERTS=acme POW_DIFFICULTY=1 PUSH_SERVICE=apushd \
-    IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" ACME_URL=https://localhost:9000/acme/acme/directory >/dev/null 2>&1
+make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 TLS_CERTS=acme REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1 PUSH_SERVICE=apushd \
+    IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" TLS_ACME_URL=https://localhost:9000/acme/acme/directory >/dev/null 2>&1
 "$ENGINE" volume rm -f "$STEP_VOLUME" >/dev/null 2>&1 || true
 # A new CA with an ACME provisioner issuing for a week and a minute; its
 # root is ejabberd's CA bundle and the one the checks verify against.
@@ -106,8 +108,8 @@ check "ejabberd renews by itself and serves the new one" [ -n "$s2" -a "$s2" != 
 # from nothing with ROOMS=mux: MUX is not connected yet when ejabberd is asked, and has no certificate to start with
 compose down -v >/dev/null 2>&1
 rm -f "$state/compose.env" "$state/settings.env"
-make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 CERTS=acme POW_DIFFICULTY=1 ROOMS=mux MUX_IMAGE="$MUX_IMAGE" \
-    IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" ACME_URL=https://localhost:9000/acme/acme/directory >/dev/null 2>&1
+make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 TLS_CERTS=acme REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1 ROOMS=mux MUX_IMAGE="$MUX_IMAGE" \
+    IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" TLS_ACME_URL=https://localhost:9000/acme/acme/directory >/dev/null 2>&1
 COMPOSE_FILE=$COMPOSE_FILE:compose.mux.yaml:compose.mux-acme.yaml:$(tests/noports.sh "$state")
 out=$(make --no-print-directory up DOMAIN=$DOMAIN 2>&1) || { echo "      make up ended with an error"; tail -5 <<<"$out"; }
 grep '^make up' <<<"$out" | sed 's/^/      /' || true
@@ -116,6 +118,21 @@ check "a new deployment with ROOMS=mux: make up asks for conference.$DOMAIN" \
 check "ejabberd holds one for it" matches "^conference.$DOMAIN[[:space:]]" "$(compose exec -T ejabberd ejabberdctl list_certificates 2>/dev/null || true)"
 s=$(served || true)
 check "and serves it for both names" [ -n "$s" ]
+
+# WITH_DELTAGRAM=1: ejabberd's certificate, from its volume to the mail server
+if [ -n "${DELTAGRAM_IMAGE:-}" ] && [ -n "${MAILHOST_IMAGE:-}" ]; then
+    make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" WITH_DELTAGRAM=1 MAIL_ADMIN=ann MAIL_FOR_EVERYBODY=1 \
+        DELTAGRAM_IMAGE="$DELTAGRAM_IMAGE" MAILHOST_IMAGE="$MAILHOST_IMAGE" >/dev/null 2>&1
+    export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):tests/compose.test.yaml:$(tests/noports.sh "$state")
+    make --no-print-directory up DOMAIN=$DOMAIN >/dev/null 2>&1 || true
+    mailcert() {
+        "$ENGINE" run --rm --network "container:$(compose ps -q mailhost)" -v "$STEP_ROOT:/root.crt:ro,z" "$PYTHON_IMAGE" python3 -c "
+import socket, ssl
+ctx = ssl.create_default_context(cafile='/root.crt')
+ctx.wrap_socket(socket.create_connection(('127.0.0.1', 993)), server_hostname='$DOMAIN').close()" 2>/dev/null
+    }
+    check "with WITH_DELTAGRAM=1 the mail server presents it on 993, with nobody touching anything" wait_for 120 mailcert
+fi
 if [ "$fail" != 0 ]; then
     compose logs --tail 40 ejabberd step-ca 2>&1 | tail -60
 fi

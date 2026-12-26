@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
+	<id>anotherim</id>
+	<name>XMPP accounts</name>
+	<summary>Sign-in with the XMPP address and password, and a bound on all files together</summary>
+	<description>Part of anotherim-server (components/nextcloud); of no use without it.</description>
+	<version>0.2.0</version>
+	<licence>MPL-2.0</licence>
+	<author>another.im</author>
+	<namespace>Anotherim</namespace>
+	<!-- one of them remote.php loads (authentication): without it nobody's quota would hold over WebDAV -->
+	<types><authentication/><dav/></types>
+	<category>integration</category>
+	<bugs>https://dev.another.im/another-im/anotherim-server/issues</bugs>
+	<dependencies><nextcloud min-version="35" max-version="35"/></dependencies>
+	<background-jobs><job>OCA\Anotherim\Job\Measure</job><job>OCA\Anotherim\Job\Leave</job></background-jobs>
+	<commands><command>OCA\Anotherim\Command\Usage</command><command>OCA\Anotherim\Command\Delete</command></commands>
+</info>

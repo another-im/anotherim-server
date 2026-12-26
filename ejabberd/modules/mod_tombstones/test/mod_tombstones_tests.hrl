@@ -7,6 +7,9 @@
 %%% example.com keeps tombstones for the accounts alone (access accounts: the
 %%% ACL anonymous, 16 digits or more, denied), expire.example for all.
 %%% A c2s listener on 127.0.0.1:5222, for the pings before authentication.
+%%%
+%%% Copyright (c) 2026 Another Foundation MTÜ
+%%% SPDX-License-Identifier: MPL-2.0
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("xmpp/include/xmpp.hrl").
 
@@ -63,7 +66,7 @@ start_ejabberd() ->
 %% Each test with no accounts and no tombstones.
 fresh() ->
     [ejabberd_auth:remove_user(U, H) || H <- [?HOST, ?EXPIRE], {U, _} <- ejabberd_auth:get_users(H)],
-    [mod_tombstones:remove_tombstone(U, H) || H <- [?HOST, ?EXPIRE], {U, _} <- mod_tombstones:list_tombstones(H)],
+    [mod_tombstones:remove_tombstone_parts_done(U, H) || H <- [?HOST, ?EXPIRE], {U, _} <- mod_tombstones:list_tombstones(H)],
     erase(mod_tombstones_refused), erase(mod_tombstones_pending),
     catch ets:delete_all_objects(mod_tombstones_refused_names),
     ok.
@@ -72,7 +75,7 @@ fresh() ->
 %% The tests
 %%--------------------------------------------------------------------
 options() ->
-    ?assertMatch(#{desc := _, opts := [_, _, _]}, mod_tombstones:mod_doc()),
+    ?assertMatch(#{desc := _, opts := [_, _, _, _]}, mod_tombstones:mod_doc()),
     ?assertEqual(accounts, gen_mod:get_module_opt(?HOST, mod_tombstones, access)),
     ?assertEqual(all, gen_mod:get_module_opt(?EXPIRE, mod_tombstones, access)),
     ?assertEqual(infinity, gen_mod:get_module_opt(?HOST, mod_tombstones, expire)),
@@ -304,6 +307,12 @@ commands() ->
     ?assertEqual({error, invalid_host, 1, <<"mod_tombstones does not run on nosql.example">>},
 		 mod_tombstones:list_tombstones(<<"nosql.example">>)),
     ?assertMatch({error, invalid_host, 1, _}, mod_tombstones:remove_tombstone(<<"ann">>, <<"bad host!">>)),
+    %% parts beside the server (expire.example has the option): not by this alone
+    ok = ?BACKEND:store(<<"ann">>, ?EXPIRE, erlang:system_time(second)),
+    ?assertEqual({error, parts, 1, <<"Not freed: mux, tackygram may keep what was the old one's. On the host, with the deployment's domain: "
+				     "./free-name.sh <domain> ann@expire.example">>}, mod_tombstones:remove_tombstone(<<"ann">>, ?EXPIRE)),
+    ?assertMatch([{<<"ann">>, _}], mod_tombstones:list_tombstones(?EXPIRE)),
+    ?assertEqual({ok, <<"Tombstone of ann@expire.example removed">>}, mod_tombstones:remove_tombstone_parts_done(<<"ann">>, ?EXPIRE)),
     %% as ejabberdctl and the admin API run them
     ok = ejabberd_auth:remove_user(<<"ann">>, ?HOST),
     ?assertMatch([{<<"ann">>, _}], ejabberd_commands:execute_command2(list_tombstones, [?HOST], #{caller_module => ejabberd_ctl}, 1000000)),

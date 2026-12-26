@@ -8,26 +8,30 @@
 #                  certificate (check.sh)
 #
 # The Makefile runs it with DOMAIN, IP, IP6, NODES, UPLOAD_URL, SERVER,
-# PUSH_SERVICE and the parts' switches as given. The zone: the host and the
+# PUSH_ENABLED, PUSH_SERVICE and the parts' switches as given. The zone: the host and the
 # MUC service, the SRV records clients, servers and calls look up; each name of a part that is on (name= in
 # components/<part>/component: ROOMS=mux gives sfu.<domain>); the uploads' host; and what a part's
 # own dns.sh adds (components/deltagram/dns.sh: the domain's mail). With
-# MORE_DOMAINS a zone for each of the other domains follows, in
+# DOMAINS a zone for each of the other domains follows, in
 # state/<domain>/dns.<other>.zone: its host, its rooms and the SRV records;
 # the uploads, push and the parts stay the first domain's. A part
 # is on when its switch is given as 1 (ROOMS=mux: MUX's), else when the deployment has it
-# (compose.env); a part with zone=given in its description (DELTAGRAM) adds
+# (compose.env); a part with zone=given in its description (WITH_DELTAGRAM) adds
 # its records to make dns only when its switch is given.
 set -eu
 : "${DOMAIN:?}"
 here=$(cd "$(dirname "$0")" && pwd)
 state=$here/state/$DOMAIN
 . "$here/frame.sh"
+_who=make
+old_names
+switches_given
 SERVER=${SERVER:-$(saved compose.env SERVER || echo ejabberd)}
 [ -f "$here/$SERVER/server" ] || die "no server '$SERVER'"
-IP6=${IP6:-} NODES=${NODES:-}
+IP6=${IP6:-} NODES=$(echo ${NODES:-} | tr ',' ' ')
+new_parts
 rooms=${ROOMS:-$(saved compose.env ROOMS || echo muc)}
-more=$(saved compose.env MORE_DOMAINS || :)
+more=$(others)
 rooms_domains=$(saved compose.env ROOMS_DOMAINS || :)
 for c in $(components); do [ ! -f "$here/components/$c/dns.sh" ] || . "$here/components/$c/dns.sh"; done
 
@@ -36,14 +40,15 @@ for c in $(components); do [ ! -f "$here/components/$c/dns.sh" ] || . "$here/com
 # is 1 (make check goes by the deployment).
 parts() {
     push_setting
+    uploads_setting
     for c in $(components); do
         sw=$(cget "$c" switch)
         eval "v=\${$sw:-}"
         if cget "$c" rooms_as >/dev/null; then rooms_alone "$c" "$v"; [ "$rooms" = "$c" ] && v=1 || v=0; fi
         case $v in
             1) ;;
-            '') if [ "$1" != 1 ] && [ "$(cget "$c" zone || :)" = given ]; then v=; elif was_on "$c"; then v=1; fi ;;
-            *) v= ;;
+            '') if [ "$1" != 1 ] && [ "$(cget "$c" zone || :)" = given ]; then v=; elif was_on "$c"; then v=$(way_kept "$c"); fi ;;
+            *) has_word "$v" $(ways "$c") || v= ;;
         esac
         eval "$sw=\$v"
     done
@@ -58,8 +63,12 @@ zone() {
     echo "; make dns DOMAIN=$DOMAIN IP=$IP${IP6:+ IP6=$IP6}"
     echo "\$ORIGIN $DOMAIN."
     echo '$TTL 3600'
-    # (a domain without a rooms' service, ROOMS_DOMAINS, has no conference name)
-    for h in @ $([ -n "${noconf:-}" ] || echo conference); do
+    # (a domain without a rooms' service, ROOMS_DOMAINS, has none at the rooms' address)
+    at=
+    [ -n "${noconf:-}" ] || for h in $(rooms_main "$DOMAIN") $(rooms_further "$DOMAIN"); do
+        case $h in *".$DOMAIN") at="$at ${h%".$DOMAIN"}" ;; *) at="$at $h."; echo "; $h is in another zone: its records go there" ;; esac
+    done
+    for h in @ $at; do
         for addr in ${NODES:-$IP}; do printf '%-30s IN A     %s\n' $h "$addr"; done
         [ -z "$IP6" ] || printf '%-30s IN AAAA  %s\n' $h "$IP6"
     done
@@ -75,7 +84,7 @@ zone() {
     for t in $targets; do
         printf "%-30s IN SRV   0 5 %s $t\n" \
             _xmpp-client._tcp 5222 _xmpps-client._tcp 5223 \
-            _xmpp-server._tcp 5269 $([ -n "${noconf:-}" ] || echo _xmpp-server._tcp.conference 5269) \
+            _xmpp-server._tcp 5269 $(for l in $at; do echo "_xmpp-server._tcp.$l 5269"; done) \
             _stun._udp 3478 _stun._tcp 3478 _turn._udp 3478 _turn._tcp 3478
     done
     echo "; push.$DOMAIN needs no record: only this server's accounts push there"
@@ -83,7 +92,7 @@ zone() {
         is_on "$c" || continue
         getall "$here/components/$c/component" name | while read -r label kind note; do
             echo "; $label.$DOMAIN: $note"
-            [ "$kind" != federated ] || echo "; its A record is for the certificate's HTTP-01 with CERTS=acme"
+            [ "$kind" != federated ] || echo "; its A record is for the certificate's HTTP-01 with TLS_CERTS=acme"
             a "$label"
             [ "$kind" != federated ] || printf '%-30s IN SRV   0 5 5269 %s.\n' "_xmpp-server._tcp.$label" "$DOMAIN"
         done
@@ -100,7 +109,7 @@ zone() {
 }
 
 # zone_more DOMAIN: the zone of another domain of the deployment
-# (MORE_DOMAINS): the host and its rooms, the SRV records; the uploads, push
+# (DOMAINS): the host and its rooms, the SRV records; the uploads, push
 # and the parts are the first domain's, in the first domain's zone
 zone_more() {
     (first=$DOMAIN
@@ -125,7 +134,7 @@ zone)
     done ;;
 certnames)  # the certificate's names: the deployment's, or with `all` every name a part could add
     if [ "${2:-}" = all ]; then
-        for c in $(components); do eval "$(cget "$c" switch)=1"; done
+        for c in $(components); do w=$(ways "$c"); eval "$(cget "$c" switch)=\${w%% *}"; done
     else parts 1; fi
     cert_names ;;
 check)

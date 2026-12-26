@@ -1,0 +1,18 @@
+# The ejabberd end_sessions_tests starts: a listener on the loopback
+# without TLS for the test's own client.
+hosts:
+  - example.com
+loglevel: critical
+default_db: mnesia
+auth_method: mnesia
+listen:
+  -
+    port: 15222
+    ip: "127.0.0.1"
+    module: ejabberd_c2s
+modules:
+  mod_mam:
+    default: always
+  mod_offline: {}
+  mod_stream_mgmt:
+    resend_on_timeout: if_offline

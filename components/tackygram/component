@@ -1,7 +1,8 @@
 # The Telegram gateway, tackygram (https://dev.another.im/another-im/tackygram):
 # telegram.<domain>. docs/components.md describes the keys.
 title=the Telegram gateway
-switch=TACKYGRAM
+switch=WITH_TACKYGRAM
+yesno=TELEGRAM_TEST_DC
 order=10
 between=xmpp telegram
 # of the server: a component port; with privileged access (XEP-0356) it
@@ -10,7 +11,7 @@ needs=component
 uses=privilege
 image=TACKYGRAM_IMAGE
 # its release line, a tag that follows the line's patches
-image_default=tackygram:0.7.0-rc2
+image_default=tackygram:0.7-rc3
 # the server's hosts map for its listener: macro, the secret's first letter, the name
 secret=TELEGRAM_COMPONENT t telegram
 component_port=5350
@@ -20,5 +21,5 @@ compose_ejabberd_acme=compose.tackygram-acme.yaml
 compose_prosody=compose.prosody-tackygram.yaml
 compose_openfire=compose.openfire-tackygram.yaml
 # its ports are settings (env.sh here checks them against the others')
-port=TACKYGRAM_CALL_PORTS/udp the gateway's calls
-port=TACKYGRAM_HTTPS_PORT/tcp the gateway's media links
+port=TELEGRAM_CALL_PORTS/udp the gateway's calls
+port=TELEGRAM_HTTPS_PORT/tcp the gateway's media links

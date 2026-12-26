@@ -61,7 +61,7 @@ cert() {    # cert NAME SAN...: RIG/NAME.crt and .key under the rig's CA
 }
 
 make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP SERVER=$SERVER IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" \
-    $([ $SERVER != ejabberd ] || echo POW_DIFFICULTY=1) ${MUX_IMAGE:+ROOMS=mux MUX_IMAGE="$MUX_IMAGE"} REGISTRATION_TIMEOUT=infinity >/dev/null
+    $([ $SERVER != ejabberd ] || echo REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1) ${MUX_IMAGE:+ROOMS=mux MUX_IMAGE="$MUX_IMAGE"} REGISTRATION_INTERVAL=infinity >/dev/null
 mkdir -p "$RIG/friend" "$state/certs"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj "/CN=message bounds rig CA" \
     -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign \
@@ -93,12 +93,12 @@ EOF
 volumes=()
 case $SERVER in
     ejabberd)
-        sed '/^  normal:$/,/burst_size/{s/rate: 3000$/rate: 3000000/}' ejabberd/ejabberd.yml > "$RIG/server.yml"
+        sed '/^  normal:$/,/burst_size/{s/rate: [0-9]*$/rate: 3000000/}' ejabberd/ejabberd.yml > "$RIG/server.yml"
         ! cmp -s ejabberd/ejabberd.yml "$RIG/server.yml"
         volumes=("$RIG/ca.pem:/opt/ejabberd/conf/cacert.pem:ro,z" "$RIG/ca.pem:/etc/ssl/certs/ca-certificates.crt:ro,z"
                  "$RIG/server.yml:/opt/ejabberd/conf/ejabberd.yml:ro,z") ;;
     prosody)
-        sed 's|c2s = { rate = "10kb/s" }|c2s = { rate = "10mb/s" }|' prosody/prosody.cfg.lua > "$RIG/server.cfg.lua"
+        sed 's|c2s = { rate = "[0-9]*kb/s" }|c2s = { rate = "10mb/s" }|' prosody/prosody.cfg.lua > "$RIG/server.cfg.lua"
         ! cmp -s prosody/prosody.cfg.lua "$RIG/server.cfg.lua"
         volumes=("$RIG/ca.pem:/etc/ssl/certs/$(openssl x509 -hash -noout -in "$RIG/ca.pem").0:ro,z"
                  "$RIG/server.cfg.lua:/etc/prosody/prosody.cfg.lua:ro,z") ;;

@@ -10,7 +10,8 @@ the two and never both, made **before the first `make up`**:
 
 With either, an ordinary client joins rooms, talks in them and makes new ones.
 
-**MUX 0.4.0-rc2 is a pre-release.**
+**MUX 0.4-rc3 is a pre-release.** Its rooms were tried with our own client and by our tests' protocol,
+not yet with the real Dino, Conversations, Gajim or Monal.
 
 In an encrypted private room Psi 2.1 reads what Conversations and Dino write,
 but cannot write there itself: in rooms it encrypts only by OMEMO's newer form,
@@ -58,13 +59,13 @@ there it says "cannot read /run/tls/cert.pem" and tries again.
 The rooms are in the volume `mux`. **Back it up.** It is SQLite and not encrypted.
 
 **Who may make rooms:** this server's own accounts, in any client, by joining an
-address nobody uses (`ROOMS_BY_JOIN=0` leaves it to our apps). Guests and people of
+address nobody uses (`ROOMS_BY_JOIN=no` leaves it to our apps). Guests and people of
 other servers cannot. One person makes at most 10 rooms; one they delete counts for
 30 days more. At most 5 may be begun and not yet set up.
 
 An older MUX is kept by a deployment until you give the newer name: back up the
 volume `mux`, then
-`make env ... MUX_IMAGE=dev.another.im/another-im/mux:0.4.0-rc2` and `make up`.
+`make env ... MUX_IMAGE=dev.another.im/another-im/mux:0.4-rc3` and `make up`.
 
 ## A deployment that runs already
 
@@ -72,7 +73,7 @@ volume `mux`, then
 history. Going over means that the rooms there are lost to everybody.
 `make env` therefore refuses another `ROOMS` once the deployment has started.
 
-- To take MUX all the same: `ROOMS=mux CONVERTED=1`. Every room people have now is
+- To take MUX all the same: `ROOMS=mux CONVERTED=yes`. Every room people have now is
   gone from their apps' reach, and so is its history. Tell them before. `ROOMS_BY_JOIN`
   is 0 then: otherwise the first person whose app still has an old room bookmarked would
   own a new, empty room by its name. Set it to 1 when that no longer matters.
@@ -93,7 +94,7 @@ the room's settings (`captcha_protected`). It is off in a new room.
   password: that is asked for instead.
 - Who was in the room within the last hour comes back without it. After a kick
   they are asked again, and after a restart of the server.
-- It is as hard as the registration's (`POW_DIFFICULTY`). Past 6 digits our apps
+- It is as hard as the registration's (`CAPTCHA_DIFFICULTY`). Past 6 digits our apps
   do not solve it by themselves.
 - It guards the way in, not the history: a room that is not for members only
   gives its archive to anybody who asks for it. On Prosody only who is in the
@@ -109,9 +110,7 @@ the room's settings (`captcha_protected`). It is off in a new room.
 |---|---|
 | a member who joined MUX its own way, as our apps do | always, signed in or not |
 | who joined MUX with an ordinary client | while their session lives or is held, not after signing out |
-| the server's own rooms on ejabberd | our apps always, unless the room's owner forbids subscriptions; others while their session lives or is held |
-| the server's own rooms on Prosody | while the session lives or is held, or another device of theirs is in the room ([servers.md](servers.md)) |
-| the server's own rooms on Openfire | the same, and after it for rooms bookmarked to be entered by itself |
+| the server's own rooms | our apps always, for they [follow](#following-a-room) the room; others while their session lives or is held |
 
 On ejabberd and Prosody, a member who joined MUX its own way and asked for
 mentions only is rung when a message names them, also after signing out.
@@ -122,9 +121,42 @@ while a desktop stands in it; typing or reading there holds it for two minutes, 
 what was read does not ring. The phone's app must know the room: a topic set to
 every message that is in no bookmark stays silent while a desktop stands in it.
 
+## Following a room
+
+An account can follow a room (ejabberd's
+[MUC/Sub](https://docs.ejabberd.im/developer/xmpp-clients-bots/extensions/muc-sub/)):
+the server sends it the room's messages while none of its devices is in the room,
+also when all are signed out. Our apps follow by themselves every room they enter;
+"Room notifications while the app is closed" in their settings turns that off.
+
+- **It takes space.** Each such message is kept in the person's own archive too and
+  counts in their limit of messages, if there is one (`QUOTA_MESSAGES`). Past it the
+  oldest messages go first, whatever chat they are from: a loud room can push out older private chats. The
+  room's own archive loses nothing. More for one account:
+  [accounts.md](accounts.md#the-quotas).
+- Who may not enter may not follow. A ban, the end of a membership in a
+  members-only room and, for who is no member, a new password end it. On Prosody
+  and Openfire so does a moderator's kick; on ejabberd the app ends it itself.
+- People of other servers can follow too. On Prosody and Openfire a room has at most
+  1000 followers who are not members, 100 of them from one other server; an account
+  whose server has refused everything for a week follows no more.
+- No two people follow a room under one nickname, nor under that of somebody else who is in
+  it. The second is refused, and the room does not ring them until they take another.
+- Who has read or received what is not sent to followers on Prosody and Openfire.
+- In a large room a line reaches the last followers some seconds later: the server does
+  other things between. On Prosody lines are passed over once 32 MB of them wait for one
+  room, some 3000 lines to 200 followers, on Openfire once 5000 lines or 16 MB wait for one of
+  its four threads. The log says how many; the room's archive has them.
+- Measured on Prosody, on a SATA SSD that other work used too: 200 followers signed out and
+  a line a second for five minutes; every line reached every archive, the last within 11 s.
+- On Prosody these copies do not wait for the disk. After a power cut those of the last
+  second can be missing, and after a crash of Prosody those it had still to send; the
+  room's archive has them. All other messages wait for the disk as before.
+- On ejabberd a room's owner can forbid it (`allow_subscription`).
+
 ## Options of MUX
 
-`make env` knows `MUX_WEB`, the web app whose page takes guests
+`make env` knows `GUESTS_WEB`, the web app whose page takes guests with `GUESTS_ENABLED=yes`
 (`https://web.<domain>/`; empty for none). The web client of this release does
 not take them yet ([web.md](web.md)). Other options, such as
 administrators or who may create rooms (by default this server's users), are
@@ -156,7 +188,7 @@ too MUX is one instance ([cluster.md](cluster.md)).
 
 ```sh
 podman run -d --name mux --network host --restart unless-stopped \
-    --env-file /etc/mux/env -v mux:/var/lib/mux dev.another.im/another-im/mux:0.4.0-rc2 \
+    --env-file /etc/mux/env -v mux:/var/lib/mux dev.another.im/another-im/mux:0.4-rc3 \
     -data /var/lib/mux -public-ip <the host's address> -turn off -voice-turn-udp 3479
 ```
 

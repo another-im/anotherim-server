@@ -6,6 +6,9 @@
 %%% state map shaped like ejabberd_c2s's; what the module sends it
 %%% (cam_revoke, routed stanzas, casts) it handles as ejabberd_c2s would,
 %%% this module standing in for ejabberd_c2s as the state's `mod`.
+%%%
+%%% Copyright (c) 2026 Another Foundation MTÜ
+%%% SPDX-License-Identifier: MPL-2.0
 -module(mod_client_access_tests).
 
 -include_lib("eunit/include/eunit.hrl").
@@ -34,6 +37,12 @@ ejabberd_test_() ->
 			       {"revoke ends a live client and its push", fun revoke_live/0},
 			       {"revoke answers before it ends the asking session", fun revoke_self/0},
 			       {"revoke of strays, and the refusals", fun revoke_other/0},
+			       {"a password changed by a session ends the others, not it", fun password_own/0},
+			       {"changed by somebody else it ends all", fun password_admin/0},
+			       {"who was signing in with the old one then is out too, with the new one not", fun password_late/0},
+			       {"a push registration made as its device is ended goes too", fun push_as_it_ends/0},
+			       {"a change that fails, a new account, another hash: nobody", fun password_no_change/0},
+			       {"the sessions end though the registrations cannot be read", fun password_store_away/0},
 			       {"only the owner", fun owner_only/0},
 			       {"what is remembered, and for how long", fun remembered/0},
 			       {"keep_for 0: nothing remembered, no FAST, no push", fun forget_host/0},
@@ -71,10 +80,11 @@ session_init(Parent, Full, Opts) ->
 									    device = maps:get(device, Opts, undefined)}},
 		  ?M:c2s_handle_recv(St0, el, Auth)
 	  end,
-    St2 = ?M:c2s_auth_result(St1#{sasl_mech => maps:get(mech, Opts, <<"SCRAM-SHA-256">>),
+    St2 = ?M:c2s_auth_result((maps:merge(St1, maps:from_list([{cam_stream, T} || #{stream := T} <- [Opts]])))#{sasl_mech => maps:get(mech, Opts, <<"SCRAM-SHA-256">>),
 				  sasl2_ua_id => UA}, true, maps:get(user, St0)),
     St3 = open(St2),
-    St4 = ?M:c2s_session_opened(maps:without([sasl_mech, sasl2_ua_id], St3)),
+    St4 = ?M:c2s_session_opened(maps:merge(maps:without([sasl_mech, sasl2_ua_id], St3),
+					   maps:from_list([{cam_stream, T} || #{bound := T} <- [Opts]]))),
     Parent ! {ready, self()},
     loop(Parent, St4).
 
@@ -94,7 +104,7 @@ loop(Parent, St) ->
 	    loop(Parent, St2);
 	{route, Pkt} ->
 	    loop(Parent, St#{routed => maps:get(routed, St) ++ [Pkt]});
-	{cam_revoke, _} = Msg ->
+	Msg when element(1, Msg) == cam_revoke; Msg == cam_password_changed ->
 	    {stop, St1} = ?M:c2s_handle_info(St, Msg),
 	    Parent ! {revoked, self(), St1},
 	    finish(St1);
@@ -414,6 +424,121 @@ revoke_live() ->
     ?assertMatch([#{device := <<"Laptop">>, push := [<<"push.example.com">>]}], list(<<"ann@example.com/laptop">>)),
     ?assertEqual([], by_id(Id, list(<<"ann@example.com/laptop">>))),
     stop(Laptop).
+
+password_own() ->
+    account(<<"ann">>, ?HOST),
+    [Laptop, Phone, Tablet] =
+	[session(<<"ann@example.com/", R/binary>>, #{ua => <<"ua-", R/binary>>, device => R}) || R <- [<<"laptop">>, <<"phone">>, <<"tablet">>]],
+    Old = session(<<"ann@example.com/old">>),
+    [enable_push(P, <<"ann@example.com/", R/binary>>, <<"node-", R/binary>>)
+     || {P, R} <- [{Laptop, <<"laptop">>}, {Phone, <<"phone">>}, {Tablet, <<"tablet">>}, {Old, <<"old">>}]],
+    [set_token(<<"ann">>, ?HOST, UA, 3600) || UA <- [<<"ua-laptop">>, <<"ua-phone">>, <<"ua-gone">>]],
+    hibernate(Phone),
+    ok = call(Laptop, fun(St) -> {ejabberd_auth:set_password(<<"ann">>, ?HOST, <<"new">>), St} end),
+    Ended = fun(P) -> receive {revoked, P, S} -> S after 5000 -> error(not_ended) end end,
+    ?assertMatch(#{mgmt_state := timeout, stop_reason := {stream, {out, #stream_error{reason = 'reset'}}}}, Ended(Phone)),
+    [?assertMatch(#{mgmt_state := active, sent := #stream_error{reason = 'reset'}}, Ended(P)) || P <- [Tablet, Old]],
+    [wait_down(P) || P <- [Phone, Tablet, Old]],
+    ?assertNot(is_map_key(sent, state(Laptop))),
+    {ok, Pushes} = mod_push_mnesia:lookup_sessions(<<"ann">>, ?HOST),
+    ?assertEqual([<<"node-laptop">>], [N || {_, _, N, _} <- Pushes]),
+    ?assertMatch([#{device := <<"laptop">>, connected := <<"true">>, auth := [<<"password">>],
+		    push := [<<"push.example.com">>]}], list(<<"ann@example.com/laptop">>)),
+    stop(Laptop).
+
+password_admin() ->
+    account(<<"ann">>, ?HOST),
+    account(<<"bob">>, ?HOST),
+    Laptop = session(<<"ann@example.com/laptop">>, #{ua => <<"ua-laptop">>, device => <<"Laptop">>}),
+    Bob = session(<<"bob@example.com/x">>, #{ua => <<"ua-bob">>, device => <<"Bob">>}),
+    enable_push(Laptop, <<"ann@example.com/laptop">>, <<"node-laptop">>),
+    %% bob's session is no session of ann's
+    ok = call(Bob, fun(St) -> {ejabberd_auth:set_password(<<"ann">>, ?HOST, <<"new">>), St} end),
+    receive {revoked, Laptop, _} -> ok after 5000 -> error(not_ended) end,
+    wait_down(Laptop),
+    ?assertEqual([], list(<<"ann@example.com/x">>)),
+    ?assertMatch([#{device := <<"Bob">>}], list(<<"bob@example.com/x">>)),
+    stop(Bob),
+    reset(<<"bob">>, ?HOST).
+
+password_late() ->
+    account(<<"ann">>, ?HOST),
+    Began = fun() -> maps:get(cam_stream, ?M:c2s_stream_started(#{}, #stream_start{})) end,
+    ?assertEqual(#{stream_authenticated => true}, ?M:c2s_stream_started(#{stream_authenticated => true}, #stream_start{})),
+    Before = Began(),
+    St = #{mod => ?MODULE, user => <<"ann">>, lserver => ?HOST, mgmt_state => active, sasl_mech => <<"SCRAM-SHA-256">>, sasl2_ua_id => <<"ua-late">>},
+    Laptop = session(<<"ann@example.com/laptop">>, #{ua => <<"ua-laptop">>, device => <<"Laptop">>, stream => Before}),
+    ?assertNot(is_map_key(sent, ?M:c2s_auth_result(St#{cam_stream => Before}, true, <<"ann">>))),
+    timer:sleep(5),
+    ok = call(Laptop, fun(L) -> {ejabberd_auth:set_password(<<"ann">>, ?HOST, <<"new">>), L} end),
+    timer:sleep(5),
+    After = Began(),
+    %% signs in on a stream from before: sent away, on a later one not
+    ?assertMatch(#{sent := #stream_error{reason = 'reset'}}, ?M:c2s_auth_result(St#{cam_stream => Before}, true, <<"ann">>)),
+    ?assertNot(is_map_key(sent, ?M:c2s_auth_result(St#{cam_stream => After}, true, <<"ann">>))),
+    ?assertNot(is_map_key(sent, ?M:c2s_auth_result(St#{cam_stream => Before}, true, <<"bob">>))),
+    %% had signed in, is given a token only now
+    Inline = fun(T) -> set_token(<<"ann">>, ?HOST, <<"ua-late">>, 3600),
+		       Acc = {St#{cam_stream => T}, [], []},
+		       ?assertEqual(Acc, ?M:c2s_handle_sasl2_inline(Acc)),
+		       has_token(<<"ann">>, ?HOST, <<"ua-late">>)
+	     end,
+    ?assertNot(Inline(Before)),
+    ?assert(Inline(After)),
+    ?assertEqual({#{}, [], []}, ?M:c2s_handle_sasl2_inline({#{}, [], []})),
+    %% had signed in, binds only now, however late
+    Late = session(<<"ann@example.com/late">>, #{ua => <<"ua-late">>, device => <<"Late">>, bound => Before}),
+    receive {revoked, Late, _} -> ok after 5000 -> error(not_ended) end,
+    New = session(<<"ann@example.com/new">>, #{ua => <<"ua-new">>, device => <<"New">>, stream => After}),
+    %% the session that made the change stays, with its next stream too
+    hibernate(Laptop),
+    Laptop1 = resume(Laptop, <<"ann@example.com/laptop">>),
+    receive {revoked, _, _} -> error(another_ended) after 300 -> ok end,
+    [stop(P) || P <- [Laptop1, New]].
+
+%% a registration made as the end is on its way
+push_as_it_ends() ->
+    account(<<"ann">>, ?HOST),
+    Old = session(<<"ann@example.com/old">>),
+    enable_push(Old, <<"ann@example.com/old">>, <<"node-one">>),
+    call(Old, fun(St) ->
+		      ejabberd_cluster:send(self(), cam_password_changed),
+		      IQ = #iq{type = set, id = <<"push">>, from = j(<<"ann@example.com/old">>), to = j(<<"ann@example.com">>),
+			       sub_els = [#push_enable{jid = j(<<"push.example.com">>), node = <<"node-two">>}]},
+		      {mod_push:process_iq(IQ), St}
+	      end),
+    receive {revoked, Old, _} -> ok after 5000 -> error(not_ended) end,
+    wait_down(Old),
+    ?assertEqual({ok, []}, mod_push_mnesia:lookup_sessions(<<"ann">>, ?HOST)).
+
+password_no_change() ->
+    account(<<"ann">>, ?HOST),
+    Laptop = session(<<"ann@example.com/laptop">>, #{ua => <<"ua-laptop">>, device => <<"Laptop">>}),
+    ?assertMatch({error, _}, ejabberd_auth:set_password(<<"ann">>, ?HOST, <<>>)),
+    ?assertMatch({error, _}, ejabberd_auth:try_register(<<"ann">>, ?HOST, <<"other">>)),
+    _ = ejabberd_auth:set_password_instance(<<"ann">>, ?HOST, <<"secret">>),
+    receive {revoked, Laptop, _} -> error(ended) after 300 -> ok end,
+    ?assertMatch([#{device := <<"Laptop">>}], list(<<"ann@example.com/laptop">>)),
+    stop(Laptop).
+
+password_store_away() ->
+    account(<<"ann">>, <<"sql.example">>),
+    Laptop = session(<<"ann@sql.example/laptop">>, #{ua => <<"ua-laptop">>, device => <<"Laptop">>}),
+    Rename = fun(A, B) -> {updated, _} = ejabberd_sql:sql_query(<<"sql.example">>, [<<"alter table ", A/binary, " rename to ", B/binary>>]) end,
+    Rename(<<"client_access">>, <<"away">>),
+    try
+	ok = ejabberd_auth:set_password(<<"ann">>, <<"sql.example">>, <<"new">>),
+	receive {revoked, Laptop, _} -> ok after 5000 -> error(not_ended) end
+    after
+	Rename(<<"away">>, <<"client_access">>)
+    end,
+    wait_down(Laptop).
+
+%% USER anew, with a password
+account(User, Host) ->
+    ejabberd_auth:remove_user(User, Host),
+    ok = ejabberd_auth:try_register(User, Host, <<"secret">>),
+    Host /= ?HOST orelse reset(User, Host).
 
 revoke_self() ->
     reset(<<"ann">>, ?HOST),

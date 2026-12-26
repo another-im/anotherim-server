@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.push;
 
@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 
 /**
  * What a message to an account is, read once from the stanza: all that is
@@ -359,13 +360,26 @@ record Event(Kind kind, String from, String chat, String bare, String nick, bool
         }
     }
 
+    private static final Pattern CONTROL = Pattern.compile("[\\x00-\\x1F\\x7F-\\x9F\\u2028\\u2029]");
+    private static final Pattern UNSEEN =
+        Pattern.compile("[\\u061C\\u200B\\u200E\\u200F\\u202A-\\u202E\\u2060-\\u206F\\uFEFF]");
+
     static String shortId(String id) {
         return id == null || id.length() > ID_MAX || id.getBytes(StandardCharsets.UTF_8).length > ID_MAX ? null : id;
     }
 
-    /** The first characters of a name; null for an empty one. */
+    /** One line: control characters are spaces, marks of direction and characters of no width left out. */
+    static String shown(String name) {
+        return UNSEEN.matcher(CONTROL.matcher(name).replaceAll(" ")).replaceAll("").strip();
+    }
+
+    /** The first characters of a name, as it is shown; null when nothing is left. */
     static String capped(String name, int max) {
-        if (name == null || name.isEmpty()) {
+        if (name == null) {
+            return null;
+        }
+        name = shown(name);
+        if (name.isEmpty()) {
             return null;
         }
         return name.codePointCount(0, name.length()) <= max ? name : name.substring(0, name.offsetByCodePoints(0, max));

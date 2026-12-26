@@ -2,6 +2,9 @@
 %%% (mod_message_bounds_tests.yml): a message just under and just over each
 %%% bound at the three ways in, what the size does not hold for, and the
 %%% answer. Live, between two servers: tests/message-bounds.sh.
+%%%
+%%% Copyright (c) 2026 Another Foundation MTÜ
+%%% SPDX-License-Identifier: MPL-2.0
 -module(mod_message_bounds_tests).
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("xmpp/include/xmpp.hrl").

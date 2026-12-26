@@ -26,4 +26,4 @@ have the same rule. A room's subject changes are not kept, as before.
 - `04`: what was archived is remembered by a hash of each message, a day long and 5 MiB in all
   (`cache.MonitoringRecentlyArchivedMessages.maxLifetime`, `.size`), on the node that archived it, and not over a restart.
 - `03` leaves the queries on Openfire's own room log (`conversation.database.use-openfire-tables`, off by default) alone.
-- Tested by the plugin's unit tests alone; not yet in a server.
+- Tested by the plugin's unit tests; `08` also in a server (tests/follow.sh).

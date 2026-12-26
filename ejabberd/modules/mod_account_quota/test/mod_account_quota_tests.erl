@@ -1,6 +1,9 @@
 %%% mod_account_quota with mod_pubsub on Mnesia and no mod_mam
 %%% (mod_account_quota_tests.hrl has the tests; mod_account_quota_sql_tests
 %%% runs them with PEP and the archive on SQL).
+%%%
+%%% Copyright (c) 2026 Another Foundation MTÜ
+%%% SPDX-License-Identifier: MPL-2.0
 -module(mod_account_quota_tests).
 
 -include("mod_account_quota_tests.hrl").

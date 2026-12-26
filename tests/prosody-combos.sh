@@ -12,7 +12,7 @@
 #          of it and loads it; `both` is that combination)
 #   OURS   all           our modules as the image has them
 #          none          none of them: apush, tombstones_stored, token_session,
-#                        account_quota, proxy65_flush (guests comes with ROOMS=mux alone)
+#                        account_quota, proxy65_flush (guests comes with GUESTS_ENABLED=1 alone)
 #          NAME          that one alone, of the five
 #
 # The image's own configuration is what runs (and this tree's mod_apush.lua
@@ -80,7 +80,7 @@ off=""
 case $PUSH in cloud_notify) off="apush" ;; none) off="apush cloud_notify" ;; esac
 case $OURS in all) ;; none) off="$off $all_ours" ;; *) for m in $all_ours; do [ $m = $OURS ] || off="$off $m"; done ;; esac
 [ "$PUSH" != both ] || case " $off " in *" apush "*) echo "PUSH=both needs apush among OURS" >&2; exit 2 ;; esac
-mk env SERVER=prosody IP=$IP REGISTRATION_TIMEOUT=infinity IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" >/dev/null 2>&1
+mk env SERVER=prosody IP=$IP REGISTRATION_INTERVAL=infinity IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" >/dev/null 2>&1
 mk certs-selfsigned >/dev/null
 cfg=$state/combo.cfg.lua
 cp prosody/prosody.cfg.lua "$cfg"

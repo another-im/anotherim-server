@@ -1,0 +1,194 @@
+Subject: who registers with an administrator's invitation does not wait for `registration_timeout`
+Why: two people invited to one household or one office, and behind one address, registered ten minutes apart
+Upstream: not offered
+Applies-to: ejabberd 26.12
+
+mod_register: An administrator's invitation does not wait for the timeout
+
+registration_timeout lets one account an address in ten minutes, whoever
+makes it. An invitation (XEP-0401, XEP-0445) is for one account and is used
+up by it: mod_invites_register calls mod_register:try_register inside the
+transaction that marks the token used. When an administrator made it, one
+who still is one (the ACL admin, which max_invites asks too), or the server
+itself (ejabberdctl generate_invite), that registration does not ask for the
+address's turn any more: try_register/7 is told so. Every other account's
+invitation waits as before: its guests may invite as well, and nothing else
+would slow such a chain down.
+
+Once the account is there the address's time begins anew, so that the next
+one waits. An exempt one that fails (the name is taken, the password too
+weak) leaves the address as it was: with remove_timeout/1 there it would
+have freed the address for others.
+
+The CAPTCHA, the access rules and max_invites stay as they are.
+
+diff --git a/src/mod_invites.erl b/src/mod_invites.erl
+index e8171d0..b1df462 100644
+--- a/src/mod_invites.erl
++++ b/src/mod_invites.erl
+@@ -48,7 +48,7 @@
+ 
+ %% helpers
+ -export([create_account_allowed/2, create_account_invite/4, get_invite/2, get_invite_by_invitee_t/2, get_invites_tree_t/2,
+-         get_max_invites/2, is_not_max_invites_exceeded/2, is_expired/1, is_reserved/3, is_token_valid/2,
++         get_max_invites/2, is_not_max_invites_exceeded/2, is_admin/1, is_expired/1, is_reserved/3, is_token_valid/2,
+          overuse_limit/0, roster_add/2, send_presence/3, set_invitee/3, set_invitee/5, token_uri/1,
+          transaction/2, xdata_field/3]).
+ 
+@@ -1069,12 +1069,17 @@ is_not_max_invites_exceeded_t(User, Host) ->
+             NumCreated < MaxInvites
+     end.
+ 
++%% Whether the inviter is an administrator now, or the server itself
++-spec is_admin({binary(), binary()}) -> boolean().
++is_admin({<<>>, _Server}) ->
++    true;
++is_admin({User, Server}) ->
++    acl:match_acl(Server, {acl, admin}, #{usr => {User, Server, <<>>}}).
++
+ get_max_invites(<<>>, _Server) ->
+     infinity;
+ get_max_invites(User, Server) ->
+-    case {mod_invites_opt:max_invites(Server),
+-          acl:match_acl(Server, {acl, admin}, #{usr => {User, Server, <<>>}})}
+-    of
++    case {mod_invites_opt:max_invites(Server), is_admin({User, Server})} of
+         {infinity, _} ->
+             infinity;
+         {_, true} ->
+diff --git a/src/mod_invites_register.erl b/src/mod_invites_register.erl
+index 4cf44e3..3e23331 100644
+--- a/src/mod_invites_register.erl
++++ b/src/mod_invites_register.erl
+@@ -248,9 +248,18 @@ try_register(Invite, User, Server, Password, Source, Lang) ->
+         {_, false} ->
+             {error, to_xmpp_error(not_allowed, Lang)};
+         {_, true} ->
++            %% an administrator's invitation, or the server's own, does not
++            %% wait for registration_timeout
++            Exempt = mod_invites:is_admin(Invite#invite_token.inviter),
+             RegF =
+                 fun() ->
+-                   mod_register:try_register(User, Server, Password, Source, mod_invites, Lang)
++                   mod_register:try_register(User,
++                                             Server,
++                                             Password,
++                                             Source,
++                                             mod_invites,
++                                             Lang,
++                                             Exempt)
+                 end,
+             NewInvite =
+                 #invite_token{invitee = Invitee, account_name = AccountName} =
+diff --git a/src/mod_register.erl b/src/mod_register.erl
+index e076672..ffb339e 100644
+--- a/src/mod_register.erl
++++ b/src/mod_register.erl
+@@ -33,7 +33,7 @@
+ 
+ -export([start/2, stop/1, reload/3, stream_feature_register/2,
+          c2s_unauthenticated_packet/2, try_register/4, try_register/5,
+-         try_register/6, try_set_password/3, process_iq/1, send_registration_notifications/3,
++         try_register/6, try_register/7, try_set_password/3, process_iq/1, send_registration_notifications/3,
+          mod_opt_type/1, mod_options/1, depends/2,
+          format_error/1, mod_doc/0, user_send_packet/1, set_password/2, c2s_handle_info/2]).
+ 
+@@ -394,13 +394,22 @@ try_set_password(User, Server, Password, #iq{lang = Lang, meta = M} = IQ) ->
+     end.
+ 
+ try_register(User, Server, Password, SourceRaw, Module) ->
++    try_register_from(User, Server, Password, SourceRaw, Module, false).
++
++try_register_from(User, Server, Password, SourceRaw, Module, Exempt) ->
+     Modules = mod_register_opt:allow_modules(Server),
+     case (Modules == all) orelse lists:member(Module, Modules) of
+-        true -> try_register(User, Server, Password, SourceRaw);
++        true -> try_register_exempt(User, Server, Password, SourceRaw, Exempt);
+         false -> {error, eaccess}
+     end.
+ 
+ try_register(User, Server, Password, SourceRaw) ->
++    try_register_exempt(User, Server, Password, SourceRaw, false).
++
++%% Who is Exempt does not wait for registration_timeout, but whoever comes
++%% next and is not does, from then on. An exempt one who fails changes
++%% nothing: a timeout that runs goes on.
++try_register_exempt(User, Server, Password, SourceRaw, Exempt) ->
+     case jid:is_nodename(User) of
+ 	false ->
+ 	    {error, invalid_jid};
+@@ -410,23 +419,25 @@ try_register(User, Server, Password, SourceRaw) ->
+ 		    {error, eaccess};
+ 		allow ->
+ 		    Source = may_remove_resource(SourceRaw),
+-		    case check_timeout(Source) of
++		    case Exempt orelse check_timeout(Source) of
+ 			true ->
+ 			    case is_strong_password(Server, Password) of
+ 				true ->
+ 				    case ejabberd_auth:try_register(
+ 					   User, Server, Password) of
++					ok when Exempt ->
++					    start_timeout(Source);
+ 					ok ->
+ 					    ok;
+ 					{error, _} = Err ->
+-					    remove_timeout(Source),
++					    Exempt orelse remove_timeout(Source),
+ 					    Err
+ 				    end;
+ 				false ->
+-				    remove_timeout(Source),
++				    Exempt orelse remove_timeout(Source),
+ 				    {error, weak_password};
+ 				error_preparing_password ->
+-				    remove_timeout(Source),
++				    Exempt orelse remove_timeout(Source),
+ 				    {error, invalid_password}
+ 			    end;
+ 			false ->
+@@ -436,7 +447,10 @@ try_register(User, Server, Password, SourceRaw) ->
+     end.
+ 
+ try_register(User, Server, Password, SourceRaw, Module, Lang) ->
+-    case try_register(User, Server, Password, SourceRaw, Module) of
++    try_register(User, Server, Password, SourceRaw, Module, Lang, false).
++
++try_register(User, Server, Password, SourceRaw, Module, Lang, Exempt) ->
++    case try_register_from(User, Server, Password, SourceRaw, Module, Exempt) of
+ 	ok ->
+ 	    JID = jid:make(User, Server),
+ 	    Source = may_remove_resource(SourceRaw),
+@@ -569,6 +583,32 @@ clean_treap(Treap, CleanPriority) ->
+ 	  end
+     end.
+ 
++start_timeout(undefined) -> ok;
++start_timeout(Source) ->
++    Timeout = ejabberd_option:registration_timeout(),
++    if is_integer(Timeout) ->
++	   Priority = -erlang:system_time(millisecond),
++	   F = fun () ->
++		       Treap = case mnesia:read(mod_register_ip, treap, write)
++				   of
++				 [] -> treap:empty();
++				 [{mod_register_ip, treap, T}] -> T
++			       end,
++		       Treap1 = clean_treap(treap:delete(Source, Treap), Priority + Timeout),
++		       Treap2 = treap:insert(Source, Priority, [], Treap1),
++		       mnesia:write({mod_register_ip, treap, Treap2})
++	       end,
++	   case mnesia:transaction(F) of
++	     {atomic, ok} -> ok;
++	     {aborted, Reason} ->
++		 ?ERROR_MSG("Mod_register: timeout start error: "
++			    "~p~n",
++			    [Reason]),
++		 ok
++	   end;
++       true -> ok
++    end.
++
+ remove_timeout(undefined) -> true;
+ remove_timeout(Source) ->
+     Timeout = ejabberd_option:registration_timeout(),

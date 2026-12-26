@@ -1,0 +1,8 @@
+# The ejabberd caps_cluster_tests starts: mod_caps with its cache.
+hosts:
+  - example.com
+loglevel: critical
+default_db: mnesia
+listen: []
+modules:
+  mod_caps: {}

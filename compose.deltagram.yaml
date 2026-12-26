@@ -1,37 +1,144 @@
-# The Delta Chat gateway, deltagram (https://dev.another.im/another-im/deltagram),
-# as the component delta.<domain> (DELTAGRAM=1 at make env): every user of
-# the domain is a Delta Chat (chatmail) address at their own JID. It runs in
-# ejabberd's network namespace, as apushd and tackygram do: the component
-# reaches its own component listener on 127.0.0.1:5351, and its engine, postimeesd, is the
-# domain's mail server on 2525, which the host's port 25 is published to on
-# ejabberd's service. ejabberd grants delta.<domain> the XEP-0356 privileges
-# it needs (mod_privilege in ejabberd/ejabberd.yml).
+# The mail side, deltagram 0.1 (https://dev.another.im/another-im/deltagram),
+# with WITH_DELTAGRAM=yes at make env (docs/deltagram.md): the gateway and the
+# domain's mail server.
 #
-# The two keys are state/<domain>/deltagram/key, the master key the queue
-# and the users' settings are sealed under in the volume `deltagram`, and
-# state/<domain>/deltagram/dkim.pem, the domain's DKIM key (selector
-# deltagram); make env (env.sh) makes both once with the gateway's image,
-# owned by the container's user. The users' OpenPGP keys are on their
-# devices, never here.
+# The mail server is open to the world, so it is not on the deployment's
+# network, where the database and the parts are. It has two others: `mail`,
+# its own, with the ports published and the way out, so that it sees the
+# clients' own addresses (its bounds on guessing and SPF go by them); and
+# `signin`, closed (no way out, so nobody's default route changes), which it
+# shares with the XMPP server alone, whose client port it asks about
+# passwords. There it reaches that server's other listeners too, the
+# component ports among them, each behind its secret; not what listens on the
+# server's loopback alone (its admin API), not the database, not a part.
+#
+# Either of the two may stop and start without the other. Between them there
+# are only unix sockets in the volume mail-run (/run/deltagram in both), which
+# no other container has:
+# milter.sock and lmtp.sock, which the gateway's engine listens on; inner.sock
+# and inner-short.sock, by which the gateway's mail goes out: they take mail
+# for anywhere without a sign-in; adapter.sock and its adapter.token, by which
+# the gateway asks about the mailboxes. The mail server is open to the world:
+# of the XMPP server it reaches what the deployment's network does, and
+# nothing that listens on that server's loopback alone (its admin API). The
+# ports are published on the mail server itself, so that it sees the clients'
+# own addresses: its bounds on guessing and SPF go by them.
+#
+# The gateway is two components of the XMPP server, delta.<domain> (with
+# privileges) and email.<domain> (granted nothing), each with its secret, on
+# the server's component listener, which it reaches over the deployment's
+# network by the server's service name.
+#
+# A mail program signs in with the account's own password: the helper asks
+# the XMPP server (XMPP_SERVER), checking its certificate for the domain. No password is kept on the mail side.
+#
+# What lasts: the volumes mailboxes (/srv/mail), mailqueue
+# (/var/spool/postfix) and deltagram (the gateway's sealed stores, and mails
+# in work: up to four times MAIL_SIZE); the master key and the DKIM key are in
+# state/<domain>/deltagram, apart.
+#
+# The certificate is the server's, for the domain: mailhost-tls copies it
+# as the other parts' copiers do (tls-sync.sh), as fullchain.pem and
+# privkey.pem; the mail server looks for a new one every hour. Until there is
+# one (TLS_CERTS=acme, the first minutes) it waits.
 services:
   ejabberd:
+    networks: [default, signin]
+  mailhost:
+    image: ${MAILHOST_IMAGE:?}
+    depends_on: [ejabberd, mailhost-tls]
+    networks: [mail, signin]
     ports:
-      - "25:2525"                     # mail, in: the gateway's SMTP server
+      # (IPv4 alone: an engine whose networks have no IPv6 would hand every
+      # IPv6 client on from one address, its own)
+      - "0.0.0.0:25:25"     # mail, in
+      - "0.0.0.0:465:465"   # mail programs send, TLS
+      - "0.0.0.0:993:993"   # IMAP, TLS
+      - "0.0.0.0:995:995"   # POP3, TLS
+    # what Postfix and Dovecot need to become the users they run as, no more
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, NET_BIND_SERVICE, SETGID, SETUID, SYS_CHROOT]
+    entrypoint: ["/bin/bash", "-c", "trap 'exit 0' TERM; until [ -s /etc/mailhost/tls/fullchain.pem ]; do sleep 1; done; exec /usr/local/bin/entrypoint"]
+    env_file:
+      # MAIL_DOMAIN, MAIL_HOSTNAME, MAIL_ADMIN, XMPP_SERVER, XMPP_TLS_NAME;
+      # MAIL_QUOTA, MAIL_SIZE, MAIL_OUT_TLS, MAIL_BLOCKLISTS and WEBMAIL_ADDRESS when given,
+      # and any other line added there by hand (make env keeps it)
+      - state/${DOMAIN:?}/mailhost/env
+    volumes:
+      - mailboxes:/srv/mail
+      - mailqueue:/var/spool/postfix
+      - mail-run:/run/deltagram
+      - mailhost-tls:/etc/mailhost/tls:ro
+      # the smarthost's password, when there is one
+      - ./state/${DOMAIN:?}/mailhost/secret:/etc/mailhost/secret:ro,Z
+      # the mailboxes with a size of their own (quota.sh)
+      - ./state/${DOMAIN:?}/mailhost/quota:/etc/mailhost/quota:ro,Z
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/health"]
+      interval: 60s
+      timeout: 20s
+      start_period: 60s
+      retries: 3
+    mem_limit: 1g
+    restart: unless-stopped
   deltagram:
     image: ${DELTAGRAM_IMAGE:?}
-    network_mode: service:ejabberd
-    depends_on: [ejabberd]
-    command: ["-data", "/var/lib/deltagram", "-port", "5351"]
+    depends_on: [ejabberd, mailhost]
+    command: ["-data", "/var/lib/deltagram", "-host", "ejabberd", "-port", "5351", "-engine-args", "-hostname ${MAIL_NAME:?}"]
     env_file:
-      # DELTAGRAM_DOMAIN, MAIL_DOMAIN, COMPONENT_SECRET (its own), LEGACY_MX, SMARTHOST
+      # the two names and their secrets, the mail domain, the places where
+      # the engine meets the mail server, and any other line added there by
+      # hand (make env keeps it)
       - state/${DOMAIN:?}/deltagram/env
     environment:
       CREDENTIALS_DIRECTORY: /run/credentials
     volumes:
       - deltagram:/var/lib/deltagram
+      - mail-run:/run/deltagram
       - ./state/${DOMAIN:?}/deltagram/key:/run/credentials/gateway-key:ro,Z
       - ./state/${DOMAIN:?}/deltagram/dkim.pem:/run/credentials/dkim-key:ro,Z
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/deltagram-health"]
+      interval: 60s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
+    # (the engine holds itself to 256 MiB, DELTAGRAM_MEMORY)
+    mem_limit: 768m
+    restart: unless-stopped
+  # the server's certificate for the mail host (tls-sync.sh, as
+  # compose.tackygram.yaml's tackygram-tls), under the names it reads
+  mailhost-tls:
+    image: ${IMAGE:?}
+    network_mode: none
+    user: "0"
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH]
+    read_only: true
+    tmpfs: [/tmp]
+    environment:
+      DOMAIN: ${MAIL_NAME:?}
+      TLS_OWNER: "0:0"
+      TLS_CERT_NAME: fullchain.pem
+      TLS_KEY_NAME: privkey.pem
+    entrypoint: ["/bin/sh", "/tls-sync.sh"]
+    volumes:
+      - ./tls-sync.sh:/tls-sync.sh:ro,z
+      - ./state/${DOMAIN:?}/certs:/certs:ro,z
+      - mailhost-tls:/tls
     restart: unless-stopped
 
 volumes:
+  mailboxes:
+  mailqueue:
+  mail-run:
   deltagram:
+  mailhost-tls:
+
+networks:
+  mail:
+    # Podman before 6 lets bridges reach each other; Docker does not, and
+    # passes over an option it does not know
+    driver_opts: {isolate: strict}
+  signin:
+    internal: true

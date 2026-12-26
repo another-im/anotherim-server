@@ -1,0 +1,175 @@
+<?xml version="1.0"?>
+<!--
+  FreeSWITCH as the telephone gateway: one XMPP component (mod_jingle), one
+  trunk to the operator (mod_sofia), and between them two contexts. start.sh
+  puts the settings in for the @NAMES@ and writes the result where only
+  FreeSWITCH reads it: the component's secret and the trunk's password are
+  in it.
+
+  No text that came from outside stands in a dial string: from-xmpp dials a
+  number mod_jingle has checked (+ and digits), from-trunk dials nothing but
+  jingle/called, and mod_jingle looks up whose number that is.
+-->
+<document type="freeswitch/xml">
+  <section name="configuration">
+    <configuration name="modules.conf">
+      <modules>
+        <load module="mod_commands"/>
+        <load module="mod_dptools"/>
+        <load module="mod_dialplan_xml"/>
+        <load module="mod_opus"/>
+        <load module="mod_sofia"/>
+        <load module="mod_jingle"/>
+      </modules>
+    </configuration>
+
+    <configuration name="switch.conf">
+      <settings>
+        <param name="loglevel" value="@LOGLEVEL@"/>
+        <param name="max-sessions" value="200"/>
+        <param name="sessions-per-second" value="20"/>
+        <param name="rtp-start-port" value="@RTP_MIN@"/>
+        <param name="rtp-end-port" value="@RTP_MAX@"/>
+        <param name="core-db-name" value="/run/freeswitch/db/core.db"/>
+        <param name="dump-cores" value="no"/>
+      </settings>
+    </configuration>
+
+    <configuration name="jingle.conf">
+      <settings>
+        <param name="domain" value="@SIP_DOMAIN@"/>
+        <param name="users" value="@XMPP_DOMAIN@"/>
+        <param name="server" value="@XMPP_SERVER@"/>
+        <param name="port" value="@XMPP_PORT@"/>
+        <param name="password" value="@COMPONENT_SECRET@"/>
+        <param name="debug" value="@SIP_DEBUG@"/>
+        <param name="people" value="@PEOPLE@"/>
+        <param name="caller" value="@SIP_USER@"/>
+        <param name="rtp-ip" value="@OWN_IP@"/>
+        <param name="ext-rtp-ip" value="@SIP_IP@"/>
+        <param name="state" value="/run/freeswitch/connected"/>
+        <param name="trunk" value="@TRUNK_HOST@"/>
+        <param name="trunk-from" value="@SIP_FROM@"/>
+        <param name="trunk-state" value="/run/freeswitch/operator"/>
+        <param name="trunk-seconds" value="@LOOKUP@"/>
+        <param name="trunk-near" value="@NEAR@"/>
+      </settings>
+    </configuration>
+
+    <!-- who may send us an INVITE: the operator. Nobody, until mod_jingle knows
+         its addresses; it gives this file anew when they change -->
+    <configuration name="acl.conf">
+      <network-lists>
+        <list name="trunk" default="deny"/>
+      </network-lists>
+    </configuration>
+
+    <configuration name="opus.conf">
+      <settings>
+        <param name="use-vbr" value="1"/>
+        <param name="maxaveragebitrate" value="32000"/>
+        <param name="maxplaybackrate" value="48000"/>
+        <param name="keep-fec-enabled" value="1"/>
+      </settings>
+    </configuration>
+
+    <configuration name="sofia.conf">
+      <global_settings>
+        <param name="log-level" value="0"/>
+      </global_settings>
+      <profiles>
+        <profile name="trunk">
+          <gateways>
+            <gateway name="trunk">
+              <param name="username" value="@GW_USER@"/>
+              <param name="password" value="@GW_PASSWORD@"/>
+              <param name="proxy" value="@SIP_TRUNK@"/>
+              <param name="register" value="@REGISTER@"/>
+              <param name="register-transport" value="@SIP_TRANSPORT@"/>
+              <param name="contact-params" value="transport=@SIP_TRANSPORT@"/>
+              <!-- where the operator's calls reach us: the inner address, by
+                   which operators see that we are behind a NAT and send them
+                   down the connection we made. Our SIP port is not published -->
+              <param name="contact-host" value="sip-ip"/>
+              <param name="expire-seconds" value="600"/>
+              <param name="retry-seconds" value="30"/>
+              <!-- keeps the way back through NAT open, and says when the operator is gone -->
+              <param name="ping" value="25"/>
+              <param name="caller-id-in-from" value="@CALLER_IN_FROM@"/>
+              <param name="context" value="from-trunk"/>
+            </gateway>
+          </gateways>
+          <settings>
+            <param name="context" value="from-trunk"/>
+            <param name="dialplan" value="XML"/>
+            <param name="sip-ip" value="@OWN_IP@"/>
+            <param name="sip-port" value="@SIP_PORT@"/>
+            <!-- without this FreeSWITCH announces the container's inner address
+                 for the sound too, whatever ext-rtp-ip says -->
+            <param name="ext-sip-ip" value="@SIP_IP@"/>
+            <param name="rtp-ip" value="@OWN_IP@"/>
+            <param name="ext-rtp-ip" value="@SIP_IP@"/>
+            <param name="tls" value="@TLS@"/>
+            <param name="tls-only" value="@TLS@"/>
+            <param name="tls-sip-port" value="@SIP_TLS_PORT@"/>
+            <param name="tls-cert-dir" value="/run/freeswitch/tls"/>
+            <param name="tls-version" value="tlsv1.2,tlsv1.3"/>
+            <!-- the operator's certificate must name the operator's host -->
+            <param name="tls-verify-policy" value="subjects_out"/>
+            <param name="tls-verify-depth" value="4"/>
+            <param name="tls-verify-date" value="true"/>
+            <param name="auth-calls" value="false"/>
+            <param name="apply-inbound-acl" value="trunk"/>
+            <param name="disable-register" value="true"/>
+            <param name="disable-transfer" value="true"/>
+            <param name="manage-presence" value="false"/>
+            <param name="inbound-codec-prefs" value="PCMA,PCMU"/>
+            <param name="outbound-codec-prefs" value="PCMA,PCMU"/>
+            <param name="inbound-codec-negotiation" value="generous"/>
+            <param name="inbound-late-negotiation" value="true"/>
+            <!-- a call is confirmed every so often (RFC 4028): when we are gone
+                 without a word the operator ends it, and what it costs -->
+            <param name="session-timeout" value="300"/>
+            <param name="minimum-session-expires" value="90"/>
+            <!-- the operator's sound is taken from the address its SDP names. Left
+                 to itself FreeSWITCH follows whoever sends first, for the first
+                 twenty packets: a stranger could take the call's sound over -->
+            <param name="disable-rtp-auto-adjust" value="@FIXED@"/>
+            <param name="rtp-timer-name" value="soft"/>
+            <param name="dtmf-type" value="rfc2833"/>
+            <param name="user-agent-string" value="FreeSWITCH"/>
+          </settings>
+        </profile>
+      </profiles>
+    </configuration>
+  </section>
+
+  <section name="dialplan">
+    <context name="from-xmpp">
+      <extension name="caller" continue="true">
+        <condition field="caller_id_number" expression="^\+(\d{7,15})$">
+          <action application="set" data="effective_caller_id_number=@SIP_DIAL@$1"/>
+        </condition>
+      </extension>
+      <extension name="out">
+        <condition field="destination_number" expression="^\+(\d{7,15})$">
+          <action application="set" data="hangup_after_bridge=true"/>
+          <action application="set" data="ignore_early_media=ring_ready"/>
+          <action application="set" data="call_timeout=90"/>
+          <action application="bridge" data="{sip_cid_type=pid,media_timeout=60000,absolute_codec_string='PCMA,PCMU'@SRTP_OUT@}sofia/gateway/trunk/@SIP_DIAL@$1"/>
+        </condition>
+      </extension>
+    </context>
+    <context name="from-trunk">
+      <extension name="in">
+        <condition>
+          <action application="set" data="hangup_after_bridge=true"/>
+          <action application="set" data="call_timeout=@RING@"/>
+          <action application="set" data="media_timeout=60000"/>
+@SRTP_IN@
+          <action application="bridge" data="jingle/called"/>
+        </condition>
+      </extension>
+    </context>
+  </section>
+</document>

@@ -1,9 +1,11 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.register;
 
+import im.another.openfire.server.access.PasswordChange;
+import im.another.openfire.server.common.Settings;
 import im.another.openfire.server.common.Sql;
 import im.another.openfire.server.tombstones.Tombstones;
 import org.jivesoftware.openfire.XMPPServer;
@@ -11,6 +13,7 @@ import org.jivesoftware.openfire.admin.AdminManager;
 import org.jivesoftware.openfire.auth.AuthFactory;
 import org.jivesoftware.openfire.event.UserEventDispatcher;
 import org.jivesoftware.openfire.sasl.AnonymousSaslServer;
+import org.jivesoftware.openfire.session.ClientSession;
 import org.jivesoftware.openfire.user.User;
 import org.jivesoftware.openfire.user.UserAlreadyExistsException;
 import org.jivesoftware.openfire.user.UserManager;
@@ -39,11 +42,11 @@ class Accounts {
         UserManager.getInstance().createUser(username, password, null, null);
     }
 
-    /** As User.setPassword, which only logs a failure. */
-    void setPassword(User user, String password) throws Exception {
+    /** As User.setPassword, which only logs a failure. BY, the session that asked, stays; the account's others end (PasswordChange). */
+    void setPassword(User user, String password, ClientSession by) throws Exception {
         AuthFactory.setPassword(user.getUsername(), password);
         UserEventDispatcher.dispatchEvent(user, UserEventDispatcher.EventType.user_modified,
-            Map.of("type", "passwordModified"));
+            Map.of("type", "passwordModified", PasswordChange.BY, by));
     }
 
     /** The account with its roster; its sessions are ended by the module tombstones. */
@@ -71,12 +74,20 @@ class Accounts {
         return !Sql.query("SELECT 1 FROM ofFastToken WHERE username = ? LIMIT 1", rs -> 1, username).isEmpty();
     }
 
-    boolean mayRegister() {
+    /** Openfire's own registration: false in our image, where the plugin alone registers. */
+    boolean inband() {
         return XMPPServer.getInstance().getIQRegisterHandler().isInbandRegEnabled();
     }
 
+    Ways ways() {
+        return Ways.now(inband());
+    }
+
+    /** By the property register.password, or without it as Openfire's own of that name says; never with accounts it only reads. */
     boolean mayChangePassword() {
-        return XMPPServer.getInstance().getIQRegisterHandler().canChangePassword();
+        String own = Settings.text("register.password").trim();
+        return own.isEmpty() ? XMPPServer.getInstance().getIQRegisterHandler().canChangePassword()
+            : Boolean.parseBoolean(own) && !UserManager.getUserProvider().isReadOnly();
     }
 
     JID domain() {

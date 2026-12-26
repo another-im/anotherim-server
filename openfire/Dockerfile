@@ -99,7 +99,7 @@ COPY --from=ours /out /opt/openfire/plugins
 COPY --from=ours /setup /opt/setup
 COPY openfire/openfire.properties /opt/setup/
 COPY openfire/log4j2.xml /opt/openfire/lib/log4j2.xml
-COPY --chmod=0755 openfire/entrypoint.sh prosody/acme.sh /usr/local/bin/
+COPY --chmod=0755 own-networks.sh openfire/entrypoint.sh prosody/acme.sh /usr/local/bin/
 COPY --chmod=0755 openfire/openfirectl /usr/local/bin/
 # what Openfire writes in its own tree: its two configuration files, the
 # keystore, the unpacked plugins; made anew by every start (entrypoint.sh).

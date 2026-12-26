@@ -12,7 +12,8 @@
 #   IMAGE                 the server image (default localhost/anotherim-server:latest)
 #   MUX_IMAGE             mux's image with the channel mode (default localhost/mux:megolm-0)
 #   TACKY_SRC             the libtacky checkout, built, whose device runs
-#                         (default ../libtacky, the checkout beside this repository)
+#                         (default ../libtacky, the checkout beside this repository);
+#                         later than 1.5.0-rc2 (docs/tests.md)
 #   TACKY_EXT             its native extensions, a _build/ext of the same
 #                         native code (default $TACKY_SRC/_build/ext); a tree
 #                         without a built core/crypto/omemo/sqlite3 there, or
@@ -60,7 +61,7 @@ compose() { $COMPOSE "$@"; }
 ctl() { compose exec -T ejabberd ejabberdctl "$@"; }
 # has FILE REGEX: FILE (a driver's output) has a line matching REGEX, other
 # than a driver's own `timeout REGEX` or `  seen: ...` lines
-has() { grep -Ev '^(timeout |  seen: )' "$1" | grep -Eq -- "$2"; }
+has() { grep -Ev '^(timeout |  seen: )' "$1" | grep -E -- "$2" >/dev/null; }
 # run NAME DRIVER ARGS...: a driver's run, its output kept in $tmp/NAME
 # (its errors in $tmp/NAME.err)
 run() {
@@ -73,8 +74,8 @@ run() {
 re() { printf '%s' "$1" | sed 's/[]$.*+?^(){}|[\\]/\\&/g'; }
 
 # the deployment, and a CA with the server's certificate, made once per state directory
-make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 POW_DIFFICULTY=1 \
-    REGISTRATION_TIMEOUT=infinity IMAGE="$IMAGE" ROOMS=mux MUX_IMAGE="$MUX_IMAGE" >/dev/null 2>&1
+make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1 \
+    REGISTRATION_INTERVAL=infinity IMAGE="$IMAGE" ROOMS=mux MUX_IMAGE="$MUX_IMAGE" >/dev/null 2>&1
 if [ ! -f "$ca/ca.crt" ]; then
     mkdir -p "$ca" "$state/certs"
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \

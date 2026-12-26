@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.quota;
 
@@ -32,12 +32,15 @@ import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.Map;
+import java.util.Set;
 import java.util.TimerTask;
 
 /**
  * The files an account sent (XEP-0363, the HTTP File Upload plugin), bounded: a slot for a file that would go past the
  * account's limit is refused resource-constraint, with a text; no file is ever deleted here. Every slot the plugin gives
  * is written down with whom it was given to (Uploads), the gateways' too, which have no limit.
+ *
+ * With other programs that keep files of the accounts the limit is one for all (Board).
  *
  * Both are seen on their way through Openfire's router, on every version of the plugin: the request before the plugin has
  * it, its answer before the client has it. A request to delete a file goes to DeleteHandler in that plugin's place.
@@ -48,7 +51,24 @@ public class UploadsModule implements Module, PacketInterceptor, UserEventListen
     private static final String DISCO = "http://jabber.org/protocol/disco#info";
     static final String DIRECTORY = "plugin.httpfileupload.fileRepo";
 
-    private final Accounting accounting = new Accounting(owner -> Uploads.counted(directory(), owner), Uploads::given, System::nanoTime);
+    private static final long ROUND = Duration.ofHours(1).toNanos();
+
+    /** Null: no other program keeps files of the accounts. */
+    private final Board board = Board.in(Board.DIRECTORY);
+    private final Accounting accounting = new Accounting(owner -> Uploads.counted(directory(), owner), Uploads::given, System::nanoTime,
+        board == null ? Accounting.NOWHERE : new Accounting.Elsewhere() {
+            @Override
+            public Map<String, Long> others(String owner) {
+                return board.others(owner);
+            }
+
+            @Override
+            public void tell(String owner, long bytes) throws SQLException {
+                board.publish(owner, bytes, Limits.own(Limits.UPLOADS, new JID(owner).getNode()));
+            }
+        });
+    private long round = System.nanoTime() - ROUND;
+    private TimerTask rounds;
     private DeleteHandler delete;
     private Worker worker;
     private TimerTask timer;
@@ -84,11 +104,56 @@ public class UploadsModule implements Module, PacketInterceptor, UserEventListen
             }
         };
         TaskEngine.getInstance().schedule(timer, Duration.ofMinutes(1), Duration.ofHours(1));
+        if (board != null) {
+            rounds = new TimerTask() {
+                @Override
+                public void run() {
+                    worker.submit(UploadsModule.this::rounds);
+                }
+            };
+            TaskEngine.getInstance().schedule(rounds, Duration.ofSeconds(5), Duration.ofMinutes(1));
+        }
         delete = new DeleteHandler((owner, id) -> accounting.delete(owner, id, (o, i) -> Uploads.delete(directory(), o, i)), service(),
             UploadsModule::deletes);
         XMPPServer.getInstance().getIQRouter().addHandler(delete);
         InterceptorManager.getInstance().addInterceptor(this);
         UserEventDispatcher.addListener(this);
+    }
+
+    /**
+     * Whom another program has anew is told of within a minute, and that a slot has run out; all are at the start and every
+     * hour, by the files there are, so that no wrong number lasts.
+     */
+    private void rounds() {
+        boolean all = System.nanoTime() - round >= ROUND;
+        Set<String> due = board.people(domain(), !all);
+        due.addAll(accounting.open());
+        boolean ours; // else nobody is taken for gone: the accounts are kept elsewhere (LDAP), or that cannot be told
+        try {
+            ours = Quota.ownAccounts();
+        } catch (SQLException e) {
+            ours = false;
+        }
+        for (String address : due) {
+            try {
+                if (!ours || Uploads.exists(new JID(address).getNode())) {
+                    accounting.tell(address);
+                } else {
+                    board.gone(address);
+                }
+            } catch (SQLException | IOException e) {
+                Log.warn("What {} has here is not told to the other programs", address, e);
+            }
+        }
+        if (all) {
+            round = System.nanoTime();
+            board.round(Uploads.now());
+        }
+    }
+
+    /** An account is gone, and what is known of its files here. The files stay, as its own (Uploads.disown). */
+    public void forget(String username) {
+        accounting.forget(username + "@" + domain());
     }
 
     /** Its limits go with an account; one deleted past Openfire loses them within the hour (forget). */
@@ -97,11 +162,17 @@ public class UploadsModule implements Module, PacketInterceptor, UserEventListen
         worker.submit(() -> {
             Limits.reset(Limits.UPLOADS, user.getUsername());
             Limits.reset(Limits.MESSAGES, user.getUsername());
+            if (board != null) {
+                board.gone(user.getUsername() + "@" + domain());
+            }
         });
     }
 
     @Override
-    public void userCreated(User user, Map<String, Object> params) {
+    public void userCreated(User user, Map<String, Object> params) { // it may have had another's name before
+        if (board != null) {
+            worker.submit(() -> accounting.tell(user.getUsername() + "@" + domain()));
+        }
     }
 
     @Override
@@ -126,6 +197,9 @@ public class UploadsModule implements Module, PacketInterceptor, UserEventListen
         InterceptorManager.getInstance().removeInterceptor(this);
         if (delete != null) {
             XMPPServer.getInstance().getIQRouter().removeHandler(delete);
+        }
+        if (rounds != null) {
+            TaskEngine.getInstance().cancelScheduledTask(rounds);
         }
         if (timer != null) {
             TaskEngine.getInstance().cancelScheduledTask(timer);
@@ -197,7 +271,19 @@ public class UploadsModule implements Module, PacketInterceptor, UserEventListen
         Log.info("An upload slot of {} bytes for {} refused ({}): {} bytes are its limit", size, owner, answer, limit);
         throw refusal(PacketError.Condition.resource_constraint, PacketError.Type.wait, answer == Accounting.Answer.MANY
             ? "Too many files are announced and not sent yet, try again in some minutes"
-            : "Your storage for files on this server is full (" + Limits.human(limit) + ")");
+            : full(limit, accounting.bytes(owner), board == null ? Map.of() : board.others(owner)));
+    }
+
+    /** The parts are named when another program has one. */
+    static String full(long limit, long bytes, Map<String, Long> others) {
+        StringBuilder parts = new StringBuilder();
+        others.forEach((program, n) -> {
+            if (n > 0) {
+                parts.append(", ").append(program.equals("cloud") ? "Nextcloud" : program).append(' ').append(Limits.human(n));
+            }
+        });
+        return "Your storage for files on this server is full (" + Limits.human(limit)
+            + (parts.isEmpty() ? "" : ": chats " + Limits.human(bytes) + parts) + ")";
     }
 
     private void answered(IQ iq, String id) {

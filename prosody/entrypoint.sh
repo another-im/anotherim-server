@@ -5,7 +5,7 @@
 # certificates are looked at every CERT_CHECK_EVERY seconds (60) and
 # Prosody told of a change (SIGHUP: a reload, no connection is dropped).
 #
-# /certs is state/<domain>/certs, or the volume acme.sh fills (CERTS=acme):
+# /certs is state/<domain>/certs, or the volume acme.sh fills (TLS_CERTS=acme):
 # PEM files, a certificate with its chain and its key in one file or in
 # several, as ejabberd takes them. Prosody wants each certificate as
 # NAME.crt with its key as NAME.key, so that is what is made of them in
@@ -47,6 +47,7 @@ until (: < "/dev/tcp/$SQL_HOST/$SQL_PORT") 2>/dev/null; do
 done
 [ "${SQL_SSL:-0}" != 1 ] || export PGSSLMODE=require
 
+REGISTRATION_OWN=$(own-networks.sh) && [ -n "$REGISTRATION_OWN" ] || REGISTRATION_OWN="0.0.0.0/0 ::/0"; export REGISTRATION_OWN    # never REGISTRATION_LAN's
 rm -f /run/prosody/prosody.pid
 prosody -F &
 pid=$!

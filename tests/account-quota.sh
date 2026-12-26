@@ -53,13 +53,13 @@ set_opt() {
         grep -qx '    $1: $2' \$c && ejabberdctl reload_config" >/dev/null
 }
 
-make_env
+make_env QUOTA_MESSAGES=128M
 certs
 start_server
 # the admin, whose connection no shaper slows (c2s_shaper: everyone
-# else's 3000 bytes a second would take minutes for a few MiB)
+# else's bytes a second would take a while for a few MiB)
 ctl register admin "$DOMAIN" secret-admin >/dev/null
-check "ejabberd.yml's limit is 128 MiB" [ "$(part admin limit)" = 134217728 ]
+check "QUOTA_MESSAGES=128M is the limit" [ "$(part admin limit)" = 134217728 ]
 set_opt limit $LIMIT
 ctl register bob "$DOMAIN" secret-bob >/dev/null
 check "account_quota_usage of a new account: nothing, and the limit" \

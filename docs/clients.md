@@ -8,16 +8,13 @@ What people meet who use only these three on your server. Tried on 25 December
 
 | | Dino | Conversations | Psi |
 |---|---|---|---|
-| open registration, ejabberd | a link to the server's page; its answer goes into the form | no: "Registration failed" | as Dino |
-| open registration, Openfire, and Prosody with `OPEN_REGISTRATION=1` | **no**: "The CAPTCHA verification has failed" | no | not tried |
+| registration with `captcha` in `REGISTRATION_VIA` ([accounts.md](accounts.md#who-may-register)) | a link to the server's page; its answer goes into the form | no: "Registration failed" | as Dino; tried on ejabberd alone |
 | an [invitation](accounts.md#an-invitation) | nothing happens | yes | nothing happens |
 | a self-signed certificate | no | asks | asks |
 | a new password, by the person | yes | [only right after adding the account](accounts.md#logging-in) | yes |
 
-Dino sends its answer on a new connection, and these two servers take it only on the
-one that asked. Seen on Prosody; on Openfire known from its code, not tried.
-[Make the account](accounts.md#making-accounts) for people with Dino there. Without
-`OPEN_REGISTRATION=1` Prosody tells them that it takes invitations only.
+Dino 0.5.1 registers so on all three servers, and Conversations with an invitation. With
+202612.2 Dino could not on Openfire and Prosody.
 
 ## What works
 
@@ -32,11 +29,14 @@ whole.
 
 ## What does not, and what helps
 
-- **Conversations: the first message of a new account can be missing**, on ejabberd
-  and Prosody. When somebody has never received a message and the first one comes
-  while the app is off, the app does not show it. It is in the server's archive, and
-  later messages come. Write to a new person while the app is open. ejabberd without
-  our settings does the same.
+- **Conversations: the first message of a new account can be missing**, on ejabberd.
+  When somebody has never received a message and the first one comes while the app is
+  off, the app does not show it. It is in the server's archive, and later messages
+  come. Write to a new person while the app is open. ejabberd without our settings does
+  the same. On Prosody and Openfire it is shown.
+- **Two programs on one account**, one of which never reads the archive. What came while
+  both were off goes to the first that signs in: from the archive, if it reads that, and
+  then the other does not get it. So on ejabberd and Prosody. All three programs here read it.
 - **A restart of Prosody can put people out of their rooms**; a stock Prosody does it
   too. Dino enters again by itself within about three minutes, and what it sends
   before that is refused. Psi says "You have been removed from the room due to

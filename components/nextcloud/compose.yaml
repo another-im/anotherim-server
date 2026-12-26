@@ -1,0 +1,148 @@
+# Nextcloud (WITH_NEXTCLOUD=yes at make env), a trial: files for the accounts of
+# this server at https://cloud.<domain>, signed in with the XMPP address and
+# password. The same file with every server: nothing here is in the server's
+# network namespace, and the server is reached as any client reaches it, at
+# its client port, by the name of its service.
+#
+#   nextcloud-signin  xmppcheck (signin/): asks the server whether a password
+#                     is right, bounds guessing by the asker's address first.
+#                     It alone is on the server's network, and is asked over a
+#                     socket in state/<domain>/nextcloud/run/ask, by who shows
+#                     the token beside it
+#   nextcloud         the official image as it is, with our settings
+#                     (anotherim.config.php, setup.sh, apache.conf) and our
+#                     app (app/anotherim) mounted
+#   nextcloud-cron    the same image: its jobs every five minutes (trash,
+#                     old versions, the measure of the volume)
+#   nextcloud-db      a PostgreSQL of its own, so that Nextcloud can be
+#                     updated, saved and taken away alone and holds no
+#                     password of the server's database
+# The files are in the S3 store the parts share (docs/store.md): rustfs.yaml
+# beside this file joins them with RustFS, s3.yaml with a store elsewhere.
+#
+# What each person has here and in chats is one limit (QUOTA_FILES): this and the
+# server tell each other by small files, the board, in state/<domain>/files
+# (<server>.yaml beside this file; app/anotherim/lib/Board.php).
+#
+# Networks: nextcloud-inside, with no way out, has Nextcloud, its cron and its
+# database. Nextcloud is on one more, for its port on the host.
+#
+# In a cluster this runs on one host and asks `nodes`, the private addresses
+# of all of them (compose.nodes.yaml): the next one when one is gone.
+# Neither is the server's nor has a way to it, and none shares another container's: whichever
+# dies comes back by itself.
+#
+# What lasts: the bucket (the files, as numbered objects), the volume
+# nextcloud-db (their names, owners and shares: neither is of use without
+# the other), nextcloud (the program and config.php) and nextcloud-data
+# (a mark Nextcloud looks for).
+#
+# The version is pinned here by digest: 35.0.4, "stable" on 2026-12-24. A
+# newer one is a new digest, one major version at a time (Nextcloud refuses
+# to skip one), and info.xml of the app says which major it is for.
+x-nextcloud: &nextcloud
+  image: docker.io/library/nextcloud:35.0.4-apache@sha256:5595ae2387a168ecb18f68deb26bd6d18da38e10da689a1b229cc74a231a40cc
+  env_file:
+    - state/${DOMAIN:?}/nextcloud/env
+    - state/${DOMAIN:?}/s3/nextcloud.env
+  labels: {tls-ca: "${TLS_CA_SUM:-}"}      # another TLS_CA_BUNDLE makes it anew
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  restart: unless-stopped
+
+services:
+  nextcloud-signin:
+    image: ${NEXTCLOUD_SIGNIN_IMAGE:?}
+    labels: {tls-ca: "${TLS_CA_SUM:-}"}
+    command: ["-domain", "${DOMAIN:?}", "-server", "${NEXTCLOUD_ASKS:?}", "-token-file", "/run/anotherim/signin-token",
+              "-listen", "unix:/run/anotherim/ask/socket", "-timeout", "12s",    # for all nodes of a cluster together
+              "-marks", "-cache", "0"]    # whose the name is, asked each time (app/anotherim/lib/Owner.php)
+    environment:
+      GOMEMLIMIT: 200MiB    # its memory of wrong tries at its fullest is under 100
+      SSL_CERT_DIR: /etc/ssl/certs:/ca
+    volumes:
+      - ./state/${DOMAIN:?}/nextcloud/run:/run/anotherim:z
+      - ./state/${DOMAIN:?}/tls-ca:/ca:ro,z      # TLS_CA_BUNDLE
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    mem_limit: 256m
+    restart: unless-stopped
+
+  nextcloud:
+    <<: *nextcloud
+    ports:
+      - "127.0.0.1:${NEXTCLOUD_PORT:?}:80"   # plain HTTP, for the host's TLS proxy alone
+    networks: [nextcloud, nextcloud-inside]
+    depends_on:
+      nextcloud-signin: {condition: service_started}
+      nextcloud-db: {condition: service_healthy}
+    environment:
+      NEXTCLOUD_ADMIN_USER: admin
+      NEXTCLOUD_ADMIN_PASSWORD_FILE: /run/secrets/admin-password
+      NEXTCLOUD_DATA_DIR: /var/www/data
+      # whose request it is comes from Nextcloud's trusted_proxies; the
+      # image's own way takes X-Real-IP from every private address
+      APACHE_DISABLE_REWRITE_IP: "1"
+      # PHP stores a form's files before Nextcloud is asked, so before
+      # anybody has signed in; files come by WebDAV, which this does not bound
+      PHP_UPLOAD_LIMIT: 64M
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID, NET_BIND_SERVICE, KILL]
+    mem_limit: ${NEXTCLOUD_MEMORY:?}
+    volumes:
+      - nextcloud:/var/www/html
+      - nextcloud-data:/var/www/data
+      - ./components/nextcloud:/anotherim:ro,z
+      - ./state/${DOMAIN:?}/tls-ca:/ca:ro,z
+      - ./components/nextcloud/setup.sh:/docker-entrypoint-hooks.d/pre-installation/anotherim.sh:ro,z
+      - ./components/nextcloud/setup.sh:/docker-entrypoint-hooks.d/post-installation/anotherim.sh:ro,z
+      - ./components/nextcloud/setup.sh:/docker-entrypoint-hooks.d/before-starting/anotherim.sh:ro,z
+      - ./components/nextcloud/apache.conf:/etc/apache2/conf-enabled/zz-anotherim.conf:ro,z
+      - ./state/${DOMAIN:?}/nextcloud/run:/run/anotherim:ro,z
+      - ${FILES_BOARD:?}:/board:ro,z
+      - ${FILES_BOARD:?}/used/cloud:/board/used/cloud:z
+      - ./state/${DOMAIN:?}/nextcloud/admin-password:/run/secrets/admin-password:ro,z
+
+  nextcloud-cron:
+    <<: *nextcloud
+    entrypoint: /cron.sh
+    depends_on: [nextcloud]
+    cap_add: [SETGID, SETUID]
+    mem_limit: 512m
+    networks: [nextcloud-inside]
+    volumes:
+      - nextcloud:/var/www/html
+      - nextcloud-data:/var/www/data
+      - ./components/nextcloud:/anotherim:ro,z
+      - ./state/${DOMAIN:?}/tls-ca:/ca:ro,z
+      - ${FILES_BOARD:?}:/board:ro,z
+      - ${FILES_BOARD:?}/used/cloud:/board/used/cloud:z
+
+  nextcloud-db:
+    image: ${NEXTCLOUD_DB_IMAGE:?}
+    env_file:
+      - state/${DOMAIN:?}/nextcloud/db.env
+    command: [postgres, -c, max_connections=40, -c, shared_buffers=32MB]
+    networks: [nextcloud-inside]
+    volumes:
+      - nextcloud-db:/var/lib/postgresql/data
+    healthcheck:
+      # over TCP: the first start's own server (init) listens on the socket alone
+      test: [CMD-SHELL, 'pg_isready -q -h 127.0.0.1 -U nextcloud -d nextcloud']
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    mem_limit: 256m
+    restart: unless-stopped
+
+networks:
+  nextcloud:
+    driver_opts: {isolate: strict}      # Podman: no way to the other networks by address; Docker has none anyway
+  nextcloud-inside:
+    internal: true
+
+volumes:
+  nextcloud:
+  nextcloud-data:
+  nextcloud-db:

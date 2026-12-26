@@ -2,14 +2,14 @@
 
 Android phones without Google's services get their pushes through a
 [UnifiedPush](https://unifiedpush.org) app. The best known is
-[ntfy](https://ntfy.sh), and it needs a server. `NTFY=1` runs one for your
+[ntfy](https://ntfy.sh), and it needs a server. `WITH_NTFY=yes` runs one for your
 people, beside any of the three servers. It is off by default. Without it they
 can use any other ntfy server, or let our app stay connected.
 
 ## Turning it on
 
 ```sh
-make env   DOMAIN=<domain> IP=<address> NTFY=1
+make env   DOMAIN=<domain> IP=<address> WITH_NTFY=yes
 make dns   DOMAIN=<domain> IP=<address>       # ntfy.<domain>: enter it
 make up    DOMAIN=<domain>
 make check DOMAIN=<domain>
@@ -53,9 +53,9 @@ dc exec ntfy ntfy access ann 'up*' read-write
 
 | setting of `make env` | what it does | default |
 |---|---|---|
-| `NTFY` | 1 or 0, at any time | 0 |
+| `WITH_NTFY` | `yes` or `no`, at any time | `no` |
 | `NTFY_PORT` | its port on the host's loopback | 5451 |
-| `NTFY_ACCOUNTS` | 0: no accounts, and strangers can use it too (below) | 1 |
+| `NTFY_ACCOUNTS` | `no`: no accounts, and strangers can use it too (below) | `yes` |
 | `NTFY_IMAGE` | another image | ntfy's own, 2.39.0 by digest |
 
 ## On the phone
@@ -75,15 +75,14 @@ refuses private addresses, so that nobody can point it into your network. On a
 rented server this just works. Behind a home router, the router must lead its
 own public address back in ("hairpin NAT").
 
-From apushd 0.6-rc3 on, `ntfy.<domain>` may have a private address, for this one
+`ntfy.<domain>` may have a private address, for this one
 name and port 443. That is what a network without the internet needs. `make
 env` already writes the setting, `privateHost`; restart apushd once after
-`NTFY=1`. **The apushd of this release,
-0.6.0-rc2, does not know it: with a private address no push arrives.**
+`WITH_NTFY=yes`.
 
 The proxy's certificate must be from a public authority: apushd knows no other.
 
-Our app gets no push through it with `PUSH_SERVICE=fpush` or empty: it needs our
+Our app gets no push through it with `PUSH_SERVICE=fpush` or `PUSH_ENABLED=no`: it needs our
 [push service](push.md#which-push-service), apushd.
 
 ## What strangers can do
@@ -97,7 +96,7 @@ ntfy is a message board for anybody by default. This one takes pushes alone.
   knew a person's topic could send junk there, which the app throws away.
 - An account reads every such topic. The names are random, and only the phone
   and its push services know them.
-- `NTFY_ACCOUNTS=0` spares people the name and password. Then strangers can use
+- `NTFY_ACCOUNTS=no` spares people the name and password. Then strangers can use
   your ntfy for their own phones, and pass each other short texts.
 - ntfy asks nobody outside for anything.
 
@@ -114,10 +113,10 @@ services send may be plain, and then it can.**
   registration, and the app registers again each time it signs in.
 - All this and the accounts are in the volume `ntfy`.
   [The backup](update-backup.md) takes it along.
-- `NTFY=0` stops it, and the volume stays. The phones' registrations point at
+- `WITH_NTFY=no` stops it, and the volume stays. The phones' registrations point at
   it, so the people have to choose another way in the app.
 
-In a cluster it runs once, on the host with `PARTS_HERE=1`; the proxy must lead
+In a cluster it runs once, on the host with `CLUSTER_PARTS=yes`; the proxy must lead
 there.
 
 ## Not tried

@@ -1,0 +1,48 @@
+# RustFS, the S3 store of the parts that keep files (docs/store.md). One node
+# on one disk: it can repair nothing, the backup is the only protection.
+#
+# No port on the host, no web console, no question for updates (it asks
+# version.rustfs.com at every start unless told not to), no way out: every
+# network it is on is internal. It is on `rustfs`, where nobody else is, and on
+# one more for each part that stores, s3-<bucket>, which that part's
+# components/<part>/rustfs.yaml adds: a part reaches the store and not the
+# other parts.
+#
+# start.sh makes each part's bucket and its key, which opens that bucket and
+# nothing else. The store is healthy once they are there, so a part waits with
+#     depends_on: {rustfs: {condition: service_healthy}}
+# The root key is in state/<domain>/s3/rustfs.env and in this container alone.
+services:
+  rustfs:
+    image: ${RUSTFS_IMAGE:?}
+    entrypoint: [sh, /anotherim/start.sh]
+    env_file:
+      - state/${DOMAIN:?}/s3/rustfs.env
+    environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_CHECK_UPDATE: "false"
+      RUSTFS_OBS_LOG_DIRECTORY: ""      # its log is the container's
+    networks: [rustfs]
+    volumes:
+      - rustfs:/data
+      - ./components/rustfs:/anotherim:ro,z
+    healthcheck:
+      test: [CMD-SHELL, "test -e /tmp/keys && curl -fsS -o /dev/null http://127.0.0.1:9000/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    mem_limit: 1g        # 50 downloads of 100 MiB at once took 510 MiB, and it gives memory back late
+    restart: unless-stopped
+
+networks:
+  rustfs:
+    internal: true
+
+volumes:
+  rustfs:

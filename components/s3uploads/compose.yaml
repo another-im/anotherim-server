@@ -1,0 +1,31 @@
+# UPLOAD_STORE=s3: the program in front of the server's upload address
+# (components/s3uploads/proxy). It has the server's place on the host's
+# loopback, UPLOAD_PORT, so the operator's TLS proxy stays as it is; the
+# server's own 5445 then is on some free port of the loopback, where it takes
+# uploads and gives out no file (GET is refused on every port of the server).
+#
+# The files' directory is the server's own: <server>.yaml here mounts it, and
+# ejabberd-cluster.yaml the one the nodes share. rustfs.yaml adds the store's
+# network when the store is ours.
+services:
+  s3uploads:
+    image: ${S3UPLOADS_IMAGE:?}
+    labels: {tls-ca: "${TLS_CA_SUM:-}"}
+    env_file:
+      - state/${DOMAIN:?}/s3/upload.env      # the store, the bucket and its key
+      - state/${DOMAIN:?}/s3uploads/env
+    ports:
+      - "127.0.0.1:${UPLOAD_PORT:-5445}:5445"
+    networks: [default]
+    volumes:
+      - ./state/${DOMAIN:?}/tls-ca:/ca:ro,z      # TLS_CA_BUNDLE
+    environment:
+      GOMEMLIMIT: 400MiB
+      SSL_CERT_DIR: /etc/ssl/certs:/ca
+    read_only: true
+    tmpfs: ["/tmp:mode=1777"]      # its commands' socket; said, since a container started again would get root's
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    stop_grace_period: 30s
+    restart: unless-stopped

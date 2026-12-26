@@ -1,12 +1,12 @@
--- Copyright (C) 2026 Paavel A. SPDX-License-Identifier: MIT
+-- Copyright (c) 2026 Another Foundation MTÜ. SPDX-License-Identifier: MPL-2.0
 -- The challenges of the proof of work (XEP-0158's field SHA-256), as
--- ejabberd's captcha_pow has them, for mod_register_pow (a registration) and
+-- ejabberd's captcha_pow has them, for mod_registration (a registration) and
 -- mod_muc_captcha (a room's join), and their web page, /captcha/<id> of this
 -- host's HTTP, where a browser computes what a client cannot.
 --
--- * A challenge is answered once, within 120 seconds, by whom it was given
---   to (the asking module sees to that) or, a room's, from its page. The
---   server checks it.
+-- * A challenge is answered once, within 120 seconds: a room's by whom it was
+--   given to or from its page, a registration's by whoever has its id (128
+--   random bits). The server checks it.
 -- * What a stranger can make it hold: 5000 challenges of a KIND at most
 --   (captcha_pow_max: registrations, joins from here, joins from elsewhere),
 --   100 of them of one KEY (captcha_pow_max_per_key: an address, an account,
@@ -77,7 +77,13 @@ function create(challenge)
 end
 
 local function alive(challenge)
-	return challenge and now() - challenge.at < hashcash.LIFETIME and challenge or nil;
+	return challenge and not challenge.used and now() - challenge.at < hashcash.LIFETIME and challenge or nil;
+end
+
+-- The open challenge ID of KIND, or nil
+function find(kind, id)
+	local challenge = alive(open[id]);
+	return challenge and challenge.kind == kind and challenge or nil;
 end
 
 -- Forgets CHALLENGE, telling nobody
@@ -89,7 +95,9 @@ end
 -- ones has no page any more, but whoever still holds it may try it.)
 function solve(challenge, solution)
 	drop(challenge);
-	return alive(challenge) ~= nil and hashcash.solves(solution, challenge.prefix, challenge.label);
+	if not alive(challenge) then return false end
+	challenge.used = true;
+	return hashcash.solves(solution, challenge.prefix, challenge.label);
 end
 
 -- The form's fields and first line for CHALLENGE, ejabberd's: FORM is an

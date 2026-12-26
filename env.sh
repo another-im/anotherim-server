@@ -3,46 +3,46 @@
 # together before anything is written, and writes what every deployment
 # has. What a server or a part adds is its own: <server>/server and
 # <server>/env.sh, components/<name>/component and components/<name>/env.sh
-# (docs/components.md). The Makefile runs it with DOMAIN, IP, CERTS, the
+# (docs/components.md). The Makefile runs it with DOMAIN, IP, TLS_CERTS, the
 # parts' switches, ENGINE, REGISTRY and the images; the other settings come
 # from the environment (make passes those given on its command line).
 #
 # A second run keeps the secrets and keys, and every setting not given is
 # as the last run wrote it, else its default; given empty, it is empty
-# (CERTS, ROOMS, FEDERATION, the parts and the servers' own settings: not
+# (TLS_CERTS, ROOMS, FEDERATION, the parts and the servers' own settings: not
 # given), and PART=0 turns a part off.
 #
 # The choices (make show DOMAIN=... prints them as they are, make show what
 # there is to choose):
 #
+#   SERVER_MODE  the protocol of the deployment's one main server: xmpp (the
+#               default). matrix and mail are kept for later and refused.
+#               SERVER says it too.
 #   SERVER      a directory with a file `server`: ejabberd (the default),
 #               prosody or openfire. Given once and kept in compose.env: a deployment
 #               stays what it was made (a state/<domain>/ from before SERVER
 #               is ejabberd's). What a server has none of is refused.
 #               A state directory of a release before 202612.1 is refused.
 #   the parts   a directory under components/, each with its switch:
-#               TACKYGRAM, DELTAGRAM, MATRIGRAM (1 or 0). On when
-#               compose.env's COMPOSE_FILE names its file. A part the server
+#               WITH_TACKYGRAM, WITH_DELTAGRAM, WITH_MATRIGRAM (1 or 0). On when
+#               compose.env's COMPOSE_FILE names its file. In a new
+#               deployment WEB_ENABLED is yes unless it is given (new=1 in
+#               the part's description), the others are no. A part the server
 #               cannot carry is refused, with the servers that can.
-#   PROTOCOLS   the protocols the deployment speaks, by name: the server's
-#               own (xmpp) and those of the parts (imap: DELTAGRAM, which
-#               is the Delta Chat gateway and not mail hosting; matrix:
-#               nothing to be had now, and refused saying so). Given, it turns on the first part there is for
-#               each protocol named and turns off the parts of those left
-#               out. Not kept by itself: it is what the parts say.
-#   MORE_DOMAINS  more domains beside DOMAIN on the one server (spaces or
-#               commas): accounts and rooms on each. DOMAIN stays the first:
-#               the name of state/<domain>/, of the compose project and of
-#               every component; uploads, push, the parts, the guests and
-#               the administrator are the first domain's. Kept in
-#               compose.env when given, cleared with MORE_DOMAINS= . Where a
-#               server has one domain it is refused.
+#   DOMAINS     several domains on the one server, in place of DOMAIN: a,b,c
+#               (commas or spaces), accounts and rooms on each. The first is
+#               DOMAIN: the name of state/<domain>/, of the compose project
+#               and of every component; uploads, push, the parts, the guests
+#               and the administrator are the first domain's. It is the whole
+#               list: one left out is taken out. Not given: as compose.env
+#               has it. Where a server has one domain it is refused.
+#   ROOMS_AT, ROOMS_ALSO  the rooms' addresses of an import (frame.sh, rooms_main)
 #   ROOMS       what serves the rooms, conference.<domain>: muc (the
 #               default), the server's own; or mux, the group rooms'
 #               component in their place, never beside them (the server's
 #               own rooms are then not loaded; MUX=1 is refused, and a
 #               deployment of 202612.1 that has both must choose:
-#               frame.sh, both_rooms). With MORE_DOMAINS one MUX a domain, each
+#               frame.sh, both_rooms). With DOMAINS one MUX a domain, each
 #               conference.<its domain> with a secret, a store and a
 #               container of its own; ROOMS_DOMAINS names the domains that
 #               have one (not given: all; the first always), and a domain
@@ -50,7 +50,7 @@
 #               first domain's MUX's alone. Kept in compose.env when not muc. A change on a
 #               deployment there is leaves its rooms behind and is refused
 #               once it has started (the file `choices`: what is fixed then,
-#               and CONVERTED=1, the operator's word that the data was moved
+#               and CONVERTED=yes, the operator's word that the data was moved
 #               or that they give the rooms up).
 #               ROOMS_BY_JOIN (the part's own, components/mux/env.sh): 1
 #               or 0, whether a client makes a room by entering an unused
@@ -60,35 +60,64 @@
 #               own names always). XMPP's. Kept in compose.env when not on.
 #               What a server cannot do of it is refused. A part that federates in its own protocol (the
 #               Matrix gateway, with every homeserver) is refused beside
-#               off or a list unless MATRIX_FEDERATION=on says it is meant.
-#   CERTS       files (the default) or acme
-#   MODE        single (the default) or cluster (docs/cluster.md), kept in compose.env. In a cluster: NODE, this
-#               host's private IPv4 address; SEED, the first node's (empty
+#               off or a list unless MATRIX_FEDERATION=yes says it is meant.
+#   REGISTRATION  who makes an account in an app: closed, restricted (the
+#               default) or open (only with FEDERATION=no). With
+#               restricted, REGISTRATION_VIA names the ways: invite (the
+#               default of a deployment made new), captcha, lan;
+#               REGISTRATION_LAN the networks of lan;
+#               REGISTRATION_INTERVAL the seconds between two accounts of
+#               one address (600). INVITES_ENABLED 1 or 0: whether every
+#               account invites; CAPTCHA_ENABLED 1 or 0 and
+#               CAPTCHA_DIFFICULTY (6): the proof of work of registrations and rooms.
+#               The same on every server, free to change, kept in
+#               settings.env (docs/accounts.md). With one sign-on
+#               (AUTHENTICATION=keycloak or oidc; local is without it, the
+#               default) it is closed, and nobody invites (docs/sso.md)
+#   GUESTS_ENABLED  1 or 0 (the default): people without an account in the
+#               rooms, with ROOMS=mux; GUESTS_DIFFICULTY their proof of
+#               work, auto (as CAPTCHA_DIFFICULTY), hex digits or 0 for
+#               none (docs/guests.md)
+#   TLS_CERTS   files (the default) or acme
+#   CLUSTER_ENABLED  0 (the default) or 1 (docs/cluster.md), kept in compose.env. In a cluster: CLUSTER_NODE, this
+#               host's private IPv4 address; CLUSTER_SEED, the first node's (empty
 #               on the first node itself), which this one joins;
-#               ERL_DIST_PORT (4370), the distribution's one port, published
-#               on NODE alone; UPLOAD_DIR, the uploads' directory every node
+#               CLUSTER_PORT (4370), the distribution's one port, published
+#               on CLUSTER_NODE alone; UPLOAD_DIR, the uploads' directory every node
 #               mounts; ERLANG_COOKIE in secrets.env (made once: copy the
-#               state directory to the other hosts). CERTS=acme is refused
+#               state directory to the other hosts). TLS_CERTS=acme is refused
 #               there; SQL_HOST is needed but on the first node, whose
-#               bundled PostgreSQL is then published on NODE. PARTS_HERE
+#               bundled PostgreSQL is then published on CLUSTER_NODE. CLUSTER_PARTS
 #               1 or 0: whether the parts that run once (MUX, the gateways)
 #               run on this host; every host has their settings and secrets.
-#               Not given: 1 on the host without SEED, 0 on the others; kept
-#               for this NODE alone, so a state directory copied to another
-#               host does not take it along. CLUSTER, the private addresses
-#               of all the nodes (this host's NODE among them), is where
+#               Not given: 1 on the host without CLUSTER_SEED, 0 on the others; kept
+#               for this CLUSTER_NODE alone, so a state directory copied to another
+#               host does not take it along. CLUSTER_NODES, the private addresses
+#               of all the nodes (this host's CLUSTER_NODE among them), is where
 #               those parts connect, to one that runs; not given: those known
-#               here, NODE and SEED among them. (NODES of make dns are the public addresses.)
+#               here, CLUSTER_NODE and CLUSTER_SEED among them. (NODES of make dns are the public addresses.)
 #   the PostgreSQL   SQL_HOST given: the operator's, which make pg-schema
 #               prepares; not given or `postgres`: the bundled one. SQL_PORT
 #               5432, SQL_DATABASE and SQL_USER the server's name, SQL_POOL
 #               10, SQL_SSL 0 or 1.
+#   TLS_CA_BUNDLE  a file with the certificates of authorities of the operator's own, trusted
+#               beside the public ones by the parts that ask others by TLS
+#               (UPLOAD_STORE=s3, WITH_NEXTCLOUD, AUTHENTICATION). Copied to state/<domain>/tls-ca/ca.pem and
+#               kept; TLS_CA_BUNDLE= (empty): the public ones alone again
 #   PUSH_SERVICE  the push service of this server's accounts, push.<domain>:
-#               apushd (the default); fpush (Monal's, for an app of the
-#               operator's own; FPUSH_KEYS is the directory with its keys,
-#               components/fpush/env.sh); or empty (given so): none here,
-#               and the server's stock push for a service elsewhere. Not
-#               given: as it is.
+#               apushd (the default) or fpush (Monal's, for an app of the
+#               operator's own; PUSH_FPUSH_KEYS is the directory with its keys,
+#               components/fpush/env.sh). PUSH_ENABLED=no: none here,
+#               and the server's stock push for a service elsewhere.
+#   UPLOAD_STORE  where the content of the files people send lies: local (the
+#               default: the server's disk) or s3 (components/s3uploads/env.sh,
+#               docs/uploads.md), and from s3 there is no way back.
+#   ENV_VARS    "NAME=value ...": what the server's process reads and no
+#               setting has, handed to its container; Openfire's HEAP
+#               (512m) is one. A name of ours is refused. Kept in compose.env.
+#
+# The names of 202612.1 and .2 (MODE, CERTS, TACKYGRAM, ...) are understood until
+# 2027.02, here and in a deployment's compose.env: the file old-names.
 #
 # What it writes:
 #
@@ -107,8 +136,9 @@
 #                    containers see it (apushd runs as 65534:65534):
 #     settings.json  rewritten: the component, one module per key there is
 #     vapid.pem      Web Push, made once
-#     apns.p8        iOS, put there by hand; needs APNS_KEY_ID, APNS_TEAM_ID, IOS_BUNDLE
-#     fcm.json       FCM, copied from FCM_KEY once checked, kept when not given
+#     apns.p8        iOS, copied from PUSH_APNS_KEY, or put there by hand; needs PUSH_APNS_KEY_ID,
+#                    PUSH_APNS_TEAM_ID, PUSH_APNS_BUNDLE, kept in compose.env
+#     fcm.json       FCM, copied from PUSH_FCM_KEY once checked, kept when not given
 #   <part>/          what a part that is on keeps (components/<part>/env.sh)
 set -eu
 : "${DOMAIN:?}" "${IP:?}" "${ENGINE:?}" "${POSTGRES_IMAGE:?}"
@@ -119,7 +149,28 @@ here=$(cd "$(dirname "$0")" && pwd)
 case $DOMAIN in *[!a-z0-9.-]*|.*|*.|*..*|-*) die "DOMAIN is a domain in small letters (letters, digits, dots and dashes), not '$DOMAIN'" ;; esac
 is_ip "$IP" || die "IP is the server's public IPv4 address, not '$IP'"
 state=$here/state/$DOMAIN
+no=$(not_offered); [ -z "$no" ] || die "$no. Nothing was written"
+look_old
 old=$(before_202612); [ -z "$old" ] || die "$old. Nothing was written"
+old_names
+switches_given
+! no=$(import_words) || die "$no"
+# (setup.sh clears up before it comes here. What an import wrote belongs to the settings it was begun with)
+# (one that had come to its end, and only its mark was left: the deployment has started, and what is fixed is fixed)
+if [ -f "$state/importing" ] && [ -f "$state/imported" ]; then rm -f "$state/importing" "$state/unstarted"; fi
+[ ! -f "$state/importing" ] || die "an import into $DOMAIN was broken off (compose's project $(head -n 1 "$state/importing")): the make setup command it was begun with, once more, clears it up first (docs/migrate.md). Nothing was written"
+case ${IMPORT:-}${IMPORT_DRY_RUN:-} in ''|0) ;; *) die "IMPORT is for make setup alone: nothing is brought into a deployment that is there (docs/migrate.md). Nothing was written" ;; esac
+[ -n "${DOMAINS:-}" ] || unset DOMAINS
+domains=$(echo ${DOMAINS:-$DOMAIN} | tr ',' ' '); domains=$(echo $domains)      # as given, one space between names
+[ "${domains%% *}" = "$DOMAIN" ] || die "DOMAIN=$DOMAIN is not the first of DOMAINS=$DOMAINS. The first is the main domain: DOMAIN is the same one, or is left out"
+# a new deployment of a domain that one here has already: most likely the list in another order
+[ -f "$state/compose.env" ] || for f in "$here"/state/*/compose.env; do
+    [ -f "$f" ] || continue
+    d=${f%/compose.env} d=${d##*/}
+    ! has_word "$d" $domains || die "$d has a deployment of its own, state/$d. The main domain stands first: DOMAINS=$d,... Nothing was written"
+    ! has_word "$DOMAIN" $(sed -n 's/^\(DOMAINS\|DOMAIN_MORE\|MORE_DOMAINS\)=//p' "$f" | tr ',' ' ') ||
+        die "$DOMAIN is a domain of the deployment state/$d, whose main domain stands first: DOMAINS=$d,... Nothing was written"
+done
 # the server's image: as given, else as the deployment has it, else the
 # Makefile's default (this tree's release tag): a deployment keeps the image
 # it names until another is given
@@ -132,21 +183,34 @@ APUSHD_IMAGE=$(pick compose.env APUSHD_IMAGE "${APUSHD_IMAGE_DEFAULT:-}")
 : "${APUSHD_IMAGE:?APUSHD_IMAGE=<apushd's image> is needed}"
 : "${IMAGE:?IMAGE=<the server's image> is needed}"
 
-# --- the server
+# --- the server. SERVER_MODE is the protocol of the one main server, and
+# SERVER which program it is; SERVER alone says both
+case ${SERVER_MODE:-xmpp} in
+    xmpp) ;;
+    matrix|mail) die "SERVER_MODE=$SERVER_MODE is not there yet: the main server speaks XMPP (SERVER_MODE=xmpp, the default)" ;;
+    *) die "SERVER_MODE is xmpp (matrix and mail are not there yet), not '$SERVER_MODE'" ;;
+esac
 was=$(saved compose.env SERVER || { [ ! -f "$state/compose.env" ] || echo ejabberd; })
 SERVER=${SERVER:-${was:-ejabberd}}
-[ -f "$here/$SERVER/server" ] ||
+! r=$(comes_with "$SERVER") || die "SERVER=$SERVER comes with $r. This release offers SERVER=$(servers | paste -sd, - | sed 's/,/, /g; s/, \([^,]*\)$/ or \1/'). Nothing was written"
+has_word "$SERVER" $(servers) && [ -f "$here/$SERVER/server" ] ||
     die "SERVER is $(servers | paste -sd, - | sed 's/,/, /g; s/, \([^,]*\)$/ or \1/'), not '$SERVER'"
 . "$here/$SERVER/env.sh"
 for c in $(components); do [ ! -f "$here/components/$c/env.sh" ] || . "$here/components/$c/env.sh"; done
+# the administrator's name, on a deployment make setup made (setup.sh gives it; kept): whoever has the name is the
+# administrator. On Prosody it is a role in its database and stands nowhere here
+admin_name=${SETUP_ADMIN:-$(saved settings.env ADMIN_NAME || :)}
 fixed_server=${was:-$SERVER}     # whose description names the server's own fixed choices
 fixed_check SERVER      # the first of what is fixed once started (below, with the rest): another server's checks would speak of other things
 
-# --- CERTS and the parts: as given, else as before, else files and off;
+# --- TLS_CERTS and the parts: as given, else as before, else files and off;
 # make passes them empty when not given, so 0 is how a part is turned off
-CERTS=$(pick compose.env CERTS files)
-case $CERTS in files|acme) ;; *) die "CERTS is files or acme" ;; esac
+TLS_CERTS=$(pick compose.env TLS_CERTS files)
+case $TLS_CERTS in files|acme) ;; *) die "TLS_CERTS is files or acme" ;; esac
 push_setting
+new_parts
+for c in $new_on; do echo "make env: a new deployment has $(cget "$c" title); $(cget "$c" switch)=no leaves it out" >&2; done
+uploads_setting
 given= given_off=   # the parts whose switch was given as 1, and as 0
 for c in $(components); do
     eval "[ \"\${$(cget "$c" switch):-}\" != 1 ]" || given="$given $c"
@@ -176,55 +240,20 @@ if [ "$rooms" != muc ]; then
         f=$(for s in $(servers); do ! has_word "$rooms" $(get "$here/$s/server" rooms || :) || echo "$s"; done | paste -sd, - | sed 's/,/, /g; s/, \([^,]*\)$/ or \1/')
         [ -z "$f" ] || echo " SERVER=$f can.")"
     ! has_word "$rooms" $given_off ||
-        die "ROOMS=$rooms is $(cget "$rooms" title) as the rooms: $(cget "$rooms" switch)=0 beside it cannot be. ROOMS=muc, or leave $(cget "$rooms" switch) out"
+        die "ROOMS=$rooms is $(cget "$rooms" title) as the rooms: $(cget "$rooms" switch)=no beside it cannot be. ROOMS=muc, or leave $(cget "$rooms" switch) out"
     eval "$(cget "$rooms" switch)=1"
 fi
 # (the rooms that exist are where they were made: ROOMS is fixed once the
 # deployment has started, by the file `choices`)
 
-# --- PROTOCOLS, given: the parts follow it
-core=$(sget protocol)
-known=$core
-for c in $(components); do p=$(cget "$c" serves) || continue; has_word "$p" $known || known="$known $p"; done
-PROTOCOLS=$(echo ${PROTOCOLS:-} | tr ',' ' ')
-if [ -n "$PROTOCOLS" ]; then
-    for p in $PROTOCOLS; do
-        has_word "$p" $known || die "PROTOCOLS: '$p' is none of $known"
-    done
-    has_word "$core" $PROTOCOLS ||
-        die "PROTOCOLS without $core is not available yet: SERVER=$SERVER is the deployment's server and speaks $core, and every part there is today stands beside it"
-    for c in $(components); do
-        p=$(cget "$c" serves) || continue
-        has_word "$p" $PROTOCOLS || {
-            ! has_word "$c" $given ||
-                die "$(cget "$c" switch)=1 is the protocol $p, which PROTOCOLS=\"$PROTOCOLS\" leaves out: name $p there, or leave PROTOCOLS out"
-            eval "$(cget "$c" switch)="
-        }
-    done
-    for p in $PROTOCOLS; do
-        [ "$p" != "$core" ] || continue
-        on= first= why=
-        for c in $(components); do
-            [ "$(cget "$c" serves || :)" = "$p" ] || continue
-            if is_on "$c"; then on=$c; break; fi
-            u=$(unfit "$c")
-            if [ -z "$u" ]; then [ -n "$first" ] || first=$c
-            else [ -n "$why" ] || why="$u ($(cget "$c" switch)=1).$(f=$(fits "$c"); [ -z "$f" ] || echo " SERVER=$f can.")"; fi
-        done
-        [ -n "$on" ] || {
-            [ -n "$first" ] || die "PROTOCOLS: $p cannot be had with SERVER=$SERVER: $why"
-            eval "$(cget "$first" switch)=1"
-        }
-    done
-fi
+# --- the store of the parts that keep files (stores=): RustFS beside them, or S3_ENDPOINT (components/rustfs/env.sh)
+hook store_setting
 
-# --- MORE_DOMAINS: more domains beside DOMAIN on the one server
-more=$(keep compose.env MORE_DOMAINS '' | tr ',' ' ')
-more=$(echo $more)     # one space between names
+# --- DOMAINS: $more, the domains beside DOMAIN on the one server
+if [ -n "${DOMAINS:-}" ]; then more=$(echo ${domains#"$DOMAIN"}); else more=$(others); fi
 for d in $more; do
-    case $d in *[!A-Za-z0-9.-]*|.*|*.|*..*) die "MORE_DOMAINS: '$d' is not a domain" ;; esac
-    [ "$d" != "$DOMAIN" ] || die "MORE_DOMAINS are the domains beside DOMAIN: $DOMAIN is DOMAIN itself"
-    [ "$(printf '%s\n' $more | grep -cxF "$d")" = 1 ] || die "MORE_DOMAINS names $d twice"
+    case $d in *[!A-Za-z0-9.-]*|.*|*.|*..*) die "DOMAINS: '$d' is not a domain" ;; esac
+    [ "$(printf '%s\n' $DOMAIN $more | grep -cxF "$d")" = 1 ] || die "DOMAINS names $d twice"
 done
 if [ -n "$more" ]; then
     [ "$(sget domains || echo one)" = many ] || die "SERVER=$SERVER has one domain: $(sget domains_why || echo "more are not built for it").$(
@@ -245,10 +274,26 @@ if [ "$rooms" != muc ] && [ -n "$more" ]; then
     [ -z "$rooms_domains" ] || has_word "$DOMAIN" $rooms_domains ||
         die "ROOMS_DOMAINS leaves out $DOMAIN: the first domain always has rooms (its $(cget "$rooms" title) carries the voice and the guests)"
     cget "$rooms" rooms_many >/dev/null ||
-        die "ROOMS=$rooms with MORE_DOMAINS: $(cget "$rooms" title) is one service, conference.$DOMAIN, and the other domains would have no rooms. ROOMS=muc, or one domain"
+        die "ROOMS=$rooms with several DOMAINS: $(cget "$rooms" title) is one service, conference.$DOMAIN, and the other domains would have no rooms. ROOMS=muc, or one domain"
 elif [ -n "${ROOMS_DOMAINS:-}" ]; then
-    die "ROOMS_DOMAINS is for ROOMS=mux with MORE_DOMAINS: which of the domains have rooms"
+    die "ROOMS_DOMAINS is for ROOMS=mux with several DOMAINS: which of the domains have rooms"
 fi
+
+# ROOMS_AT, ROOMS_ALSO: the rooms' addresses, where they are not conference.<domain> alone (frame.sh, rooms_main):
+# an import's, whose rooms keep the addresses they had (docs/migrate.md)
+rooms_at=$(rooms_words $(keep compose.env ROOMS_AT '' | tr ',' ' ')) || exit 1
+rooms_also=$(rooms_words $(keep compose.env ROOMS_ALSO '' | tr ',' ' ')) || exit 1
+if [ -n "$rooms_at$rooms_also" ]; then
+    [ "$(sget rooms_named || echo no)" = yes ] || die "SERVER=$SERVER has its rooms at conference.<domain> alone: ROOMS_AT and ROOMS_ALSO are for an import, which is into ejabberd"
+    [ "$rooms" = muc ] || cget "$rooms" rooms_named >/dev/null || die "$(cget "$rooms" title) is conference.<domain> alone yet: no ROOMS_AT and no ROOMS_ALSO with ROOMS=$rooms"
+    a=$(for w in $rooms_at; do echo "${w#*=}"; done | sort | uniq -d | head -n 1)
+    [ -z "$a" ] || die "ROOMS_AT names two addresses for $a: one is the main one, the others go into ROOMS_ALSO"
+    a=$(for d in $DOMAIN $more; do rooms_main "$d"; rooms_further "$d"; done | sort | uniq -d | head -n 1)
+    [ -z "$a" ] || die "the rooms' address $a is given twice (ROOMS_AT, ROOMS_ALSO)"
+fi
+# (what is compared with the choice there is: `fixed`)
+[ -z "${ROOMS_AT+x}" ] || ROOMS_AT=$rooms_at
+[ -z "${ROOMS_ALSO+x}" ] || ROOMS_ALSO=$rooms_also
 
 # --- each part that is on: does it go with this server, is its image named
 for c in $(components); do
@@ -262,6 +307,7 @@ for c in $(components); do
         die "SERVER=$SERVER has no $sw: $u (docs/servers.md).${f:+ SERVER=$f does.}"
     fi
     if img=$(cget "$c" image); then
+        hook "${c}_image"
         # the image: IMAGE_NAME as given, else the deployment's own, else
         # REGISTRY's (image_default=). A part whose
         # image is not released yet (awaits=) has no default: it is taken
@@ -290,7 +336,7 @@ for proto in udp tcp; do
 done
 ${SERVER}_check
 
-# --- federation (an empty FEDERATION= is not given: it must not open a closed server)
+# --- federation (given empty it is not given: switches_given)
 federation=$(pick compose.env FEDERATION on | tr ',' ' ')
 federation=$(echo $federation)     # one space between names
 case $federation in
@@ -298,12 +344,12 @@ case $federation in
     off) kind=off ;;
     *)  kind=list
         for d in $federation; do
-            case $d in *[!A-Za-z0-9.-]*|.*|*.|*..*|on|off) die "FEDERATION is on, off or domains, and '$d' is not a domain" ;; esac
+            case $d in *[!A-Za-z0-9.-]*|.*|*.|*..*|on|off) die "FEDERATION is yes, no or domains, and '$d' is not a domain" ;; esac
         done ;;
 esac
 can=$(sget federation || echo on)
 has_word $kind $can || die "SERVER=$SERVER cannot $([ $kind = off ] && echo "turn federation off" || echo "limit federation to a list of domains"); it has $(
-    case $can in on) echo "on alone" ;; "on off") echo "on and off" ;; *) echo "$can" ;; esac).$(
+    case $can in on) echo "yes alone" ;; "on off") echo "yes and no" ;; *) echo "$can" ;; esac).$(
     f=$(for s in $(servers); do ! has_word $kind $(get "$here/$s/server" federation || echo on) || echo "$s"; done | paste -sd, - | sed 's/,/, /g; s/, \([^,]*\)$/ or \1/')
     [ -z "$f" ] || echo " SERVER=$f can.")"
 # a part that federates by itself, in its own protocol
@@ -312,33 +358,65 @@ for c in $(components); do
     is_on "$c" && cget "$c" federation >/dev/null || continue
     p=$(cget "$c" serves) v=$(echo "$p" | tr a-z A-Z)_FEDERATION
     mf=$(keep compose.env "$v" '')
-    case ${mf:-on} in on) ;; *) die "$v is on: $(cget "$c" title) federates with $(cget "$c" peers) or is off ($(cget "$c" switch)=0); it has no list" ;; esac
+    case ${mf:-on} in on) ;; *) die "$v is yes: $(cget "$c" title) federates with $(cget "$c" peers) or is off ($(cget "$c" switch)=no); it has no list" ;; esac
     [ $kind = on ] || [ "$mf" = on ] ||
-        die "FEDERATION=$federation and $(cget "$c" title): it would still federate with $(cget "$c" peers). $(cget "$c" switch)=0 turns it off; $v=on says that is meant"
+        die "FEDERATION=$(in_words FEDERATION "$federation") and $(cget "$c" title): it would still federate with $(cget "$c" peers). $(cget "$c" switch)=no turns it off; $v=yes says that is meant"
     [ $kind = on ] || matrix_federation="$matrix_federation $v=on"
 done
 
-# --- push (PUSH_SERVICE, frame.sh's push_setting), the uploads' port
+# --- push (PUSH_ENABLED and PUSH_SERVICE, frame.sh's push_setting), the uploads' port
 is_on apushd || getall "$here/$SERVER/server" knows | grep -q '^APUSHD ' ||
-    die "PUSH_SERVICE=$([ $push = none ] || echo $push) does not go with SERVER=$SERVER yet: its push module cannot be turned off without losing registrations"
+    die "$([ $push = none ] && echo PUSH_ENABLED=no || echo "PUSH_SERVICE=$push") does not go with SERVER=$SERVER yet: its push module cannot be turned off without losing registrations"
 # the upload listener's port on the host's loopback, for the TLS proxy
 # that is https://upload.<domain>/ (compose.yaml)
 upload_port=$(keep compose.env UPLOAD_PORT 5445)
 case $upload_port in ''|0*|*[!0-9]*) die "UPLOAD_PORT is a port, not '$upload_port'" ;; esac
 [ "$upload_port" -le 65535 ] || die "UPLOAD_PORT is a port, not '$upload_port'"
-if [ -n "${FCM_KEY:-}" ]; then
-    [ -f "$FCM_KEY" ] && [ -r "$FCM_KEY" ] || die "FCM_KEY=$FCM_KEY: no such readable file"
+if [ -n "${PUSH_FCM_KEY:-}" ]; then
+    [ -f "$PUSH_FCM_KEY" ] && [ -r "$PUSH_FCM_KEY" ] || die "PUSH_FCM_KEY=$PUSH_FCM_KEY: no such readable file"
     for want in '"type"[[:space:]]*:[[:space:]]*"service_account"' '"project_id"[[:space:]]*:' \
                 '"client_email"[[:space:]]*:' '"private_key"[[:space:]]*:[[:space:]]*"-----BEGIN'; do
-        grep -q "$want" "$FCM_KEY" || die "FCM_KEY=$FCM_KEY is not a Firebase service account's key" \
+        grep -q "$want" "$PUSH_FCM_KEY" || die "PUSH_FCM_KEY=$PUSH_FCM_KEY is not a Firebase service account's key" \
             "(a JSON file with \"type\": \"service_account\", project_id, client_email and private_key)"
     done
 fi
-if is_on apushd && [ -f "$state/apushd/apns.p8" ]; then
-    : "${APNS_KEY_ID:?apushd/apns.p8 is there: APNS_KEY_ID is needed}" "${APNS_TEAM_ID:?and APNS_TEAM_ID}" "${IOS_BUNDLE:?and IOS_BUNDLE}"
+if [ -n "${PUSH_APNS_KEY:-}" ]; then
+    grep -q -e '-----BEGIN PRIVATE KEY-----' "$PUSH_APNS_KEY" 2>/dev/null || die "PUSH_APNS_KEY=$PUSH_APNS_KEY is no readable file with Apple's key (AuthKey_....p8)"
+fi
+# kept once given (202612.2 asked for them each time, and has them in apushd's settings alone; until 2027.02)
+apns_was() { sed -n "s/.*\"anotherimIOSprod\".*\"$1\": \"\([^\"]*\)\".*/\1/p" "$state/apushd/settings.json" 2>/dev/null; }
+apns_id=$(pick compose.env PUSH_APNS_KEY_ID "$(apns_was keyId)") apns_team=$(pick compose.env PUSH_APNS_TEAM_ID "$(apns_was teamId)")
+apns_bundle=$(pick compose.env PUSH_APNS_BUNDLE "$(apns_was topic)")
+if is_on apushd && { [ -f "$state/apushd/apns.p8" ] || [ -n "${PUSH_APNS_KEY:-}" ]; }; then
+    [ -n "$apns_id" ] && [ -n "$apns_team" ] && [ -n "$apns_bundle" ] ||
+        die "iOS push: with Apple's key go PUSH_APNS_KEY_ID, PUSH_APNS_TEAM_ID and PUSH_APNS_BUNDLE (the app's bundle id)"
 fi
 # --- the parts' own settings
-for c in $(components); do ! is_on "$c" || hook "${c}_check"; done
+# quota_bytes NAME VALUE LEAST: the size in bytes, or `unlimited`
+quota_bytes() {
+    [ "$2" != unlimited ] || { echo unlimited; return; }
+    echo "$2" | grep -qxE '0|[1-9][0-9]{0,15}|[1-9][0-9]{0,5}[KMGT]' || die "$1 is a size such as 500M or 5G, or unlimited, not '$2'"
+    case $2 in *K) b=$((${2%K} << 10)) ;; *M) b=$((${2%M} << 20)) ;; *G) b=$((${2%G} << 30)) ;; *T) b=$((${2%T} << 40)) ;; *) b=$2 ;; esac
+    [ "$b" -ge "$3" ] || die "$1 is 1M or more, not '$2': the oldest messages past it are deleted"
+    echo "$b"
+}
+for c in $(components); do
+    if is_on "$c"; then hook "${c}_check"
+    else hook "${c}_off"; fi      # may refuse that
+done
+# --- the images a part needs beside its own (image_more=NAME DEFAULT
+# [SWITCH]: with SWITCH, when that setting of the part's is 1): as given,
+# else the deployment's, else REGISTRY's
+for c in $(components); do
+    is_on "$c" || continue
+    for img in $(more_images "$c"); do
+        d=$(more_image_default "$c" "$img")
+        eval "[ -n \"\${$img:-}\" ]" || ! n=$(image_note "$img" "$d") || [ -z "$n" ] || echo "make env: $(cget "$c" title): $n" >&2
+        eval "[ -n \"\${$img:-}\" ]" || ! v=$(saved compose.env "$img") || eval "$img=\$v"
+        eval "[ -n \"\${$img:-}\" ]" || [ -n "$d" ] || die "$(cget "$c" switch)=yes needs its image: $img="
+        eval "$img=\${$img:-\$d}"
+    done
+done
 
 # --- the PostgreSQL: SQL_HOST given, the operator's; not given (as before)
 # or `postgres`, the bundled one, the compose service of that name
@@ -356,7 +434,7 @@ for v in "SQL_DATABASE=$sql_db" "SQL_USER=$sql_user"; do
     case ${v#*=} in [A-Za-z_]*) ;; *) die "${v%%=*} is a name (letters, digits, _), not '${v#*=}'" ;; esac
     case ${v#*=} in *[!A-Za-z0-9_]*) die "${v%%=*} is a name (letters, digits, _), not '${v#*=}'" ;; esac
 done
-case $sql_ssl in 0) sql_ssl_macro=false ;; 1) sql_ssl_macro=true ;; *) die "SQL_SSL is 0 or 1, not '$sql_ssl'" ;; esac
+case $sql_ssl in 0) sql_ssl_macro=false ;; 1) sql_ssl_macro=true ;; *) die "SQL_SSL is yes or no, not '$sql_ssl'" ;; esac
 # a macro is YAML: a password of these characters, and not a number, is a string
 case ${SQL_PASSWORD:-} in
     '') ;;
@@ -365,85 +443,240 @@ esac
 pg_bundled=; [ "$sql_host" != postgres ] || pg_bundled=1
 
 # the server's descriptors (its compose file's ulimit)
-nofile=$(keep compose.env NOFILE 524288)
-case $nofile in ''|0*|*[!0-9]*) die "NOFILE is a number of descriptors, not '$nofile'" ;; esac
+nofile=$(keep compose.env SERVER_NOFILE 524288)
+case $nofile in ''|0*|*[!0-9]*) die "SERVER_NOFILE is a number of descriptors, not '$nofile'" ;; esac
 # single or cluster
-mode=$(keep compose.env MODE single)
+mode=$(pick compose.env CLUSTER_ENABLED 0)
 case $mode in
-    single) node= seed= dist_port= upload_dir= ;;
-    cluster)
-        node=$(keep compose.env NODE '') seed=$(keep compose.env SEED '')
-        dist_port=$(keep compose.env ERL_DIST_PORT 4370) upload_dir=$(keep compose.env UPLOAD_DIR '')
-        is_ip "$node" || die "MODE=cluster: NODE is this host's private IPv4 address, not '$node'"
-        [ -z "$seed" ] || is_ip "$seed" || die "SEED is the first node's private IPv4 address, not '$seed'"
+    0) mode=single node= seed= dist_port= upload_dir= ;;
+    1)
+        mode=cluster
+        node=$(keep compose.env CLUSTER_NODE '') seed=$(keep compose.env CLUSTER_SEED '')
+        dist_port=$(keep compose.env CLUSTER_PORT 4370) upload_dir=$(keep compose.env UPLOAD_DIR '')
+        is_ip "$node" || die "CLUSTER_ENABLED=yes: CLUSTER_NODE is this host's private IPv4 address, not '$node'"
+        [ -z "$seed" ] || is_ip "$seed" || die "CLUSTER_SEED is the first node's private IPv4 address, not '$seed'"
         [ "$seed" != "$node" ] || seed=
-        case $dist_port in ''|0*|*[!0-9]*) die "ERL_DIST_PORT is a port, not '$dist_port'" ;; esac
-        [ "$CERTS" != acme ] || die "MODE=cluster takes CERTS=files: ejabberd's ACME answers on one node only (docs/cluster.md)"
-        case $upload_dir in /*) ;; *) die "MODE=cluster: UPLOAD_DIR is the absolute path of the uploads' directory all nodes share, not '$upload_dir'" ;; esac
+        case $dist_port in ''|0*|*[!0-9]*) die "CLUSTER_PORT is a port, not '$dist_port'" ;; esac
+        [ "$TLS_CERTS" != acme ] || die "CLUSTER_ENABLED=yes takes TLS_CERTS=files: ejabberd's ACME answers on one node only (docs/cluster.md)"
+        case $upload_dir in /*) ;; *) die "CLUSTER_ENABLED=yes: UPLOAD_DIR is the absolute path of the uploads' directory all nodes share, not '$upload_dir'" ;; esac
         [ -d "$upload_dir" ] || die "UPLOAD_DIR=$upload_dir: no such directory"
         [ -z "$pg_bundled" ] || [ -z "$seed" ] ||
-            die "MODE=cluster: SQL_HOST is the PostgreSQL the nodes share (the first node's NODE when it runs the bundled one)"
+            die "CLUSTER_ENABLED=yes: SQL_HOST is the PostgreSQL the nodes share (the first node's CLUSTER_NODE when it runs the bundled one)"
         # a state made for another host (the first one's, copied) and no
-        # SEED: this host would join nothing and be a second first node, a
+        # CLUSTER_SEED: this host would join nothing and be a second first node, a
         # second server on the one database with a MUX and gateways of its own
-        ! was_node=$(saved compose.env NODE) || [ "$was_node" = "$node" ] || [ -n "$seed" ] || [ "${CONVERTED:-}" = 1 ] ||
-            die "NODE=$node is another host than the one this state was made for ($was_node), and no SEED: a host made from the first one's copied state joins it with SEED=$was_node (docs/cluster.md); without it there would be two servers on one database. If it is this same host and its address changed: make down, empty its \`database\` volume (it names the old address; NOT \`postgres\`, which holds the accounts and the messages), then CONVERTED=1 with this make env; docs/cluster.md has the steps for the other hosts, and for a PostgreSQL of your own"
+        ! was_node=$(saved compose.env CLUSTER_NODE) || [ "$was_node" = "$node" ] || [ -n "$seed" ] || [ "${CONVERTED:-}" = 1 ] ||
+            die "CLUSTER_NODE=$node is another host than the one this state was made for ($was_node), and no CLUSTER_SEED: a host made from the first one's copied state joins it with CLUSTER_SEED=$was_node (docs/cluster.md); without it there would be two servers on one database. If it is this same host and its address changed: make down, empty its \`database\` volume (it names the old address; NOT \`postgres\`, which holds the accounts and the messages), then CONVERTED=yes with this make env; docs/cluster.md has the steps for the other hosts, and for a PostgreSQL of your own"
         ;;
-    *) die "MODE is single or cluster, not '$mode'" ;;
+    *) die "CLUSTER_ENABLED is yes or no, not '$mode'" ;;
 esac
 # where the parts that run once run
 parts_here=1
 if [ "$mode" = cluster ]; then
     [ -z "$seed" ] || parts_here=0
-    parts_here=$(printenv PARTS_HERE || { [ "$(saved compose.env NODE)" = "$node" ] && saved compose.env PARTS_HERE; } || echo $parts_here)
-    case $parts_here in 0|1) ;; *) die "PARTS_HERE is 0 or 1, not '$parts_here'" ;; esac
+    parts_here=$(printenv CLUSTER_PARTS || { [ "$(saved compose.env CLUSTER_NODE)" = "$node" ] && saved compose.env CLUSTER_PARTS; } || echo $parts_here)
+    case $parts_here in 0|1) ;; *) die "CLUSTER_PARTS is yes or no, not '$parts_here'" ;; esac
     # (the further domains' instances are not built for it: they connect to this host's node alone)
     [ "$rooms" = muc ] || for d in $more; do ! has_rooms "$d" ||
-        die "MODE=cluster with ROOMS=$rooms and rooms on more domains ($d) is not built yet: ROOMS_DOMAINS=$DOMAIN gives the first domain rooms alone, or ROOMS=muc"; done
+        die "CLUSTER_ENABLED=yes with ROOMS=$rooms and rooms on more domains ($d) is not built yet: ROOMS_DOMAINS=$DOMAIN gives the first domain rooms alone, or ROOMS=muc"; done
     # given: as it is; else what is kept (a copied state's too), this node and its seed added
-    cluster=$(echo ${CLUSTER:-} | tr ',' ' ')
-    [ -n "$cluster" ] || for n in $(saved compose.env CLUSTER) $node $seed; do has_word "$n" $cluster || cluster="$cluster $n"; done
+    cluster=$(echo ${CLUSTER_NODES:-} | tr ',' ' ')
+    [ -n "$cluster" ] || for n in $(saved compose.env CLUSTER_NODES) $node $seed; do has_word "$n" $cluster || cluster="$cluster $n"; done
     cluster=$(echo $cluster)
-    for n in $cluster; do is_ip "$n" || die "CLUSTER is the private IPv4 addresses of all the nodes, and '$n' is none"; done
-    has_word "$node" $cluster || die "CLUSTER=\"$cluster\" leaves out this host's NODE, $node"
+    for n in $cluster; do is_ip "$n" || die "CLUSTER_NODES is the private IPv4 addresses of all the nodes, and '$n' is none"; done
+    has_word "$node" $cluster || die "CLUSTER_NODES=\"$cluster\" leaves out this host's CLUSTER_NODE, $node"
 else
-    [ -z "${CLUSTER:-}" ] || die "CLUSTER is for MODE=cluster: the private addresses of its nodes"
-    [ -z "${PARTS_HERE:-}" ] || die "PARTS_HERE is for MODE=cluster: one server alone runs its parts itself"
+    [ -z "${CLUSTER_NODES:-}" ] || die "CLUSTER_NODES is for CLUSTER_ENABLED=yes: the private addresses of its nodes"
+    [ -z "${CLUSTER_PARTS:-}" ] || die "CLUSTER_PARTS is for CLUSTER_ENABLED=yes: one server alone runs its parts itself"
 fi
 # elsewhere PART: it runs once, and on another host of the cluster
 elsewhere() { [ "$parts_here" = 0 ] && runs_once "$1"; }
 runs_once() { cget "$1" secret >/dev/null || cget "$1" once >/dev/null; }
 
-# registration, the uploads' and the ACME directory's addresses: the servers' common settings
-anon_pow=$(pick settings.env ANONYMOUS_POW auto)
-pow=$(pick settings.env POW_DIFFICULTY 6) reg=$(pick settings.env REGISTRATION_TIMEOUT 600)
+# --- REGISTRATION and what belongs to it, INVITES_ENABLED, CAPTCHA_* (docs/accounts.md): who may make an account in an app, the same
+# words on every server
+new_ways=invite     # a deployment made new: restricted, by these ways
+# a network REGISTRATION_LAN may name: IPv4 of /8 or narrower, IPv6 of /7 or narrower. None that begins below 200::, where
+# all of IPv4 has its place written as IPv6 (::ffff:0:0/96)
+is_network() {
+    n=${1%/*} b=${1##*/}
+    case $1 in */*) ;; *:*) b=128 ;; *) b=32 ;; esac
+    case $b in ''|*[!0-9]*|0?*|????*) return 1 ;; esac
+    case $n in
+        *:*) case $n in *[!0-9A-Fa-f:]*|*:::*|*::*::*|:*|?????*:*:*:*:*:*:*:*:*) return 1 ;; esac
+            case ${n%%:*} in ?????*) return 1 ;; esac
+            [ $((0x${n%%:*})) -ge 512 ] && [ "$b" -ge 7 ] && [ "$b" -le 128 ] ;;
+        *) is_ip "$n" && [ "$b" -ge 8 ] && [ "$b" -le 32 ] ;;
+    esac
+}
+# this host's own addresses and every router's of its routes, where they can be read: some routers put their own in the clients' place
+host_addresses() {
+    { ${IPROUTE:-ip} -o addr show 2>/dev/null | sed -n 's/^.* inet6\{0,1\} \([^ /]*\).*/\1/p'
+      for v in 4 6; do ${IPROUTE:-ip} -$v route show table all 2>/dev/null | grep -oE 'via (inet6? )?[^ ]+' | sed 's/.* //'; done; } |
+        grep -v '^127\.\|^::1$\|^[Ff][Ee]80:' | sort -u | paste -sd' ' -
+}
+# registration_before: a deployment from before there was REGISTRATION keeps what it had: its settings.env in the
+# older words (until 2027.02, as old-names)
+registration_before() {
+    captcha_was=1 difficulty_was=$(saved settings.env POW_DIFFICULTY) || difficulty_was=6
+    interval_was=$(saved settings.env REGISTRATION_TIMEOUT) || interval_was=600
+    ways_was="invite captcha" invites_was=1
+    if [ "$SERVER" = prosody ]; then
+        [ "$(saved settings.env OPEN_REGISTRATION)" = 1 ] || ways_was=invite
+        [ "$(saved settings.env USER_INVITES)" = 1 ] || invites_was=0
+    fi
+    said="registration has settings of its own now, and stays as it was"
+    if [ "$difficulty_was" = 0 ]; then
+        captcha_was=0 difficulty_was=6 ways_was=invite
+        said="registration has settings of its own now. It asked no proof of anybody (POW_DIFFICULTY=0), which is no more: from now on people come by invitation; rooms behind a CAPTCHA let everybody in, as before"
+    fi
+    echo "make env: $said: REGISTRATION=restricted REGISTRATION_VIA=\"$ways_was\"$([ $captcha_was = 1 ] || echo " CAPTCHA_ENABLED=no") (docs/accounts.md)" >&2
+}
+# accounts_elsewhere PART: a part makes everybody's accounts (AUTHENTICATION=keycloak or oidc), so nobody makes one in an
+# app: REGISTRATION=closed and INVITES_ENABLED=no of themselves, and whatever asks for more is refused
+accounts_elsewhere() {
+    how="$(said "$1"): people get their accounts at $(accounts_page "$1"), so nobody registers or invites in an app"
+    out="Leave it out$(_x=$(cget "$1" values) && echo ", or $(cget "$1" switch)=${_x%% *}")"
+    case ${REGISTRATION:-closed} in
+        closed) ;;
+        *) die "REGISTRATION=$REGISTRATION does not go with $how. $out" ;;
+    esac
+    [ -z "${REGISTRATION_VIA:-}" ] || die "REGISTRATION_VIA=\"$REGISTRATION_VIA\" does not go with $how. $out"
+    [ -z "${REGISTRATION_LAN:-}" ] || die "REGISTRATION_LAN does not go with $how. $out"
+    [ "${INVITES_ENABLED:-0}" = 0 ] || die "INVITES_ENABLED=yes does not go with $how. $out"
+    REGISTRATION=closed INVITES_ENABLED=0
+}
+registration_setting() {
+    captcha_was=1 difficulty_was=6 interval_was=600 ways_was=$new_ways invites_was=1
+    by=$(accounts_by is_on)
+    [ ! -f "$state/settings.env" ] || saved settings.env REGISTRATION >/dev/null ||
+        if [ -n "$by" ]; then registration_before 2>/dev/null; else registration_before; fi
+    if [ -n "$by" ]; then accounts_elsewhere "$by"
+    elif [ -n "$(accounts_by was_on)" ] && [ -z "${REGISTRATION:-}" ]; then
+        # what there was before that part is not known any more, and nobody is let in unasked
+        echo "make env: the accounts that are there stay, with their passwords. Nobody makes one in an app: REGISTRATION=closed. For invitations again: REGISTRATION=restricted INVITES_ENABLED=yes (docs/accounts.md)" >&2
+        REGISTRATION=closed
+    fi
+    interval=$(pick settings.env REGISTRATION_INTERVAL "$interval_was")
+    case $interval in infinity) ;; 0*|*[!0-9]*) die "REGISTRATION_INTERVAL is a number of seconds or infinity, not '$interval'" ;; esac
+    invites=$(pick settings.env INVITES_ENABLED "$invites_was")
+    case $invites in 0|1) ;; *) die "INVITES_ENABLED is yes, everybody may invite, or no, the administrators alone, not '$invites'" ;; esac
+    captcha=$(pick settings.env CAPTCHA_ENABLED "$captcha_was") pow=$(pick settings.env CAPTCHA_DIFFICULTY "$difficulty_was")
+    case $captcha in 0|1) ;; *) die "CAPTCHA_ENABLED is yes or no, not '$captcha'" ;; esac
+    case $pow in [1-9]|1[0-6]) ;; *) die "CAPTCHA_DIFFICULTY is a number of hex digits, 1 to 16, not '$pow'$([ "$pow" != 0 ] || echo ": CAPTCHA_ENABLED=no asks nothing")" ;; esac
+
+    registration=$(pick settings.env REGISTRATION restricted) ways= lan= not_lan=
+    case $registration in
+        closed|open) [ -z "${REGISTRATION_VIA:-}" ] || die "REGISTRATION_VIA says by which ways a restricted registration goes, and REGISTRATION is $registration: leave it out, or REGISTRATION=restricted" ;;
+        restricted)
+            given=$(pick settings.env REGISTRATION_VIA "$ways_was" | tr ',' ' ')
+            for w in $given; do case $w in invite|captcha|lan) ;; *) die "REGISTRATION_VIA is one or more of invite, captcha and lan, not '$w'" ;; esac; done
+            for w in invite captcha lan; do ! has_word $w $given || ways="$ways $w"; done
+            ways=${ways# }
+            [ -n "$ways" ] || die "REGISTRATION_VIA names no way: that is REGISTRATION=closed" ;;
+        *) die "REGISTRATION is closed, restricted or open, not '$registration'" ;;
+    esac
+    [ "$captcha" = 1 ] || ! has_word captcha $ways || die "CAPTCHA_ENABLED=no asks nothing of anybody, and REGISTRATION_VIA=\"$ways\" lets people in by it: name the ways without captcha, such as REGISTRATION_VIA=invite"
+    if [ "$registration" = open ]; then
+        [ "$kind" = off ] || die "REGISTRATION=open is for a server that federates with nobody (FEDERATION=no): with accounts for every robot other servers would soon block this one. For everybody behind a proof of work: REGISTRATION=restricted REGISTRATION_VIA=\"invite captcha\""
+        echo "make env: REGISTRATION=open: whoever reaches this server makes as many accounts as they like, robots too, without a proof and without a limit" >&2
+    fi
+    if ! has_word lan $ways; then
+        [ -z "${REGISTRATION_LAN:-}" ] || die "REGISTRATION_LAN names the networks of REGISTRATION_VIA=lan, and that is not among the ways ($registration${ways:+: $ways})"
+        return 0
+    fi
+    lan=$(pick settings.env REGISTRATION_LAN '' | tr ',' ' '); lan=$(echo $lan)
+    [ -n "$lan" ] || die "REGISTRATION_VIA=lan needs your networks: REGISTRATION_LAN=\"192.168.0.0/16 fd00::/8\". They are not guessed"
+    for w in $lan; do is_network "$w" || die "REGISTRATION_LAN is networks such as 192.168.0.0/16 or fd00::/8 (IPv4 /8 or narrower, IPv6 /7 or narrower and not of ::/8), not '$w'"; done
+    [ "$mode" != cluster ] || die "REGISTRATION_VIA=lan is not for a cluster: the balancer in front gives every client its own address"
+    why=$(addresses_hidden "$ENGINE") || why=unknown
+    case $why in
+        '') ;;
+        unknown) echo "make env: $ENGINE did not say whether it hides the clients' addresses. Where it does, nobody counts as from REGISTRATION_LAN" >&2 ;;
+        *) die "REGISTRATION_VIA=lan does nothing with $why: it hides the clients' addresses, so nobody counts as from your network (docs/certificates-dns-ports.md, \"The clients' addresses\"). REGISTRATION_VIA=invite" ;;
+    esac
+    not_lan=$(host_addresses)
+    [ -n "$not_lan" ] || echo "make env: this host's and its router's addresses could not be read (no \`ip\`). Behind a router that puts its own address in the clients' place everybody would count as from REGISTRATION_LAN" >&2
+}
+# registration_lines: settings.env's, read by every server's entry point or configuration
+registration_lines() {
+    printf '%s\n' "REGISTRATION=$registration" "REGISTRATION_INTERVAL=$interval" "INVITES_ENABLED=$invites" "CAPTCHA_ENABLED=$captcha" "CAPTCHA_DIFFICULTY=$pow"
+    [ -z "$ways" ] || echo "REGISTRATION_VIA=$ways"
+    [ -z "$lan" ] || printf '%s\n' "REGISTRATION_LAN=$lan" "REGISTRATION_NOT_LAN=$not_lan"
+}
+
+# --- GUESTS_ENABLED and GUESTS_DIFFICULTY (docs/guests.md): people without an account in the rooms of a part that takes them
+# (guests= in its description), by anonymous logins
+guests_part() { for c in $(components); do ! "$1" "$c" || ! cget "$c" guests >/dev/null || return 0; done; return 1; }
+guests_setting() {
+    guests_was=0 guests_pow_was=auto
+    if [ -f "$state/settings.env" ] && ! saved settings.env GUESTS_ENABLED >/dev/null; then
+        # from before there was the switch: they came with the rooms by themselves
+        guests_pow_was=$(saved settings.env ANONYMOUS_POW) || guests_pow_was=auto
+        # Prosody had auto written as the registration's number
+        [ "$SERVER" != prosody ] || [ "$guests_pow_was" != "$difficulty_was" ] || guests_pow_was=auto
+        if guests_part was_on && guests_part is_on; then
+            guests_was=1
+            [ -n "${GUESTS_ENABLED:-}" ] || echo "make env: the rooms' guests have a switch of their own now, and stay: GUESTS_ENABLED=yes. GUESTS_ENABLED=no shuts them out (docs/guests.md)" >&2
+        fi
+    fi
+    guests=$(pick settings.env GUESTS_ENABLED "$guests_was") guests_pow=$(pick settings.env GUESTS_DIFFICULTY "$guests_pow_was")
+    case $guests in 0|1) ;; *) die "GUESTS_ENABLED is yes, people without an account may enter the rooms that let them, or no, not '$guests'" ;; esac
+    case $guests_pow in auto|0|[1-9]|1[0-6]) ;; *) die "GUESTS_DIFFICULTY is auto (as CAPTCHA_DIFFICULTY), a number of hex digits, 1 to 16, or 0 for no proof of work, not '$guests_pow'" ;; esac
+    [ "$guests" = 1 ] && ! guests_part is_on || return 0
+    [ -z "${GUESTS_ENABLED:-}" ] || die "GUESTS_ENABLED=yes needs ROOMS=mux: the server's own rooms (ROOMS=$rooms) take no guests"
+    echo "make env: GUESTS_ENABLED=no now: these rooms (ROOMS=$rooms) take no guests" >&2
+    guests=0
+}
+# guests_lines: settings.env's, for every server
+guests_lines() { printf '%s\n' "GUESTS_ENABLED=$guests" "GUESTS_DIFFICULTY=$guests_pow"; }
+
+# the uploads' and the ACME directory's addresses: the servers' common settings
+registration_setting
+guests_setting
 upload_url=$(pick settings.env UPLOAD_URL "https://upload.$DOMAIN/$(sget upload_path || echo files)/")
-acme_url=$(pick settings.env ACME_URL https://acme-v02.api.letsencrypt.org/directory)
-case $anon_pow in auto|0|[1-9]|[1-9][0-9]) ;; *) die "ANONYMOUS_POW is auto or a number of hex digits, not '$anon_pow'" ;; esac
+# the operator's own authorities: the certificates alone, for the file may hold a key beside them
+if [ -n "${TLS_CA_BUNDLE:-}" ]; then
+    openssl x509 -in "$TLS_CA_BUNDLE" -noout 2>/dev/null || die "TLS_CA_BUNDLE=$TLS_CA_BUNDLE has no certificate"
+    ca_bundle=$(sed -n '/-BEGIN CERTIFICATE-/,/-END CERTIFICATE-/p' "$TLS_CA_BUNDLE")
+elif [ -n "${TLS_CA_BUNDLE-x}" ]; then ca_bundle=$(cat "$state/tls-ca/ca.pem" 2>/dev/null || :)
+else ca_bundle=; fi
+acme_url=$(pick settings.env TLS_ACME_URL https://acme-v02.api.letsencrypt.org/directory ACME_URL)
 
 # --- the quotas an account has unless it was given its own (quota.sh)
-# quota_bytes NAME VALUE LEAST: the size in bytes, or `unlimited`
-quota_bytes() {
-    [ "$2" != unlimited ] || { echo unlimited; return; }
-    echo "$2" | grep -qxE '0|[1-9][0-9]{0,15}|[1-9][0-9]{0,5}[KMGT]' || die "$1 is a size such as 500M or 5G, or unlimited, not '$2'"
-    case $2 in *K) b=$((${2%K} << 10)) ;; *M) b=$((${2%M} << 20)) ;; *G) b=$((${2%G} << 30)) ;; *T) b=$((${2%T} << 40)) ;; *) b=$2 ;; esac
-    [ "$b" -ge "$3" ] || die "$1 is 1M or more, not '$2': the oldest messages past it are deleted"
-    echo "$b"
-}
-upload_quota=$(quota_bytes UPLOAD_QUOTA "$(pick settings.env UPLOAD_QUOTA 1G)" 0) || exit 1
-message_quota=$(quota_bytes MESSAGE_QUOTA "$(pick settings.env MESSAGE_QUOTA 128M)" 1048576) || exit 1
+# (a new deployment has none; one from 202612.2 or before that never named them has that release's, 1G and 128M, and keeps them)
+if [ -f "$state/settings.env" ]; then files_was=1G messages_was=128M; else files_was=unlimited messages_was=unlimited; fi
+upload_quota=$(quota_bytes QUOTA_FILES "$(pick settings.env QUOTA_FILES $files_was UPLOAD_QUOTA)" 0) || exit 1
+message_quota=$(quota_bytes QUOTA_MESSAGES "$(pick settings.env QUOTA_MESSAGES $messages_was MESSAGE_QUOTA)" 1048576) || exit 1
+# was QUOTA_MESSAGES ever given? (a part that strangers can fill has a bound of its own where it was not; an older
+# deployment gave it when it is not that release's own)
+quota_said=$([ -z "${QUOTA_MESSAGES:-}" ] && saved compose.env QUOTA_MESSAGES_GIVEN) || quota_said=1
+[ -n "${QUOTA_MESSAGES:-}" ] || saved compose.env QUOTA_MESSAGES_GIVEN >/dev/null || case $message_quota in unlimited|134217728) quota_said=0 ;; esac
 was_quota=$(saved settings.env MESSAGE_QUOTA || echo 134217728)
 [ ! -f "$state/settings.env" ] || [ "$message_quota" = unlimited ] ||
     { [ "$was_quota" != unlimited ] && [ "$message_quota" -ge "$was_quota" ]; } ||
-    echo "make env: MESSAGE_QUOTA is lower than it was: within an hour of make up every account past it LOSES its oldest messages, for good" >&2
+    echo "make env: QUOTA_MESSAGES is lower than it was: within an hour of make up every account past it LOSES its oldest messages, for good" >&2
 # whether people may delete files they uploaded (each server writes 0 its own way, and nothing for 1, its default)
 upload_delete=$(pick settings.env UPLOAD_DELETE 1)
-case $upload_delete in 0|1) ;; false) upload_delete=0 ;; *) die "UPLOAD_DELETE is 0 or 1, not '$upload_delete'" ;; esac
-# quota_lines [PREFIX]: the server's lines for them, for each that is not the default its configuration has
-quota_lines() {
-    [ "$upload_quota" = 1073741824 ] || echo "${1:-}UPLOAD_QUOTA=$upload_quota"
-    [ "$message_quota" = 134217728 ] || echo "${1:-}MESSAGE_QUOTA=$message_quota"
-}
+case $upload_delete in 0|1) ;; false) upload_delete=0 ;; *) die "UPLOAD_DELETE is yes or no, not '$upload_delete'" ;; esac
+# quota_lines [PREFIX]: the server's lines for them, always: without one the next make env would take the deployment for an old one
+quota_lines() { printf '%s\n' "${1:-}UPLOAD_QUOTA=$upload_quota" "${1:-}MESSAGE_QUOTA=$message_quota"; }
+
+# --- what the parts ask of the common settings, now that these are settled
+for c in $(components); do ! is_on "$c" || hook "${c}_check_last"; done
+
+# --- ENV_VARS: what the server's process reads and no setting has
+env_vars=$(pick compose.env ENV_VARS "${env_vars_was:-}")
+env_vars=$(echo $env_vars)
+for v in $env_vars; do
+    n=${v%%=*}
+    case $v in *[!A-Za-z0-9_=.,:/@%+-]*|=*|[0-9]*) n= ;; *=*) ;; *) n= ;; esac
+    case $n in ''|*[!A-Za-z0-9_]*) die "ENV_VARS is \"NAME=value ...\", each value without spaces, quotes and \$, not '$v'" ;; esac
+    # ours: a name make env writes, or a container's file gives
+    ! { [ "$n" != HEAP ] && { case $n in EJABBERD_*|OPENFIRE_*|ERLANG_COOKIE) true ;; *) false ;; esac ||
+        grep -qE "(^|[^A-Za-z0-9_]|EJABBERD_MACRO_)$n(=|:)" "$here/env.sh" "$here/$SERVER/env.sh" "$here/$(sget compose)"; }; } ||
+        die "ENV_VARS: $n is one of our own names: give it as a setting of make env (docs/settings.md)"
+done
 
 # ====== everything is checked: from here on, the files ======
 # --- what is fixed once the deployment has started (the file `choices`, and
@@ -457,6 +690,8 @@ fixed_check
 mkdir -p "$state/certs" "$state/apushd"
 [ -z "${fresh:-}" ] || : > "$state/unstarted"
 chmod 0700 "$state"   # no other user of the host reads certs/ (the containers see their mounts alone)
+# ca_dir: the directory of TLS_CA_BUNDLE, which a part mounts at /ca whether there is a file in it or not
+ca_dir() { mkdir -p "$state/tls-ca"; chmod 0755 "$state/tls-ca"; }
 rand() { head -c 48 /dev/urandom | base64 | tr -d '/+=' | head -c 40; }
 [ -f "$state/secrets.env" ] || (umask 077; for m in COMPONENT_SECRET STUN_SECRET; do
     echo "EJABBERD_MACRO_$m=$(rand)"
@@ -533,6 +768,7 @@ rm -f "$state/settings.env.tmp"
 ${SERVER}_settings
 # without apushd the server's own push module steps back, and the server keeps other servers out of push.<domain>
 is_on apushd || echo "APUSHD=0" >> "$state/settings.env.tmp"
+[ -z "$env_vars" ] || printf '%s\n' $env_vars >> "$state/settings.env.tmp"
 mv "$state/settings.env.tmp" "$state/settings.env"
 with() {    # with KEY: the server's compose file of that key, when it has one
     f=$(sget "$1") && files=$files:$f || :
@@ -544,14 +780,17 @@ else
     [ -z "$pg_bundled" ] || with compose_postgres
     [ "$mode" != cluster ] || with compose_cluster
     [ "$mode" != cluster ] || [ -z "$pg_bundled" ] || with compose_cluster_postgres
-    [ "$CERTS" != acme ] || with compose_acme
+    [ "$TLS_CERTS" != acme ] || with compose_acme
     for c in $(components); do
         is_on "$c" || { ! f=$(cget "$c" without) || files=$files:$f; continue; }
+        # what the server itself needs for the part, on every host of a cluster
+        ! f=$(cget "$c" "server_$SERVER") || files=$files:$f
+        [ "$mode" != cluster ] || ! f=$(cget "$c" "server_${SERVER}_cluster") || files=$files:$f
         ! elsewhere "$c" && ! cget "$c" without >/dev/null || continue
         # in a cluster a file of its own: outside the node's namespace, to any node
         if [ "$mode" = cluster ] && f=$(cget "$c" "compose_${SERVER}_cluster"); then files=$files:$f nodes_for="$nodes_for $c"
         else files=$files:$(cget "$c" "compose_$SERVER"); fi
-        [ "$CERTS" != acme ] || ! f=$(cget "$c" "compose_${SERVER}_acme") || files=$files:$f
+        [ "$TLS_CERTS" != acme ] || ! f=$(cget "$c" "compose_${SERVER}_acme") || files=$files:$f
         # and those the part makes itself (its hook <part>_files: a name a line)
         for f in $(hook "${c}_files"); do files=$files:$f; done
     done
@@ -580,42 +819,56 @@ else rm -f "$state/compose.logs.yaml"; fi
     echo "DOMAIN=$DOMAIN"
     echo "SERVER=$SERVER"
     hook "${SERVER}_compose"
-    echo "CERTS=$CERTS"
+    echo "TLS_CERTS=$TLS_CERTS"
+    echo "QUOTA_MESSAGES_GIVEN=$quota_said"
     echo "IMAGE=$IMAGE"
     echo "APUSHD_IMAGE=$APUSHD_IMAGE"
     [ -z "$pg_bundled" ] || echo "POSTGRES_IMAGE=$POSTGRES_IMAGE"
     echo "SQL_SSL=$sql_ssl"
-    echo "NOFILE=$nofile"
-    echo "MODE=$mode"
+    echo "SERVER_NOFILE=$nofile"
+    echo "CLUSTER_ENABLED=$([ "$mode" = cluster ] && echo 1 || echo 0)"
     if [ "$mode" = cluster ]; then
-        echo "NODE=$node"
-        echo "SEED=$seed"
-        echo "ERL_DIST_PORT=$dist_port"
+        echo "CLUSTER_NODE=$node"
+        echo "CLUSTER_SEED=$seed"
+        echo "CLUSTER_PORT=$dist_port"
         echo "UPLOAD_DIR=$upload_dir"
-        echo "PARTS_HERE=$parts_here"
-        echo "CLUSTER=$cluster"
+        echo "CLUSTER_PARTS=$parts_here"
+        echo "CLUSTER_NODES=$cluster"
         away=$(for c in $(components); do ! is_on "$c" || ! elsewhere "$c" || echo "$c"; done | xargs)
         [ -z "$away" ] || echo "PARTS_ELSEWHERE=$away"
     fi
     echo "UPLOAD_PORT=$upload_port"
+    # (a label of those who read the file: with another file make up makes them anew)
+    [ -z "$ca_bundle" ] || echo "TLS_CA_SUM=$(printf '%s\n' "$ca_bundle" | cksum | cut -d' ' -f1)"
+    hook store_compose
     for c in $(components); do
         is_on "$c" || continue
         ! img=$(cget "$c" image) || eval "echo \"$img=\$$img\""
+        for img in $(more_images "$c"); do eval "echo \"$img=\$$img\""; done
         hook "${c}_compose"
     done
     [ -z "$push_line" ] || echo "$push_line"
+    [ -z "$apns_id" ] || printf '%s\n' "PUSH_APNS_KEY_ID=$apns_id" "PUSH_APNS_TEAM_ID=$apns_team" "PUSH_APNS_BUNDLE=$apns_bundle"
+    [ -z "$env_vars" ] || echo "ENV_VARS=$env_vars"
     [ $kind = on ] || echo "FEDERATION=$federation"
     for v in $matrix_federation; do echo "$v"; done
     [ "$rooms" = muc ] || echo "ROOMS=$rooms"
-    [ -z "$more" ] || echo "MORE_DOMAINS=$more"
+    [ -z "$more" ] || echo "DOMAINS=$(echo $DOMAIN $more | tr ' ' ',')"
     [ -z "$rooms_domains" ] || echo "ROOMS_DOMAINS=$rooms_domains"
+    [ -z "$rooms_at" ] || echo "ROOMS_AT=$rooms_at"
+    [ -z "$rooms_also" ] || echo "ROOMS_ALSO=$rooms_also"
 } > "$state/compose.env.tmp"
 mv "$state/compose.env.tmp" "$state/compose.env"
 # the parts that run once connect to `nodes`: every node's address, for one that runs
 if [ -n "${nodes_for:-}" ]; then
-    { echo "# make env: the cluster's nodes (CLUSTER), for the parts that run here (rewritten by every make env)"
+    { echo "# make env: the cluster's nodes (CLUSTER_NODES), for the parts that run here (rewritten by every make env)"
       echo "services:"
-      for c in $nodes_for; do echo "  $c:"; echo "    extra_hosts:"; for n in $cluster; do echo "      - \"nodes:$n\""; done; done
+      for c in $nodes_for; do
+          for svc in $(cget "$c" nodes_to || echo "$c"); do echo "  $svc:"; echo "    extra_hosts:"; for n in $cluster; do echo "      - \"nodes:$n\""; done; done
+          # and a further service of the part (nodes=SERVICE [others]): with `others` this host's node is left out
+          getall "$here/components/$c/component" nodes | while read -r svc which; do
+              others=$(for n in $cluster; do [ "${which:-}" = others ] && [ "$n" = "$node" ] || echo "      - \"nodes:$n\""; done)
+              [ -z "$others" ] || printf '  %s:\n    extra_hosts:\n%s\n' "$svc" "$others"; done; done
     } > "$state/compose.nodes.yaml"
 fi
 
@@ -641,19 +894,22 @@ to_group() {
 # (with another PUSH_SERVICE nothing is written and nothing taken away, its keys are there when it is on again)
 if is_on apushd; then
 dir=$state/apushd
-if [ -n "${FCM_KEY:-}" ]; then
-    (umask 077; cp "$FCM_KEY" "$dir/fcm.json.tmp") && mv "$dir/fcm.json.tmp" "$dir/fcm.json"
+if [ -n "${PUSH_FCM_KEY:-}" ]; then
+    (umask 077; cp "$PUSH_FCM_KEY" "$dir/fcm.json.tmp") && mv "$dir/fcm.json.tmp" "$dir/fcm.json"
+fi
+if [ -n "${PUSH_APNS_KEY:-}" ]; then
+    (umask 077; cat "$PUSH_APNS_KEY" > "$dir/apns.p8.tmp") && mv -f "$dir/apns.p8.tmp" "$dir/apns.p8"
 fi
 [ -f "$dir/vapid.pem" ] ||
     (umask 077; openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out "$dir/vapid.pem")
 # a push endpoint is on a public address, or apushd does not go there; the
-# deployment's own ntfy (NTFY=1) may be on a private one: that name alone,
+# deployment's own ntfy (WITH_NTFY=yes) may be on a private one: that name alone,
 # https on 443 (from apushd 0.6-rc3 on; an older one does not read the line)
 push_private=
 ! is_on ntfy || push_private=", \"privateHost\": \"ntfy.$DOMAIN\""
 apple() {   # apple NAME TOPIC PUSHTYPE ENVIRONMENT
     printf ',\n    "%s": {"type": "apple", "apns": {"auth": {"type": "token", "keyFilePath": "/etc/apushd/apns.p8", "keyId": "%s", "teamId": "%s"}, "topic": "%s", "pushType": "%s", "environment": "%s"}}' \
-        "$1" "$APNS_KEY_ID" "$APNS_TEAM_ID" "$2" "$3" "$4"
+        "$1" "$apns_id" "$apns_team" "$2" "$3" "$4"
 }
 (umask 077; {
     printf '{\n  "component": {"componentHostname": "push.%s", "componentKey": "%s",\n' "$DOMAIN" "$secret"
@@ -661,10 +917,10 @@ apple() {   # apple NAME TOPIC PUSHTYPE ENVIRONMENT
     printf '  "pushModules": {\n'
     printf '    "anotherimWeb": {"type": "webpush", "webpush": {"vapidPrivateKeyPath": "/etc/apushd/vapid.pem", "subject": "mailto:admin@%s"%s}}' "$DOMAIN" "$push_private"
     if [ -f "$dir/apns.p8" ]; then
-        apple anotherimIOSprod "$IOS_BUNDLE" alert production
-        apple anotherimIOSdev "$IOS_BUNDLE" alert sandbox
-        apple anotherimIOSVoipprod "$IOS_BUNDLE.voip" voip production
-        apple anotherimIOSVoipdev "$IOS_BUNDLE.voip" voip sandbox
+        apple anotherimIOSprod "$apns_bundle" alert production
+        apple anotherimIOSdev "$apns_bundle" alert sandbox
+        apple anotherimIOSVoipprod "$apns_bundle.voip" voip production
+        apple anotherimIOSVoipdev "$apns_bundle.voip" voip sandbox
     fi
     if [ -f "$dir/fcm.json" ]; then
         printf ',\n    "anotherimAndroid": {"type": "google", "fcm": {"fcmSecretPath": "/etc/apushd/fcm.json"}}'
@@ -675,7 +931,7 @@ apple() {   # apple NAME TOPIC PUSHTYPE ENVIRONMENT
 mv "$dir/settings.json.tmp" "$dir/settings.json"
 to_group "$dir"
 services="Web Push"
-[ -f "$dir/apns.p8" ] && services="$services, iOS ($IOS_BUNDLE)"
+[ -f "$dir/apns.p8" ] && services="$services, iOS ($apns_bundle)"
 [ -f "$dir/fcm.json" ] && services="$services, FCM"
 echo "make env: push: $(push_words): $services" >&2
 elif ! is_on fpush; then
@@ -683,18 +939,24 @@ elif ! is_on fpush; then
 fi
 
 # --- what each part that is on keeps of its own
+if [ -n "$ca_bundle" ]; then
+    ca_dir; printf '%s\n' "$ca_bundle" > "$state/tls-ca/ca.pem.tmp"; chmod 0644 "$state/tls-ca/ca.pem.tmp"
+    mv "$state/tls-ca/ca.pem.tmp" "$state/tls-ca/ca.pem"
+else rm -f "$state/tls-ca/ca.pem"; fi
+hook store_write
 for c in $(components); do ! is_on "$c" || hook "${c}_write"; done
 
 # --- what was chosen, in a line or two (make show DOMAIN=... says it all)
 if [ -n "$more" ]; then
-    echo "make env: domains: $DOMAIN, and beside it $(echo $more | sed 's/ /, /g'): accounts$([ "$rooms" != muc ] || echo " and rooms (conference.<each>)") on each; uploads at ${upload_url} for $DOMAIN and at ${upload_url}<domain>/ for each other one, on the one name; push (push.$DOMAIN) is the first domain's for all; the administrator is admin@$DOMAIN alone" >&2
+    echo "make env: domains: $DOMAIN, and beside it $(echo $more | sed 's/ /, /g'): accounts$([ "$rooms" != muc ] || echo " and rooms ($(for d in $DOMAIN $more; do rooms_main "$d"; done | paste -sd, - | sed 's/,/, /g'))") on each; uploads at $(case $upload_url in *@HOST@*) echo "$upload_url, each on its own name" ;; *) echo "${upload_url} for $DOMAIN and at ${upload_url}<domain>/ for each other one, on the one name" ;; esac); push (push.$DOMAIN) is the first domain's for all; the administrator is ${admin_name:-admin}@$DOMAIN alone" >&2
     for c in $(components); do
         ! is_on "$c" || [ "$(cget "$c" domains || echo one)" != one ] || [ "$rooms" = "$c" ] ||
             echo "make env: $(said "$c") serves $DOMAIN alone$(n=$(cget "$c" domains_note) && echo ": $n")" >&2
     done
 fi
+[ -z "$rooms_also" ] || echo "make env: rooms: $(for w in $rooms_also; do echo "${w%%=*}"; done | paste -sd, - | sed 's/,/, /g') keep the rooms they have; new ones are made at $(for d in $DOMAIN $more; do rooms_main "$d"; done | paste -sd, - | sed 's/,/, /g')" >&2
 [ "$rooms" = muc ] ||
-    echo "make env: rooms: $(cget "$rooms" title) is conference.$DOMAIN$(for d in $more; do ! has_rooms "$d" || printf ', and one of its own is conference.%s' "$d"; done), and the server's own rooms are not loaded.$(for d in $more; do has_rooms "$d" || printf ' %s has no rooms of its own: its accounts make theirs on conference.%s.' "$d" "$DOMAIN"; done) $(cget "$rooms" rooms_note || :)$([ "$mode" != cluster ] || echo " In a cluster every room is on this one service.")" >&2
+    echo "make env: rooms: $(cget "$rooms" title) is $(rooms_main "$DOMAIN")$(for d in $more; do ! has_rooms "$d" || printf ', and one of its own is %s' "$(rooms_main "$d")"; done), and the server's own rooms are not loaded.$(for d in $more; do has_rooms "$d" || printf ' %s has no rooms of its own: its accounts make theirs on %s.' "$d" "$(rooms_main "$DOMAIN")"; done) $(cget "$rooms" rooms_note || :)$([ "$mode" != cluster ] || echo " In a cluster every room is on this one service.")" >&2
 for c in $(components); do
     is_on "$c" && p=$(cget "$c" serves) || continue
     echo "make env: $p: $(cget "$c" serves_note || cget "$c" title)" >&2
@@ -706,6 +968,6 @@ case $kind in
 esac
 if [ "$mode" = cluster ]; then
     once=$(for c in $(components); do ! is_on "$c" || ! runs_once "$c" || cget "$c" switch; done | paste -sd, - | sed 's/,/, /g')
-    if [ -n "$once" ] && [ "$parts_here" = 1 ]; then echo "make env: $once: run on this host ($node), and on no other of the cluster (PARTS_HERE=0 there, which SEED= gives); they connect to one of $cluster$([ "$cluster" != "$node" ] || echo ", this node alone: CLUSTER=\"$node ...\" names the others too")" >&2
-    elif [ -n "$once" ]; then echo "make env: $once: not run on this host, which has their settings alone; they run on one host of the cluster (PARTS_HERE=1 moves them here, once that one has PARTS_HERE=0)" >&2; fi
+    if [ -n "$once" ] && [ "$parts_here" = 1 ]; then echo "make env: $once: run on this host ($node), and on no other of the cluster (CLUSTER_PARTS=no there, which CLUSTER_SEED= gives); they connect to one of $cluster$([ "$cluster" != "$node" ] || echo ", this node alone: CLUSTER_NODES=\"$node ...\" names the others too")" >&2
+    elif [ -n "$once" ]; then echo "make env: $once: not run on this host, which has their settings alone; they run on one host of the cluster (CLUSTER_PARTS=yes moves them here, once that one has CLUSTER_PARTS=no)" >&2; fi
 fi

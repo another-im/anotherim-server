@@ -1,0 +1,45 @@
+# A source of the migration's rig (tests/migrate.sh): a stock ejabberd that
+# keeps its data in @DB@ (sql or mnesia) and the archive in @ARCHIVE@.
+hosts: [@DOMAINS@]
+loglevel: warning
+certfiles: ["/certs/server.pem"]
+default_db: @DB@
+sql_type: pgsql
+sql_server: "@SQL@"
+sql_database: "@DATABASE@"
+sql_username: postgres
+sql_password: rig
+update_sql_schema: true
+sql_schema_multihost: @MULTIHOST@
+auth_method: @DB@
+auth_password_format: @PASSWORDS@
+listen:
+  - {port: 5223, ip: "::", module: ejabberd_c2s, tls: true, max_stanza_size: 262144}
+s2s_access: none
+acl: {local: {user_regexp: ""}}
+access_rules: {local: {allow: local}, register: {allow: all}}
+api_permissions: {ctl: {from: [ejabberd_ctl], who: all, what: "*"}}
+modules:
+  mod_http_upload:
+    docroot: "/opt/up/@HOST@"
+    put_url: "https://@HOST@:5443/upload"
+  mod_admin_extra: {}
+  mod_admin_update_sql: {}
+  mod_auth_fast: {}
+  mod_blocking: {}
+  mod_caps: {}
+  mod_disco: {}
+  mod_last: {}
+  mod_mam: {db_type: @ARCHIVE@, default: always, assume_mam_usage: true}
+  mod_muc: {access_create: local, access_persistent: local, access_mam: all, default_room_options: {persistent: true, mam: true}}
+  mod_muc_admin: {}
+  mod_offline: {}
+  mod_ping: {}
+  mod_privacy: {}
+  mod_private: {}
+  mod_pubsub: {access_createnode: local, plugins: [flat, pep], force_node_config: {"storage:bookmarks": {access_model: whitelist}}}
+  mod_push: {}
+  mod_roster: {versioning: true}
+  mod_scram_upgrade: {offered_upgrades: []}
+  mod_shared_roster: {}
+  mod_vcard: {search: false}

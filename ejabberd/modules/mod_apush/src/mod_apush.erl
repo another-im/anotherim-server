@@ -73,6 +73,9 @@
 %%%
 %%% Windows, counts, calls and the like are in memory on the account's node
 %%% (README, "A cluster"): a restart loses at most a held push.
+%%%
+%%% Copyright (c) 2026 Another Foundation MTÜ
+%%% SPDX-License-Identifier: MPL-2.0
 -module(mod_apush).
 -behaviour(gen_mod).
 -behaviour(gen_server).
@@ -95,6 +98,7 @@
 -ifdef(TEST).
 -compile([export_all, nowarn_export_all]).
 slow_for_test(Ms) -> timer:sleep(Ms), slept.
+tell_for_test(Pid) -> Pid ! {told, get(apush_here)}, ok.
 -endif.
 
 %% Our own namespaces are https://ns.another.im/ names only (libtacky 1.3
@@ -1613,15 +1617,12 @@ subscribe_verdict(Account, LServer, Reg, #presence{from = From} = Pres, Roster) 
 	    end
     end.
 
-%% The requester's bare JID as the chat, the name the user's roster gives
-%% them (mod_roster took the request's XEP-0172 nick for it, if there was
-%% one) or the nick, and the request's <status/> text, at most ?STATUS_MAX
-%% characters; name and status absent when there is none. The roster
-%% is the one roster_in_subscription read.
+%% The requester's bare JID as the chat, their name (named/4) and the
+%% request's <status/> text, at most ?STATUS_MAX characters, absent when
+%% there is none. The roster is the one roster_in_subscription read.
 subscribe_summary(Account, #presence{from = From, status = Status} = Pres, Roster) ->
     with(status, status_text(xmpp:get_text(Status)),
-	 with(name, capped(roster_name(Roster, From, Pres)),
-	      #{v => 2, kind => subscribe, account => Account, chat => key(From)})).
+	 named(Roster, From, Pres, #{v => 2, kind => subscribe, account => Account, chat => key(From)})).
 
 %% The first ?STATUS_MAX characters of a request's <status/> text;
 %% none if it is not UTF-8 (the parser lets none through): string:slice
@@ -3103,22 +3104,31 @@ now_ms() ->
 %% something is sent and not waited for (tell_owner/3), and a decision is
 %% waited for OWNER_TIMEOUT at most, and not asked again of a node that
 %% did not answer in that time for SILENT_FOR: made here meanwhile.
+%% A node that starts is a running node before its modules are, and one that
+%% stops still is after them. It decides nothing until ?NEEDS are loaded for
+%% the account's host: asked, it says so (not_ready), and what it is told
+%% goes back to the node that told it, which does it itself.
 -define(CONTEXT, [?QUEUED, ?FULL, ?TRAILING, ?SIBLING, ?READ, ?CALLEND, ?SUBSCRIBE, ?SUBSCRIBE_SENT]).
 -define(HERE, apush_here).	% process dictionary: on the account's node already
 -define(OWNER_TIMEOUT, 1000).
 -define(SILENT_FOR, 30000).
+-define(WARN_EVERY, 60000).	% that a node cannot be asked, per node
+-define(ACCOUNT_HOST, apush_account_host).	% on_owner_here/3's context: whose account it is
+-define(TELLER, apush_teller).	% and the node that tells and waits for no answer
+-define(NEEDS, [mod_apush, mod_push, mod_roster, mod_pubsub]).
 
 tell_owner(Account, F, Args) ->
     case get(?HERE) == true orelse owner(Account, running_nodes()) of
 	Node when Node == node(); Node == true -> apply(?MODULE, F, Args);
-	Node -> tell_node(Node, F, Args)
+	Node -> tell_node(Node, Account, F, Args)
     end,
     ok.
 
-tell_node(Node, F, Args) ->
+tell_node(Node, Account, F, Args) ->
     case silent(Node) of
 	true -> apply(?MODULE, F, Args);
-	false -> erpc:cast(Node, ?MODULE, on_owner_here, [F, Args, []])
+	false -> erpc:cast(Node, ?MODULE, on_owner_here,
+			   [F, Args, [{?ACCOUNT_HOST, host(Account)}, {?TELLER, node()}]])
     end.
 
 %% Node did not answer in time, less than SILENT_FOR ago.
@@ -3141,19 +3151,62 @@ on_owner(Node, Account, F, Args) ->
     end.
 
 ask_owner(Node, Account, F, Args) ->
-    try erpc:call(Node, ?MODULE, on_owner_here, [F, Args, [{K, get(K)} || K <- ?CONTEXT]], ?OWNER_TIMEOUT) of
+    try erpc:call(Node, ?MODULE, on_owner_here, 
+		   [F, Args, [{?ACCOUNT_HOST, host(Account)} | [{K, get(K)} || K <- ?CONTEXT]]], ?OWNER_TIMEOUT) of
 	{Result, Sent} ->
 	    [put(?SUBSCRIBE_SENT, Sent) || is_integer(Sent)],
 	    Result
     catch Class:Reason ->
 	    %% (a small integer: putting it anew costs the other processes nothing)
 	    [persistent_term:put({?MODULE, silent, Node}, now_ms()) || Reason == {erpc, timeout}],
-	    ?WARNING_MSG("~ts's node ~ts cannot be asked (~p:~p): deciding here", [Account, Node, Class, Reason]),
+	    warn(Node, Account, Class, Reason),
 	    apply(?MODULE, F, Args)
     end.
 
-%% On the account's node: F with the caller's marks.
+%% One line, without the stack of the other node's error.
+warn(Node, Account, Class, Reason) ->
+    Key = {?MODULE, warned, Node},
+    Now = now_ms(),
+    case persistent_term:get(Key, undefined) of
+	Last when is_integer(Last), Now - Last < ?WARN_EVERY ->
+	    ok;
+	_ ->
+	    persistent_term:put(Key, Now),
+	    Why = case Reason of
+		      {exception, R, _Stack} -> R;
+		      _ -> Reason
+		  end,
+	    ?WARNING_MSG("~ts's node ~ts cannot be asked (~0P): deciding here (said once a minute)",
+			 [Account, Node, {Class, Why}, 20])
+    end.
+
+%% On the account's node: F with the caller's marks. (A node of before
+%% 2026.12-3 says nothing of the host: done as it did.)
 on_owner_here(F, Args, Context) ->
+    Host = proplists:get_value(?ACCOUNT_HOST, Context),
+    case Host == undefined orelse is_ready(Host) of
+	true ->
+	    done_here(F, Args, Context);
+	false ->
+	    case proplists:get_value(?TELLER, Context) of
+		undefined -> error(not_ready);
+		Teller -> erpc:cast(Teller, ?MODULE, on_owner_here, [F, Args, []])
+	    end
+    end.
+
+%% Whether the modules a decision needs are loaded, as far as the host has
+%% them.
+is_ready(Host) ->
+    try
+	lists:all(fun({M, _, _}) -> not lists:member(M, ?NEEDS) orelse gen_mod:is_loaded(Host, M) end,
+		  ejabberd_option:modules(Host))
+    catch _:_ -> false
+    end.
+
+host(Account) ->
+    (jid:decode(Account))#jid.lserver.
+
+done_here(F, Args, Context) ->
     put(?HERE, true),
     [put(K, V) || {K, V} <- Context, V /= undefined],
     Result = apply(?MODULE, F, Args),
@@ -3687,26 +3740,39 @@ message_summary(Account, LServer, #message{from = From, type = Type} = Msg, Verd
 		    with(nick, capped(From#jid.resource),
 			 with(name, capped(bookmark_name(Account, LServer, jid:remove_resource(From))), Base));
 		false ->
-		    with(name, capped(contact_name(Account, LServer, From, Msg)), Base)
+		    named(mod_roster:get_roster(user(Account), LServer), From, Msg, Base)
 	    end,
     with(archive_id, short_id(archive_id(Msg, Account, Chat)), with(id, short_id(Msg#message.id), Named)).
 
 %% What a sender chooses decides no push's shape (review 2026-12-22 M3):
 %% apushd leaves out an envelope past 3072 characters and pushes without
 %% it, sender and ids and all. A name or a nick is cut to ?NAME_MAX
-%% characters (one that is no UTF-8 is left out); an id longer than
+%% characters (one that is no UTF-8 is left out), without what a line of
+%% text does not show or what turns it around (shown/1); an id longer than
 %% ?ID_MAX bytes is left out (one that long names no message a device
 %% could match anyway; a call's is empty).
 -define(NAME_MAX, 128).
 
 capped(Name) when is_binary(Name) ->
     case unicode:characters_to_list(Name) of
-	L when is_list(L), length(L) > ?NAME_MAX -> unicode:characters_to_binary(lists:sublist(L, ?NAME_MAX));
-	L when is_list(L) -> Name;
+	L when is_list(L) -> unicode:characters_to_binary(lists:sublist(shown(L), ?NAME_MAX));
 	_ -> undefined
     end;
 capped(Name) ->
     Name.
+
+%% A name as one line: a control character or a line's end is a space, a mark
+%% of direction and a character of no width are left out (the joiners stay:
+%% scripts and emoji are written with them), no spaces around it.
+shown(Chars) ->
+    string:trim([case is_control(C) of true -> $\s; false -> C end || C <- Chars, not is_unseen(C)]).
+
+is_control(C) ->
+    C < 16#20 orelse (C >= 16#7F andalso C =< 16#9F) orelse C == 16#2028 orelse C == 16#2029.
+
+is_unseen(C) ->
+    lists:member(C, [16#061C, 16#200B, 16#200E, 16#200F, 16#FEFF])
+	orelse (C >= 16#202A andalso C =< 16#202E) orelse (C >= 16#2060 andalso C =< 16#206F).
 
 short_id(Id) when is_binary(Id), byte_size(Id) > ?ID_MAX -> undefined;
 short_id(Id) -> Id.
@@ -3715,12 +3781,14 @@ short_id(Id) -> Id.
 %% seal/2's 61 bytes.
 -define(SUMMARY_MAX, 3072 div 4 * 3 - 61).
 
-%% What passes it still is a sender's address no real one has (a room's
-%% nick of a thousand characters, in its private message's chat): no push,
-%% where apushd would make one with nothing in it.
+%% Past it the claimed name goes first. What passes it still is a sender's
+%% address no real one has (a room's nick of a thousand characters, in its
+%% private message's chat): no push, where apushd would make one with
+%% nothing in it.
 sized({push, #{kind := Kind} = Summary}) ->
     Max = case Kind of sealed -> ?SEALED_SIZE; _ -> ?SUMMARY_MAX end,
     case iolist_size(json:encode(Summary)) > Max of
+	true when is_map_key(claimed, Summary) -> sized({push, maps:remove(claimed, Summary)});
 	true -> {drop, <<"the summary is past apushd's limit">>};
 	false -> {push, Summary}
     end;
@@ -3740,10 +3808,10 @@ call_summary(Account, LServer, #message{from = From, sub_els = Els} = Msg) ->
     Media = [M || #xmlel{name = <<"description">>} = D <- Propose#xmlel.children,
 		  xmlns(D) == ?NS_RTP,
 		  M <- [fxml:get_tag_attr_s(<<"media">>, D)], M /= <<>>],
-    with(name, capped(contact_name(Account, LServer, From, Msg)),
-	 #{v => 2, kind => call, account => Account, chat => key(From),
-	   id => case short_id(Id) of undefined -> <<>>; _ -> Id end,
-	   media => lists:usort(Media), t => erlang:system_time(millisecond)}).
+    named(mod_roster:get_roster(user(Account), LServer), From, Msg,
+	  #{v => 2, kind => call, account => Account, chat => key(From),
+	    id => case short_id(Id) of undefined -> <<>>; _ -> Id end,
+	    media => lists:usort(Media), t => erlang:system_time(millisecond)}).
 
 with(_Key, Value, Map) when Value == <<>>; Value == undefined ->
     Map;
@@ -3757,21 +3825,41 @@ chat(#message{from = From} = Msg) ->
 	false -> key(From)
     end.
 
-%% The user's own name for the contact (their roster), else the name the
-%% sender gave (XEP-0172) in the message.
-contact_name(Account, LServer, From, Msg) ->
-    roster_name(mod_roster:get_roster(user(Account), LServer), From, Msg).
+%% `name` is the contact list's name for the sender, or their bare address:
+%% apps show it as it is. With no name in the list, the one the sender gives
+%% themselves (XEP-0172) is `claimed`.
+named(Roster, From, Stanza, Summary) ->
+    case roster_name(Roster, From) of
+	Name when Name == undefined; Name == <<>> ->
+	    Nick = case xmpp:get_subtag(Stanza, #nick{}) of
+		       #nick{name = N} -> capped(N);
+		       false -> undefined
+		   end,
+	    with(claimed, Nick, Summary#{name => address(key(From))});
+	Name ->
+	    Summary#{name => Name}
+    end.
 
-roster_name(Roster, From, Msg) ->
-    Bare = jid:tolower(jid:remove_resource(From)),
-    case lists:keyfind(Bare, #roster.jid, Roster) of
-	#roster{name = Name} when Name /= <<>> ->
-	    Name;
+%% Not the item of a request the user has not answered (none, pending in):
+%% mod_roster writes the request's own nick into it, and shows the user no
+%% such item.
+roster_name(Roster, From) ->
+    case lists:keyfind(jid:tolower(jid:remove_resource(From)), #roster.jid, Roster) of
+	#roster{subscription = none, ask = in} -> undefined;
+	#roster{name = Name} -> capped(Name);
+	false -> undefined
+    end.
+
+%% A bare JID to show. One past ?NAME_MAX characters loses the end of its
+%% local part, never the domain.
+address(JID) ->
+    Bare = unicode:characters_to_binary(shown(unicode:characters_to_list(JID))),
+    case {string:length(Bare) > ?NAME_MAX, binary:split(Bare, <<"@">>)} of
+	{true, [Local, Domain]} ->
+	    Start = string:slice(Local, 0, max(0, ?NAME_MAX - 2 - string:length(Domain))),
+	    <<Start/binary, "…@"/utf8, Domain/binary>>;
 	_ ->
-	    case xmpp:get_subtag(Msg, #nick{}) of
-		#nick{name = Nick} -> Nick;
-		false -> undefined
-	    end
+	    Bare
     end.
 
 %% The room's name in the user's bookmarks (XEP-0402).

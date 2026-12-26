@@ -16,7 +16,10 @@
 # revoking the desk ends its stream with a policy-violation stream error;
 # an unknown id is item-not-found. The list after holds the laptop and the
 # phone's new password login only. Bob may neither list nor revoke ann's
-# clients. The laptop's own token still works after all that. Exit status
+# clients. The laptop's own token still works after all that. Then a new
+# password, changed on one device: the others out within a second, the held
+# one too, and no push for them (a stand-in for the push service counts);
+# set by the administrator: everybody out. Exit status
 # 0 when every check holds; KEEP=1 leaves the container behind.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -29,6 +32,7 @@ state=$root/state/$DOMAIN
 
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-pg"; else
+        "$ENGINE" rm -f "$NAME-push" >/dev/null 2>&1 || true
         "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
         "$ENGINE" rm -f "$NAME-pg" >/dev/null 2>&1 || true
     fi
@@ -71,5 +75,38 @@ check "bob may not list her clients" has "other list: error forbidden"
 check "nor revoke one" has "other revoke: error forbidden"
 check "the laptop's own token is untouched" has "laptop token: accepted"
 check "no module error in the log" sh -c "! $ENGINE logs $NAME 2>&1 | grep -E 'mod_client_access.*(error|crash)|Failed to process iq'"
+
+# --- a new password: every other device is out, its push with it
+ctl register dora "$DOMAIN" secret-dora >/dev/null
+secret=$(sed -n 's/^EJABBERD_MACRO_PUSH_COMPONENT={[^:]*: {password: \([A-Za-z0-9]*\)}.*/\1/p' "$state/secrets.env")
+"$ENGINE" run -d --rm --name "$NAME-push" --network "container:$NAME-pg" -v "$here/xmpp-client.py:/c.py:ro,z" \
+    "$PYTHON_IMAGE" python3 -u /c.py appserver 127.0.0.1 5347 "push.$DOMAIN" "$secret" 300 >/dev/null
+pushed() { "$ENGINE" logs "$NAME-push" 2>&1 | sed -n 's/^publish \([a-z]*\)-node .*/\1/p' | sort -u | xargs; }
+wait_for 20 eval '"$ENGINE" logs "$NAME-push" 2>&1 | grep -x ready >/dev/null' || true
+out=$(client pwends localhost 5223 "dora@$DOMAIN" secret-dora new-dora "push.$DOMAIN" 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "a password change that is refused ends nobody" has "a refused change: refused" "the tablet after it: open"
+check "one that is done ends the other device within a second" has "the change: result" "the tablet: stream error reset, within a second"
+check "and the held one, and both their tokens" \
+    has "the phone's held session: gone" "the tablet's token: refused" "the phone's token: refused"
+check "the device that changed it stays" has "the laptop: online"
+sleep 2; before=$(pushed)
+client send localhost 5223 "bob@$DOMAIN" secret-bob "dora@$DOMAIN" "are you there" >/dev/null 2>&1 || true
+wait_for 20 eval '[[ " $(pushed) " == *" laptop "* ]]' || true; sleep 5
+check "a message then rings the device that changed it, and no other (rung: $(pushed); before it: ${before:-none})" [ "$(pushed)" = laptop ]
+out=$(client pwlate localhost 5223 "bob@$DOMAIN" secret-bob new-bob 2>&1 || true)
+echo "$out" | sed 's/^/      /'
+check "who was signing in with the old password at that moment is out too" \
+    eval 'has "the change: result" && grep -E "^the old password on a stream from before: (refused|stream error reset|closed)" <<<"$out" >/dev/null &&
+          grep -E "^signed in before, bound after: (stream error reset|closed)" <<<"$out" >/dev/null && ! grep "token: accepted" <<<"$out" >/dev/null'
+check "and who signs in with the new one stays" has "the new password: open" "the device that changed it: open"
+client classic localhost 5223 "dora@$DOMAIN" new-dora 120 >"$state/classic" 2>&1 & classic=$!
+wait_for 60 grep -qx "bind: result" "$state/classic" || true
+t=$SECONDS
+ctl change_password dora "$DOMAIN" third-dora >/dev/null
+wait "$classic" || true
+check "a password set by the administrator ends every session, one that was signed in ($((SECONDS - t)) s)" \
+    eval '[ $((SECONDS - t)) -lt 30 ] && grep -qx "bind: result" "$state/classic" && ! grep -qx done "$state/classic"'
+"$ENGINE" rm -f "$NAME-push" >/dev/null 2>&1 || true
 hooks_whole "$ENGINE" exec "$NAME"
 exit "$fail"

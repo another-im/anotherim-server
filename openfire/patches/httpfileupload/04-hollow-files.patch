@@ -1,0 +1,159 @@
+Subject: never gives out a file that is marked as one whose content is in a store
+Why: with `UPLOAD_STORE=s3` such a file is zeros here, and a restored volume or a lost setting must not make them pass for content
+Upstream: not offered; ours alone, the mark is that of `components/s3uploads`
+Applies-to: HTTP File Upload 1.5.1
+
+Refuse to serve files whose content was moved
+
+A program beside Openfire can move the content of files to an object store
+and leave a file of the same name and size, with a mark, in the directory.
+The content of such a file is never served, and an upload that has the mark is
+refused.
+
+diff --git a/src/java/org/igniterealtime/openfire/plugins/httpfileupload/CORSServlet.java b/src/java/org/igniterealtime/openfire/plugins/httpfileupload/CORSServlet.java
+index 308bd18..a7ae299 100644
+--- a/src/java/org/igniterealtime/openfire/plugins/httpfileupload/CORSServlet.java
++++ b/src/java/org/igniterealtime/openfire/plugins/httpfileupload/CORSServlet.java
+@@ -15,6 +15,9 @@
+  */
+ package org.igniterealtime.openfire.plugins.httpfileupload;
+ 
++import nl.goodbytes.xmpp.xep0363.Repository;
++import nl.goodbytes.xmpp.xep0363.RepositoryManager;
++import nl.goodbytes.xmpp.xep0363.SecureUniqueId;
+ import nl.goodbytes.xmpp.xep0363.Servlet;
+ import org.jivesoftware.openfire.http.HttpBindManager;
+ 
+@@ -22,6 +25,9 @@ import javax.servlet.ServletException;
+ import javax.servlet.http.HttpServletRequest;
+ import javax.servlet.http.HttpServletResponse;
+ import java.io.IOException;
++import java.io.InputStream;
++import java.nio.charset.StandardCharsets;
++import java.util.Arrays;
+ 
+ /**
+  * Created by guus on 19-11-17.
+@@ -52,12 +58,51 @@ public class CORSServlet extends Servlet
+             response.setHeader("Access-Control-Allow-Headers", String.join(", ", HttpBindManager.HTTP_BIND_CORS_ALLOW_HEADERS.getDefaultValue()));
+             response.setHeader("Access-Control-Max-Age", String.valueOf(HttpBindManager.HTTP_BIND_CORS_MAX_AGE.getDefaultValue().getSeconds())); // // TODO: replace with 'toSeconds()' after dropping support for Java 8.
+         }
+-        if ("GET".equals(request.getMethod()) && !HttpFileUploadPlugin.DOWNLOADS_ENABLED.getValue()) {
++        if ("GET".equals(request.getMethod()) && (!HttpFileUploadPlugin.DOWNLOADS_ENABLED.getValue() || !isContent(request.getRequestURI()))) {
+             response.setHeader("Retry-After", "60");
+             response.sendError(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+             return;
+         }
+         super.service(request, response);
++
++        // an upload that has the mark would never be served: it is not kept
++        if ("PUT".equals(request.getMethod()) && response.getStatus() == HttpServletResponse.SC_CREATED && !isContent(request.getRequestURI())) {
++            RepositoryManager.getInstance().getRepository().delete(uuidFromPath(request.getRequestURI()));
++            response.sendError(HttpServletResponse.SC_FORBIDDEN);
++        }
++    }
++
++    /** Where a file whose content was moved to an object store has its mark, and how that begins. */
++    private static final int MARK_AT = 4096;
++    private static final byte[] MARK = "\0hollow, in S3\0\1".getBytes(StandardCharsets.ISO_8859_1);
++
++    /**
++     * Whether the file of a request may be served, as far as it can be told: false for one whose content was moved to an
++     * object store, which has nothing but zeros in it, and for one that cannot be read. What is not there is not
++     * decided here.
++     */
++    static boolean isContent( String uri )
++    {
++        final Repository repository = RepositoryManager.getInstance().getRepository();
++        final SecureUniqueId id = uuidFromPath(uri);
++        if (repository == null || id == null || !repository.contains(id)) {
++            return true;
++        }
++        try (final InputStream in = repository.getInputStream(id)) {
++            return isContent(in);
++        } catch (IOException e) {
++            return false;
++        }
++    }
++
++    static boolean isContent( InputStream in ) throws IOException
++    {
++        final byte[] bytes = new byte[MARK_AT + MARK.length];
++        int length = 0;
++        for (int n; length < bytes.length && (n = in.read(bytes, length, bytes.length - length)) != -1; ) {
++            length += n;
++        }
++        return length < bytes.length || !Arrays.equals(Arrays.copyOfRange(bytes, MARK_AT, bytes.length), MARK);
+     }
+ 
+ }
+diff --git a/src/test/java/org/igniterealtime/openfire/plugins/httpfileupload/CORSServletTest.java b/src/test/java/org/igniterealtime/openfire/plugins/httpfileupload/CORSServletTest.java
+new file mode 100644
+index 0000000..2b8d59d
+--- /dev/null
++++ b/src/test/java/org/igniterealtime/openfire/plugins/httpfileupload/CORSServletTest.java
+@@ -0,0 +1,64 @@
++/*
++ * Copyright (c) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.igniterealtime.openfire.plugins.httpfileupload;
++
++import org.junit.Test;
++
++import java.io.ByteArrayInputStream;
++import java.io.IOException;
++import java.nio.charset.StandardCharsets;
++import java.util.Arrays;
++
++import static org.junit.Assert.assertFalse;
++import static org.junit.Assert.assertTrue;
++
++/**
++ * Verifies that {@link CORSServlet} tells a file whose content was moved to an object store from any other.
++ */
++public class CORSServletTest
++{
++    private static final String MARK = "\0hollow, in S3\0\1";
++
++    private static boolean isContent( String... parts ) throws IOException
++    {
++        return CORSServlet.isContent(new ByteArrayInputStream(String.join("", parts).getBytes(StandardCharsets.ISO_8859_1)));
++    }
++
++    private static String of( char c, int length )
++    {
++        final char[] chars = new char[length];
++        Arrays.fill(chars, c);
++        return new String(chars);
++    }
++
++    @Test
++    public void testContent() throws IOException
++    {
++        assertTrue(isContent());
++        assertTrue(isContent("x"));
++        assertTrue(isContent(of('p', 4096)));
++        assertTrue(isContent(of('p', 4096), MARK.substring(0, 15)));
++        assertTrue(isContent(of('p', 4096), "\0hollow, in S3\0\2x"));
++        assertTrue(isContent(MARK, of('p', 8192), MARK));
++    }
++
++    @Test
++    public void testMoved() throws IOException
++    {
++        assertFalse(isContent(of('p', 4096), MARK));
++        assertFalse(isContent(of('p', 4096), MARK, of('\0', 100000)));
++    }
++}

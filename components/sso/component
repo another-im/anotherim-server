@@ -1,0 +1,25 @@
+# One sign-on for chat, mail and disk: people sign in at an identity
+# provider (OpenID Connect), the connector makes and shuts their accounts.
+# AUTHENTICATION=keycloak brings a Keycloak of the deployment's own, AUTHENTICATION=oidc takes the
+# company's; local, the default, is without it. docs/sso.md; docs/components.md describes the keys.
+title=one sign-on (SSO)
+switch=AUTHENTICATION
+values=local keycloak oidc
+yesno=OIDC_QUOTA SSO_OTHER_PROVIDER
+order=70
+# it is a component and says what it wants by XEP-0133's commands
+needs=component
+image=SSO_IMAGE
+image_default=sso:0.1
+secret=SSO_COMPONENT o sso
+secret_on=1
+component_port=5354
+compose_ejabberd=components/sso/compose.yaml
+# in a cluster the same file: it is on networks of its own anyhow, and is given the name `nodes`
+compose_ejabberd_cluster=components/sso/compose.yaml
+compose_prosody=components/sso/compose.yaml
+compose_openfire=components/sso/compose.yaml
+name=sso host where people sign in and get their password, your TLS proxy to 127.0.0.1:SSO_PORT, 5447 by default (docs/sso.md)
+settings=SSO=1
+accounts=sso
+domains_note=no other domain's accounts, but registration is off on all of them

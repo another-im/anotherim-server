@@ -1,0 +1,23 @@
+# tests/nextcloud.sh's additions to a deployment with WITH_NEXTCLOUD=1: of the
+# XMPP server nothing is published, both databases are in memory (DB_DIR, a
+# directory of /dev/shm, so that they outlive a stop as a volume does), and
+# everything together is held to two CPUs (RustFS keeps its volume, on
+# the disk).
+services:
+  postgres:
+    cpus: 0.15
+    volumes: !override
+      - ${DB_DIR:?}/xmpp:/var/lib/postgresql/data
+      - ./ejabberd/sql:/anotherim-sql:ro,z
+      - ./ejabberd/sql/init.sh:/docker-entrypoint-initdb.d/anotherim.sh:ro,z
+  nextcloud-db:
+    cpus: 0.3
+  nextcloud:
+    cpus: 0.8
+  nextcloud-cron:
+    cpus: 0.15
+  rustfs:
+    cpus: 0.3
+volumes:
+  nextcloud-db:     # a volume by its name, for the backup, and in memory
+    driver_opts: {type: none, o: bind, device: "${DB_DIR:?}/nextcloud"}

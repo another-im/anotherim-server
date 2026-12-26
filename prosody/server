@@ -17,12 +17,16 @@ domains_why=a second VirtualHost is not built into its configuration here
 knows=ROOMS /etc/prosody/prosody.cfg.lua ENV_ROOMS
 # APUSHD=0: mod_apush off
 knows=APUSHD /etc/prosody/prosody.cfg.lua push_fence
-# registration open behind a proof of work, and its difficulty
-knows=OPEN_REGISTRATION /etc/prosody/prosody.cfg.lua ENV_OPEN_REGISTRATION
-knows=POW_DIFFICULTY /etc/prosody/prosody.cfg.lua ENV_POW_DIFFICULTY
+knows=AUTHENTICATION /etc/prosody/prosody.cfg.lua ENV_SSO
 knows=RESERVED_NAMES /etc/prosody/prosody.cfg.lua ENV_RESERVED_NAMES
-knows=MATRIGRAM /etc/prosody/prosody.cfg.lua ENV_MATRIGRAM
+knows=SIP /etc/prosody/prosody.cfg.lua ENV_SIP
+# the mail side of WITH_DELTAGRAM=yes (compose.env has MAIL_ADMIN with it alone)
+knows=MAIL_ADMIN /etc/prosody/prosody.cfg.lua ENV_EMAIL_SECRET
+knows=WITH_MATRIGRAM /etc/prosody/prosody.cfg.lua ENV_MATRIGRAM
+knows=UPLOAD_STORE /etc/prosody/prosody.cfg.lua ENV_UPLOAD_STORE
 knows=- /etc/prosody/prosody.cfg.lua ENV_COMPONENT_LISTEN
+# who may register: an older image would let people in by its own rule
+knows=- /etc/prosody/prosody.cfg.lua ENV_REGISTRATION_VIA
 compose=compose.prosody.yaml
 compose_postgres=compose.prosody-postgres.yaml
 compose_acme=compose.prosody-acme.yaml

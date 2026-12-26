@@ -49,8 +49,9 @@ RUN set -eux; \
     rm -rf /var/lib/apt/lists/*
 COPY upstream.sh ejabberd/upstream.txt /build/upstream/
 COPY ejabberd/patches/ejabberd /build/patches
+COPY ejabberd/patches/xmpp /build/patches-xmpp
 # the source at the tag, ejabberd's patches applied, configured, its
-# dependencies fetched (rebar.lock's)
+# dependencies fetched (rebar.lock's), the xmpp library's patches applied
 RUN set -eux; \
     /build/upstream/upstream.sh fetch /build/upstream/upstream.txt ejabberd /build/src; \
     /build/upstream/upstream.sh patch /build/patches /build/src; \
@@ -60,7 +61,8 @@ RUN set -eux; \
         --enable-pgsql --enable-mysql --enable-sqlite --enable-redis \
         --enable-pam --enable-zlib --enable-stun --enable-sip --enable-lua; \
     grep -q "{vsn, \"$EJABBERD_VERSION\"}" vars.config; \
-    make deps
+    make deps; \
+    /build/upstream/upstream.sh patch /build/patches-xmpp _build/default/lib/xmpp
 # the release (upstream's `make rel`)
 RUN set -eux; \
     cd /build/src; \
@@ -128,6 +130,7 @@ COPY ejabberd/modules/mod_guests /build/mod_guests
 COPY ejabberd/modules/mod_tombstones /build/mod_tombstones
 COPY ejabberd/modules/mod_account_quota /build/mod_account_quota
 COPY ejabberd/modules/mod_message_bounds /build/mod_message_bounds
+COPY ejabberd/modules/mod_registration /build/mod_registration
 COPY ejabberd/patches/ejabberd/test /build/patches/test
 COPY --from=release /build/patched /build/patched
 COPY --from=release /build/patched-test /build/patched-test
@@ -136,7 +139,7 @@ COPY ejabberd/build-modules.sh ejabberd/test_runner.erl /build/
 ARG EJABBERD_VERSION
 # (the patched files are in the release: its own beams of them go into the image)
 RUN EJABBERD_ROOT=/opt/ejabberd-$EJABBERD_VERSION /build/build-modules.sh \
- && echo "mod_apush, mod_client_access, mod_guests, mod_tombstones, mod_account_quota, mod_message_bounds and the patched ejabberd ($(tr '\n' ' ' < /build/patched.list)) eunit passed against ejabberd $EJABBERD_VERSION" > /build/eunit-passed \
+ && echo "mod_apush, mod_client_access, mod_guests, mod_tombstones, mod_account_quota, mod_message_bounds, mod_registration and the patched ejabberd ($(tr '\n' ' ' < /build/patched.list)) eunit passed against ejabberd $EJABBERD_VERSION" > /build/eunit-passed \
  && for m in $(cat /build/patched.list); do rm /build/out/$m.beam; done
 
 # ---- the image
@@ -148,6 +151,7 @@ COPY --from=build /build/out/ /opt/ejabberd-${EJABBERD_VERSION}/lib/ejabberd-${E
 # environment's macros (ejabberd.yml's header).
 COPY --chown=ejabberd:ejabberd ejabberd/ejabberd.yml /opt/ejabberd/conf/ejabberd.yml
 COPY ejabberd/entrypoint.sh /usr/local/bin/ejabberd-entrypoint
+COPY --chmod=0755 own-networks.sh /usr/local/bin/
 RUN set -eux; \
     # the release's resolver configuration, which ejabberdctl names in the
     # configuration directory (ProcessOne's package has it there)

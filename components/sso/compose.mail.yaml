@@ -1,0 +1,13 @@
+# With one sign-on and the mail host (WITH_DELTAGRAM=yes): the mail host asks the
+# connector once a minute who is shut and whose password is another, and ends
+# their connections. Over sso-mail, which has no way out and nobody else on it.
+services:
+  sso:
+    networks: [sso-mail]
+  mailhost:
+    env_file: ["state/${DOMAIN:?}/sso/mail.env"]
+    networks: [sso-mail]
+
+networks:
+  sso-mail:
+    internal: true

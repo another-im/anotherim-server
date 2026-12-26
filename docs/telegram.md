@@ -6,14 +6,13 @@ stickers, voice calls. Users of other servers cannot use it.
 
 ## Turning it on
 
-1. Make an application at https://my.telegram.org. It gives an API id and hash.
-2. ```sh
-   make env DOMAIN=<domain> IP=<address> TACKYGRAM=1 TG_API_ID=<id> TG_API_HASH=<hash>
+1. ```sh
+   make env DOMAIN=<domain> IP=<address> WITH_TACKYGRAM=yes
    make up  DOMAIN=<domain>
    ```
-3. Open TCP 5444 (files) and UDP 50300-50399 (calls).
-4. The certificate must name `<domain>` itself, not only `*.<domain>`.
-5. **Back up `state/<domain>/tackygram/key`, apart from the volume
+2. Open TCP 5444 (files) and UDP 50300-50399 (calls).
+3. The certificate must name `<domain>` itself, not only `*.<domain>`.
+4. **Back up `state/<domain>/tackygram/key`, apart from the volume
    `tackygram`.** The volume holds the users' Telegram sessions, sealed with
    that key. Without it everybody links again. With rootless Podman it reads as
    `podman unshare cat state/<domain>/tackygram/key`.
@@ -22,12 +21,41 @@ stickers, voice calls. Users of other servers cannot use it.
 in the app, by QR code or phone number; other clients use the commands of
 `telegram.<domain>`. No DNS record is needed.
 
-`make env ... TACKYGRAM=0` and `make up` turn it off. The links are kept.
+`make env ... WITH_TACKYGRAM=no` and `make up` turn it off. The links are kept.
 
-The gateway of this release is tackygram 0.7.0-rc2, **a pre-release**. A deployment
+**Login codes** are asked of Telegram sparingly, since each one texts or calls a phone, perhaps a stranger's: 6 a day for one
+account, 4 a day for one phone number, 30 an hour and 100 a day in all. A line `TACKYGRAM_LOGIN_CODES=6,4,30,100` in
+`state/<domain>/tackygram/env` changes that; `0` is no bound.
+
+## The API id
+
+Telegram wants every program to name itself by an API id and hash. Without
+`TELEGRAM_API_ID` and `TELEGRAM_API_HASH` the gateway uses ours, which all such
+servers share. Telegram counts and limits by that id, so what one server does
+can touch the others: **a large server should have its own**.
+
+Make one at https://my.telegram.org, "API development tools"; a phone number can
+have one. Then give both; they are kept:
+
+```sh
+make env DOMAIN=<domain> IP=<address> WITH_TACKYGRAM=yes TELEGRAM_API_ID=<id> TELEGRAM_API_HASH=<hash>
+make up  DOMAIN=<domain>
+```
+
+`make show DOMAIN=<domain>` says whether the deployment runs on ours or on your
+own. Back to ours: take the lines `TG_API_ID` and `TG_API_HASH` out of
+`state/<domain>/tackygram/env`, then `make env` and `make up`.
+
+The gateway itself asks nobody to link again when the id changes. Whether Telegram
+keeps sessions made under another id is not documented and was not tried: change
+it early, or at a time when people can link again.
+
+## The version
+
+The gateway of this release is tackygram 0.7-rc3, **a pre-release**. A deployment
 that has 0.6 keeps it until you give the newer name: back up the volume
 `tackygram` and its key, then
-`make env ... TACKYGRAM_IMAGE=dev.another.im/another-im/tackygram:0.7.0-rc2` and
+`make env ... TACKYGRAM_IMAGE=dev.another.im/another-im/tackygram:0.7-rc3` and
 `make up`.
 
 ## What it may do
@@ -61,7 +89,7 @@ to them, groups come as invitations, and the block lists are apart.
 
 The gateway serves Telegram's files itself, at
 `https://<domain>:5444/tg/...`, and stores none on the server.
-`TACKYGRAM_HTTPS_PORT` changes the port. The service `tackygram-tls` hands it
+`TELEGRAM_HTTPS_PORT` changes the port. The service `tackygram-tls` hands it
 the server's certificate and looks for a new one every hour. When its log says
 "no certificate for <domain> with its key yet", the gateway copies files into
 the uploads instead.
@@ -73,10 +101,10 @@ should hold such links. ejabberd writes them only at `loglevel: debug`.
 
 | setting of `make env` | what it does | default |
 |---|---|---|
-| `TACKYGRAM_CALL_PORTS=min-max` | the UDP ports. A call takes one or two, so they bound the calls at once | `50300-50399` |
-| `TACKYGRAM_CALL_IP` | the public address the calls announce, or several by commas. Give it at every `make env` | `IP` |
-| `TACKYGRAM_CALL_STUN` | the STUN server; empty for none | `stun:<domain>:3478` |
-| `TACKYGRAM_TEST_DC=1` | Telegram's test servers, for test accounts; empty turns it off | off |
+| `TELEGRAM_CALL_PORTS=min-max` | the UDP ports. A call takes one or two, so they bound the calls at once | `50300-50399` |
+| `TELEGRAM_CALL_IP` | the public address the calls announce, or several by commas. Give it at every `make env` | `IP` |
+| `TELEGRAM_CALL_STUN` | the STUN server; empty for none | `stun:<domain>:3478` |
+| `TELEGRAM_TEST_DC=yes` | Telegram's test servers, for test accounts; empty turns it off | off |
 
 `make env` refuses ports that something else uses. Telegram's side of a call
 needs nothing opened. Calls between different networks were never tried.

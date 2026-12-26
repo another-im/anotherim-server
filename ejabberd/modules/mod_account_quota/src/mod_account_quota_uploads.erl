@@ -34,6 +34,11 @@
 %%% any of them, each with a docroot of its own: it has the limit of its own
 %%% domain, and what it has at all of them is one sum.
 %%%
+%%% Where other programs keep files of the accounts too, what they have
+%%% counts with it (mod_account_quota_board): a slot is told them first, and
+%%% then what they have is looked at once more, so that of a slot and an
+%%% upload elsewhere at the same moment one at least sees the other.
+%%%
 %%% An account has at most ?OPEN slots not used yet: each reading compares
 %%% them with its files, inside mod_http_upload's one process.
 %%%
@@ -41,18 +46,18 @@
 %%% they bring) have no limit: whose directory it is gets written down, for
 %%% the sum by gateway in the list.
 %%%
-%%% Copyright (C) 2026 Paavel A.
-%%% SPDX-License-Identifier: MIT
+%%% Copyright (c) 2026 Another Foundation MTÜ
+%%% SPDX-License-Identifier: MPL-2.0
 -module(mod_account_quota_uploads).
 
--export([init/0, slot_request/6, delete_file/4, limit/2, used/2, ages/2, older/3, delete_older/3, others/1, remove_user/2]).
+-export([init/0, slot_request/6, delete_file/4, limit/2, used/2, ages/2, older/3, delete_older/3, others/1, remove_user/2, refresh/2, open/1]).
 
 -include_lib("xmpp/include/xmpp.hrl").
 -include_lib("kernel/include/file.hrl").
 -include("logger.hrl").
 
 -ifdef(TEST).
--export([outstanding/4, set_pause/1]).
+-export([outstanding/4, set_pause/1, told/3, refusal/2]).
 -endif.
 
 %% Milliseconds between two readings of a directory that refusals ask for,
@@ -90,7 +95,8 @@ slot_request(allow, Host, #jid{luser = U, lserver = S} = JID, Dir, Size, Lang) -
 	    mod_account_quota_limits:owner(Host, filename:basename(Dir), jid:encode(jid:remove_resource(JID))),
 	    allow;
 	infinity ->
-	    %% what is stored meanwhile is not followed: read again when a limit comes
+	    %% what is stored meanwhile is not followed: read again when a
+	    %% limit comes, and for the other programs each hour
 	    forget({U, S}),
 	    allow;
 	0 ->
@@ -101,17 +107,24 @@ slot_request(allow, Host, #jid{luser = U, lserver = S} = JID, Dir, Size, Lang) -
 		    allow;
 		Why ->
 		    ?INFO_MSG("An upload slot of ~B bytes for ~ts refused (~ts): ~B bytes are its limit",
-			      [Size, jid:encode(jid:remove_resource(JID)), Why, Limit]),
+			      [Size, jid:encode(jid:remove_resource(JID)), case Why of many -> many; _ -> full end, Limit]),
 		    xmpp:err_resource_constraint(refusal(Why, Limit), Lang)
 	    end
     end;
 slot_request(Acc, _, _, _, _, _) ->
     Acc.
 
-refusal(full, Limit) ->
-    <<"Your storage for files on this server is full (", (mod_account_quota_limits:human(Limit))/binary, ")">>;
+%% {full, What it has here, what others have}: the parts are named when there are more than one.
+refusal({full, Used, Others}, Limit) ->
+    Human = fun mod_account_quota_limits:human/1,
+    Parts = [[", ", program(P), " ", Human(N)] || {P, N} <- Others, N > 0],
+    iolist_to_binary(["Your storage for files on this server is full (", Human(Limit),
+		      [[": chats ", Human(Used), Parts] || Parts /= []], ")"]);
 refusal(many, _) ->
     <<"Too many files are announced and not sent yet, try again in some minutes">>.
+
+program(<<"cloud">>) -> <<"Nextcloud">>;
+program(Name) -> Name.
 
 %% An account of any domain of this server, not a gateway or a stranger.
 is_account(U, S) ->
@@ -136,7 +149,55 @@ locked(US, F) ->
     global:trans({{?MODULE, US}, self()}, F, ejabberd_cluster:get_nodes()).
 
 %% Whether a slot of Size is given, and then counted; else why not.
-take(US, Size, Limit) ->
+take({U, S} = US, Size, Limit) ->
+    Others = mod_account_quota_board:others(U, S),
+    case take_here(US, Size, Limit - sum_of(Others)) of
+	true when Others /= [] -> told(US, Size, Limit);
+	full -> {full, used_by(US), Others};
+	Res -> Res
+    end.
+
+sum_of(Others) -> lists:sum([N || {_, N} <- Others]).
+
+used_by(US) ->
+    [#account_quota_upload{used = Used}] = mnesia:dirty_read(account_quota_upload, US),
+    Used.
+
+%% A slot of Size was given: the others are told, and if one of them has
+%% taken the room meanwhile it is taken back.
+told({U, S} = US, Size, Limit) ->
+    [#account_quota_upload{used = Used, slots = Slots} = R] = mnesia:dirty_read(account_quota_upload, US),
+    mod_account_quota_board:publish(U, S, Used),
+    Others = mod_account_quota_board:others(U, S),
+    case Used + sum_of(Others) > Limit of
+	true ->
+	    mnesia:dirty_write(R#account_quota_upload{used = Used - Size, slots = lists:droplast(Slots)}),
+	    mod_account_quota_board:publish(U, S, Used - Size),
+	    {full, Used - Size, Others};
+	false ->
+	    true
+    end.
+
+%% The other programs are told what the account has here, by the disk.
+-spec refresh(binary(), binary()) -> ok.
+refresh(U, S) ->
+    mod_account_quota_board:others(U, S) == [] orelse
+    locked({U, S},
+	   fun() ->
+		   #account_quota_upload{used = Used} = R = read({U, S}, mnesia:dirty_read(account_quota_upload, {U, S})),
+		   mnesia:dirty_write(R),
+		   mod_account_quota_board:publish(U, S, Used)
+	   end),
+    ok.
+
+%% The accounts of S with slots not used yet when they were last looked at.
+-spec open(binary()) -> [binary()].
+open(S) ->
+    [U || {U, Slots} <- mnesia:dirty_select(account_quota_upload, [{#account_quota_upload{us = {'$1', S}, slots = '$2', _ = '_'},
+								    [{'/=', '$2', []}], [{{'$1', '$2'}}]}]),
+	  lists:any(fun({_, _, File}) -> File == undefined end, Slots)].
+
+take_here(US, Size, Limit) ->
     Now = now_ms(),
     Known = case mnesia:dirty_read(account_quota_upload, US) of
 		[#account_quota_upload{read = T} = R] when Now - T < ?FRESH -> R;
@@ -211,7 +272,7 @@ bytes(Files) ->
 %% Files of the account, by their directories, are about to be deleted: what
 %% they took is free at once, without a look at all the others. A slot of
 %% a file's size it may have used goes with it.
-release(US, Dirs) ->
+release({U, S} = US, Dirs) ->
     case mnesia:dirty_read(account_quota_upload, US) of
 	[#account_quota_upload{used = Used, slots = Slots} = R] ->
 	    Gone = lists:append([files_in(D) || D <- Dirs]),
@@ -223,7 +284,9 @@ release(US, Dirs) ->
 				 false -> Acc
 			     end
 		     end, Slots, Gone),
-	    mnesia:dirty_write(R#account_quota_upload{used = max(Used - bytes(Gone), 0), slots = Left});
+	    Now = max(Used - bytes(Gone), 0),
+	    mnesia:dirty_write(R#account_quota_upload{used = Now, slots = Left}),
+	    mod_account_quota_board:publish(U, S, Now);
 	[] ->
 	    ok
     end.
@@ -257,7 +320,7 @@ remove_user(U, S) ->
     Own = [dir(U, S, S) || gen_mod:is_loaded(S, mod_http_upload)],
     [delete(Dir) || H <- services(S), H /= S, mod_http_upload_opt:rm_on_unregister(H),
 		    Dir <- [dir(U, S, H)] -- Own, filelib:is_dir(Dir)],
-    ok.
+    locked({U, S}, fun() -> mod_account_quota_board:gone(U, S) end).
 
 %%--------------------------------------------------------------------
 %% The disk

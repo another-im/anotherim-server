@@ -77,9 +77,9 @@ s = json.load(open(sys.argv[1]))
 s["pushModules"]["demo"] = {"type": "demo", "ratelimit": {"enabled": False}}
 json.dump(s, open(sys.argv[1], "w"), indent=2)
 PY
-"$ENGINE" run -d --name "$NAME-apushd" --network "container:$NAME-pg" --cpus 0.3 --memory 256m -e APUSHD_LOG=debug \
+"$ENGINE" run -d --log-driver "$RIG_LOG" --name "$NAME-apushd" --network "container:$NAME-pg" --cpus 0.3 --memory 256m -e APUSHD_LOG=debug \
     -v "$state/apushd:/etc/apushd:ro,Z" "$APUSHD_IMAGE" >/dev/null
-"$ENGINE" run -d --name "$NAME-mux" --network "container:$NAME-pg" --cpus 0.7 --memory 1g --env-file "$state/mux/env" \
+"$ENGINE" run -d --log-driver "$RIG_LOG" --name "$NAME-mux" --network "container:$NAME-pg" --cpus 0.7 --memory 1g --env-file "$state/mux/env" \
     --tmpfs /var/lib/mux:rw,mode=1777 "$MUX_IMAGE" -data /var/lib/mux -turn off ${LOGLEVEL:+-log "$LOGLEVEL"} >/dev/null
 apushd_log() { "$ENGINE" logs "$NAME-apushd" 2>&1; }
 logged() { local l; l=$("$ENGINE" logs "$1" 2>&1); grep -q -- "$2" <<<"$l"; }
@@ -218,7 +218,7 @@ for c in lobby side; do
     check "$c: level mentions, a plain message rings nobody (${n[$c-app-men]})" is $c-app-men 0
     [ "$mode" != ours ] || check "$c: mentions-only at the registration, a plain message rings nobody (${n[$c-app-only]})" is $c-app-only 0
     [ "$mode" != ours ] || for u in off men only; do
-        check "$c: $u's mention is flagged in the summary" eval '[ "${n[$c-mention-app-$u]}" -ge 1 ] && grep "^$c $u " "$work/summaries" | grep -q "\"mention\":true"'
+        check "$c: $u's mention is flagged in the summary" eval '[ "${n[$c-mention-app-$u]}" -ge 1 ] && grep "^$c $u " "$work/summaries" | grep "\"mention\":true" >/dev/null'
     done
 done
 check "enc: an envelope with nothing else in the clear rings who takes every message once (${n[enc-app-off]})" is enc-app-off 1

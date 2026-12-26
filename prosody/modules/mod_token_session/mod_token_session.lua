@@ -1,4 +1,4 @@
--- Copyright (C) 2026 Paavel A. SPDX-License-Identifier: MIT
+-- Copyright (c) 2026 Another Foundation MTÜ. SPDX-License-Identifier: MPL-2.0
 -- A session that signed in with a FAST token (mod_sasl2_fast, XEP-0484) may
 -- not change the account's password in band (XEP-0077): a device's token is
 -- not enough to take the account. It gets not-allowed, as ejabberd's

@@ -26,14 +26,17 @@ make up DOMAIN=<domain>
 ```
 
 - `SQL_PORT` (5432), `SQL_DATABASE` and `SQL_USER` (the server's name) and
-  `SQL_SSL=1` say the rest. `SQL_SSL=1` was not tried.
+  `SQL_SSL=yes` say the rest. `SQL_SSL=yes` was not tried.
 - The password may hold letters, digits and `. _ ~ -`, and starts with a letter.
 - `SQL_HOST=postgres` goes back to the bundled one, until the first `make up`.
 - ejabberd opens `SQL_POOL` connections (10; take 32 past tens of thousands of
   users). `max_connections` must hold every node's. The bundled one has 200.
 - Prosody opens one connection and waits for each query.
+- A pooler between Prosody and the database (PgBouncer) must keep a connection to one
+  client, `pool_mode = session`: `mod_muc_sub` changes a setting of it (`synchronous_commit`) and
+  sets it back, which in `transaction` mode can meet another connection.
 - The database's place is fixed once started. To move it: stop the server,
-  `pg_dump` there, restore here, then `make env ... SQL_HOST=... CONVERTED=1`.
+  `pg_dump` there, restore here, then `make env ... SQL_HOST=... CONVERTED=yes`.
 
 ## The archive's partitions (ejabberd)
 

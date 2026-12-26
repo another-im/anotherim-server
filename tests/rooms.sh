@@ -62,10 +62,10 @@ mkdir -p "$tmpserver" && : > "$tmpserver/env.sh"
 kept() { cat "$state/compose.env" "$state/settings.env" "$state/mux/env" 2>/dev/null; grep MUX_COMPONENT "$state/secrets.env"; }
 out=$(menv MUX=1 || true); echo "      $(head -1 <<<"$out")"
 check "MUX=1 is refused in words, and nothing is written" \
-    eval 'grep -q "MUX=1 is ROOMS=mux now: the group rooms (MUX) takes the place of the server.s rooms, both at once cannot be" <<<"$out" && [ ! -e "$state" ]'
+    eval 'grep -q "MUX=yes is ROOMS=mux now: the group rooms (MUX) takes the place of the server.s rooms, both at once cannot be" <<<"$out" && [ ! -e "$state" ]'
 out=$(menv ROOMS=mux)
 check "a deployment made new with ROOMS=mux: the default image, said to be a pre-release, and rooms by joining from the start" \
-    eval '{ [ "$live" = 1 ] || line "$state/compose.env" MUX_IMAGE=registry.example.org/im/mux:0.4.0-rc2; } && grep -q "these rooms run on a pre-release of MUX\|only from MUX 0.4.0 on" <<<"$out" && line "$state/compose.env" ROOMS_BY_JOIN=1 && line "$state/mux/env" MUX_POLICY_CREATE_BY_PRESENCE=1 && grep -q "a client makes a room by entering an address nobody uses" <<<"$out"'
+    eval '{ [ "$live" = 1 ] || line "$state/compose.env" MUX_IMAGE=registry.example.org/im/mux:0.4-rc3; } && grep -q "these rooms run on a pre-release of MUX\|only from MUX 0.4.0 on" <<<"$out" && line "$state/compose.env" ROOMS_BY_JOIN=1 && line "$state/mux/env" MUX_POLICY_CREATE_BY_PRESENCE=1 && grep -q "a client makes a room by entering an address nobody uses" <<<"$out"'
 wipe; menv >/dev/null
 check "without ROOMS: nothing of it in compose.env or settings.env" eval '! grep -q "^ROOMS\|mux" "$state/compose.env" && ! grep -q ROOMS "$state/settings.env"'
 [ $SERVER != ejabberd ] || check "and no anonymous logins" line "$state/settings.env" EJABBERD_MACRO_AUTH_METHOD=sql
@@ -73,9 +73,9 @@ rm -f "$state/unstarted"    # as after its first make up: started
 before=$(kept)
 out=$(menv ROOMS=mux || true); echo "      $(tail -1 <<<"$out")"
 check "ROOMS=mux on a deployment that has started: refused, naming what is lost, that nothing moves a room, and the word" \
-    eval 'grep -q "ROOMS is fixed once a deployment has started: this one has ROOMS=muc" <<<"$out" && grep -q "would be lost to everybody" <<<"$out" && grep -q "nothing moves a room between the server and MUX" <<<"$out" && grep -q "CONVERTED=1" <<<"$out"'
+    eval 'grep -q "ROOMS is fixed once a deployment has started: this one has ROOMS=muc" <<<"$out" && grep -q "would be lost to everybody" <<<"$out" && grep -q "nothing moves a room between the server and MUX" <<<"$out" && grep -q "CONVERTED=yes" <<<"$out"'
 check "and nothing is changed" [ "$(kept)" = "$before" ]
-out=$(menv ROOMS=mux CONVERTED=1)
+out=$(menv ROOMS=mux GUESTS_ENABLED=1 CONVERTED=1)
 check "with CONVERTED=1 it is taken, in settings.env for the image too" eval 'line "$state/compose.env" ROOMS=mux && line "$state/settings.env" ROOMS=mux'
 secret=$(sed -n 's/^COMPONENT_SECRET=//p' "$state/mux/env")
 check "MUX is conference.<domain>, and the server's component map names it with its secret" \
@@ -90,7 +90,7 @@ check "the zone: conference and sfu, no mux" \
 check "the certificate's names: no mux.<domain>" [ "$(DOMAIN=$D "$root/dns.sh" certnames)" = "$D conference.$D" ]
 check "make show says it" grep -q "ROOMS  *mux: the group rooms (MUX) as conference.$D" <<<"$(mk show DOMAIN=$D)"
 check "where rooms were left behind a client makes none by joining: ROOMS_BY_JOIN=0, MUX told 0, and make env says why" \
-    eval 'line "$state/compose.env" ROOMS_BY_JOIN=0 && line "$state/mux/env" MUX_POLICY_CREATE_BY_PRESENCE=0 && grep -q "a room that was left behind looks unused to MUX" <<<"$out" && grep -q "ROOMS_BY_JOIN=1 turns it on" <<<"$out"'
+    eval 'line "$state/compose.env" ROOMS_BY_JOIN=0 && line "$state/mux/env" MUX_POLICY_CREATE_BY_PRESENCE=0 && grep -q "a room that was left behind looks unused to MUX" <<<"$out" && grep -q "ROOMS_BY_JOIN=yes turns it on" <<<"$out"'
 menv ROOMS_BY_JOIN=1 >/dev/null; menv >/dev/null
 check "the operator turns it on by hand, and it stays: MUX's env says 1, its command is as it was" \
     eval 'line "$state/compose.env" ROOMS_BY_JOIN=1 && line "$state/mux/env" MUX_POLICY_CREATE_BY_PRESENCE=1 && [ ! -e "$state/compose.rooms.yaml" ]'
@@ -100,7 +100,7 @@ before=$(kept)
 menv ROOMS= >/dev/null
 check "ROOMS= given empty is not a way back to the server's own rooms: nothing changes" [ "$(kept)" = "$before" ]
 out=$(menv MUX=0 || true)
-check "MUX=0 beside it is refused" grep -q 'MUX=0 beside it cannot be' <<<"$out"
+check "MUX=0 beside it is refused" grep -q 'MUX=no beside it cannot be' <<<"$out"
 out=$(menv ROOMS=muc || true)
 check "back to muc is refused the same way" grep -q 'ROOMS is fixed once a deployment has started: this one has ROOMS=mux' <<<"$out"
 menv ROOMS=muc CONVERTED=1 >/dev/null
@@ -121,7 +121,7 @@ check "ROOMS=muc, said outright, is the word: MUX out, its volume named, its env
 out=$(menv ROOMS=tackygram || true)
 check "ROOMS names muc or a part that can be the rooms" grep -q "ROOMS is muc or mux, not 'tackygram'" <<<"$out"
 printf '%s\n' title=Example protocol=xmpp has=component compose=compose.yaml > "$tmpserver/server"
-out=$(mk env DOMAIN=o.$D IP=$IP SERVER=norooms ROOMS=mux || true); echo "      $(head -1 <<<"$out")"
+out=$(SERVERS="$SERVERS norooms" mk env DOMAIN=o.$D IP=$IP SERVER=norooms ROOMS=mux || true); echo "      $(head -1 <<<"$out")"
 check "a server that cannot have it refuses, naming the servers that can; nothing written" \
     eval 'grep -q "SERVER=norooms cannot have the group rooms (MUX) as its rooms: it has its own alone. SERVER=ejabberd, openfire or prosody can." <<<"$out" && [ ! -e "$root/state/o.$D" ]'
 check "ejabberd.yml without the lines marked ROOMS=muc has no mod_muc, and still its other modules" \
@@ -130,14 +130,15 @@ check "ejabberd.yml without the lines marked ROOMS=muc has no mod_muc, and still
 if [ "$live" = 1 ]; then
     echo "--- live, ROOMS=mux"
     wipe
-    menv ROOMS=mux $([ $SERVER = prosody ] || echo POW_DIFFICULTY=1) | sed 's/^/      /'
+    menv ROOMS=mux GUESTS_ENABLED=1 $([ $SERVER = prosody ] || echo REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1) | sed 's/^/      /'
     mk certs-selfsigned DOMAIN=$D >/dev/null
     logged() { local l; l=$(compose logs --no-log-prefix "$1" 2>&1) && grep -- "$2" <<<"$l" >/dev/null; }
     compose up -d >/dev/null 2>&1
     if [ $SERVER = ejabberd ]; then
         ready() { compose exec -T ejabberd ejabberdctl status >/dev/null 2>&1; }
         wait_for 180 ready || { echo "ejabberd did not start"; compose logs --tail 40 ejabberd; exit 1; }
-        check "ejabberd runs, with no mod_muc" eval '! compose exec -T ejabberd ejabberdctl modules_loaded 2>/dev/null | grep -qx mod_muc || ! compose exec -T ejabberd ejabberdctl muc_online_rooms global >/dev/null 2>&1'
+        # (mod_muc_admin's command, which needs mod_muc; one that is there answers)
+        check "ejabberd runs, with no mod_muc" eval 'compose exec -T ejabberd ejabberdctl registered_users $D >/dev/null 2>&1 && ! compose exec -T ejabberd ejabberdctl muc_online_rooms global >/dev/null 2>&1'
         compose exec -T ejabberd ejabberdctl register ann $D secret-ann >/dev/null
     elif [ $SERVER = openfire ]; then
         ready() { compose exec -T openfire openfirectl status 2>/dev/null | grep 'is running' >/dev/null; }

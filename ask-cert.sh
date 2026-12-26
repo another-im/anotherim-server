@@ -1,5 +1,5 @@
 #!/bin/sh
-# make up's last step with CERTS=acme on ejabberd: a Let's Encrypt certificate for the names given, when it holds none
+# make up's last step with TLS_CERTS=acme on ejabberd: a Let's Encrypt certificate for the names given, when it holds none
 # for one of them. ejabberd takes an order only for names it serves, and a part's name
 # (conference.<domain> with ROOMS=mux) is one only once the part has connected; an order with any other fails whole. So a
 # name it does not serve yet is left out of the first order, the domain has its certificate at once, and all of them are

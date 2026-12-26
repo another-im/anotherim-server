@@ -3,9 +3,9 @@
 # (compose.tackygram.yaml's service tackygram-tls, as root with only the
 # capabilities CHOWN and DAC_READ_SEARCH, in a container of the server's
 # image with no network and a read-only root). ejabberd keeps the
-# certificate where only its own uid reads it: with CERTS=acme in the
+# certificate where only its own uid reads it: with TLS_CERTS=acme in the
 # database volume (acme/live/<hash>, 0600, its chain and key in one file,
-# renewed in place), with CERTS=files in state/<domain>/certs (PEM files,
+# renewed in place), with TLS_CERTS=files in state/<domain>/certs (PEM files,
 # the certificate, its chain and its key in one file or several, as
 # certbot's fullchain.pem and privkey.pem). The gateway runs as 65534, so
 # this writes the certificate for DOMAIN with its chain to /tls/cert.pem
@@ -25,13 +25,15 @@
 # Every TLS_SYNC_EVERY seconds (3600; every 10 until there is one), or once
 # with the argument `once`.
 #
-#   /database   the database volume, read-only (its acme/live), CERTS=acme
+#   /database   the database volume, read-only (its acme/live), TLS_CERTS=acme
 #   /certs      state/<domain>/certs, read-only
 #   /tls        the volume tackygram-tls
 #   /tmp        a tmpfs: the copy, keys included, never on a disk
 set -eu
 : "${DOMAIN:?tls-sync: DOMAIN is the certificate's name}"
 owner=${TLS_OWNER:-65534:65534}
+# the two files' names in /tls (the mail host reads fullchain.pem and privkey.pem)
+certname=${TLS_CERT_NAME:-cert.pem} keyname=${TLS_KEY_NAME:-key.pem}
 settle=${TLS_SETTLE:-2}
 
 sources() {  # every file that may hold a certificate or a key, one a line
@@ -143,8 +145,8 @@ sync_once() {
     cert=$1 key=$2; shift 2; src=$*
     chain "$work/b" "$cert" > /tls/cert.tmp
     cat "$key" > /tls/key.tmp
-    if [ -f /tls/cert.pem ] && [ -f /tls/key.pem ] &&
-        cmp -s /tls/cert.tmp /tls/cert.pem && cmp -s /tls/key.tmp /tls/key.pem; then
+    if [ -f "/tls/$certname" ] && [ -f "/tls/$keyname" ] &&
+        cmp -s /tls/cert.tmp "/tls/$certname" && cmp -s /tls/key.tmp "/tls/$keyname"; then
         rm -f /tls/cert.tmp /tls/key.tmp; rm -rf "$work"
         return 0
     fi
@@ -153,8 +155,8 @@ sync_once() {
     chmod 0444 /tls/cert.tmp
     chmod 0400 /tls/key.tmp
     chown "$owner" /tls/cert.tmp /tls/key.tmp
-    mv /tls/key.tmp /tls/key.pem
-    mv /tls/cert.tmp /tls/cert.pem
+    mv /tls/key.tmp "/tls/$keyname"
+    mv /tls/cert.tmp "/tls/$certname"
     if [ "$keysrc" = "$src" ]; then
         echo "tls-sync: the gateway's certificate from $src" >&2
     else
@@ -168,6 +170,6 @@ if [ "${1:-}" = once ]; then
 fi
 while :; do
     sync_once
-    # the first one (CERTS=acme) may come minutes after the start
-    if [ -f /tls/cert.pem ]; then sleep "${TLS_SYNC_EVERY:-3600}"; else sleep 10; fi
+    # the first one (TLS_CERTS=acme) may come minutes after the start
+    if [ -f "/tls/$certname" ]; then sleep "${TLS_SYNC_EVERY:-3600}"; else sleep 10; fi
 done

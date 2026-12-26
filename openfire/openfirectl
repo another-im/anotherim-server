@@ -10,25 +10,36 @@
 #   openfirectl unregister USER
 #   openfirectl invite                     a link with which one person makes an account, good for five days
 #   openfirectl tombstones                 the deleted accounts' names, which nobody may register again
-#   openfirectl free USER                  such a name may be registered again
+#   openfirectl free USER [yes]            such a name may be registered again, once what the account left is cleared;
+#                                          yes: also with rights in rooms, groups or the administration that stay.
+#                                          With MUX, Telegram or mail ./free-name.sh on the host does it, and says parts-done
 #   openfirectl quota USER                 what the server keeps for the account, in bytes, and its limit
 #   openfirectl quota-cleanup [USER]       the oldest archived messages of accounts past it go now, not within the hour
-#   openfirectl quota-get USER             an account's limits and what it uses, as JSON: uploads, and messages
-#   openfirectl quota-set USER uploads|messages LIMIT [yes]   a limit of its own: 5G, 500M, unlimited, for uploads 0;
+#   openfirectl quota-get USER             an account's limits and what it uses, as JSON: files, and messages
+#   openfirectl quota-set USER files|messages LIMIT [yes]   a limit of its own: 5G, 500M, unlimited, for files 0;
 #                                          yes: also one that deletes messages (the oldest past it, within the hour)
-#   openfirectl quota-reset USER uploads|messages [yes]       the default again
+#   openfirectl quota-reset USER files|messages|all [yes]       the default again
 #   openfirectl quota-list                 the accounts with limits of their own, and the gateways' files
 #   openfirectl quota-files USER [DAYS [yes]]   its uploaded files by age; those older than DAYS, deleted with yes
+#                                          of a deleted account too until its name is freed; there DAYS may be 0: all
+#   openfirectl quota-files --nobody [DAYS [yes]]   the same of the files that have no owner
 #   openfirectl api METHOD PATH [JSON]     any call: api GET sessions, api GET chatrooms, ...
 set -eu
 usage() { sed -n 's/^#   //p' "$0" >&2; exit 2; }
 # the secret goes to curl on its stdin: a command line can be read by others
 umask 077
+# only a 2xx is done: until the plugins are loaded the console answers, with a redirection
+nl='
+'
 call() {
-    m=$1 p=$2; shift 2
-    printf 'header = "Authorization: %s"\n' "${API_SECRET:?}" |
+    m=$1 p=$2 rc=0; shift 2
+    out=$(printf 'header = "Authorization: %s"\n' "${API_SECRET:?}" |
         curl -sS --fail-with-body --noproxy '*' --max-time 30 -K - -X "$m" -H 'Accept: application/json' \
-            -H 'Content-Type: application/json' "$@" "http://127.0.0.1:9090/plugins/restapi/v1/$p"
+            -H 'Content-Type: application/json' -w '\n%{http_code}' "$@" "http://127.0.0.1:9090/plugins/restapi/v1/$p") || rc=$?
+    case ${out##*"$nl"} in
+    2??|4??|5??) printf %s "${out%"$nl"*}"; return $rc ;;
+    *) echo "Error: Openfire is still starting: again in some seconds" >&2; return 1 ;;
+    esac
 }
 json() { printf %s "$1" | sed 's/[\\"]/\\&/g'; }
 user() { case $1 in ''|*[!A-Za-z0-9._~=-]*) echo "openfirectl: not a user's name: $1" >&2; exit 2 ;; esac; echo "$1"; }
@@ -38,7 +49,7 @@ status)
     # 200, not a redirection: that is the console, the API not being loaded yet
     if [ "$(call GET system/readiness -o /dev/null -w '%{http_code}' 2>/dev/null)" = 200 ]; then echo "Openfire is running"
     else echo "Openfire is not ready"; exit 1; fi ;;
-users) call GET users | tr ',' '\n' | sed -n 's/.*"username":"\([^"]*\)".*/\1/p' ;;
+users) all=$(call GET users); printf %s "$all" | tr ',' '\n' | sed -n 's/.*"username":"\([^"]*\)".*/\1/p' ;;
 register)
     u=$(user "${2:-}") p=$(password "${3:-}")
     printf '{"username":"%s","password":"%s"}' "$u" "$(json "$p")" > "/tmp/ctl.$$"
@@ -65,11 +76,21 @@ quota|quota-*)
     exec /opt/java/openjdk/bin/java -Xmx128m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Dlog4j2.level=OFF -DopenfireHome=/opt/openfire \
         -cp "/opt/openfire/plugins/anotherim/lib/*:/opt/openfire/lib/*" im.another.openfire.server.quota.QuotaCommand \
         "$what" "$XMPP_DOMAIN" "$@" ;;
-tombstones|free|invite)
+free)
+    u=$(user "${2:-}") yes= parts=
+    [ $# -lt 2 ] || shift 2
+    for w; do case $w in yes) yes=yes ;; parts-done) parts=1 ;; *) usage ;; esac; done
+    # (MUX and the gateways keep things by the address, and do not all hear of a deletion)
+    [ -n "$parts" ] || [ "${MUX:-0}${TACKYGRAM:-0}${DELTAGRAM:-0}" = 000 ] || {
+        echo "Error: $u is not free: MUX, the Telegram gateway or mail may keep what was the old one's. On the host: ./free-name.sh $XMPP_DOMAIN $u" >&2; exit 1; }
+    export JDBC_URL="jdbc:postgresql://$SQL_HOST:$SQL_PORT/$SQL_DATABASE?sslmode=$([ "${SQL_SSL:-}" = 1 ] && echo require || echo prefer)"
+    exec /opt/java/openjdk/bin/java -Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Dlog4j2.level=OFF -DopenfireHome=/opt/openfire \
+        -cp "/opt/openfire/plugins/anotherim/lib/*:/opt/openfire/lib/*" im.another.openfire.server.tombstones.FreeCommand "$XMPP_DOMAIN" "$u" $yes ;;
+tombstones|invite)
     c=$1
-    case $c in free) [ -n "${2:-}" ] || usage; c=tombstones ;; invite) [ $# = 1 ] || usage ;; esac
+    [ $# = 1 ] || usage
     exec /opt/java/openjdk/bin/java -Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Dlog4j2.level=OFF \
-        -cp "/opt/setup:/opt/openfire/lib/*" Setup "$c" ${2:+"$2"} ;;
+        -cp "/opt/setup:/opt/openfire/lib/*" Setup "$c" ;;
 api) [ $# -ge 3 ] || usage; m=$2 p=$3; shift 3; call "$m" "$p" ${1:+--data-binary "$1"} ;;
 *) usage ;;
 esac

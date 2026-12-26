@@ -1,0 +1,28 @@
+# Nextcloud, a trial: files for the accounts at cloud.<domain>, signed in
+# with the XMPP address and password, a quota a person, kept in the store.
+# docs/nextcloud.md; docs/components.md describes the keys.
+title=files with Nextcloud (experimental)
+switch=WITH_NEXTCLOUD
+yesno=NEXTCLOUD_LINKS
+order=60
+# nothing of the server but its client port, so it goes with every one
+image=NEXTCLOUD_SIGNIN_IMAGE
+image_default=nextcloud-signin:0.1
+# Openfire is told not to count its wrong tries: it bounds the guessing itself
+signs_in=nextcloud-signin
+# the files: a bucket in the S3 store all parts share (docs/store.md)
+stores=nextcloud
+compose_ejabberd=components/nextcloud/compose.yaml
+# the board, where the two tell each other what they have of a person's files
+server_ejabberd=components/nextcloud/ejabberd.yaml
+server_ejabberd_cluster=components/nextcloud/ejabberd-cluster.yaml
+server_prosody=components/nextcloud/prosody.yaml
+server_openfire=components/nextcloud/openfire.yaml
+# in a cluster: one, on the host with CLUSTER_PARTS=yes; its sign-in program asks a node that lives
+once=1
+compose_ejabberd_cluster=components/nextcloud/compose.yaml
+nodes_to=nextcloud-signin
+compose_prosody=components/nextcloud/compose.yaml
+compose_openfire=components/nextcloud/compose.yaml
+name=cloud host the files (Nextcloud), your TLS proxy to 127.0.0.1:NEXTCLOUD_PORT, 5449 by default (docs/nextcloud.md)
+domains_note=one address and one sign-in

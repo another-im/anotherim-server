@@ -1,9 +1,10 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.push;
 
+import im.another.openfire.server.common.Bookmarks;
 import org.dom4j.Element;
 import org.jivesoftware.openfire.SessionManager;
 import org.jivesoftware.openfire.XMPPServer;
@@ -11,11 +12,8 @@ import org.jivesoftware.openfire.muc.Affiliation;
 import org.jivesoftware.openfire.muc.MUCOccupant;
 import org.jivesoftware.openfire.muc.MUCRoom;
 import org.jivesoftware.openfire.muc.MultiUserChatService;
-import org.jivesoftware.openfire.pep.PEPService;
 import org.jivesoftware.openfire.privacy.PrivacyList;
 import org.jivesoftware.openfire.privacy.PrivacyListManager;
-import org.jivesoftware.openfire.pubsub.LeafNode;
-import org.jivesoftware.openfire.pubsub.PublishedItem;
 import org.jivesoftware.openfire.roster.RosterItem;
 import org.jivesoftware.openfire.session.LocalClientSession;
 import org.jivesoftware.openfire.user.UserNotFoundException;
@@ -59,7 +57,6 @@ final class OpenfireServer implements Server {
     /** Null when Openfire does not show its queue. */
     private final UnackedQueue unacked;
     private volatile Lanes lanes;
-    private volatile Seats seats;
     private volatile boolean plain;
     private volatile boolean stamps;
 
@@ -73,10 +70,6 @@ final class OpenfireServer implements Server {
 
     void plain(boolean plain) {
         this.plain = plain;
-    }
-
-    void seats(Seats seats) {
-        this.seats = seats;
     }
 
     @Override
@@ -175,9 +168,6 @@ final class OpenfireServer implements Server {
     @Override
     public void registered(String username, String resource, boolean has) {
         LocalClientSession s = session(username, resource);
-        if (!has) {
-            seats.leave(new Seats.Seat(username, resource));
-        }
         if (s != null && has) {
             track(s).registered = true;
         } else if (s != null) {
@@ -251,49 +241,25 @@ final class OpenfireServer implements Server {
         return item.getSubStatus() == RosterItem.SUB_TO || item.getSubStatus() == RosterItem.SUB_BOTH;
     }
 
-    /** The room's bookmark; null for none, or one that cannot be read. */
-    private Element conference(String username, String room) {
-        LeafNode node = bookmarks(username);
-        try {
-            PublishedItem item = node == null ? null : node.getPublishedItem(room);
-            return item == null ? null : item.getPayload();
-        } catch (RuntimeException e) {
-            Log.debug("No bookmark read", e);
-            return null;
-        }
-    }
-
-    /** The user's bookmarks; null when they have none yet or it cannot be told. */
-    private LeafNode bookmarks(String username) {
-        try {
-            PEPService pep = server.getIQPEPHandler().getServiceManager()
-                .getPEPService(new JID(username, xmppDomain, null, true), false);
-            return pep != null && pep.getNode(Xml.BOOKMARKS) instanceof LeafNode node ? node : null;
-        } catch (RuntimeException e) {
-            Log.debug("No bookmarks read", e);
-            return null;
-        }
-    }
-
     @Override
     public String bookmarkName(String username, String room) {
-        Element conference = conference(username, room);
+        Element conference = Bookmarks.of(username, room);
         return conference == null ? null : conference.attributeValue("name");
     }
 
     @Override
     public boolean isBookmarked(String username, String room) {
-        return conference(username, room) != null;
+        return Bookmarks.of(username, room) != null;
     }
 
     @Override
     public Bookmark bookmark(String username, String room) {
-        if (bookmarks(username) == null) {
+        if (Bookmarks.of(username) == null) {
             return Bookmark.UNKNOWN;
         }
-        Element conference = conference(username, room);
+        Element conference = Bookmarks.of(username, room);
         return conference == null ? Bookmark.NONE
-            : Registration.isTrue(conference.attributeValue("autojoin")) ? Bookmark.ENTERED : Bookmark.KEPT;
+            : Bookmarks.isEntered(conference) ? Bookmark.ENTERED : Bookmark.KEPT;
     }
 
     @Override
@@ -312,24 +278,6 @@ final class OpenfireServer implements Server {
         return r == null ? null : r.getOccupants().stream().map(MUCOccupant::getUserAddress)
             .filter(a -> a != null && a.getNode() != null && xmppDomain.equals(a.getDomain()))
             .map(a -> a.getNode() + "/" + a.getResource()).collect(Collectors.toSet());
-    }
-
-    @Override
-    public void seat(String username, String resource) {
-        LocalClientSession s = session(username, resource);
-        if (s == null) {
-            return;
-        }
-        Seats.Seat seat = new Seats.Seat(username, resource);
-        for (MultiUserChatService service : server.getMultiUserChatManager().getMultiUserChatServices()) {
-            service.getOccupantManager().roomNamesForAddress(s.getAddress())
-                .forEach(name -> seats.take(seat, new JID(name, service.getServiceDomain(), null, true).toString()));
-        }
-    }
-
-    @Override
-    public void unseat(String username, String room) {
-        seats.leave(username, room);
     }
 
     private MUCRoom room(String room) {

@@ -10,15 +10,22 @@
 #       the Delta Chat gateway's two keys, as tests/deltagram.sh's stand-in makes them
 #   run --rm --entrypoint grep IMAGE -q -e WORD FILE
 #       make up's question to the image (up.sh): an image whose name has
-#       "knows" in it has the word, another has not
+#       "knows" in it has the word, another has not; the word every image
+#       of this tree has, who may register, is missing in an "older" one alone
+#   run ... --entrypoint postimeesd ... IMAGE -domain ...
+#       the look into an older Delta Chat gateway's queue: it is empty
+#   volume inspect, image inspect, ps, info: every volume and image is there, no container runs
+#   run --rm ... --entrypoint test -v DIR:/u:ro IMAGE -d /u/...
+#       make up's look at the uploads' directory a cluster shares (components/s3uploads)
 set -eu
+case $1 in volume|image|ps|info) exit 0 ;; esac
 [ "$1" = run ] || { echo "compat engine: $*?" >&2; exit 2; }
 shift
 entry= dir=
 while [ $# -gt 0 ]; do
     case $1 in
         --rm) shift ;;
-        --user) shift 2 ;;
+        --user|--network|--security-opt|-e) shift 2 ;;
         --entrypoint) entry=$2; shift 2 ;;
         -v) dir=${2%%:*}; shift 2 ;;
         *) break ;;
@@ -27,12 +34,14 @@ done
 image=$1
 shift
 case $entry in
-grep) case $image in *knows*) exit 0 ;; *) exit 1 ;; esac ;;
+grep) case $image/$* in *knows*/*|*/*REGISTRATION_WAYS*|*/*ENV_REGISTRATION_VIA*|*/*REGISTER_BY*) case $image in *older*) exit 1 ;; *) exit 0 ;; esac ;; *) exit 1 ;; esac ;;
+test) exec test "$1" "$dir/${2#/u/}" ;;
 sh)
     [ "$1" = -c ] || exit 2
     script=$(printf '%s\n' "$2" | sed "s#/k/#$dir/#g; s#cd /k#cd $dir#")
     exec sh -c "chown() { :; }; $script" ;;
 postimeesd)
+    [ "$1" != -domain ] || exit 0
     cmd=$1; shift
     out=
     while [ $# -gt 0 ]; do

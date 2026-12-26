@@ -1,13 +1,13 @@
 # ejabberd, Prosody, Openfire
 
 `SERVER` at `make env` chooses one of three. It is fixed once the deployment
-has started, and no release moves accounts from one to another yet. All three
+has started, and accounts can be moved to ejabberd alone ([migrate.md](migrate.md)). All three
 use the same commands, the same state directory and the same parts.
 
 | take | when |
 |---|---|
 | **ejabberd** (default) | you want open registration, several domains, a cluster, or many users |
-| **Prosody** | you want a small server, where people come by invitation unless you open it. PostgreSQL queries hold up its one process, so think of some hundreds of users |
+| **Prosody** | you want a small server. PostgreSQL queries hold up its one process, so think of some hundreds of users |
 | **Openfire** | you already know Openfire. It is built from its main branch, not from a release |
 
 How each is made and run: [ejabberd.md](ejabberd.md),
@@ -24,11 +24,12 @@ what people have instead.
 | password login, over TLS alone | SCRAM-SHA-1, -256, -512 | SCRAM-SHA-256; PLAIN | SCRAM-SHA-1, -256, -512 |
 | SASL2, Bind 2, FAST tokens | yes | community modules | yes |
 | password change from a session on a device's token | refused | refused, our module | refused, our plugin |
-| open registration behind a proof of work, with a web page for clients that cannot solve it | yes | our module, with `OPEN_REGISTRATION=1`; else by invitation only | our plugin |
-| invitations, an `xmpp:` link without a web page | any account, ten each | the admins; any account with `USER_INVITES=1`, without a limit on them | our plugin: any account, ten each |
+| registration closed, open, by invitation, behind a proof of work or from your own network ([accounts.md](accounts.md#who-may-register)); a web page for clients that cannot solve the proof | yes, with our module | our module | our plugin |
+| invitations, an `xmpp:` link without a web page | any account, ten each | any account, ten each | our plugin: any account, ten each |
 | a deleted name never registered again | our module | yes, and our module until its next release | our plugin |
+| one sign-on: accounts made and shut by the company's provider ([sso.md](sso.md)) | yes | yes | yes |
 | the user sees and ends their devices' access (XEP-0494) | our module | community module, an older namespace | our plugin |
-| 128 MiB of messages an account, the oldest go first; 1 GiB of files, a new one past it is refused; both settable for one account | our module | our module | our plugin; a message between two local accounts stays until both let it go; files from before the quota count for nobody |
+| a limit on an account's messages, the oldest go first, and on its files, a new one past it is refused; for everybody or for one account | our module | our module | our plugin; a message between two local accounts stays until both let it go; files from before the quota count for nobody |
 | reserved names | yes | community module, look-alikes too | our plugin |
 | **Messages** | | | |
 | archive, offline messages, carbons, blocking | yes | yes | yes; the archive by the Monitoring plugin, patched |
@@ -42,8 +43,10 @@ what people have instead.
 | our apps: who wrote, sealed; mutes; calls ring and stop; a wake for encrypted rooms | our module | our module | our plugin |
 | **Parts** | | | |
 | Telegram | yes | yes | yes; with tackygram 0.6, which an older deployment keeps, groups come as invitations |
+| Delta Chat and mail ([deltagram.md](deltagram.md)), a pre-release | yes | yes | yes |
 | MUX as the rooms (`ROOMS=mux`), with voice | yes | yes | yes |
-| MUX's guests from a link | our module | our module | our plugin |
+| MUX's guests from a link, with `GUESTS_ENABLED=yes` | our module | our module | our plugin |
+| Nextcloud, experimental | yes | yes | yes |
 | **Files and calls** | | | |
 | uploads | 100 MiB a file | 100 MiB a file | 100 MiB a file |
 | SOCKS5 proxy for transfers between clients | yes | yes, and our module that sends the last block | no: uploads |
@@ -63,11 +66,6 @@ XEP-0402 bookmarks, XEP-0425 moderation, XEP-0449 stickers, XEP-0494 devices.
 
 ## What else differs on Prosody
 
-- While registration is by invitation only, every attempt to register counts
-  against the address's turn, with or without an invitation. Where all clients
-  come from one address (rootless Podman), a stranger who tries every ten
-  minutes keeps every invited person out. (Read in the code, not run.) With
-  `OPEN_REGISTRATION=1` only an account made counts, as on ejabberd.
 - The proof of work: an administrator's invitations always stand for it; an
   IPv6 client counts by its /64, on ejabberd by its single address; a room has
   no list of addresses that are not asked (make them members).
@@ -76,22 +74,20 @@ XEP-0402 bookmarks, XEP-0425 moderation, XEP-0449 stickers, XEP-0494 devices.
   management.
 - Other servers need a valid certificate. ejabberd also takes dialback.
 - There is no web administration and no API, only `prosodyctl`.
-- **Rooms and push.** Prosody's own rooms write to those who sit in them. A
-  phone whose session has ended (five minutes after its first notice, or at a
-  restart) is not rung for a room until its app is opened again, unless another
-  device of the person is in the room. Nothing is lost: the archive has it. For
-  rooms that ring, take MUX before the first start: `ROOMS=mux`.
+- **Rooms and push.** Our apps follow Prosody's own rooms as they do ejabberd's
+  and are rung with the app closed ([rooms.md](rooms.md#following-a-room)). Only
+  a room's moderators see who follows it.
 - **Pushes while apushd is away**, or not up yet after a start, are held on all
   three servers: the latest message of each chat for two minutes, a call for
   one. On Openfire this is seen in its unit tests alone.
 
 ## What else differs on Openfire
 
-- Its own rooms ring a phone whose app is closed for the rooms the person has
-  bookmarked to be entered by itself, as our apps and others do.
+- Our apps follow its own rooms as they do ejabberd's and are rung with the app
+  closed ([rooms.md](rooms.md#following-a-room)). Only a room's moderators see who
+  follows it.
 - While apushd is away the latest message of each chat is held for two
   minutes, a call for one (seen in unit tests alone).
-- Leave the guests' proof of work on. With `ANONYMOUS_POW=0` or
-  `POW_DIFFICULTY=0` guests of apps on libtacky 1.5.0-rc1 or older cannot log
-  in.
+- Leave the guests' proof of work on. With `GUESTS_DIFFICULTY=0`
+  guests of apps on libtacky 1.5.0-rc1 or older cannot log in.
 - Give the uploads a disk of their own ([uploads.md](uploads.md)).

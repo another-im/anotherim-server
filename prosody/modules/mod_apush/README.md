@@ -170,10 +170,14 @@ pair and the AES key agreed with it) is kept 10 minutes, each push under a
 nonce of its own: making it takes 30 to 50 ms in Lua, a seal with it a
 fraction of a millisecond.
 
+The summary's `name` is the roster's for the contact, else the sender's bare
+address; the name a sender gives themselves (XEP-0172) is `claimed`, as in
+the ejabberd module.
+
 A name or nick in the summary is cut to 128 characters, and a message,
 archive or call id over 128 bytes left out: past 3072 characters the push
 service passes no summary on. A summary still too long (a JID of kilobytes)
-goes without its name, nick and ids, or as a bare wake.
+goes without its claimed name, name, nick and ids, or as a bare wake.
 
 A registration the push service refuses for good (a dead token, a secret
 that is not valid) is dropped at the first such answer, through
@@ -184,6 +188,12 @@ Every publish that is not a message names its kind in the clear
 (`apushKind`: `voip`, `wake`, `read`, `callend`), with a key or without:
 apushd from 0.6 takes a publish with no field of ours for a stock
 module's.
+
+A new password ends the account's other sessions (Prosody does that), and this
+module drops their registrations with them, a stock client's too: a lost phone
+rings no more. What the client that changed it registered stays; when an
+administrator sets the password, or a link does, all go. A registration without a
+`node` takes that push service's others along.
 
 ## What it does not do (that the ejabberd module does)
 
@@ -200,9 +210,10 @@ module's.
   room's occupants (`ann` in `Ann Bee`); it stops at `.` and `-`.
 - Replacing the same install's old token: mod_cloud_notify's
   `push_max_devices` (5) drops the oldest instead.
-- Prosody's own rooms for a phone whose session has ended, unless another
-  device of the account is in the room: a room writes to its occupants alone,
-  and the module never sees such a message.
+- Prosody's own rooms for a phone whose session has ended, where the rooms'
+  component does not have [mod_muc_sub](../mod_muc_sub) (anotherim-server's
+  has) or the account does not follow the room, unless another device of it is
+  in the room: a room writes to its occupants alone.
 - In a room on "mentions only", with a desktop in it: a mention of a role or a
   hat ("@moderators") rings no phone whose session is over. MUX tells of it
   outside the room alone; the module sees names, addresses and "everybody".

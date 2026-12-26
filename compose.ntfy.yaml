@@ -1,4 +1,4 @@
-# The UnifiedPush server, ntfy (NTFY=1 at make env; docs/ntfy.md), with
+# The UnifiedPush server, ntfy (WITH_NTFY=yes at make env; docs/ntfy.md), with
 # every server alike. It stands beside the deployment and has nothing of
 # it: a network of its own, on which neither the server nor the database
 # is, no secret and no file. The host's TLS proxy reaches it on the
@@ -16,7 +16,7 @@ services:
       NTFY_LISTEN_HTTP: ":8080"
       # who may do what: nobody anything, but for up*. Everybody writes
       # there: a push service has no account here. The people with an
-      # account read there; with NTFY_ACCOUNTS=0 everybody who knows the
+      # account read there; with NTFY_ACCOUNTS=no everybody who knows the
       # topic's name (12 random letters and digits)
       NTFY_AUTH_FILE: /var/lib/ntfy/user.db
       NTFY_AUTH_DEFAULT_ACCESS: deny-all

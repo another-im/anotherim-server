@@ -2,6 +2,7 @@
 # each service bounded, and this tree's prosody.cfg.lua over the image's.
 services:
   prosody:
+    logging: {driver: "${RIG_LOG:?}"}
     cpus: 2
     mem_limit: 2g
     ports: !reset []
@@ -10,4 +11,4 @@ services:
   postgres: {cpus: 0.5, mem_limit: 1g}
   apushd: {cpus: 0.25, mem_limit: 256m}
   turn: {ports: !reset [], cpus: 0.25, mem_limit: 256m}
-  mux: {cpus: 0.75, mem_limit: 1g}
+  mux: {logging: {driver: "${RIG_LOG:?}"}, cpus: 0.75, mem_limit: 1g}

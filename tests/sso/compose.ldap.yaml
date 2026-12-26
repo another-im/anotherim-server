@@ -1,0 +1,10 @@
+# the company's directory: OpenLDAP, by TLS with the rig's CA
+services:
+  ldap:
+    image: ${LDAP_IMAGE:?}
+    environment: {LDAP_HOST: "ldap.${DOMAIN}"}
+    volumes:
+      - ${RIG:?}:/rig:ro,z
+    networks:
+      sso: {aliases: ["ldap.${DOMAIN}"]}
+      keycloak: {aliases: ["ldap.${DOMAIN}"]}

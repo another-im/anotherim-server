@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Pushes through a deployment's own UnifiedPush server (NTFY=1), live: a
+# Pushes through a deployment's own UnifiedPush server (WITH_NTFY=1), live: a
 # message and a call for ann, whose phone hangs on ntfy, by the server, apushd,
 # the operator's TLS proxy and ntfy (docs/ntfy.md).
 #
 #   tests/push-ntfy.sh [ejabberd|prosody|openfire]     `make test-push-ntfy [SERVER=]`
 #
-# IMAGE and APUSHD_IMAGE are the images; APUSHD_PRIVATE_IMAGE one of apushd that
-# knows `privateHost` (0.6-rc3 on), for the rows of a network of one's own;
-# without it they are left out. The phone is tests/push-ntfy.mjs in NODE_IMAGE.
+# IMAGE and APUSHD_IMAGE are the images; apushd's knows `privateHost` (0.6-rc3
+# on), for the rows of a network of one's own. The phone is tests/push-ntfy.mjs in NODE_IMAGE.
 #
 # The proxy is nginx with the very block of docs/ntfy.md, its names, its
 # certificate and ntfy's address changed; its certificate is of an authority
@@ -19,9 +18,8 @@
 # commands; the endpoint registered; a message and a call at once, by WebSocket
 # and by a JSON stream; nothing of who or what in ntfy's store and log; a push
 # while the phone was away; each side restarted; strangers; the limits; make
-# check; no request of ntfy's own; NTFY=0 and 1 again with the account and the
-# endpoint; a private address: refused, or with APUSHD_PRIVATE_IMAGE taken for
-# that one name and port; started without any way out; a phone away for more
+# check; no request of ntfy's own; WITH_NTFY=0 and 1 again with the account and the
+# endpoint; a private address: taken for that one name and port; started without any way out; a phone away for more
 # than four days. KEEP=1 leaves the project. ~6 min.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -30,7 +28,7 @@ SERVER=${1:-${SERVER:-ejabberd}}
 COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 IMAGE=${IMAGE:?IMAGE=<the $SERVER image>}
-APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:0.6.0-rc2}
+APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:0.6-rc3}
 NODE_IMAGE=${NODE_IMAGE:-docker.io/library/node:22-alpine}
 NGINX_IMAGE=${NGINX_IMAGE:-docker.io/library/nginx:1.28-alpine}
 NTFY_PORT=${NTFY_PORT:-15451}
@@ -41,7 +39,7 @@ state=$root/state/$DOMAIN host=ntfy.$DOMAIN
 rig=$state/rig
 cd "$root"
 mk() { make --no-print-directory -s "$@" DOMAIN=$DOMAIN; }
-menv() { mk env IP=192.0.2.80 SERVER=$SERVER IMAGE="$IMAGE" REGISTRATION_TIMEOUT=infinity NTFY_PORT=$NTFY_PORT APUSHD_IMAGE="$apushd" "$@" 2>&1; }
+menv() { mk env IP=192.0.2.80 SERVER=$SERVER IMAGE="$IMAGE" REGISTRATION_VIA=invite,captcha REGISTRATION_INTERVAL=infinity NTFY_PORT=$NTFY_PORT APUSHD_IMAGE="$apushd" "$@" 2>&1; }
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
 dc() { compose "$@"; }      # (docs/ntfy.md's word)
 wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || as_root rm -rf "$state"; }
@@ -56,7 +54,7 @@ on_exit cleanup
 wipe
 apushd=$APUSHD_IMAGE
 
-out=$(menv NTFY=1) || { echo "$out"; exit 1; }
+out=$(menv WITH_NTFY=1) || { echo "$out"; exit 1; }
 mkdir -p "$rig"; chmod 755 "$rig"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj "/CN=push-ntfy rig" \
     -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign -keyout "$rig/ca.key" -out "$rig/ca.pem" 2>/dev/null
@@ -107,7 +105,7 @@ up
 wait_for 240 running && wait_for 60 connected && wait_for 60 healthy || { compose ps -a; compose logs --tail 20 $SERVER apushd ntfy; exit 1; }
 
 # ntfy's packets, from here to the row that asks
-"$ENGINE" run -d --name "$P-watch" --network "container:$(id ntfy)" --cap-drop ALL --cap-add NET_RAW "$PYTHON_IMAGE" python3 -uc '
+"$ENGINE" run -d --name "$P-watch" --log-driver "$RIG_LOG" --network "container:$(id ntfy)" --cap-drop ALL --cap-add NET_RAW "$PYTHON_IMAGE" python3 -uc '
 import socket, struct
 s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.ntohs(3)); n = 0
 print("watching", flush=True)
@@ -133,7 +131,7 @@ for u in ann bob; do
 done
 out=$("$ENGINE" port "$(id ntfy)")
 check "ntfy's port is on the host's loopback alone ($out)" [ "$out" = "8080/tcp -> 127.0.0.1:$NTFY_PORT" ]
-check "and answers there" eval 'curl -s -m 5 "http://127.0.0.1:$NTFY_PORT/v1/health" | grep -q "\"healthy\":true"'
+check "and answers there" eval 'curl -s -m 5 "http://127.0.0.1:$NTFY_PORT/v1/health" | grep "\"healthy\":true" >/dev/null'
 
 # --- the account, by the page's two commands (its password from the environment, not typed)
 dc exec -T -e NTFY_PASSWORD=phone-secret ntfy ntfy user add ann >/dev/null 2>&1 || true
@@ -241,14 +239,14 @@ check "ntfy asked nobody for anything up to its restart ($(grep -c '^seen' <<<"$
 
 # --- off, and on again
 was=$(id $SERVER)
-menv NTFY=0 >/dev/null; overlay public off; up
-check "NTFY=0 and make up: its container is gone, its port closed" \
+menv WITH_NTFY=0 >/dev/null; overlay public off; up
+check "WITH_NTFY=0 and make up: its container is gone, its port closed" \
     eval '[ -z "$("$ENGINE" ps -aq --filter "label=com.docker.compose.project=$P" --filter label=com.docker.compose.service=ntfy)" ] && ! curl -s -m 3 "http://127.0.0.1:$NTFY_PORT/" >/dev/null'
 check "  no line of it is left in what make env wrote" eval '! grep -qi "ntfy\|privateHost" <(sed "/^DOMAIN=\|^COMPOSE_PROJECT/d; s/$DOMAIN//g; s/ntfy-$SERVER//g" "$state/compose.env" "$state/settings.env" "$state/apushd/settings.json")'
 check "  the server ran on ($SERVER's container is the same)" [ "$(id $SERVER)" = "$was" ]
-menv NTFY=1 >/dev/null; overlay public; up
+menv WITH_NTFY=1 >/dev/null; overlay public; up
 wait_for 60 healthy
-check "NTFY=1 again: the server ran on" [ "$(id $SERVER)" = "$was" ]
+check "WITH_NTFY=1 again: the server ran on" [ "$(id $SERVER)" = "$was" ]
 listen ws ws ann:phone-secret; wait_for 30 opened ws || true
 check "  her account is still good" opened ws
 # (the 500 above took the phone's measure; it fills again by one a second)
@@ -263,46 +261,39 @@ up; wait_for 240 running; wait_for 60 healthy; wait_for 60 connected || true
 check "started with no way out for anybody, ntfy neither" healthy
 listen ws ws ann:phone-secret; wait_for 30 opened ws || true
 check "her phone hangs on ntfy in the LAN" opened ws
-if [ "$apushd" != "${APUSHD_PRIVATE_IMAGE:-}" ]; then
-    n=$(heard ws); write "in the LAN" >/dev/null; sleep 8
-    check "apushd ${apushd##*:} refuses the private address, and says so" \
-        eval '[ "$(heard ws)" = "$n" ] && compose logs apushd 2>&1 | grep -q "is not a public address"'
-fi
-if [ -n "${APUSHD_PRIVATE_IMAGE:-}" ]; then
-    apushd=$APUSHD_PRIVATE_IMAGE; menv NTFY=1 >/dev/null; overlay lan closed; up; wait_for 60 connected || true; sleep 22
-    enable >/dev/null 2>&1 || true
-    rung "with apushd's privateHost a message is pushed in the LAN" 'kind=message.*bob@' write "in the LAN again"
-    rung "and a call" 'kind=call' c call bob@$DOMAIN secret-bob ann@$DOMAIN
-    for e in "https://other.$DOMAIN" "https://$host:8443" "http://$host"; do
-        read -r t2 s2 _ < <(node new /rig/other "$e")
-        c push ann@$DOMAIN secret-ann bob@$DOMAIN Bob push.$DOMAIN "$t2" pushModule=anotherimWeb "apushEncryptionPublicKey=$s2" >/dev/null || true
-        sleep 21; b=$(compose logs apushd 2>&1 | grep -c 'is not a public address\|endpoint must be https' || true)
-        write "elsewhere" >/dev/null; sleep 6
-        a=$(compose logs apushd 2>&1 | grep -c 'is not a public address\|endpoint must be https' || true)
-        check "  $e, private too, is still refused" [ "$a" -gt "$b" ]
-        c raw ann@$DOMAIN secret-ann "<iq type='set' id='off'><disable xmlns='urn:xmpp:push:0' jid='push.$DOMAIN' node='$t2'/></iq>" >/dev/null 2>&1 || true
-    done
-    # --- a phone off for more than four days: ntfy's record of its topic is made five days old
-    # (registered anew: Openfire takes the endpoints above for newer ones of the same phone)
-    enable >/dev/null 2>&1 || true
-    phones; compose stop -t 10 ntfy >/dev/null 2>&1
-    "$ENGINE" run --rm --network none -v "${P}_ntfy:/v" "$PYTHON_IMAGE" python3 -c '
+enable >/dev/null 2>&1 || true
+rung "with apushd's privateHost a message is pushed in the LAN" 'kind=message.*bob@' write "in the LAN again"
+rung "and a call" 'kind=call' c call bob@$DOMAIN secret-bob ann@$DOMAIN
+for e in "https://other.$DOMAIN" "https://$host:8443" "http://$host"; do
+    read -r t2 s2 _ < <(node new /rig/other "$e")
+    c push ann@$DOMAIN secret-ann bob@$DOMAIN Bob push.$DOMAIN "$t2" pushModule=anotherimWeb "apushEncryptionPublicKey=$s2" >/dev/null || true
+    sleep 21; b=$(compose logs apushd 2>&1 | grep -c 'is not a public address\|endpoint must be https' || true)
+    write "elsewhere" >/dev/null; sleep 6
+    a=$(compose logs apushd 2>&1 | grep -c 'is not a public address\|endpoint must be https' || true)
+    check "  $e, private too, is still refused" [ "$a" -gt "$b" ]
+    c raw ann@$DOMAIN secret-ann "<iq type='set' id='off'><disable xmlns='urn:xmpp:push:0' jid='push.$DOMAIN' node='$t2'/></iq>" >/dev/null 2>&1 || true
+done
+# --- a phone off for more than four days: ntfy's record of its topic is made five days old
+# (registered anew: Openfire takes the endpoints above for newer ones of the same phone)
+enable >/dev/null 2>&1 || true
+phones; compose stop -t 10 ntfy >/dev/null 2>&1
+"$ENGINE" run --rm --network none -v "${P}_ntfy:/v" "$PYTHON_IMAGE" python3 -c '
 import sqlite3, sys, time
 for f in ("cache.db", "user.db"):
     d = sqlite3.connect("/v/" + f)
     if d.execute("select 1 from sqlite_master where name=\"topic\"").fetchone():
         old = int(time.time()) - 5 * 86400
         print(f, d.execute("update topic set first_seen_at=?, subscribed_at=? where topic=?", (old, old, sys.argv[1])).rowcount); d.commit()' "$topic" | sed 's/^/      /'
-    compose start ntfy >/dev/null 2>&1; wait_for 60 healthy; sleep 21
-    b=$(compose logs apushd 2>&1 | grep -c 'answered 410' || true)
-    write "after five days" >/dev/null; sleep 6
-    check "a phone off for five days: ntfy answers 410, and apushd ends the registration" [ "$(compose logs apushd 2>&1 | grep -c 'answered 410' || true)" -gt "$b" ]
-    listen ws ws ann:phone-secret; wait_for 30 opened ws || true; sleep 21
-    n=$(heard ws); write "it is on again" >/dev/null; sleep 8
-    check "  on again, nothing rings before the app was opened" [ "$(heard ws)" = "$n" ]
-    out=$(enable || true); sleep 21
-    rung "  the app opened (it registers the same endpoint at each sign-in): pushed again" 'kind=message.*bob@' write "opened"
-fi
+compose start ntfy >/dev/null 2>&1; wait_for 60 healthy; sleep 21
+b=$(compose logs apushd 2>&1 | grep -c 'answered 410' || true)
+ended() { [ "$(compose logs apushd 2>&1 | grep -c 'answered 410' || true)" -gt "$b" ]; }
+write "after five days" >/dev/null; wait_for 45 ended || true
+check "a phone off for five days: ntfy answers 410, and apushd ends the registration" ended
+listen ws ws ann:phone-secret; wait_for 30 opened ws || true; sleep 21
+n=$(heard ws); write "it is on again" >/dev/null; sleep 8
+check "  on again, nothing rings before the app was opened" [ "$(heard ws)" = "$n" ]
+out=$(enable || true); sleep 21
+rung "  the app opened (it registers the same endpoint at each sign-in): pushed again" 'kind=message.*bob@' write "opened"
 log_clean
 [ $fail = 0 ] && echo "all checks pass" || echo "some checks FAILED"
 exit $fail

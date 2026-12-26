@@ -15,6 +15,8 @@
 # functions <name>_use ADDRESS (what a person does with it; its checks) and
 # <name>_still ADDRESS (that what was made by _use is still there). Without
 # them the part is held to this: its address answers a user's disco#info.
+# And <name>_before, before each such question: what the operator must do first
+# for ann to be answered at all.
 #
 # The steps, and what is checked at each:
 # 1. the server alone: two accounts, a contact, a message kept in the
@@ -28,7 +30,7 @@
 #    said which containers it took away; every volume is still there; its
 #    address answers an error at once (no hang); the day.
 # 5. all on again: each answers, its _still, the day.
-# 6. the push service off (PUSH_SERVICE=) and on again: its container goes
+# 6. the push service off (PUSH_ENABLED=0) and on again: its container goes
 #    and comes, its key stays, the parts are connected each time, the day.
 # At every make up it is said whether the server's container was started
 # anew (a restart a part should not need is for the notes, not a failure),
@@ -72,7 +74,7 @@ on_exit cleanup
 # made) and makeroom ROOM TEXT (ann makes it, open to others, and writes)
 case $SERVER in
     ejabberd)
-        settings=(POW_DIFFICULTY=1 REGISTRATION_TIMEOUT=infinity)
+        settings=(REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1 REGISTRATION_INTERVAL=infinity)
         account() { compose exec -T ejabberd ejabberdctl register "$1" "$DOMAIN" "secret-$1" >/dev/null; }
         overlay() {     # nothing published on the host; the stores in RIG_TMP
             { echo "services:"
@@ -91,7 +93,7 @@ case $SERVER in
         vols() { COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env") compose config --volumes 2>/dev/null | grep -vE -- '-tls$|^logs$|^uploads$' || true; } ;;
     prosody)
         # (a second account from one address within the ten minutes' default is refused)
-        settings=(SERVER=prosody REGISTRATION_TIMEOUT=infinity)
+        settings=(SERVER=prosody REGISTRATION_INTERVAL=infinity)
         account() {
             local t; t=$(compose exec -T prosody prosodyctl shell invite create_account "$DOMAIN" 2>/dev/null | sed -n 's/.*preauth=\([A-Za-z0-9_-]*\).*/\1/p')
             c invitereg "$DOMAIN" "$1" "secret-$1" "$t" >/dev/null
@@ -127,6 +129,7 @@ for f in "$root"/components/*/component; do
     if why=$(cval "$p" planned) && [ -n "$why" ]; then left+=("$p: planned"); continue; fi
     if why=$(cval "$p" withdrawn) && [ -n "$why" ]; then left+=("$p: withdrawn"); continue; fi
     if why=$(cval "$p" said) && [ -n "$why" ]; then left+=("$p: chosen by $why, which tests/push-fpush.sh changes there and back"); continue; fi
+    [ -z "$(cval "$p" values)" ] || { left+=("$p: its switch takes a word ($(cval "$p" values)), and tests/$p.sh turns it on, off and on again"); continue; }
     [ -z "$(cval "$p" rooms_as)" ] || { left+=("$p: the rooms' service, chosen before the first start (ROOMS=$p; tests/rooms.sh)"); continue; }
     [ -n "$(cval "$p" "compose_$SERVER")" ] || { left+=("$p: no overlay for $SERVER"); continue; }
     [ -n "$(cval "$p" secret)" ] || { left+=("$p: it has no address on the server (the web client: tests/web.sh)"); continue; }
@@ -151,7 +154,7 @@ for p in "${parts[@]}"; do img=$(cval "$p" image); eval "images+=(\"$img=\${$img
 # --- make env and make up, and whether the server was started anew
 restarts=()
 started() { "$ENGINE" inspect -f '{{.State.StartedAt}}' "$(compose ps -q "$SERVER" 2>/dev/null)" 2>/dev/null || true; }
-command -v ready >/dev/null || ready() { client offer localhost 5223 "$DOMAIN" 2>/dev/null | grep -q '^sasl'; }
+command -v ready >/dev/null || ready() { client offer localhost 5223 "$DOMAIN" 2>/dev/null | grep '^sasl' >/dev/null; }
 command -v makeroom >/dev/null || makeroom() { c groupchat ann@$DOMAIN secret-ann "$1" ann "$2" >/dev/null; }
 services() { compose ps -a --format '{{.Service}}' 2>/dev/null | sort -u | xargs; }
 has_word_in() { case " $2 " in *" $1 "*) return 0 ;; esac; return 1; }
@@ -169,7 +172,7 @@ apply() {   # apply LABEL SETTING...: make env with them, make up; notes a resta
     elif [ "$(started)" = "$before" ]; then echo "      $label: the server went on running"; restarts+=("$label: no")
     else echo "      $label: the server was started anew"; restarts+=("$label: RESTARTED"); fi
 }
-answers() { out=$(c info ann@$DOMAIN secret-ann "$(addr "$1")"); matches '^info: result'; }
+answers() { ! command -v "${1}_before" >/dev/null || "${1}_before"; out=$(c info ann@$DOMAIN secret-ann "$(addr "$1")"); matches '^info: result'; }
 on() {      # on PART LABEL: turned on, and it answers
     apply "$2" "$(sw "$1")=1" $(more "$1") || return 0
     check "$2: $(cval "$1" title) answers at $(addr "$1")" wait_for 180 answers "$1"
@@ -253,7 +256,7 @@ linked() { [ "$(links "$(compose ps -q "$SERVER")")" = "$1" ]; }
 n=$((${#parts[@]} + 1))
 check "with the push service: all parts and it are connected ($n)" wait_for 90 linked $n
 kept=$(volumes) keys=$(cd "$state/apushd" && sha256sum vapid.pem)
-apply "no push service" PUSH_SERVICE= || true
+apply "no push service" PUSH_ENABLED=0 || true
 check "no push service: its container is gone, the parts are connected again ($((n - 1)))" \
     eval '! has_word_in apushd "$(services)" && wait_for 90 linked $((n - 1))'
 day "no push service"

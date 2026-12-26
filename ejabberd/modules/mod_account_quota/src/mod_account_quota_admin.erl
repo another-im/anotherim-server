@@ -4,12 +4,13 @@
 %%%
 %%%   account_quota_get USER HOST
 %%%       {"account":"ann@example.com",
-%%%        "uploads":{"limit":1073741824,"own":false,"used":52311},
-%%%        "messages":{"limit":134217728,"own":false,"used":10480}}
-%%%   account_quota_set USER HOST uploads|messages LIMIT yes|no
-%%%   account_quota_reset USER HOST uploads|messages yes|no
+%%%        "files":{"limit":1073741824,"own":false,"used":52311},
+%%%        "messages":{"limit":134217728,"own":false,"used":10480},
+%%%        "uploads":{"limit":1073741824,"own":false,"used":52311}}
+%%%   account_quota_set USER HOST files|messages LIMIT yes|no
+%%%   account_quota_reset USER HOST files|messages|all yes|no
 %%%   account_quota_list HOST
-%%%       {"accounts":[{"account":"ann@example.com","uploads":5368709120}],
+%%%       {"accounts":[{"account":"ann@example.com","files":5368709120,"uploads":5368709120}],
 %%%        "gateways":[{"address":"telegram.example.com","files":3,"bytes":70000}]}
 %%%   account_quota_files USER HOST
 %%%       {"account":"ann@example.com",
@@ -17,13 +18,19 @@
 %%%   account_quota_files_delete USER HOST DAYS yes|no
 %%%       {"account":"ann@example.com","older_than_days":90,"files":4,"bytes":20000,"deleted":false}
 %%%
+%%% With other programs that have files of the account, `files` has its parts
+%%% behind `used`: "chats":52311,"cloud":70000 (mod_account_quota_board).
+%%%
+%%% `uploads` is what `files` was called in 202612.1 and .2: understood, and
+%%% beside it in the JSON, until 2027.02.
+%%%
 %%% A limit of null is unlimited. The last word yes: a limit on messages
 %%% below what the account keeps, which deletes its oldest messages within
 %%% the hour, is set, and files are deleted; with no, the first is refused
 %%% saying so and the second only counted.
 %%%
-%%% Copyright (C) 2026 Paavel A.
-%%% SPDX-License-Identifier: MIT
+%%% Copyright (c) 2026 Another Foundation MTÜ
+%%% SPDX-License-Identifier: MPL-2.0
 -module(mod_account_quota_admin).
 
 -export([commands/0]).
@@ -36,12 +43,12 @@ commands() ->
     User = [{user, binary}, {host, binary}],
     [command(account_quota_get, get, "An account's limits and what it uses, as JSON", User, Json,
 	     [<<"alice">>, <<"example.com">>]),
-     command(account_quota_set, set, "Give an account a limit of its own (uploads or messages; 5G, unlimited)",
+     command(account_quota_set, set, "Give an account a limit of its own (files or messages; 5G, unlimited)",
 	     User ++ [{what, binary}, {limit, binary}, {confirm, binary}], Json,
-	     [<<"alice">>, <<"example.com">>, <<"uploads">>, <<"5G">>, <<"no">>]),
-     command(account_quota_reset, reset, "Give an account the default limit again (uploads or messages)",
+	     [<<"alice">>, <<"example.com">>, <<"files">>, <<"5G">>, <<"no">>]),
+     command(account_quota_reset, reset, "Give an account the default limit again (files, messages, or both: all)",
 	     User ++ [{what, binary}, {confirm, binary}], Json,
-	     [<<"alice">>, <<"example.com">>, <<"uploads">>, <<"no">>]),
+	     [<<"alice">>, <<"example.com">>, <<"files">>, <<"no">>]),
      command(account_quota_list, list, "The accounts with limits of their own, and the gateways' files, as JSON",
 	     [{host, binary}], Json, [<<"example.com">>]),
      command(account_quota_files, files, "An account's uploaded files by age, as JSON", User, Json,
@@ -61,13 +68,19 @@ get(User, Host) ->
 %% Never a default in place of what the database does not say.
 show(U, S) ->
     maybe
-	{ok, UploadsOwn} ?= is_own(uploads, U, S),
+	{ok, FilesOwn} ?= is_own(uploads, U, S),
 	{ok, MessagesOwn} ?= is_own(messages, U, S),
 	{ok, Messages} ?= mod_account_quota:total(U, S),
-	{_, Files} = mod_account_quota_uploads:used(U, S),
+	{_, Bytes} = mod_account_quota_uploads:used(U, S),
+	Limit = mod_account_quota_uploads:limit(U, S),
+	%% the other programs' (cloud: Nextcloud), when there are any
+	Others = mod_account_quota_board:others(U, S),
+	Parts = [{chats, Bytes} | [{binary_to_atom(P), N} || {P, N} <- Others]],
+	Files = {[{limit, Limit}, {own, FilesOwn}, {used, lists:sum([N || {_, N} <- Parts])} | [Part || Others /= [], Part <- Parts]]},
 	object([{account, address(U, S)},
-		{uploads, {[{limit, mod_account_quota_uploads:limit(U, S)}, {own, UploadsOwn}, {used, Files}]}},
-		{messages, {[{limit, messages_limit(U, S)}, {own, MessagesOwn}, {used, Messages}]}}])
+		{files, Files},
+		{messages, {[{limit, messages_limit(U, S)}, {own, MessagesOwn}, {used, Messages}]}},
+		{uploads, {[{limit, Limit}, {own, FilesOwn}, {used, Bytes}]}}])
     else
 	{error, Reason} -> failed(db_failure, "The account cannot be read: ~p", [Reason])
     end.
@@ -101,18 +114,26 @@ reset(User, Host, What0, Confirm) ->
     account(User, Host,
 	    fun(U, S) ->
 		    maybe
-			{ok, What} ?= what(What0),
-			ok ?= confirmed(What, U, S, default(What, S), Confirm),
-			stored(mod_account_quota_limits:reset(What, U, S), U, S)
+			{ok, Whats} ?= whats(What0),
+			ok ?= confirmed(lists:last(Whats), U, S, gen_mod:get_module_opt(S, mod_account_quota, limit), Confirm),
+			stored(lists:foldl(fun(What, ok) -> mod_account_quota_limits:reset(What, U, S);
+					      (_, Err) -> Err
+					   end, ok, Whats), U, S)
 		    end
 	    end).
 
-default(uploads, S) -> gen_mod:get_module_opt(S, mod_account_quota, uploads_limit);
-default(messages, S) -> gen_mod:get_module_opt(S, mod_account_quota, limit).
+%% (messages last: they alone are confirmed)
+whats(<<"all">>) -> {ok, [uploads, messages]};
+whats(Word) ->
+    case what(Word) of
+	{ok, What} -> {ok, [What]};
+	Err -> Err
+    end.
 
+what(<<"files">>) -> {ok, uploads};
 what(<<"uploads">>) -> {ok, uploads};
 what(<<"messages">>) -> {ok, messages};
-what(Other) -> failed(invalid_what, "`uploads` or `messages`, not `~ts`", [Other]).
+what(Other) -> failed(invalid_what, "`files` or `messages`, not `~ts`", [Other]).
 
 parse(What, Text) ->
     case mod_account_quota_limits:parse(What, Text) of
@@ -136,7 +157,9 @@ confirmed(messages, U, S, Limit, Confirm) when Limit /= infinity, Confirm /= <<"
 confirmed(_, _, _, _, _) ->
     ok.
 
-stored(ok, U, S) -> show(U, S);
+stored(ok, U, S) ->
+    mod_account_quota_uploads:refresh(U, S),
+    show(U, S);
 stored({error, Reason}, _, _) -> failed(db_failure, "The limit cannot be written: ~p", [Reason]).
 
 list(Host) ->
@@ -145,7 +168,8 @@ list(Host) ->
 		 maybe
 		     {ok, Own} ?= mod_account_quota_limits:all(S),
 		     {ok, Others} ?= mod_account_quota_uploads:others(S),
-		     object([{accounts, [{[{account, address(U, S)} | [{W, maps:get(W, L)} || W <- [uploads, messages], is_map_key(W, L)]]}
+		     object([{accounts, [{[{account, address(U, S)} | [{Name, maps:get(W, L)} || {Name, W} <- [{files, uploads}, {messages, messages}, {uploads, uploads}],
+											       is_map_key(W, L)]]}
 					 || {U, L} <- lists:sort(maps:to_list(Own))]},
 			     {gateways, [{[{address, Who}, {files, N}, {bytes, B}]} || {Who, N, B} <- Others]}])
 		 else

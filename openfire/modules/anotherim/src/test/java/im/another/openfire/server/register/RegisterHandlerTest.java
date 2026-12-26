@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.register;
 
@@ -14,6 +14,7 @@ import org.dom4j.QName;
 import org.jivesoftware.openfire.Connection;
 import org.jivesoftware.openfire.auth.AuthToken;
 import org.jivesoftware.openfire.interceptor.PacketRejectedException;
+import org.jivesoftware.openfire.nio.NettyConnection;
 import org.jivesoftware.openfire.session.LocalClientSession;
 import org.jivesoftware.openfire.user.User;
 import org.jivesoftware.openfire.user.UserAlreadyExistsException;
@@ -51,7 +52,7 @@ class RegisterHandlerTest {
     @BeforeEach
     void setUp() {
         props = new Props().set("plugin.anotherim.register.pow", 2);
-        when(accounts.mayRegister()).thenReturn(true);
+        when(accounts.ways()).thenAnswer(c -> Ways.now(true));
         when(accounts.mayChangePassword()).thenReturn(true);
         when(accounts.domain()).thenReturn(new JID("example.com"));
     }
@@ -176,7 +177,7 @@ class RegisterHandlerTest {
     }
 
     @Test
-    void withoutTheProofOrWithAWrongUsedOrForeignOneRefused() throws Exception {
+    void withoutTheProofOrWithAWrongOrUsedOneRefused() throws Exception {
         LocalClientSession session = stream("192.0.2.1");
         ask(session, "get", GET);
         refused(ask(session, "set", plain("ann", "secret")), PacketError.Condition.not_allowed, null);
@@ -185,11 +186,30 @@ class RegisterHandlerTest {
             + HashcashTest.wrong("example.com", field(form, "SHA-256").attributeValue("label"))), PacketError.Condition.not_allowed, "The CAPTCHA verification has failed");
         refused(submit(session, form, "ann", null), PacketError.Condition.not_allowed, "The CAPTCHA verification has failed");
         ask(session, "get", GET);
-        refused(submit(session, form, "ann", null), PacketError.Condition.not_allowed, null); // the earlier form's
+        refused(submit(session, form, "ann", null), PacketError.Condition.not_allowed, null); // the earlier form's, used
         refused(submit(stream("192.0.2.2"), form, "ann", null), PacketError.Condition.not_allowed, null);
         refused(ask(session, "set", "<query xmlns='jabber:iq:register'><x xmlns='jabber:x:data' type='submit'/></query>"),
             PacketError.Condition.bad_request, "Incorrect CAPTCHA submit");
         verify(accounts, never()).create(any(), any());
+    }
+
+    /** Dino asks for the form on one stream, closes it, and sends it on the next; its address may be another by then. */
+    @Test
+    void theFormOfAnotherStreamIsGoodOnce() throws Exception {
+        LocalClientSession first = stream("192.0.2.1");
+        Element form = form(ask(first, "get", GET));
+        done(submit(stream("192.0.2.2"), form, "ann", null));
+        refused(submit(stream("192.0.2.3"), form, "bob", null), PacketError.Condition.not_allowed, "The CAPTCHA verification has failed");
+        refused(submit(first, form, "bob", null), PacketError.Condition.not_allowed, "The CAPTCHA verification has failed");
+        verify(accounts, never()).create(eq("bob"), any());
+    }
+
+    @Test
+    void aWrongAnswerFromAnotherStreamUsesItUpToo() throws Exception {
+        LocalClientSession first = stream("192.0.2.1");
+        Element form = form(ask(first, "get", GET));
+        refused(submit(stream("192.0.2.2"), form, "ann", "nonsense"), PacketError.Condition.not_allowed, null);
+        refused(submit(first, form, "ann", null), PacketError.Condition.not_allowed, null);
     }
 
     @Test
@@ -303,6 +323,56 @@ class RegisterHandlerTest {
         refused(ask(session, "set", plain("dave", "secret")), PacketError.Condition.not_allowed, null);
     }
 
+    /** An account by invitation from ADDRESS; the token is good for USERNAME. */
+    private IQ byInvitation(String address, String username) throws Exception {
+        when(invites.redeem(INVITE, username)).thenReturn(true);
+        LocalClientSession session = stream(address);
+        done(ask(session, "set", PREAUTH));
+        return ask(session, "set", plain(username, "secret"));
+    }
+
+    @Test
+    void whoUsesAnAdministratorsInvitationUpDoesNotWaitTheNextWithoutOneDoes() throws Exception {
+        invited(INVITE, true);
+        when(invites.byAdmin(INVITE)).thenReturn(true);
+        String wait = "Users are not allowed to register accounts so quickly";
+        done(byInvitation("192.0.2.1", "carol"));
+        done(byInvitation("192.0.2.1", "dave"));
+        refused(register(stream("192.0.2.1"), "eve"), PacketError.Condition.resource_constraint, wait);
+        // after one without an invitation too
+        done(register(stream("192.0.2.2"), "eve"));
+        done(byInvitation("192.0.2.2", "fay"));
+        // one who fails frees nobody else
+        doThrow(new UserAlreadyExistsException()).when(accounts).create(eq("taken"), any());
+        refused(byInvitation("192.0.2.2", "taken"), PacketError.Condition.conflict, null);
+        refused(register(stream("192.0.2.2"), "gus"), PacketError.Condition.resource_constraint, wait);
+    }
+
+    @Test
+    void anAccountsInvitationWaitsLikeNone() throws Exception {
+        invited(INVITE, true);
+        done(byInvitation("192.0.2.1", "carol"));
+        refused(byInvitation("192.0.2.1", "dave"), PacketError.Condition.resource_constraint, null);
+        verify(invites, never()).redeem(INVITE, "dave");
+        // the same invitation, its inviter an administrator by now; and one no more
+        when(invites.byAdmin(INVITE)).thenReturn(true);
+        done(byInvitation("192.0.2.1", "dave"));
+        when(invites.byAdmin(INVITE)).thenReturn(false);
+        refused(byInvitation("192.0.2.1", "eve"), PacketError.Condition.resource_constraint, null);
+    }
+
+    @Test
+    void aTokenUsedMeanwhileSparesNobodyTheWait() throws Exception {
+        invited(INVITE, true);
+        when(invites.byAdmin(INVITE)).thenReturn(true);
+        done(register(stream("192.0.2.1"), "ann"));
+        LocalClientSession session = stream("192.0.2.1");
+        done(ask(session, "set", PREAUTH));
+        when(invites.byHash("h")).thenReturn(null);
+        refused(register(session, "bob"), PacketError.Condition.resource_constraint, null);
+        verify(accounts, never()).create(eq("bob"), any());
+    }
+
     @Test
     void anInvalidTokenIsItemNotFound() throws Exception {
         refused(ask(stream("192.0.2.1"), "set", PREAUTH), PacketError.Condition.item_not_found,
@@ -343,9 +413,9 @@ class RegisterHandlerTest {
     @Test
     void aPasswordSessionChangesItsPasswordATokensMayNot() throws Exception {
         done(ask(login("ann", "SCRAM-SHA-256"), "set", plain("ann", "secret")));
-        verify(accounts).setPassword(any(), eq("secret"));
+        verify(accounts).setPassword(any(), eq("secret"), argThat(by -> "ann".equals(by.getAddress().getNode())));
         refused(ask(login("ann", "HT-SHA-256-NONE"), "set", plain("ann", "secret")), PacketError.Condition.not_allowed, null);
-        verify(accounts, times(1)).setPassword(any(), any());
+        verify(accounts, times(1)).setPassword(any(), any(), any());
     }
 
     /** A resumed stream may have been opened with a token, and shows the first login's mechanism. */
@@ -439,5 +509,122 @@ class RegisterHandlerTest {
         assertEquals("If your client cannot solve the proof of work, open " + page + field(form, "challenge").elementText("value")
             + " and enter the answer it shows.", form.elementText("instructions"));
         assertEquals("Choose a username and password to register with this server", form.elements("instructions").get(1).getText());
+    }
+
+    // REGISTRATION and its ways
+
+    private static final String INVITED = "Registration on this server is by invitation only";
+    private static final String CLOSED = "Registration is closed on this server";
+    private static final String OR_LAN = "Registration on this server is by invitation, or from its own network";
+
+    private void by(String words) {
+        props.set("plugin.anotherim.register.by", words);
+    }
+
+    private LocalClientSession lan(String address) throws Exception {
+        LocalClientSession session = stream(address);
+        when(session.getConnection()).thenReturn(mock(NettyConnection.class));
+        return session;
+    }
+
+    /** `plain`, `proof`, or what the refusal says. */
+    private String asked(LocalClientSession session) throws Exception {
+        IQ reply = ask(session, "get", GET);
+        if (reply.getType() == IQ.Type.error) {
+            assertEquals(PacketError.Condition.not_allowed, reply.getError().getCondition());
+            return reply.getError().getText();
+        }
+        return form(reply) == null ? "plain" : "proof";
+    }
+
+    @Test
+    void byInvitationOnlyNobodyElseGetsAForm() throws Exception {
+        by("invite");
+        LocalClientSession session = stream("192.0.2.1");
+        assertEquals(INVITED, asked(session));
+        refused(ask(session, "set", plain("ann", "secret")), PacketError.Condition.not_allowed, INVITED);
+        invited(INVITE, false); // of an invited inviter: there is no proof to ask
+        when(invites.redeem(INVITE, "ann")).thenReturn(true);
+        done(ask(session, "set", PREAUTH));
+        assertEquals("plain", asked(session));
+        done(ask(session, "set", plain("ann", "secret")));
+        verify(accounts).create("ann", "secret");
+    }
+
+    @Test
+    void byTheProofAloneAnInvitationSparesNothing() throws Exception {
+        by("captcha");
+        LocalClientSession session = stream("192.0.2.1");
+        invited(INVITE, true);
+        refused(ask(session, "set", PREAUTH), PacketError.Condition.not_allowed, "Invitations make no accounts on this server");
+        assertEquals("proof", asked(session));
+        props.set("plugin.anotherim.register.pow", 0);
+        assertEquals("Registration is closed on this server", asked(session), "no proof is no way in");
+    }
+
+    @Test
+    void closedIsClosed() throws Exception {
+        by("closed");
+        LocalClientSession session = stream("192.0.2.1");
+        assertEquals(CLOSED, asked(session));
+        refused(ask(session, "set", plain("ann", "secret")), PacketError.Condition.not_allowed, CLOSED);
+        refused(ask(session, "set", PREAUTH), PacketError.Condition.not_allowed, null);
+        verify(accounts, never()).create(any(), any());
+        assertTrue(Ways.now(true).closed());
+        by("");
+        assertTrue(Ways.now(false).closed(), "without the property Openfire's own switch says it");
+        assertEquals(new Ways(false, true, true, false), Ways.now(true));
+    }
+
+    @Test
+    void openAsksNothingAndCountsNothing() throws Exception {
+        by("open");
+        for (String name : List.of("ann", "bob", "carol")) {
+            LocalClientSession session = stream("192.0.2.1");
+            assertEquals("plain", asked(session));
+            done(ask(session, "set", plain(name, "secret")));
+        }
+    }
+
+    @Test
+    void theLanAndTheAddressesThatOnlyLookLikeIt() throws Exception {
+        by("invite lan");
+        props.set("plugin.anotherim.register.lan", "192.168.0.0/16 10.0.0.0/8 fd00::/8")
+            .set("plugin.anotherim.register.not-lan", "192.168.1.1 192.168.1.5 fd00:1::1")
+            .set("plugin.anotherim.register.own-networks", "10.89.0.0/24 fd00:0089:0000:0000:0000:0000:0000:0000/64");
+        for (String in : List.of("192.168.1.20", "::ffff:192.168.1.21", "10.1.2.3", "fd00:7::9", "fd00:7:0:0:0:0:0:9%eth0")) {
+            assertEquals("plain", asked(lan(in)), in);
+        }
+        for (String out : List.of("203.0.113.5", "2001:db8::5", "10.89.0.1", "::ffff:10.89.0.7", "fd00:89::1", "127.0.0.1", "::1", "169.254.3.4",
+                "fe80::1", "192.168.1.1", "192.168.1.5", "fd00:1::1", "localhost", "")) {
+            assertEquals(OR_LAN, asked(lan(out)), out);
+        }
+        assertEquals(OR_LAN, asked(stream("192.168.1.20")), "not over the WebSocket, nor anything that is no plain connection");
+        LocalClientSession ann = lan("192.168.1.30");
+        done(ask(ann, "set", plain("ann", "secret")));
+        refused(ask(lan("192.168.1.30"), "set", plain("bob", "secret")), PacketError.Condition.resource_constraint, null);
+        by("captcha lan");
+        assertEquals("plain", asked(lan("192.168.1.20")), "the LAN spares the proof");
+        assertEquals("proof", asked(lan("203.0.113.5")));
+        by("invite lan");
+        for (String own : List.of("", "0.0.0.0/0 ::/0")) {
+            props.set("plugin.anotherim.register.own-networks", own);
+            assertEquals(OR_LAN, asked(lan("192.168.1.20")), "the container's networks not known: nobody counts");
+        }
+    }
+
+    @Test
+    void whatIsAnnounced() {
+        List<String> xep0077 = List.of("http://jabber.org/features/iq-register"), both = List.of(xep0077.get(0), "urn:xmpp:ibr-token:0");
+        assertEquals(both, announced(new Ways(false, true, false, false), false), "Conversations wants the first with an invitation too");
+        assertEquals(xep0077, announced(new Ways(false, false, true, false), false));
+        assertEquals(xep0077, announced(new Ways(false, false, false, true), false));
+        assertEquals(both, announced(new Ways(true, true, false, false), false));
+        assertEquals(List.of(), announced(new Ways(false, false, false, false), false));
+        assertEquals(both.subList(1, 2), announced(new Ways(false, true, true, false), true), "Openfire has the first itself");
+    }
+
+    private static List<String> announced(Ways ways, boolean inband) {
+        return RegisterModule.announced(ways, inband).stream().map(Element::getNamespaceURI).toList();
     }
 }

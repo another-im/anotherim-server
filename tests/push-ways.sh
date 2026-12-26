@@ -81,7 +81,7 @@ s = json.load(open(sys.argv[1]))
 s["pushModules"]["demo"] = {"type": "demo", "ratelimit": {"enabled": False}}
 json.dump(s, open(sys.argv[1], "w"), indent=2)
 PY
-"$ENGINE" run -d --name "$NAME-apushd" --network "container:$NAME-pg" --cpus 0.5 --memory 256m -e APUSHD_LOG=debug \
+"$ENGINE" run -d --log-driver "$RIG_LOG" --name "$NAME-apushd" --network "container:$NAME-pg" --cpus 0.5 --memory 256m -e APUSHD_LOG=debug \
     -v "$state/apushd:/etc/apushd:ro,Z" "$APUSHD_IMAGE" >/dev/null
 apushd_log() { "$ENGINE" logs "$NAME-apushd" 2>&1; }
 connected() { apushd_log | grep -c msg=connected || true; }

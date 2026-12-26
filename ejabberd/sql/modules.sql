@@ -27,9 +27,9 @@ CREATE TABLE IF NOT EXISTS client_access (
 CREATE UNIQUE INDEX IF NOT EXISTS i_client_access_sh_username_client_id
     ON client_access (server_host, username, client_id);
 
--- mod_account_quota: a limit an account has of its own (what: uploads or
--- messages; bytes -1: unlimited), and whose a directory of uploads is that
--- is not an account's (a gateway's address).
+-- mod_account_quota: a limit an account has of its own (what: uploads,
+-- which the commands call files, or messages; bytes -1: unlimited), and whose
+-- a directory of uploads is that is not an account's (a gateway's address).
 CREATE TABLE IF NOT EXISTS account_limit (
     username text NOT NULL,
     server_host text NOT NULL DEFAULT '',

@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.register;
 
@@ -37,8 +37,9 @@ import java.util.function.UnaryOperator;
 
 /**
  * In-band registration (XEP-0077) in place of Openfire's own handler, which IQRouter falls back to when this one is
- * removed. Before a login: the form with ejabberd's proof of work (captcha_pow: XEP-0158's SHA-256 field), one
- * account per address in plugin.anotherim.register.timeout seconds, an invitation's token (XEP-0445) instead of the proof,
+ * removed. Before a login, for who has a way in (Ways): name and password, or the form with ejabberd's proof of work (captcha_pow: XEP-0158's SHA-256 field), one
+ * account per address in plugin.anotherim.register.timeout seconds, but for who uses an administrator's invitation up, an
+ * invitation's token (XEP-0445) instead of the proof,
  * the conflict for a deleted account's name, a ping answered once the form is open. After it: one's own password
  * and account; accounts for others only an administrator's.
  *
@@ -150,7 +151,9 @@ class RegisterHandler extends IQHandler {
                 if (!set) {
                     throw new Refused(PacketError.Condition.bad_request, null);
                 }
-                checkOpen();
+                if (!accounts.ways().invite()) {
+                    throw new Refused(PacketError.Condition.not_allowed, "Invitations make no accounts on this server");
+                }
                 if (!countTry(session)) {
                     return null;
                 }
@@ -161,17 +164,10 @@ class RegisterHandler extends IQHandler {
                 session.setSessionData(INVITE, invite);
                 return IQ.createResultIQ(packet);
             default:
-                checkOpen();
                 if (!set) {
                     return form(packet, session);
                 }
                 return countTry(session) ? register(packet, session) : null;
-        }
-    }
-
-    private void checkOpen() throws Refused {
-        if (!accounts.mayRegister()) {
-            throw new Refused(PacketError.Condition.forbidden, "Access denied by service policy");
         }
     }
 
@@ -191,16 +187,29 @@ class RegisterHandler extends IQHandler {
         return session.getSessionData(INVITE) instanceof Invites.Invite i ? invites.byHash(i.hash()) : null;
     }
 
-    private boolean proofNeeded(Invites.Invite invite) throws SQLException {
-        return difficulty() > 0 && (invite == null || !invites.standsForProof(invite));
+    /**
+     * Whether the proof of work is asked of SESSION, with INVITE or null; refused when it has no way in. Who has one way is
+     * not asked for another, but the invitations of who was invited himself ask for the proof too where there is one.
+     */
+    private boolean proofNeeded(LocalClientSession session, Invites.Invite invite) throws SQLException, Refused {
+        Ways ways = accounts.ways();
+        if (ways.open() || ways.fromLan(session)
+                || ways.invite() && invite != null && (!ways.captcha() || invites.standsForProof(invite))) {
+            return false;
+        }
+        if (!ways.captcha()) {
+            throw new Refused(PacketError.Condition.not_allowed, ways.refusal());
+        }
+        return true;
     }
 
-    private IQ form(IQ packet, LocalClientSession session) throws SQLException {
+    private IQ form(IQ packet, LocalClientSession session) throws SQLException, Refused {
         Invites.Invite invite = invite(session);
+        boolean proof = proofNeeded(session, invite);
         session.setSessionData(FORM_OPEN, Boolean.TRUE);
         IQ reply = IQ.createResultIQ(packet);
         Element query = reply.setChildElement("query", NAMESPACE);
-        if (!proofNeeded(invite)) {
+        if (!proof) {
             query.addElement("instructions").setText(INSTRUCTIONS);
             query.addElement("username").setText(invite == null || invite.accountName() == null ? "" : invite.accountName());
             query.addElement("password");
@@ -208,11 +217,7 @@ class RegisterHandler extends IQHandler {
         }
         Hashcash.Challenge challenge = new Hashcash.Challenge(Hashcash.randomHex(16), accounts.domain().getDomain(),
             Hashcash.label(difficulty()), Hashcash.now() + Hashcash.LIFETIME_MS);
-        if (session.getSessionData(CHALLENGE) instanceof Hashcash.Challenge before) {
-            challenges.drop(before.id());
-        }
-        session.setSessionData(CHALLENGE, challenge);
-        challenges.registration(Addresses.of(session), challenge);
+        session.setSessionData(CHALLENGE, challenges.registration(Addresses.of(session), challenge));
         query.add(challengeForm(challenge, packet.getID(), page.apply(challenge.id())));
         query.addElement("instructions").setText("You need a client that supports x:data and CAPTCHA to register");
         return reply;
@@ -238,7 +243,7 @@ class RegisterHandler extends IQHandler {
             throw new Refused(PacketError.Condition.not_authorized, null);
         }
         Invites.Invite invite = invite(session);
-        if (proofNeeded(invite)) {
+        if (proofNeeded(session, invite)) {
             checkProof(query, session);
         }
         String username = username(value(query, "username"));
@@ -247,7 +252,10 @@ class RegisterHandler extends IQHandler {
             throw new Refused(PacketError.Condition.forbidden, "Access denied by service policy");
         }
         String address = Addresses.of(session);
-        if (!rate.acquire(address, 1, timeoutMs(), Hashcash.now())) {
+        long timeout = accounts.ways().open() ? 0 : timeoutMs();
+        // an administrator's invitation spares the wait (nothing is made unless its token is used up); the next without one waits
+        boolean exempt = invite != null && invites.byAdmin(invite);
+        if (!exempt && !rate.acquire(address, 1, timeout, Hashcash.now())) {
             throw new Refused(PacketError.Condition.resource_constraint, "Users are not allowed to register accounts so quickly");
         }
         boolean made = false;
@@ -255,9 +263,12 @@ class RegisterHandler extends IQHandler {
             create(username, password, invite);
             made = true;
         } finally {
-            if (!made) {
+            if (!made && !exempt) {
                 rate.release(address);
             }
+        }
+        if (exempt) {
+            rate.note(address, timeout, Hashcash.now());
         }
         session.removeSessionData(INVITE);
         Log.info("The account {} was registered from {}{}", username, address, invite == null ? "" : " by an invitation");
@@ -267,7 +278,7 @@ class RegisterHandler extends IQHandler {
         return IQ.createResultIQ(packet);
     }
 
-    /** The stream's challenge, used up by any answer. */
+    /** The challenge the form names, given on this stream or another; used up by any answer. */
     private void checkProof(Element query, LocalClientSession session) throws Refused {
         if (query.element(QName.get("x", "jabber:x:data")) == null) {
             throw new Refused(PacketError.Condition.not_allowed, "You need a client that supports x:data and CAPTCHA to register");
@@ -277,12 +288,7 @@ class RegisterHandler extends IQHandler {
         if (id == null || solution == null) {
             throw new Refused(PacketError.Condition.bad_request, "Incorrect CAPTCHA submit");
         }
-        Object given = session.removeSessionData(CHALLENGE);
-        if (given instanceof Hashcash.Challenge used) {
-            challenges.drop(used.id());
-        }
-        if (!(given instanceof Hashcash.Challenge challenge)
-                || !challenge.id().equals(id) || !challenge.solvedBy(solution, Hashcash.now())) {
+        if (!challenges.registered(session.getSessionData(CHALLENGE), id, solution, Hashcash.now())) {
             throw new Refused(PacketError.Condition.not_allowed, "The CAPTCHA verification has failed");
         }
     }
@@ -349,7 +355,7 @@ class RegisterHandler extends IQHandler {
         if (byToken(session, user.getUsername())) {
             throw new Refused(PacketError.Condition.not_allowed, "Account must be authenticated with current password");
         }
-        accounts.setPassword(user, password);
+        accounts.setPassword(user, password, session);
         Log.info("The password of {} was changed", user.getUsername());
         return IQ.createResultIQ(packet);
     }
@@ -361,9 +367,6 @@ class RegisterHandler extends IQHandler {
             if (!own && !"remove".equals(child.getName())) {
                 throw new Refused(PacketError.Condition.bad_request, null);
             }
-        }
-        if (!accounts.mayRegister()) {
-            throw new Refused(PacketError.Condition.forbidden, "Access denied by service policy");
         }
         accounts.delete(user);
         Log.info("The account {} was removed by its owner", user.getUsername());

@@ -16,7 +16,7 @@ make up  DOMAIN=<domain>
 - `make env` refuses what a server cannot do.
 - The deployment's own names (`conference.`, `push.`) always work among
   its users.
-- The Matrix gateway to come needs `FEDERATION=on`, unless `MATRIX_FEDERATION=on`
+- The Matrix gateway to come needs `FEDERATION=yes`, unless `MATRIX_FEDERATION=yes`
   says that it may federate all the same.
 - Port 5269 stays published with `off`. ejabberd answers there and refuses;
   Prosody does not listen.
@@ -28,12 +28,16 @@ make up  DOMAIN=<domain>
 ## More domains on one server (ejabberd alone)
 
 ```sh
-make env DOMAIN=a.example.org IP=<address> MORE_DOMAINS="b.example.org c.example.net"
+make env DOMAINS=a.example.org,b.example.org,c.example.net IP=<address>
 make dns DOMAIN=a.example.org IP=<address>     # a zone for each: state/a.example.org/dns.<other>.zone
 make up  DOMAIN=a.example.org
 ```
 
-The certificate must name each domain and its `conference.`. With `CERTS=acme`
+`DOMAINS` stands in place of `DOMAIN`, and the first is the main one: `DOMAIN` in
+every other command. It is always the whole list. Without it `make env` keeps the
+domains there are.
+
+The certificate must name each domain and its `conference.`. With `TLS_CERTS=acme`
 enter every domain's records first: one name that fails, fails the order.
 
 | each domain has its own | the first domain's, for all |
@@ -47,9 +51,9 @@ enter every domain's records first: one name that fails, fails the order.
 
 `admin@` of another domain is an ordinary account that no client can register.
 
-You may add a domain at any time. Taking one out is fixed once started: its
-accounts would stay in the database, out of reach. `MORE_DOMAINS=` with
-`CONVERTED=1` does it all the same.
+You may add a domain at any time: give the list with it. Taking one out is fixed
+once started: its accounts would stay in the database, out of reach. The list
+without it and `CONVERTED=yes` do it all the same.
 
 **With `ROOMS=mux`** each domain gets a MUX of its own at `conference.<domain>`,
 with its own volume `mux-<domain, dots as dashes>`. Back those up too. Voice and

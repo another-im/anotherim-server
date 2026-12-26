@@ -1,20 +1,15 @@
 # Prosody
 
 ```sh
-make env   SERVER=prosody DOMAIN=chat.example.org IP=203.0.113.7 CERTS=acme
-make dns   DOMAIN=chat.example.org IP=203.0.113.7       # enter the records
-make up    DOMAIN=chat.example.org
-docker compose --env-file state/chat.example.org/compose.env exec prosody \
-    prosodyctl shell invite create_account --admin ann@chat.example.org
-make check DOMAIN=chat.example.org
+make setup SERVER=prosody DOMAIN=chat.example.org IP=203.0.113.7 ADMIN_USERNAME=ann TLS_CERTS=acme
 ```
 
-The last but one prints the link the administrator registers with. Uploads need
+What it does: [install.md](install.md#what-make-setup-does). Uploads need
 your proxy, as with every server: [uploads.md](uploads.md).
 
 It is Prosody 13.0.9's own package on Debian, unchanged, with modules added,
-and eturnal beside it for calls. Registration is by invitation unless you open
-it (below). What differs
+and eturnal beside it for calls. Registration is by invitation unless you choose
+otherwise (below). What differs
 from ejabberd is in [servers.md](servers.md).
 
 ## People and invitations
@@ -33,26 +28,21 @@ quota usage ann@<domain>
 quota trim <domain>
 ```
 
-An administrator can make the first two in a client too. `USER_INVITES=1` at
-`make env` lets every account invite new ones. There is no limit on them.
+`prosodyctl` with options before the command (`--config ... register`) makes and deletes accounts past
+the running server, and past the names kept of deleted ones: leave them out.
 
-## Registration open to everybody
+An administrator can make the first two in a client too. Everybody else invites
+new people in the app, ten each, unless `INVITES_ENABLED=no`. A deployment from
+202612.2 keeps what it had: administrators alone, unless `USER_INVITES=1` was given.
 
-```sh
-make env DOMAIN=<domain> IP=<address> OPEN_REGISTRATION=1
-make up  DOMAIN=<domain>
-```
+## Who may register
 
-Anybody then registers in an app, after a proof of work, as on ejabberd: one
-account an address in ten minutes (`REGISTRATION_TIMEOUT`), the difficulty is
-`POW_DIFFICULTY`. Our apps solve it by themselves. Gajim shows a link to
-`https://<domain>:5443/captcha/...`, whose page solves it; port 5443 must be
-open. Conversations needs an invitation. `OPEN_REGISTRATION=0` closes it again.
-Tried with libtacky, which our apps are built on, with test clients and in
-Chromium. **Dino fails**: it answers on a new connection, and this release takes the
-answer only on the one that asked. Make the account for its users. Gajim: not tried.
+By invitation, unless you choose otherwise: `REGISTRATION` and
+`REGISTRATION_VIA`, the same as on the other servers
+([accounts.md](accounts.md#who-may-register)). Port 5443 must be open for the web
+page of the proof of work.
 
-A room's owner can ask for the same proof before somebody joins:
+A room's owner can ask for a proof of work before somebody joins:
 [rooms.md](rooms.md#a-room-behind-a-proof-of-work). That needs no setting.
 
 ## The modules
@@ -66,12 +56,13 @@ A room's owner can ask for the same proof before somebody joins:
   device lists are not among it. On a Prosody of your own the community's module
   has no such choice; there, after any change of a gateway's rights, restart
   Prosody: after a reload the old ones can stay in force.
-- Ours: `mod_apush`, `mod_account_quota`, `mod_token_session`,
-  `mod_tombstones_stored`, `mod_proxy65_flush`,
+- Ours: `mod_apush`, `mod_account_quota`, `mod_token_session`, `mod_password_fence`,
+  `mod_tombstones_stored`, `mod_proxy65_flush`, `mod_offline_archived`,
   `mod_message_bounds`; the proof of work's page `mod_captcha_pow`,
-  `mod_muc_captcha` for rooms and, with `OPEN_REGISTRATION=1`,
-  `mod_register_pow`; `mod_push_fence`, which closes
-  `push.<domain>` to other servers; with MUX `mod_guests`.
+  `mod_muc_captcha` for rooms; `mod_registration`, who may register;
+  `mod_muc_sub`, by which a room rings a closed app; `mod_muc_account_gone`, by which
+  a deleted account's rights in rooms go with it; `mod_push_fence`, which closes
+  `push.<domain>` to other servers; with `GUESTS_ENABLED=yes` `mod_guests`.
 
 ## Our modules on a Prosody of your own
 
@@ -91,6 +82,6 @@ but these extras:
   seconds, and later ones only when the connection is given up, minutes after.
 - A sleeping phone is rung for rooms only until its session ends (Prosody's
   default 10 minutes after its first notice), and not after a restart of the
-  server. MUX's rooms ring. Our module does not change this.
+  server. MUX's rooms ring. Our `mod_muc_sub` on the rooms' component changes this.
 - MUX and tackygram run beside it as components. Guests need our `mod_guests`.
   What Telegram lacks without `mod_privilege`: [telegram.md](telegram.md).

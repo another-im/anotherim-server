@@ -1,0 +1,6 @@
+# compose.nextcloud.yaml's for SERVER=prosody: nothing published
+services:
+  prosody:
+    cpus: 0.3
+    ports: !reset []
+  turn: {ports: !reset []}      # (a container of its own here, with the relay's range)

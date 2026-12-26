@@ -60,8 +60,8 @@ import org.jivesoftware.util.Obfuscator;
  *                  and no moment with Openfire's default password.
  *   Setup certs    the keystore alone, made anew when /certs changed
  *   Setup check    nothing: is there a certificate with its key in /certs
- *   Setup tombstones [NAME]   openfirectl's: the deleted accounts' names our
- *                  plugin keeps, or NAME given free
+ *   Setup tombstones   openfirectl's: the deleted accounts' names our plugin
+ *                  keeps
  *   Setup invite   openfirectl's: a link with which one person makes an
  *                  account, the server's own invitation (our plugin's
  *                  Invites.java keeps and checks them)
@@ -74,7 +74,7 @@ public class Setup {
     public static void main(String[] args) throws Exception {
         String only = args.length > 0 ? args[0] : "";
         if (only.equals("tombstones")) {
-            tombstones(args.length > 1 ? args[1] : null);
+            tombstones();
             return;
         }
         if (only.equals("invite")) {
@@ -87,14 +87,19 @@ public class Setup {
             Thread.sleep(1000);
         }
         if (!only.isEmpty()) return;
+        boolean own = env.containsKey("ADMIN_NAME");
         derive();
         try (Connection db = database()) {
             db.setAutoCommit(false);
-            if (version(db, "openfire") < 0) firstStart(db);
+            boolean first = version(db, "openfire") < 0;
+            if (first) firstStart(db);
             itemIds(db);
             settings(db);
             quota(db);
-            password(db, "admin", need("ADMIN_PASSWORD"));
+            // made by make setup: the administrator's password is his own, and only the first start gives admin one,
+            // which nobody knows, in place of Openfire's default
+            if (!own) password(db, "admin", need("ADMIN_PASSWORD"));
+            else if (first) password(db, "admin", new java.math.BigInteger(256, new SecureRandom()).toString(36));
             rooms(db);
             components(db);
             turn(db);
@@ -117,17 +122,35 @@ public class Setup {
     static void derive() {
         String domain = need("XMPP_DOMAIN");
         env.putIfAbsent("RESERVED_NAMES", "");
+        env.putIfAbsent("ADMIN_NAME", "admin");
+        // who may register (make env: REGISTRATION and its ways, CAPTCHA_*); a state from before them: as it was
+        String registration = env.getOrDefault("REGISTRATION", "restricted");
+        env.put("REGISTER_BY", registration.equals("restricted") ? env.getOrDefault("REGISTRATION_VIA", "invite captcha") : registration);
+        for (String name : List.of("REGISTRATION_LAN", "REGISTRATION_NOT_LAN", "REGISTRATION_OWN")) env.putIfAbsent(name, "");
+        env.putIfAbsent("REGISTRATION_INTERVAL", env.getOrDefault("REGISTRATION_TIMEOUT", "600"));
+        env.putIfAbsent("CAPTCHA_DIFFICULTY", env.getOrDefault("POW_DIFFICULTY", "6"));
+        // the guests' proof of work goes by a number of its own: CAPTCHA_ENABLED=0 is not for them
+        env.putIfAbsent("GUESTS_DIFFICULTY", env.getOrDefault("ANONYMOUS_POW", "auto"));
+        if (env.get("GUESTS_DIFFICULTY").equals("auto")) env.put("GUESTS_DIFFICULTY", env.get("CAPTCHA_DIFFICULTY"));
+        if ("0".equals(env.get("CAPTCHA_ENABLED"))) env.put("CAPTCHA_DIFFICULTY", "0");
+        env.put("INVITES_USERS", Boolean.toString(!"0".equals(env.get("INVITES_ENABLED"))));
         env.putIfAbsent("SIGN_IN_HOSTS", "");
         env.putIfAbsent("UPLOAD_QUOTA", "1073741824");
         env.putIfAbsent("UPLOAD_DELETE", "true");
+        env.put("DOWNLOADS", Boolean.toString(!"s3".equals(env.get("UPLOAD_STORE"))));
         boolean mux = "1".equals(env.get("MUX"));
-        // no anonymous login without the plugin that fences the guests, which turns it on itself (openfire.properties)
-        boolean guests = mux && Files.exists(HOME.resolve("plugins/anotherim.jar"));
-        if (mux && !guests) say("the image has no plugin of ours: the rooms take no guests");
+        // the rooms' guests (make env: GUESTS_ENABLED; a state from before it: with MUX). No anonymous login without the
+        // plugin that fences them, which turns it on itself (openfire.properties)
+        boolean wanted = "1".equals(env.getOrDefault("GUESTS_ENABLED", mux ? "1" : "0"));
+        boolean guests = wanted && Files.exists(HOME.resolve("plugins/anotherim.jar"));
+        if (wanted && !guests) say("the image has no plugin of ours: the rooms take no guests");
         env.put("GUESTS", Boolean.toString(guests));
         String apushd = env.getOrDefault("APUSHD", "1");
         if (!apushd.equals("0") && !apushd.equals("1")) throw new IllegalStateException("APUSHD is 0 or 1, not '" + apushd + "'");
         env.put("PLAIN_PUSH", Boolean.toString(apushd.equals("0")));
+        boolean sso = "1".equals(env.get("SSO"));
+        env.put("SSO_ADMIN", sso ? ",sso." + domain : "");
+        env.put("CHANGE_PASSWORD", Boolean.toString(!sso));
         env.put("GUEST_MECH", guests ? ",ANONYMOUS" : "");
         env.put("GUEST_SERVICES", "conference." + domain + (mux && !roomsAreMux() ? ",mux." + domain : ""));
         URI url = URI.create(need("UPLOAD_URL"));
@@ -180,16 +203,8 @@ public class Setup {
         }
     }
 
-    static void tombstones(String free) throws Exception {
+    static void tombstones() throws Exception {
         try (Connection db = database()) {
-            if (free != null) {
-                if (run(db, "DELETE FROM anotherim_tombstones WHERE username = ?", free) == 0) {
-                    say("no deleted account was named " + free);
-                    System.exit(1);
-                }
-                System.out.println(free + " may be registered again");
-                return;
-            }
             try (Statement s = db.createStatement(); ResultSet r = s.executeQuery("SELECT username FROM anotherim_tombstones ORDER BY username")) {
                 while (r.next()) System.out.println(r.getString(1));
             }
@@ -318,7 +333,7 @@ public class Setup {
         else run(db, "INSERT INTO ofMucService (serviceID, subdomain, isHidden) VALUES (1, 'conference', 0) ON CONFLICT DO NOTHING");
     }
 
-    /** push.<domain> always, mux. (conference. with ROOMS=mux), telegram., delta. and matrix. when they are on: who may connect, each with its secret. */
+    /** push.<domain> always, mux. (conference. with ROOMS=mux), telegram., delta. with email., matrix. and sip. when they are on: who may connect, each with its secret. */
     static void components(Connection db) throws SQLException {
         Map<String, String> parts = new LinkedHashMap<>();
         parts.put("push", need("PUSH_SECRET"));
@@ -327,7 +342,10 @@ public class Setup {
         parts.put("conference", rooms ? need("MUX_SECRET") : null);
         parts.put("telegram", "1".equals(env.get("TACKYGRAM")) ? need("TELEGRAM_SECRET") : null);
         parts.put("delta", "1".equals(env.get("DELTAGRAM")) ? need("DELTA_SECRET") : null);
+        parts.put("email", "1".equals(env.get("DELTAGRAM")) ? env.get("EMAIL_SECRET") : null);
         parts.put("matrix", "1".equals(env.get("MATRIGRAM")) ? need("MATRIX_SECRET") : null);
+        parts.put("sip", "1".equals(env.get("SIP")) ? need("SIP_SECRET") : null);
+        parts.put("sso", "1".equals(env.get("SSO")) ? need("SSO_SECRET") : null);
         for (Map.Entry<String, String> p : parts.entrySet()) {
             run(db, "DELETE FROM ofExtComponentConf WHERE subdomain = ?", p.getKey());
             if (p.getValue() != null) {
@@ -336,18 +354,18 @@ public class Setup {
             }
         }
         // The gateways act for the users (XEP-0356, the plugin privilege): their contacts and their messages from the other
-        // network's own apps; for Telegram the block list, for Delta Chat the users' presence and the rooms' bookmarks.
-        // deltagram 0.0.6 loses the bookmarks here, a later one is needed: Openfire has no pubsub#send_last_published_item and
-        // refuses a publish that asks for it. tackygram 0.7 then leaves it out; 0.6 takes that refusal for a success and would
-        // lose its groups, so to it they are not granted (TELEGRAM_BOOKMARKS, env.sh), and its groups come as invitations.
-        // deltagram's companion ("Translate for my OpenPGP client") publishes the user's key too, in a node named after it,
-        // urn:xmpp:openpgp:0:public-keys:<fingerprint>, which no list of nodes can name: it needs "iq both
-        // http://jabber.org/protocol/pubsub" whole, in place of the bookmarks' entry, once a deltagram has the command again.
-        // matrix. (matrigram) is a component like any other and is granted nothing.
+        // network's own apps; for Telegram the block list, for Delta Chat the users' presence, the rooms' bookmarks and the
+        // users' OpenPGP public keys (the key the gateway holds for somebody who has none in an app): the list, and each key in
+        // a node named after it. By node, and not pubsub whole, which has everybody's OMEMO device lists too. Openfire
+        // had no pubsub#send_last_published_item before patch 11 and refused a publish that asked for it. tackygram 0.6 takes that
+        // refusal for a success and would lose its groups, so to it the bookmarks are not granted (TELEGRAM_BOOKMARKS, env.sh),
+        // and its groups come as invitations. email. (deltagram's ordinary mail), matrix. (matrigram) and sip. (the telephone)
+        // are components like any other and are granted nothing.
         grant(db, "telegram", parts, "roster both nopush; message outgoing; iq both urn:xmpp:blocking"
             + ("1".equals(env.get("TELEGRAM_BOOKMARKS")) ? "; iq both http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1" : ""));
         grant(db, "delta", parts, "roster both nopush; message outgoing; presence roster; "
-            + "iq both http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1");
+            + "iq both http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1 "
+            + "urn:xmpp:openpgp:0:public-keys urn:xmpp:openpgp:0:public-keys:*");
     }
 
     static void grant(Connection db, String part, Map<String, String> parts, String what) throws SQLException {

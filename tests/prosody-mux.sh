@@ -58,7 +58,7 @@ on_exit cleanup
 [ ! -f "$state/combo.yaml" ] || compose down -v >/dev/null 2>&1 || true
 wipe
 
-mk env SERVER=prosody IP=$IP REGISTRATION_TIMEOUT=infinity ANONYMOUS_POW=1 ROOMS=$ROOMS \
+mk env SERVER=prosody IP=$IP REGISTRATION_INTERVAL=infinity GUESTS_DIFFICULTY=1 ROOMS=$ROOMS $([ "$ROOMS" != mux ] || echo GUESTS_ENABLED=1) \
     IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" MUX_IMAGE="$MUX_IMAGE" 2>&1 | sed 's/^/      /'
 mk certs-selfsigned >/dev/null
 cfg=$state/combo.cfg.lua

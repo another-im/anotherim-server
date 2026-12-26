@@ -13,6 +13,7 @@ export COMPOSE_FILE=$here/compose.cluster-test.yaml
 # the parts of tests/compose.cluster-parts.yaml, when their images are given
 parts=; [ -z "${MUX_IMAGE:-}" ] || parts=mux
 [ -z "${TACKYGRAM_IMAGE:-}" ] || parts=${parts:+$parts,}tackygram
+[ -z "${DELTAGRAM_IMAGE:-}" ] || parts=${parts:+$parts,}mail
 [ -z "$parts" ] || export COMPOSE_PROFILES=$parts COMPOSE_FILE=$COMPOSE_FILE:$here/compose.cluster-parts.yaml
 net=${COMPOSE_PROJECT_NAME}_default
 mux=conference.$DOMAIN    # with MUX_IMAGE: ROOMS=mux
@@ -71,10 +72,15 @@ room_on() {
 }
 # rig_env SETTING...: make env, the certificate, apushd's demo module (it logs each push)
 rig_env() {
-    make_env IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" ${MUX_IMAGE:+ROOMS=mux MUX_IMAGE="$MUX_IMAGE"} \
-        ${TACKYGRAM_IMAGE:+TACKYGRAM=1 TG_API_ID=1 TG_API_HASH=x TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE"} "$@" 2>"$work/env.log" ||
+    make_env IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" ${MUX_IMAGE:+ROOMS=mux GUESTS_ENABLED=1 MUX_IMAGE="$MUX_IMAGE"} \
+        ${TACKYGRAM_IMAGE:+WITH_TACKYGRAM=1 TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE"} \
+        ${DELTAGRAM_IMAGE:+WITH_DELTAGRAM=1 MAIL_ADMIN=ann MAIL_FOR_EVERYBODY=1 DELTAGRAM_IMAGE="$DELTAGRAM_IMAGE" MAILHOST_IMAGE="${MAILHOST_IMAGE:?}"} "$@" 2>"$work/env.log" ||
         { cat "$work/env.log"; exit 1; }
     certs
+    if [ -n "${DELTAGRAM_IMAGE:-}" ]; then     # one certificate for both: the mail server trusts it as its own authority
+        mkdir -p "$state/mail-tls"; sed -n '/BEGIN CERT/,/END CERT/p' "$state"/certs/*.pem > "$state/mail-tls/fullchain.pem"
+        sed -n '/BEGIN.*KEY/,/END.*KEY/p' "$state"/certs/*.pem > "$state/mail-tls/privkey.pem"
+    fi
     python3 - "$state/apushd/settings.json" <<'PY'
 import json, sys
 s = json.load(open(sys.argv[1]))

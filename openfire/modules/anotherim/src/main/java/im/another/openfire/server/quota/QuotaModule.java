@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.quota;
 
@@ -16,6 +16,8 @@ import org.jivesoftware.openfire.interceptor.PacketRejectedException;
 import org.jivesoftware.openfire.pubsub.CachingPubsubPersistenceProvider;
 import org.jivesoftware.openfire.session.ClientSession;
 import org.jivesoftware.openfire.session.Session;
+import org.jivesoftware.openfire.user.DefaultUserProvider;
+import org.jivesoftware.openfire.user.UserManager;
 import org.jivesoftware.util.TaskEngine;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -112,6 +114,9 @@ public class QuotaModule implements Module, PacketInterceptor {
     }
 
     private void cleanup() throws SQLException {
+        if (!(UserManager.getUserProvider() instanceof DefaultUserProvider)) {
+            return; // the accounts are not in ofUser: everybody would count as gone
+        }
         String domain = domain();
         for (String username : Quota.past(domain, limit())) {
             Long own = Limits.own(Limits.MESSAGES, username);

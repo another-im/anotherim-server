@@ -178,7 +178,7 @@ have() {    # what people have, a line each: yes or no
     r=$(ss -Htn state established '( sport = :5348 )'); say "the gateway is connected" 5348
 }
 all_there() {   # all_there WHEN
-    local out; wait_for 20 eval 'ss -Htn state established "( sport = :5348 )" | grep -q 5348' || true
+    local out; wait_for 20 eval 'ss -Htn state established "( sport = :5348 )" | grep 5348 >/dev/null' || true
     out=$(have); check "$1: $(grep -c ': yes$' <<<"$out") of $(grep -c . <<<"$out") are there" eval '! grep -q ": no" <<<"$out"'; grep ': no' <<<"$out" | sed 's/^/      /' || true
 }
 all_there "before"

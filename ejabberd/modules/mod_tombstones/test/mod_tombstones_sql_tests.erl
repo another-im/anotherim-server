@@ -1,5 +1,8 @@
 %%% mod_tombstones with db_type sql on SQLite: mod_tombstones_tests.hrl's
 %%% tests, and the store failing under the module.
+%%%
+%%% Copyright (c) 2026 Another Foundation MTÜ
+%%% SPDX-License-Identifier: MPL-2.0
 -module(mod_tombstones_sql_tests).
 
 -define(BACKEND, mod_tombstones_sql).

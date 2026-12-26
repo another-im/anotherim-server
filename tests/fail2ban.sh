@@ -62,7 +62,7 @@ mount=()
     -v "$root/ejabberd/sql:/anotherim-sql:ro,z" \
     -v "$root/ejabberd/sql/init.sh:/docker-entrypoint-initdb.d/anotherim.sh:ro,z" \
     "$POSTGRES_IMAGE" postgres -c max_connections=200 >/dev/null
-"$ENGINE" run -d --name "$NAME" --network "container:$NAME-pg" \
+"$ENGINE" run -d --log-driver "$RIG_LOG" --name "$NAME" --network "container:$NAME-pg" \
     --env-file "$state/settings.env" --env-file "$state/secrets.env" -e EJABBERD_MACRO_SQL_HOST=127.0.0.1 \
     -v "$state/certs:/opt/ejabberd/conf/certs:ro,z" ${mount[@]+"${mount[@]}"} ${RUN_OPTS:-} "$IMAGE" >/dev/null
 server_up
@@ -128,7 +128,7 @@ fi
 
 # --- with what make env gives a cluster's node: nobody is counted
 "$ENGINE" rm -f "$NAME" >/dev/null
-"$ENGINE" run -d --name "$NAME" --network "container:$NAME-pg" \
+"$ENGINE" run -d --log-driver "$RIG_LOG" --name "$NAME" --network "container:$NAME-pg" \
     --env-file "$state/settings.env" --env-file "$state/secrets.env" -e EJABBERD_MACRO_SQL_HOST=127.0.0.1 -e EJABBERD_MACRO_FAIL2BAN_EXEMPT=all \
     -v "$state/certs:/opt/ejabberd/conf/certs:ro,z" ${mount[@]+"${mount[@]}"} ${RUN_OPTS:-} "$IMAGE" >/dev/null
 server_up

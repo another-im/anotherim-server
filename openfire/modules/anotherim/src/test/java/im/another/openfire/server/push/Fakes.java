@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.push;
 
@@ -65,7 +65,6 @@ final class Fakes implements Server, Store {
     /** What fails: a node's push, or a room's question who is in it. */
     final Set<String> broken = new HashSet<>();
     final Occupants told = new Occupants();
-    final List<String> unseated = new ArrayList<>();
     /** What was asked that may ask the database. */
     final List<String> queries = new ArrayList<>();
     final Set<String> away = new HashSet<>();
@@ -128,15 +127,6 @@ final class Fakes implements Server, Store {
     @Override
     public Set<String> present(String room) {
         return room.endsWith("@conference.example.com") ? present.getOrDefault(room, Set.of()) : null;
-    }
-
-    @Override
-    public void seat(String username, String resource) {
-    }
-
-    @Override
-    public void unseat(String username, String room) {
-        unseated.add(username + " " + room);
     }
 
     @Override

@@ -1,0 +1,21 @@
+# The ejabberd roster_name_tests starts: mod_roster alone, with Mnesia on
+# example.com and SQL (SQLite in the test's own directory, @DIR@) on
+# sql.example.
+hosts:
+  - example.com
+  - sql.example
+loglevel: critical
+default_db: mnesia
+auth_method: mnesia
+sql_type: sqlite
+sql_database: "@DIR@/ejabberd.sqlite"
+sql_schema_multihost: true
+registration_timeout: infinity
+listen: []
+modules:
+  mod_roster: {}
+host_config:
+  sql.example:
+    modules:
+      mod_roster:
+        db_type: sql

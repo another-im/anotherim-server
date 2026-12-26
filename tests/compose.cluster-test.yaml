@@ -6,12 +6,13 @@
 # the cookie among them) and certificate, a database volume each (mnesia:
 # the RAM tables' schema), one uploads volume they share, an apushd in each
 # node's network namespace; the component listeners on 0.0.0.0 as
-# MODE=cluster has them. The variables: IMAGE, APUSHD_IMAGE,
+# CLUSTER_ENABLED=1 has them. The variables: IMAGE, APUSHD_IMAGE,
 # POSTGRES_IMAGE, STATE (state/<domain>), ROOT (the repository); IMAGE1..3
 # for a node on another image (tests/cluster-roll.sh), SEED1 for a first
 # node that comes back empty, NODE_CPUS, NODE_MEM and PG_CPUS; STORE_PG,
 # STORE_DB1..3: directories in place of the volumes (on a memory disk).
 x-node: &node
+  logging: {driver: "${RIG_LOG:?}"}
   image: ${IMAGE:?}
   env_file:
     - ${STATE:?}/settings.env
@@ -27,6 +28,7 @@ x-node: &node
   mem_limit: ${NODE_MEM:-2g}
 
 x-apushd: &apushd
+  logging: {driver: "${RIG_LOG:?}"}
   image: ${APUSHD_IMAGE:?}
   environment:
     APUSHD_LOG: debug             # the demo module's envelopes in the log (tests/cluster.sh)

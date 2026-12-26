@@ -4,6 +4,9 @@
 %%% state's `mod' (what the module sends lands in the state's `sent'); a
 %%% guest's session is this test process's, opened in ejabberd_sm, so the
 %%% errors the fence routes back arrive here.
+%%%
+%%% Copyright (c) 2026 Another Foundation MTÜ
+%%% SPDX-License-Identifier: MPL-2.0
 -module(mod_guests_tests).
 
 -include_lib("eunit/include/eunit.hrl").

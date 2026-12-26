@@ -3,6 +3,7 @@
 # the image's, so that the test is of them whatever the image was built from.
 services:
   ejabberd:
+    logging: {driver: "${RIG_LOG:?}"}
     cpus: 2
     mem_limit: 3g
     ports: !reset []
@@ -11,4 +12,4 @@ services:
       - ./ejabberd/entrypoint.sh:/usr/local/bin/ejabberd-entrypoint:ro,z
   postgres: {cpus: 0.5, mem_limit: 1g}
   apushd: {cpus: 0.25, mem_limit: 256m}
-  mux: {cpus: 0.75, mem_limit: 1g}
+  mux: {logging: {driver: "${RIG_LOG:?}"}, cpus: 0.75, mem_limit: 1g}

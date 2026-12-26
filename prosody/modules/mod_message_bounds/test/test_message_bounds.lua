@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Another Foundation MTÜ. SPDX-License-Identifier: MPL-2.0
 -- mod_message_bounds.lua itself against Prosody's own util.stanza, the server
 -- around it a stub: a message just under and just over each bound from a
 -- client, another server and a component, what the size does not hold for,

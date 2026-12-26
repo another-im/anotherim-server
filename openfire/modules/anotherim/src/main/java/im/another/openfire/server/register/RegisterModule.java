@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.register;
 
@@ -9,6 +9,7 @@ import im.another.openfire.server.captcha.Challenges;
 import im.another.openfire.server.common.Sql;
 import im.another.openfire.server.common.StreamFeatures;
 import org.dom4j.DocumentHelper;
+import org.dom4j.Element;
 import org.dom4j.QName;
 import org.jivesoftware.openfire.XMPPServer;
 import org.jivesoftware.openfire.commands.AdHocCommandHandler;
@@ -24,12 +25,15 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.lang.ref.WeakReference;
+import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.UnaryOperator;
 
 /**
- * Registration and invitations. Properties, all plugin.anotherim.*: register.pow (hex digits, 6; 0 none),
+ * Registration and invitations. Properties, all plugin.anotherim.*: register.by, register.lan and its two (Ways),
+ * register.pow (hex digits, 6; 0 none),
  * register.timeout (seconds between two accounts of an address, 600; 0 or infinity no limit), invites.users (accounts
  * may invite accounts, true), invites.max (10), invites.expire (seconds, 432000).
  */
@@ -62,7 +66,7 @@ public class RegisterModule implements Module, SessionEventListener, UserEventLi
     /** The handler first: were the tables to fail, registrations are refused, not made by Openfire's own handler. */
     @Override
     public void start() {
-        if (!Sql.available(Log, "Registration is Openfire's own: no proof of work, no limit per address, no invitations.")) {
+        if (!Sql.available(Log, "No registration by this plugin; Openfire's own is what register.inband says.")) {
             return;
         }
         XMPPServer server = XMPPServer.getInstance();
@@ -81,11 +85,22 @@ public class RegisterModule implements Module, SessionEventListener, UserEventLi
         }
         AdHocCommandHandler adHoc = server.getAdHocCommandHandler();
         commands.forEach(adHoc::addCommand);
-        features = StreamFeatures.register(session -> accounts.mayRegister()
-            ? List.of(DocumentHelper.createElement(QName.get("register", "urn:xmpp:ibr-token:0"))) : List.of());
+        features = StreamFeatures.register(session -> announced(accounts.ways(), accounts.inband()));
         if (features == null) {
             Log.warn("Invitations are not announced to clients (urn:xmpp:ibr-token:0): this Openfire has no stream feature providers");
         }
+    }
+
+    /** XEP-0077's feature stays where invitations count alone: Conversations wants it with one too. INBAND: Openfire has it. */
+    static List<Element> announced(Ways ways, boolean inband) {
+        List<Element> features = new ArrayList<>();
+        if (!ways.closed() && !inband) {
+            features.add(DocumentHelper.createElement(QName.get("register", "http://jabber.org/features/iq-register")));
+        }
+        if (ways.invite()) {
+            features.add(DocumentHelper.createElement(QName.get("register", "urn:xmpp:ibr-token:0")));
+        }
+        return features;
     }
 
     @Override
@@ -127,6 +142,17 @@ public class RegisterModule implements Module, SessionEventListener, UserEventLi
 
     @Override
     public void resourceBound(Session session) {
+    }
+
+    /** An account is gone, and with it the invitations nobody used; done when it returns. */
+    public void forgetNow(String username) {
+        if (contacts != null) {
+            try {
+                invites.forget(username);
+            } catch (SQLException e) {
+                throw new IllegalStateException("The invitations are not deleted", e);
+            }
+        }
     }
 
     @Override

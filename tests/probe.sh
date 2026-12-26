@@ -62,9 +62,9 @@ s = json.load(open(sys.argv[1]))
 s["pushModules"]["demo"] = {"type": "demo", "ratelimit": {"enabled": False}}
 json.dump(s, open(sys.argv[1], "w"), indent=2)
 PY
-    "$ENGINE" run -d --name "$NAME-apushd" --network "container:$NAME-pg" --cpus 0.5 --memory 256m -e APUSHD_LOG=debug \
+    "$ENGINE" run -d --log-driver "$RIG_LOG" --name "$NAME-apushd" --network "container:$NAME-pg" --cpus 0.5 --memory 256m -e APUSHD_LOG=debug \
         -v "$state/apushd:/etc/apushd:ro,Z" "$APUSHD_IMAGE" >/dev/null
-    check "apushd connected" wait_for 40 sh -c "$ENGINE logs $NAME-apushd 2>&1 | grep -q msg=connected"
+    check "apushd connected" wait_for 40 sh -c "$ENGINE logs $NAME-apushd 2>&1 | grep msg=connected >/dev/null"
 fi
 : >"$work/app"
 aclient app appserver 127.0.0.1 5350 "telegram.$DOMAIN" "$(own TELEGRAM_COMPONENT)" 1200 >"$work/app" 2>&1 &

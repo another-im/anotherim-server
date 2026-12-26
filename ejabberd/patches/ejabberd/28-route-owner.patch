@@ -1,0 +1,207 @@
+Subject: in a cluster a node's routes are deleted when the node is gone, not when the others lose sight of it for a moment; and what another node deleted all the same it puts back
+Why: with the connection between two nodes broken and back at once a node could lose the routes to its own domain, rooms and
+  components: nobody could sign in there, it asked federation for its own domain, and stayed so until it was restarted
+Upstream: not offered
+Applies-to: ejabberd 26.12
+
+ejabberd_router_mnesia: keep the routes of a living node
+
+Every node monitors the processes of all routes, and at a 'DOWN' deletes the
+process's routes in a transaction. The reason was not looked at. When the
+connection to another node breaks, it is 'noconnection' for each of that
+node's processes, which live on. If the connection is back before Mnesia has
+seen that it was gone, the transaction reaches the other node and deletes its
+routes there as well, and nothing writes them again. It is easily seen with
+three nodes: `global' disconnects nodes to prevent overlapping partitions,
+and they connect again within milliseconds.
+
+Now 'noconnection' deletes nothing while Mnesia counts the node as running.
+Mnesia tells soon that it does not (mnesia_down), and then the node's routes
+go, as its sessions, rooms and s2s connections do in their modules. That can
+reach the node too when it is back by then, or it comes from a node without
+this change: so a node that sees a route of a living process of its own
+deleted by another one writes it again.
+
+ejabberd_router_multicast has the same code and gets the same.
+
+diff --git a/src/ejabberd_router_mnesia.erl b/src/ejabberd_router_mnesia.erl
+index f07f060..675d005 100644
+--- a/src/ejabberd_router_mnesia.erl
++++ b/src/ejabberd_router_mnesia.erl
+@@ -153,6 +153,7 @@ init([]) ->
+ 			    {type, bag},
+ 			    {attributes, record_info(fields, route)}]),
+     mnesia:subscribe({table, route, simple}),
++    mnesia:subscribe(system),
+     lists:foreach(
+       fun (Pid) -> erlang:monitor(process, Pid) end,
+       mnesia:dirty_select(
+@@ -173,33 +174,32 @@ handle_info({mnesia_table_event,
+ 	     {write, #route{pid = Pid}, _ActivityId}}, State) ->
+     erlang:monitor(process, Pid),
+     {noreply, State};
++handle_info({mnesia_table_event, {delete_object, #route{pid = Pid} = R, {_, _, By}}}, State)
++  when node(Pid) == node(), node(By) /= node() ->
++    %% Another node has lost sight of this one and is back already, so that
++    %% what it cleans up at home is deleted here too
++    restore_route(R),
++    {noreply, State};
+ handle_info({mnesia_table_event, _}, State) ->
+     {noreply, State};
++handle_info({mnesia_system_event, {mnesia_down, Node}}, State) ->
++    delete_routes(
++      ets:fun2ms(
++	fun(#route{pid = P} = E) when node(P) == Node -> E end)),
++    {noreply, State};
++handle_info({mnesia_system_event, _}, State) ->
++    {noreply, State};
++handle_info({'DOWN', _Ref, _Type, Pid, noconnection}, State) ->
++    %% The process may well live. If its node is gone from Mnesia, mnesia_down
++    %% tells or has told; and this is for a route found at the start whose
++    %% node was gone before.
++    case lists:member(node(Pid), mnesia:system_info(running_db_nodes)) of
++	true -> ok;
++	false -> delete_routes(Pid)
++    end,
++    {noreply, State};
+ handle_info({'DOWN', _Ref, _Type, Pid, _Info}, State) ->
+-    F = fun () ->
+-		Es = mnesia:select(
+-		       route,
+-		       ets:fun2ms(
+-			 fun(#route{pid = P} = E)
+-			       when P == Pid -> E
+-			 end)),
+-		lists:foreach(
+-		  fun(E) ->
+-			  if is_integer(E#route.local_hint) ->
+-				  LDomain = E#route.domain,
+-				  I = E#route.local_hint,
+-				  ServerHost = E#route.server_host,
+-				  mnesia:write(#route{domain = LDomain,
+-						      server_host = ServerHost,
+-						      pid = undefined,
+-						      local_hint = I}),
+-				  mnesia:delete_object(E);
+-			     true ->
+-				  mnesia:delete_object(E)
+-			  end
+-		  end, Es)
+-	end,
+-    transaction(F),
++    delete_routes(Pid),
+     {noreply, State};
+ handle_info(Info, State) ->
+     ?ERROR_MSG("Unexpected info: ~p", [Info]),
+@@ -223,6 +223,39 @@ transaction(F) ->
+ 	    {error, db_failure}
+     end.
+ 
++-spec delete_routes(pid() | ets:match_spec()) -> ok | {error, any()}.
++delete_routes(Pid) when is_pid(Pid) ->
++    delete_routes(
++      ets:fun2ms(
++	fun(#route{pid = P} = E) when P == Pid -> E end));
++delete_routes(MatchSpec) ->
++    F = fun () ->
++		lists:foreach(
++		  fun(E) ->
++			  if is_integer(E#route.local_hint) ->
++				  mnesia:write(E#route{pid = undefined}),
++				  mnesia:delete_object(E);
++			     true ->
++				  mnesia:delete_object(E)
++			  end
++		  end, mnesia:select(route, MatchSpec))
++	end,
++    transaction(F).
++
++%% Put back a route of a process of this node, if that lives
++-spec restore_route(#route{}) -> ok | {error, any()}.
++restore_route(#route{domain = Domain, server_host = ServerHost,
++		     pid = Pid, local_hint = Hint}) ->
++    case is_process_alive(Pid) of
++	true ->
++	    ?WARNING_MSG("Another node has deleted the route to ~ts, which is "
++			 "served here: it is put back", [Domain]),
++	    N = if is_integer(Hint) -> Hint; true -> undefined end,
++	    register_route(Domain, ServerHost, Hint, N, Pid);
++	false ->
++	    ok
++    end.
++
+ -spec update_tables() -> ok.
+ update_tables() ->
+     try
+diff --git a/src/ejabberd_router_multicast.erl b/src/ejabberd_router_multicast.erl
+index 2bffb35..6010ef8 100644
+--- a/src/ejabberd_router_multicast.erl
++++ b/src/ejabberd_router_multicast.erl
+@@ -122,6 +122,7 @@ init([]) ->
+ 			 {attributes,
+ 			  record_info(fields, route_multicast)}]),
+     mnesia:subscribe({table, route_multicast, simple}),
++    mnesia:subscribe(system),
+     lists:foreach(
+       fun(Pid) ->
+ 	      erlang:monitor(process, Pid)
+@@ -171,19 +172,29 @@ handle_info({mnesia_table_event, {write, #route_multicast{pid = Pid}, _ActivityI
+ 	    State) ->
+     erlang:monitor(process, Pid),
+     {noreply, State};
+-handle_info({'DOWN', _Ref, _Type, Pid, _Info}, State) ->
+-    F = fun() ->
+-		Es = mnesia:select(
+-		       route_multicast,
+-		       [{#route_multicast{pid = Pid, _ = '_'},
+-			 [],
+-			 ['$_']}]),
+-		lists:foreach(
+-		  fun(E) ->
+-			  mnesia:delete_object(E)
+-		  end, Es)
+-	end,
+-    mnesia:transaction(F),
++handle_info({mnesia_table_event, {delete_object, #route_multicast{pid = Pid} = R, {_, _, By}}},
++	    State) when node(Pid) == node(), node(By) /= node() ->
++    %% By a node that had lost sight of this one: see ejabberd_router_mnesia
++    is_process_alive(Pid) andalso
++	mnesia:transaction(fun() -> mnesia:write(R) end),
++    {noreply, State};
++handle_info({mnesia_table_event, _}, State) ->
++    {noreply, State};
++handle_info({mnesia_system_event, {mnesia_down, Node}}, State) ->
++    delete_routes([{#route_multicast{pid = '$1', _ = '_'},
++		    [{'==', {node, '$1'}, Node}],
++		    ['$_']}]),
++    {noreply, State};
++handle_info({mnesia_system_event, _}, State) ->
++    {noreply, State};
++handle_info({'DOWN', _Ref, _Type, Pid, Info}, State) ->
++    %% With the connection alone the process is not gone: mnesia_down tells
++    case Info == noconnection andalso
++	lists:member(node(Pid), mnesia:system_info(running_db_nodes)) of
++	true -> ok;
++	false ->
++	    delete_routes([{#route_multicast{pid = Pid, _ = '_'}, [], ['$_']}])
++    end,
+     {noreply, State};
+ handle_info(Info, State) ->
+     ?WARNING_MSG("Unexpected info: ~p", [Info]),
+@@ -206,6 +217,16 @@ terminate(_Reason, _State) ->
+ code_change(_OldVsn, State, _Extra) ->
+     {ok, State}.
+ 
++-spec delete_routes(ets:match_spec()) -> any().
++delete_routes(MatchSpec) ->
++    F = fun() ->
++		lists:foreach(
++		  fun(E) ->
++			  mnesia:delete_object(E)
++		  end, mnesia:select(route_multicast, MatchSpec))
++	end,
++    mnesia:transaction(F).
++
+ -spec update_to_in_wrapped(stanza(), jid()) -> stanza().
+ update_to_in_wrapped(Packet, To) ->
+     case Packet of

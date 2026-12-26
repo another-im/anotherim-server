@@ -36,6 +36,7 @@ host_config:
       mod_tombstones:
         db_type: sql
         expire: 1 hour
+        parts: [mux, tackygram]
   nosql.example:
     sql_type: odbc
     modules: {}

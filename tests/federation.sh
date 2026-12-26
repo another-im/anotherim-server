@@ -25,7 +25,7 @@
 # FEDERATION=friend.fedrig, friend.fedrig both ways, its subdomain
 # conference.friend.fedrig in (and out), stranger.fedrig neither way; off,
 # neither peer either way; make env's refusals beside (the
-# Matrix gateway without MATRIX_FEDERATION=on). With Prosody: on, a peer
+# Matrix gateway without MATRIX_FEDERATION=yes). With Prosody: on, a peer
 # both ways; off, neither way, and no listener on 5269; a list refused by
 # make env. With Openfire, which has on alone: that it federates at all, TLS
 # required and every certificate checked (the rig's CA in a trust store
@@ -54,7 +54,7 @@ EJ=ejpeer.fedrig
 compose() { COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):tests/compose.federation.yaml:tests/compose.federation-$SERVER.yaml:$RIG/ca.yaml$([ $SERVER != openfire ] || echo :tests/compose.federation-ejpeer.yaml) \
     $COMPOSE --env-file "$state/compose.env" "$@"; }
 menv() { make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP SERVER=$SERVER IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" \
-    $([ $SERVER != ejabberd ] || echo POW_DIFFICULTY=1) REGISTRATION_TIMEOUT=infinity "$@" 2>&1; }
+    $([ $SERVER != ejabberd ] || echo REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1) REGISTRATION_INTERVAL=infinity "$@" 2>&1; }
 down() { [ ! -f "$state/compose.env" ] || compose down -v >/dev/null 2>&1 || true; }
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: state/$DOMAIN"; return; fi
@@ -95,7 +95,7 @@ if [ $SERVER = openfire ]; then
     printf '%s\n' 'services:' '  openfire:' '    volumes:' \
         "      - $RIG/truststore:/opt/openfire/resources/security/truststore:ro,z" > "$RIG/ca.yaml"
     make -C "$root" --no-print-directory -s env DOMAIN=$EJ IP=$IP SERVER=ejabberd IMAGE="$EJPEER_IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" \
-        SQL_HOST=ejpeer-pg SQL_PASSWORD=peerSecret1 POW_DIFFICULTY=1 >/dev/null 2>&1
+        SQL_HOST=ejpeer-pg SQL_PASSWORD=peerSecret1 REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1 >/dev/null 2>&1
     cert $EJ $EJ conference.$EJ
     cp "$RIG/$EJ.pem" "$root/state/$EJ/certs/server.pem"; chmod 0644 "$root/state/$EJ/certs/server.pem"
 elif [ $SERVER = ejabberd ]; then
@@ -199,7 +199,7 @@ if [ $SERVER = openfire ]; then
     got() { local o; o=$(xmpp_client "container:$(compose ps -q openfire)" recv localhost 5223 "ann@$DOMAIN" secret-ann 3 2>&1 || true); grep "from our ejabberd" <<<"$o" >/dev/null; }
     check "and one from our ejabberd reaches Openfire's account" wait_for 30 got
     out=$(menv FEDERATION=off || true)
-    check "FEDERATION=off is refused by make env: Openfire has on alone" grep -q 'SERVER=openfire cannot turn federation off; it has on alone' <<<"$out"
+    check "FEDERATION=off is refused by make env: Openfire has yes alone" grep -q 'SERVER=openfire cannot turn federation off; it has yes alone' <<<"$out"
     out=$(menv FEDERATION=friend.fedrig || true)
     check "and a list" grep -q 'SERVER=openfire cannot limit federation to a list of domains' <<<"$out"
     [ $fail = 0 ] || { compose logs --tail 40 openfire; compose logs --tail 15 ejpeer; }
@@ -225,13 +225,13 @@ if [ $SERVER = ejabberd ]; then
     check "not out to stranger.fedrig" no out stranger
     check "not in from stranger.fedrig" no in_ stranger.fedrig
     check "not in from its subdomain either" no in_ conference.stranger.fedrig
-    out=$(menv MATRIGRAM=1 MATRIGRAM_IMAGE=registry.example.org/unused/matrigram:0 || true)
-    check "the Matrix gateway beside a list is refused unless MATRIX_FEDERATION=on says it is meant" \
-        grep -q 'MATRIX_FEDERATION=on says that is meant' <<<"$out"
+    out=$(menv WITH_MATRIGRAM=1 MATRIGRAM_IMAGE=registry.example.org/unused/matrigram:0 || true)
+    check "the Matrix gateway beside a list is refused unless MATRIX_FEDERATION=yes says it is meant" \
+        grep -q 'MATRIX_FEDERATION=yes says that is meant' <<<"$out"
 else
     out=$(menv FEDERATION=friend.fedrig || true)
     echo "      $out"
-    check "a list is refused by make env: Prosody here has none" grep -q 'SERVER=prosody cannot limit federation to a list of domains; it has on and off. SERVER=ejabberd can.' <<<"$out"
+    check "a list is refused by make env: Prosody here has none" grep -q 'SERVER=prosody cannot limit federation to a list of domains; it has yes and no. SERVER=ejabberd can.' <<<"$out"
 fi
 
 echo "--- FEDERATION=off"

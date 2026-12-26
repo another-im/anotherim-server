@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.captcha;
 
@@ -93,6 +93,11 @@ public class CaptchaModule implements Module, MUCEventListener {
         }
         MUCEventDispatcher.addListener(this);
         InterceptorManager.getInstance().addInterceptor(door);
+    }
+
+    /** Whether ROOM would hold USER's join for a proof of work. */
+    public boolean asks(JID room, JID user) {
+        return door != null && !door.mayEnter(room, user);
     }
 
     /** With the plugin gone the rooms are open: nothing is left to ask with. */

@@ -1,0 +1,46 @@
+Subject: `mod_caps` tells the other modules when it has learnt the features of one of the user's own clients
+Why: the first client of a new version got no last items (pins, drafts, read marks) when it signed in: they are sent for its
+  presence, and what it wants to have was not known yet
+Upstream: not offered
+Applies-to: ejabberd 26.12
+
+mod_caps: run caps_update once an own client's features are known
+
+mod_pubsub sends a client the last items of the user's PEP nodes from the
+hooks caps_add and caps_update, which run for its presence with the
+features known then. For caps the server has not met these are none, and
+no hook ran when the answer came: the client got the items at its next
+login. Now caps_update runs for it when its features are written. Only for
+the user's own clients: whether a contact may have the items is for the
+session that has the contact's presence to say.
+
+diff --git a/src/mod_caps.erl b/src/mod_caps.erl
+index 51b0d8e..a08ded9 100644
+--- a/src/mod_caps.erl
++++ b/src/mod_caps.erl
+@@ -455,7 +455,8 @@ feature_response(#iq{type = result, sub_els = [El]},
+ 				ets_cache:delete(caps_features_cache, NodePair);
+ 			    false ->
+ 				ok
+-			end;
++			end,
++			features_learnt(From, To, Features);
+ 		    {error, _} ->
+ 			ok
+ 		end;
+@@ -472,6 +473,15 @@ feature_response(_IQResult, Host, From, To, SID, Caps,
+     ets_cache:delete(caps_requests_cache, {jid:tolower(To), SID, NodePair}),
+     feature_request(Host, From, To, SID, Caps, SubNodes).
+ 
++%% One of the user's own clients has told its features: its presence came
++%% before they were known, so nobody could act on them then.
++-spec features_learnt(jid(), jid(), [binary()]) -> ok.
++features_learnt(#jid{luser = U, lserver = S},
++		#jid{luser = U, lserver = S} = To, Features) ->
++    ejabberd_hooks:run(caps_update, S, [To, To, Features]);
++features_learnt(_From, _To, _Features) ->
++    ok.
++
+ -spec caps_read_fun(binary(), {binary(), binary()})
+       -> fun(() -> {ok, [binary()] | non_neg_integer()} | error).
+ caps_read_fun(Host, Node) ->

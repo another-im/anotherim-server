@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.push;
 
@@ -61,12 +61,6 @@ interface Server {
 
     /** Who of this server's users is in a room, "username/resource" each; null for a room that is not this server's. */
     Set<String> present(String room);
-
-    /** The devices of another.im's at the resource are in the rooms it is in now. */
-    void seat(String username, String resource);
-
-    /** The user's devices are of the room no more, until one comes in again. */
-    void unseat(String username, String room);
 
     /** The nicks the user's sessions have in a room, as it told them; null when none is known to be in it. */
     Set<String> ownNicks(String room, String username);

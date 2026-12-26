@@ -4,6 +4,9 @@
 %%% make theirs: disc_copies on every node that runs the module, so every
 %%% node of a cluster refuses a deleted name. A tombstone is
 %%% {{LUser, LServer}, Time}, the time in seconds.
+%%%
+%%% Copyright (c) 2026 Another Foundation MTÜ
+%%% SPDX-License-Identifier: MPL-2.0
 -module(mod_tombstones_mnesia).
 
 -export([init/2, store/3, lookup/2, delete/2, list/1]).

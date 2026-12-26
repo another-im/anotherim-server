@@ -5,12 +5,16 @@
 -- state/<domain>/settings.env and prosody.env (prosody/env.sh):
 --
 --   XMPP_DOMAIN           the one virtual host
---   REGISTRATION_TIMEOUT  seconds between registrations per IP, or infinity
---   USER_INVITES          1: every account may invite new accounts; 0: the
+--   REGISTRATION          closed, restricted or open: who makes an account in
+--                         an app; restricted by the ways of REGISTRATION_VIA:
+--                         invite, captcha, lan (REGISTRATION_LAN's networks,
+--                         never those of REGISTRATION_NOT_LAN nor of
+--                         REGISTRATION_OWN, which entrypoint.sh finds)
+--   REGISTRATION_INTERVAL seconds between two accounts of an address, or infinity
+--   INVITES_ENABLED       1: every account may invite new accounts; 0: the
 --                         admins alone
---   OPEN_REGISTRATION     1: anybody registers in an app, behind a proof of
---                         work; else with an invitation alone
---   POW_DIFFICULTY        that proof of work and the rooms', in hex digits (6)
+--   CAPTCHA_ENABLED       0: no proof of work anywhere; CAPTCHA_DIFFICULTY: that
+--                         of registrations and rooms, in hex digits (6)
 --   UPLOAD_URL            where uploads are put and read: https://upload.<domain>/files/,
 --                         the operator's TLS proxy to the plain HTTP port (5445)
 --   SQL_HOST, SQL_PORT, SQL_DATABASE, SQL_USER, SQL_PASSWORD
@@ -22,19 +26,24 @@
 --                         off, and push is mod_cloud_notify's alone, for
 --                         whatever App Server takes the address (else 1)
 --   MUX, TACKYGRAM, DELTAGRAM
---                         1: the component mux., telegram., delta.<domain>;
---                         with MUX the domain takes the rooms' guests
---   ANONYMOUS_POW         the guests' proof of work in hex digits, 0 none
+--                         1: the component mux., telegram., delta.<domain>
+--   GUESTS_ENABLED        1: the domain takes the rooms' guests (mod_guests)
+--   GUESTS_DIFFICULTY     their proof of work in hex digits, 0 none, auto as CAPTCHA_DIFFICULTY
 --   PUBLIC_IP             the bytestreams proxy's address
---   MUX_SECRET, TELEGRAM_SECRET, DELTA_SECRET, MATRIX_SECRET
+--   MUX_SECRET, TELEGRAM_SECRET, DELTA_SECRET, MATRIX_SECRET, SSO_SECRET
 --                         their secrets, each its own
 --   ROOMS                 mux: the group rooms' component is conference.<domain>
 --                         and Prosody's own rooms are not there (make env
 --                         writes the line when ROOMS is not muc)
 --   UPLOAD_QUOTA, MESSAGE_QUOTA
 --                         an account's quotas in bytes, or unlimited (make env
---                         writes them when they are not 1 GiB and 128 MiB)
+--                         names both; without them 1 GiB and 128 MiB, as up
+--                         to 202612.2)
+--   SSO                   1: one sign-on (components/sso): the component sso.<domain>
+--                         makes and shuts accounts, and nobody registers
 --   UPLOAD_DELETE         0: people cannot delete files they uploaded
+--   UPLOAD_STORE          s3: the files' content is in a store, and Prosody
+--                         gives none out itself (docs/uploads.md)
 --   FEDERATION            off: no federation (make env writes the line when
 --                         FEDERATION is not on); else with every server
 --
@@ -120,14 +129,31 @@ c2s_timeout = 120
 -- either (the components' hosts included).
 local federation = ENV_FEDERATION ~= "off"
 s2s_ports = federation and { 5269 } or { }
-modules_disabled = federation and { } or { "s2s"; "s2s_bidi"; "dialback" }
+-- (a list of its own, set once: an option that is read back is a stand-in, and
+-- what is put into that is lost without a word)
+local disabled = federation and { } or { "s2s"; "s2s_bidi"; "dialback" }
+-- closed: what makes accounts is not there at all, whatever becomes of mod_registration.
+-- With one sign-on (SSO=1) accounts are the company's to give and to take: nobody
+-- invites, or changes a password in a client, either
+if ENV_REGISTRATION == "closed" or ENV_SSO == "1" then
+	for _, name in ipairs { "register_ibr"; "invites_register" } do disabled[#disabled + 1] = name end
+end
+if ENV_SSO == "1" then
+	for _, name in ipairs { "registration"; "register_limits"; "user_account_management"; "invites"; "invites_adhoc"; "block_registrations" } do
+		disabled[#disabled + 1] = name
+	end
+end
+modules_disabled = disabled
 s2s_require_encryption = true
 s2s_secure_auth = true
 
----- Limits: bytes a second of one connection (bursts of two seconds'), the
--- size of a stanza
+---- Limits: bytes a second of one connection (kb is 1000; mod_limits has no
+-- burst on a connection of net.server's epoll, so none is given), the size of
+-- a stanza. A new device sends about 50 kB, its OMEMO keys among them, before
+-- the others know it: at 10kb/s that took five seconds, in which nobody wrote
+-- to it readably
 limits = {
-	c2s = { rate = "10kb/s" };
+	c2s = { rate = "50kb/s" };
 	s2sin = { rate = "100kb/s" };
 }
 c2s_stanza_size_limit = 262144
@@ -144,11 +170,11 @@ message_max_depth = 64
 network_settings = { read_timeout = 240 }
 
 ---- Components (XEP-0114), on the loopback, or where COMPONENT_LISTEN says
--- (compose.prosody.yaml: every address of the container). The five ports are the
+-- (compose.prosody.yaml: every address of the container). The seven ports are the
 -- ones ejabberd's listeners have, so that a component's settings are the
 -- same on both servers; Prosody knows a component by its name and secret,
 -- on any of them, and lets it send from its own name alone.
-component_ports = { 5347; 5348; 5350; 5351; 5352 }
+component_ports = { 5347; 5348; 5350; 5351; 5352; 5353; 5354 }
 component_interfaces = { ENV_COMPONENT_LISTEN or "127.0.0.1" }
 
 proxy65_ports = { 7777 }
@@ -174,38 +200,40 @@ modules_enabled = {
 	"blocklist"; "bookmarks"; "carbons"; "csi_simple"; "lastactivity"; "mam"; "offline";
 	"pep"; "ping"; "private"; "smacks"; "time"; "vcard4"; "vcard_legacy"; "version";
 	"http"; "websocket"; "http_altconnect"; "turn_external";
-	-- accounts: XEP-0077 with an invitation alone (XEP-0401, XEP-0445), a
+	-- accounts: XEP-0077, invitations (XEP-0401, XEP-0445), a
 	-- deleted account's name never registered again
-	"register_ibr"; "register_limits"; "user_account_management"; "tombstones"; "tombstones_stored";
+	"register_ibr"; "register_limits"; "registration"; "user_account_management"; "tombstones"; "tombstones_stored";
 	"invites"; "invites_adhoc"; "invites_register"; "block_registrations";
 	-- XEP-0357 push, and another.im's decisions and sealed summaries (ours)
 	"cloud_notify"; "apush";
 	-- community modules (prosody/upstream.txt): XEP-0388 SASL2, XEP-0386
 	-- Bind 2, XEP-0198 inline, XEP-0484 FAST, XEP-0494 client access
 	"sasl2"; "sasl2_bind2"; "sasl2_sm"; "sasl2_fast"; "client_management";
-	-- ours: a token's session may not change the password; a storage quota
-	-- per account; the bytestreams proxy's last block; a limit on a message
+	-- ours: a token's session may not change the password; a login begun
+	-- before a password change ends with it; a storage quota
+	-- per account; the bytestreams proxy's last block; a limit on a message;
+	-- what waits for somebody kept in the archive alone
 	-- (each file says why)
-	"token_session"; "account_quota"; "proxy65_flush"; "message_bounds";
+	"token_session"; "password_fence"; "account_quota"; "proxy65_flush"; "message_bounds"; "offline_archived";
 }
 
----- Registration: with an invitation, one account an address every
--- REGISTRATION_TIMEOUT seconds. With OPEN_REGISTRATION=1 a proof of work
--- stands for the invitation (mod_register_pow, ours, which keeps that limit
--- itself: a try that fails does not count): without the module it stays closed
-local open_registration = ENV_OPEN_REGISTRATION == "1"
+---- Registration (mod_registration, ours): closed, open, or by the ways of
+-- REGISTRATION_VIA. Prosody's own switch stays on "by invitation only": what
+-- the module lets in counts as invited, and without it nobody else comes in
+local function words(s) local list = { } for w in (s or ""):gmatch("%S+") do list[#list + 1] = w end return list end
 allow_registration = true
 registration_invite_only = true
-if open_registration then
-	register_pow_period = ENV_REGISTRATION_TIMEOUT ~= "infinity" and Lua.tonumber(ENV_REGISTRATION_TIMEOUT) or 0
-elseif ENV_REGISTRATION_TIMEOUT ~= "infinity" then
-	min_seconds_between_registrations = Lua.tonumber(ENV_REGISTRATION_TIMEOUT)
-end
-captcha_pow = Lua.tonumber(ENV_POW_DIFFICULTY or 6)
-allow_user_invites = ENV_USER_INVITES == "1"
+registration_open = ENV_REGISTRATION == "open"
+registration_via = ENV_REGISTRATION == "closed" and { } or words(ENV_REGISTRATION_VIA or "invite")
+registration_interval = ENV_REGISTRATION_INTERVAL ~= "infinity" and Lua.tonumber(ENV_REGISTRATION_INTERVAL or 600) or 0
+registration_lan = words(ENV_REGISTRATION_LAN)
+registration_not_lan = words(ENV_REGISTRATION_NOT_LAN)
+registration_own_networks = ENV_REGISTRATION_OWN and words(ENV_REGISTRATION_OWN)
+captcha_pow = Lua.tonumber(ENV_CAPTCHA_DIFFICULTY or 6)
+allow_user_invites = ENV_INVITES_ENABLED == "1"
 allow_contact_invites = true
 
----- Archives: kept until deleted or, past the account's 128 MiB, the oldest
+---- Archives: kept until deleted or, past the account's quota, the oldest
 -- first (mod_account_quota)
 archive_expires_after = "never"
 default_archive_policy = true
@@ -217,6 +245,12 @@ account_quota = ENV_ACCOUNT_QUOTA or ENV_MESSAGE_QUOTA or "134217728" -- ACCOUNT
 upload_quota = ENV_UPLOAD_QUOTA or "1073741824"
 
 pep_max_items = 10000
+
+-- mod_tombstones_stored, when a deleted account's name is freed: these keep things by the address and do not all hear of a
+-- deletion. free-name.sh ends them first
+if ENV_MUX == "1" or ENV_TACKYGRAM == "1" or ENV_DELTAGRAM == "1" then
+	tombstones_parts = "MUX, the Telegram gateway or mail"
+end
 
 -- mod_apush decides the pushes of another.im's apps; off, it only keeps
 -- their registrations
@@ -259,18 +293,24 @@ end
 local rooms_mux = ENV_ROOMS == "mux"
 local with_parts = { }
 if with_gateway then with_parts[#with_parts + 1] = "privilege" end
-if ENV_MUX == "1" then with_parts[#with_parts + 1] = "guests" end
+-- (a state from before GUESTS_ENABLED: with MUX)
+if (ENV_GUESTS_ENABLED or ENV_MUX) == "1" then with_parts[#with_parts + 1] = "guests" end
 -- the proof of work and its page, https://<domain>:5443/captcha/<id> (ours):
 -- for the registration, and for Prosody's own rooms whose owner wants it
-if open_registration or not rooms_mux then with_parts[#with_parts + 1] = "captcha_pow" end
-if open_registration then with_parts[#with_parts + 1] = "register_pow" end
+local with_captcha = ENV_CAPTCHA_ENABLED ~= "0"
+if with_captcha then with_parts[#with_parts + 1] = "captcha_pow" end
+if ENV_SSO == "1" then with_parts[#with_parts + 1] = "admin_adhoc" end
 
 VirtualHost (domain)
 	modules_enabled = with_parts
 	-- anonymous logins for the group rooms' guests (mod_guests)
 	guests_services = rooms_mux and { "conference."..domain } or { "conference."..domain; "mux."..domain }
-	guests_pow = Lua.tonumber(ENV_ANONYMOUS_POW)
+	-- auto: the registration's number, also with CAPTCHA_ENABLED=0
+	guests_pow = Lua.tonumber(ENV_GUESTS_DIFFICULTY or ENV_ANONYMOUS_POW) or Lua.tonumber(ENV_CAPTCHA_DIFFICULTY) or 6
 	privileged_entities = gateways
+	-- one sign-on's connector makes, shuts and opens this domain's accounts by
+	-- XEP-0133's commands: it is this host's admin, and no operator
+	admins = ENV_SSO == "1" and { "sso."..domain } or { }
 
 -- The rooms, conference.<domain>: Prosody's own, or with ROOMS=mux (make
 -- env) the group rooms' component under that name, with its secret, and no
@@ -281,7 +321,7 @@ if rooms_mux then
 else
 	Component ("conference."..domain) "muc"
 		name = "Rooms"
-		modules_enabled = { "muc_mam"; "muc_moderation"; "muc_captcha" }
+		modules_enabled = { "muc_mam"; "muc_moderation"; "muc_sub"; "muc_account_gone"; with_captcha and "muc_captcha" or nil }
 		restrict_room_creation = "local"
 		muc_room_default_persistent = true
 		-- a new room takes others at once, as ejabberd's, not once it is configured
@@ -302,6 +342,8 @@ Component ("upload."..domain) "http_file_share"
 	modules_enabled = { "account_quota" }
 	-- people delete files they uploaded, as proposed for XEP-0363 (xsf/xeps 1584)
 	upload_delete = ENV_UPLOAD_DELETE ~= "0"
+	-- with UPLOAD_STORE=s3 another program gives the files out, and Prosody none
+	upload_downloads = ENV_UPLOAD_STORE ~= "s3"
 	http_file_share_daily_quota = 9007199254740991
 	http_file_share_expires_after = "never"
 	http_file_share_access = uploaders
@@ -337,10 +379,26 @@ if ENV_DELTAGRAM == "1" then
 	Component ("delta."..domain)
 		component_secret = ENV_DELTA_SECRET
 		modules_enabled = { "privilege" }
+	-- deltagram 0.1's second name, ordinary mail: granted nothing
+	if ENV_EMAIL_SECRET then
+		Component ("email."..domain)
+			component_secret = ENV_EMAIL_SECRET
+	end
 end
 
 -- the Matrix gateway, matrigram: a plain component, no privilege
 if ENV_MATRIGRAM == "1" then
 	Component ("matrix."..domain)
 		component_secret = ENV_MATRIX_SECRET
+end
+
+-- the telephone, FreeSWITCH with mod_jingle: a plain component, no privilege
+if ENV_SIP == "1" then
+	Component ("sip."..domain)
+		component_secret = ENV_SIP_SECRET
+end
+-- one sign-on's connector
+if ENV_SSO == "1" then
+	Component ("sso."..domain)
+		component_secret = ENV_SSO_SECRET
 end

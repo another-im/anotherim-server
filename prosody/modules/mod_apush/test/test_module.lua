@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Another Foundation MTÜ. SPDX-License-Identifier: MPL-2.0
 -- mod_apush.lua itself against Prosody's own util libraries, the server
 -- around it a stub: what a registration, a stanza or a session does is seen
 -- as the summary mod_cloud_notify would publish, opened with the device's
@@ -62,6 +63,7 @@ function module:open_store(name)
 		set = function (_, user, data) s[user or "<host>"] = data; return true end };
 end
 function module:hook(name, f) hooks[name] = hooks[name] or {}; table.insert(hooks[name], f) end
+function module:hook_global(name, f) module:hook(name, f) end
 local wrappers = {};
 function module:wrap_event(name, f) wrappers[name] = f end
 function module:add_timer(delay, f) table.insert(timers, { at = clock + delay, f = f }) end
@@ -184,14 +186,23 @@ local NICK = "<body>hi</body><nick xmlns='http://jabber.org/protocol/nick'>%s</n
 local long = ("я"):rep(200);
 local s = push(info, msg("c1@x.test/r", NICK:format(long) .. "<stanza-id xmlns='urn:xmpp:sid:0' by='" .. ME
 	.. "' id='" .. ("a"):rep(129) .. "'/>", { id = ("i"):rep(129) }));
-eq("a long nick is cut to 128 characters", s.name, ("я"):rep(128));
+eq("a long nick is cut to 128 characters", s.claimed, ("я"):rep(128));
 eq("an id over 128 bytes is left out", s.id, nil);
 eq("an archive id over 128 bytes too", s.archive_id, nil);
 s = push(info, msg("c2@x.test/r", NICK:format("Cee"), { id = ("i"):rep(128) }));
-eq("a short nick stays", s.name, "Cee");
+eq("a stranger's nick is claimed, the name is the address", s.name .. " " .. s.claimed, "c2@x.test Cee");
 eq("an id of 128 bytes stays", s.id, ("i"):rep(128));
 roster["c3@x.test"] = { name = "\xff\xfe" };
-eq("a name that is no UTF-8 is left out", push(info, msg("c3@x.test/r")).name, nil);
+eq("a name that is no UTF-8 is left out", push(info, msg("c3@x.test/r")).name, "c3@x.test");
+eq("nothing unseen in an address", push(info, msg("\u{2067}moc\u{2069}@x.test/r")).name, "moc@x.test");
+roster["c8@x.test"] = { name = "Cat" };
+s = push(info, msg("c8@x.test/r", NICK:format("Mom")));
+eq("a contact's name is the roster's, whatever they claim", s.name .. " " .. tostring(s.claimed), "Cat nil");
+s = push(info, msg("c9@x.test/r", NICK:format("\u{200F} Mom\n\u{202E}(wo\u{200B}rk)\u{2069}\u{85}")));
+eq("a name is one line, nothing unseen in it", s.claimed, "Mom (work)");
+s = push(info, msg(("c"):rep(200) .. "@x.test/r", NICK:format("\u{2066}")));
+eq("a long address keeps its domain; a nick with nothing to see is none", s.name .. " " .. tostring(s.claimed),
+	("c"):rep(120) .. "…@x.test nil");
 s = push(info, msg("room@muc.test/" .. ("n"):rep(200), nil, { type = "groupchat" }));
 eq("a room nick is cut", s.nick, ("n"):rep(128));
 local PROPOSE = "<propose xmlns='urn:xmpp:jingle-message:0' id='%s'>%s</propose>";
@@ -199,6 +210,8 @@ local function described(media) return "<description xmlns='urn:xmpp:jingle:apps
 s = push(info, msg("c4@x.test/r", PROPOSE:format(("p"):rep(129), described "video" .. described "audio" .. described(("z"):rep(4000)))));
 eq("a call's long id is left out", s.kind == "call" and s.id, nil);
 eq("its media are audio and video alone", table.concat(s.media, " "), "audio video");
+s = push(info, msg("c4@x.test/r", PROPOSE:format("p", described "audio") .. "<nick xmlns='http://jabber.org/protocol/nick'>Mom</nick>"));
+eq("a stranger's call: the address, and what they claim", s.name .. " " .. tostring(s.claimed), "c4@x.test Mom");
 
 -- The worst of everything at once: apushd leaves out an envelope past 3072
 -- characters.
@@ -223,7 +236,7 @@ check_fit("a room and nick as long as a JID can be", msg(("r"):rep(1023) .. "@mu
 check_fit("a private message there", msg(("r"):rep(1023) .. "@" .. domain .. "/" .. ("n"):rep(1023),
 	"<body>hi</body><x xmlns='http://jabber.org/protocol/muc#user'/>"), "wake", nil);
 s = check_fit("four-byte characters", msg("c6@x.test/r", NICK:format(("😀"):rep(200)), { id = ("i"):rep(128) }), "message", "c6@x.test");
-eq("and nothing left out that fits", s.name .. s.id, ("😀"):rep(128) .. ("i"):rep(128));
+eq("and nothing left out that fits", s.claimed .. s.id, ("😀"):rep(128) .. ("i"):rep(128));
 
 local MUC_USER = "<body>hi</body><x xmlns='http://jabber.org/protocol/muc#user'/>";
 local ok, r = pcall(push, info, msg("gw.test/res", MUC_USER));
@@ -318,6 +331,45 @@ local sent = #phone.sent;
 eq("a dead token drops it", answer("cancel", "policy-violation"), "ann push.test tok");
 eq("for its session too, which is sent nothing", tostring(phone.push_identifier) .. " " .. #phone.sent - sent, "nil 0");
 eq("a refused secret drops one without a session", answer("auth", "forbidden"), "ann push.test tok");
+phone.push_identifier = "push.test<tok";
+
+---------------------------------------------------------------------------
+-- A new password: the other sessions' registrations go
+---------------------------------------------------------------------------
+do
+	local desk, kept = session_at("desk"), stores.cloud_notify.ann;
+	desk.client_id, desk.push_identifier, sessions.desk = "client/desk", "push.test<desk", desk;
+	local function changed(resource, at)
+		stores.cloud_notify.ann = {
+			["push.test<desk"] = { jid = "push.test", node = "desk", client_id = "client/desk" };
+			["push.test<desk-calls"] = { jid = "push.test", node = "desk-calls", client_id = "client/desk" };   -- an iPhone's second
+			["push.test<old"] = { jid = "push.test", node = "old", resource = "desk" };   -- SASL1 has no client's id
+			["push.test<tok"] = { jid = "push.test", node = "tok", client_id = "client/phone" };
+			["else.test<x"] = { jid = "else.test", node = "x", resource = "tablet" };   -- another client's, whose App Server is another
+		};
+		disabled = {};
+		fire("user-password-changed", { username = "ann", host = at or HOST, resource = resource });
+		table.sort(disabled);
+		return table.concat(disabled, ", ");
+	end
+	eq("a password changed on one device: the registrations of all others go, its own stay",
+		changed "desk", "ann else.test x, ann push.test tok");
+	eq("for the session that had one too", tostring(phone.push_identifier) .. " " .. desk.push_identifier, "nil push.test<desk");
+	local all = "ann else.test x, ann push.test desk, ann push.test desk-calls, ann push.test old, ann push.test tok";
+	eq("changed by an administrator: all go", changed(nil), all);
+	eq("or by one who is not there any more", changed "gone", all);
+	eq("the same name at another domain is another account", changed(nil, "other.test"), "");
+	changed("desk"); disabled = {};
+	fire("user-deleted", { username = "ann", host = "other.test" });
+	eq("a deleted account there too", #disabled, 0);
+	fire("user-deleted", { username = "ann", host = HOST });
+	table.sort(disabled);
+	eq("a deleted account: all go, out of mod_cloud_notify's memory too", table.concat(disabled, ", "), all);
+	stores.cloud_notify.ann = nil; disabled = {};
+	fire("user-password-changed", { username = "ann", host = HOST });
+	eq("without any there is nothing to do", #disabled, 0);
+	stores.cloud_notify.ann, sessions.desk = kept, nil;
+end
 phone.push_identifier = "push.test<tok";
 
 ---------------------------------------------------------------------------
@@ -1814,8 +1866,8 @@ do
 	for name in pairs(hooks) do hooked[#hooked + 1] = name end
 	for name in pairs(wrappers) do wrapped[#wrapped + 1] = name end
 	table.sort(hooked);
-	eq("off: it looks at pushes and registrations, nothing else", table.concat(hooked, " ") .. " | " .. table.concat(wrapped, " "),
-		"cloud_notify/push cloud_notify/registration | ");
+	eq("off: it looks at pushes, registrations, a new password and a deleted account, nothing else", table.concat(hooked, " ") .. " | " .. table.concat(wrapped, " "),
+		"cloud_notify/push cloud_notify/registration user-deleted user-password-changed | ");
 	eq("and starts no timer", #timers, 0);
 	local plain = enable("plain", OWN);
 	local M = msg("bob@x.test/r");

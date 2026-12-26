@@ -1,24 +1,51 @@
-# The Delta Chat gateway, deltagram (https://dev.another.im/another-im/deltagram):
-# delta.<domain>, and the domain's mail on port 25. docs/components.md
-# describes the keys.
-title=the Delta Chat gateway
-switch=DELTAGRAM
+# The mail side, deltagram 0.1 (https://dev.another.im/another-im/deltagram):
+# the Delta Chat gateway delta.<domain>, ordinary mail as email.<domain>,
+# and the domain's mail server beside them (Postfix and Dovecot): every
+# account has a mailbox at its own address. One switch for all of it: no
+# Delta Chat user reaches a domain without port 25.
+# docs/components.md describes the keys, docs/deltagram.md the part.
+title=the mail side (deltagram: Delta Chat, mail, mailboxes)
+switch=WITH_DELTAGRAM
+yesno=WEBMAIL_ENABLED MAIL_FOR_EVERYBODY
 order=20
 between=xmpp mail
 serves=imap
-serves_note=the Delta Chat gateway (chat with Delta Chat users, over mail), not mail hosting: no mailboxes, no IMAP
+serves_note=every account is a mail address with a mailbox (IMAP), and chats with Delta Chat users and writes mail from XMPP
+# of the server: a component port, and privileged access for delta.<domain>;
+# email.<domain> is granted nothing
 needs=component privilege
 image=DELTAGRAM_IMAGE
-# no released image yet: DELTAGRAM=1 is taken with DELTAGRAM_IMAGE given (or
-# as the deployment has it) and else answered "not available yet"
-awaits=the Delta Chat gateway has no released image yet
+image_default=deltagram:0.1-rc3
+image_more=MAILHOST_IMAGE deltagram-mail:0.1-rc3
+image_more=WEBMAIL_IMAGE deltagram-webmail:0.1-rc3 WEBMAIL_ENABLED
+# make up looks before it starts anything: a gateway of the line before 0.1,
+# which was its own mail server, and one that cannot ask for the mailboxes
+image_has=/usr/local/bin/postimeesd DELTAGRAM_LMTP it is of the line before 0.1, which has no mail server beside it
+image_has=/usr/local/bin/adapter adapter.sock it cannot ask the mail server about the mailboxes
+# the server's hosts map for its listener: macro, the secret's first letter,
+# the name; env.sh here adds the second name, email, with a secret of its own
 secret=DELTA_COMPONENT d delta
 component_port=5351
 compose_ejabberd=compose.deltagram.yaml
+compose_ejabberd_acme=compose.deltagram-acme.yaml
 compose_ejabberd_cluster=compose.deltagram-cluster.yaml
+# the mail server reaches the other nodes too, and this host's by `signin`
+nodes=mailhost others
+# it runs on one host of a cluster, and has a name there
+cluster_name=mail
 compose_prosody=compose.prosody-deltagram.yaml
 compose_openfire=compose.openfire-deltagram.yaml
-port=25/tcp mail, in: the gateway's SMTP server
-# make dns prints its records (dns.sh here) when DELTAGRAM=1 is given to it
+port=25/tcp mail, in
+port=465/tcp mail programs send, over TLS
+port=993/tcp mailboxes, IMAP over TLS
+port=995/tcp mailboxes, POP3 over TLS
+# compose.env's lines make show prints with it
+show=MAIL_ADMIN gets the mail for postmaster@ and abuse@
+show=WEBMAIL_ENABLED web mail
+# the service that asks the server about everybody's passwords from its one
+# address, and bounds the guessing itself: the server's own limit on failed
+# logins leaves it alone
+signs_in=mailhost
+# make dns prints its records (dns.sh here) when WITH_DELTAGRAM=yes is given to it
 zone=given
 domains_note=one mail domain and one DKIM key

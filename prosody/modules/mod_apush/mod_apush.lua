@@ -7,7 +7,7 @@
 -- and the chat's collapse tag. Anotherim-server's mod_apush (ejabberd) is the
 -- model; README.md says what is the same and what is not.
 --
--- Copyright (C) 2026 Paavel A. MIT licensed (the repository's LICENSE), as Prosody is.
+-- Copyright (c) 2026 Another Foundation MTÜ. SPDX-License-Identifier: MPL-2.0
 
 -- Before anything else is loaded, in what Lua 5.2 can read too.
 if _VERSION < "Lua 5.3" then
@@ -264,6 +264,63 @@ module:hook("cloud_notify/registration", function (event)
 		tostring(reg.calls), tostring(reg.read));
 end, 10);
 
+local function sessions_of(username)
+	local u = host_sessions[username];
+	return u and u.sessions or {};
+end
+
+-- The account's registrations as mod_cloud_notify stores them now
+-- (identifier -> push_info), read each time: it says nothing when one goes
+-- (push_max_devices), and only a read of a chat with pushes behind it asks.
+local function registrations(username)
+	return cn_store:get(username) or {};
+end
+
+-- A registration goes by mod_cloud_notify's own disable, which alone knows
+-- what it has in memory. (One without a node takes its App Server's others along.)
+local function drop_registration(username, push_info)
+	local identifier = identifier_of(push_info);
+	local session = { username = username, log = module._log };
+	for _, s in pairs(sessions_of(username)) do
+		if s.push_identifier == identifier then session = s; break end
+	end
+	-- the session, but for the reply
+	local origin = setmetatable({ send = function (reply)
+		if reply.attr.type == "error" then module:log("error", "apush: a registration of %s at %s is dropped in memory alone, the store is not written", username, push_info.jid) end
+	end }, { __index = session, __newindex = session });
+	module:fire_event("iq-set/self/" .. xmlns_push .. ":disable", { origin = origin,
+		stanza = st.iq({ type = "set", id = "apush-drop" })
+			:tag("disable", { xmlns = xmlns_push, jid = push_info.jid, node = push_info.node }):reset() });
+end
+
+-- A new password ends the account's other sessions (mod_c2s, at 200), and
+-- before them their registrations, whoever's App Server they name: a lost
+-- phone rings no more, not for what its session was still to get either. What
+-- the client that changed it registered stays; changed by an administrator or
+-- by a link there is no such client, and all go.
+module:hook_global("user-password-changed", function (event)
+	if event.host ~= host then return end
+	local by = event.resource and sessions_of(event.username)[event.resource];
+	local gone = {};
+	for identifier, push_info in pairs(registrations(event.username)) do
+		if not by or identifier ~= by.push_identifier
+			and not (push_info.client_id and push_info.client_id == by.client_id)
+			and not (push_info.resource and push_info.resource == by.resource) then
+			gone[#gone + 1] = push_info;
+		end
+	end
+	for _, push_info in ipairs(gone) do drop_registration(event.username, push_info) end
+	if #gone > 0 then module:log("info", "apush: the password of %s changed, %d registrations of other sessions dropped", event.username, #gone) end
+end, 300);
+
+-- A deleted account's registrations: the storage is emptied by Prosody, but
+-- mod_cloud_notify has them in memory until a restart, and whoever was given
+-- the name would have had their messages told to the old one's phone.
+module:hook_global("user-deleted", function (event)
+	if event.host ~= host then return end
+	for _, push_info in pairs(registrations(event.username)) do drop_registration(event.username, push_info) end
+end, 300);
+
 -- Off (apush_enabled = false; anotherim-server's APUSHD=0): push is
 -- mod_cloud_notify's alone, for whatever App Server a client names; nothing
 -- below this runs. What stays is what keeps the registrations: a
@@ -304,13 +361,6 @@ module:wrap_event("iq-set/self/" .. xmlns_push .. ":enable", function (handlers,
 	return ret;
 end);
 
--- The account's registrations as mod_cloud_notify stores them now
--- (identifier -> push_info), read each time: it says nothing when one goes
--- (push_max_devices), and only a read of a chat with pushes behind it asks.
-local function registrations(username)
-	return cn_store:get(username) or {};
-end
-
 -- The registration's own name in this module's memory. mod_cloud_notify's
 -- identifier names a phone's token alone, and two accounts of this server on
 -- one phone share it.
@@ -328,11 +378,6 @@ module:add_feature(SEALED_SIGNALS);
 ---------------------------------------------------------------------------
 -- Sessions
 ---------------------------------------------------------------------------
-
-local function sessions_of(username)
-	local u = host_sessions[username];
-	return u and u.sessions or {};
-end
 
 -- A session the client has not acknowledged a pushed stanza of (below):
 -- away until it does.
@@ -825,27 +870,35 @@ end
 
 -- What a sender chooses decides no push's shape, as in the ejabberd module:
 -- apushd leaves out an envelope past 3072 characters. A name or a nick is
--- cut to NAME_MAX characters (one that is no UTF-8 is left out); an id
--- longer than ID_MAX bytes is left out. What still does not fit (a chat's
+-- cut to NAME_MAX characters (one that is no UTF-8 is left out) and is one
+-- line: control characters are spaces, marks of direction and characters of
+-- no width left out; an id longer than ID_MAX bytes is left out. What still does not fit (a chat's
 -- JID may have 3071 bytes, and JSON writes some characters as two) is
 -- fitted's.
 local NAME_MAX, ID_MAX = 128, 128;
 local PLAIN_MAX = 3072 / 4 * 3 - 61; -- the bytes in 3072 characters of base64, less the box's own
+local function shown(name)
+	return name:gsub("[\0-\31\127]", " "):gsub("\xC2[\x80-\x9F]", " "):gsub("\xE2\x80[\xA8\xA9]", " ")
+		:gsub("\xD8\x9C", ""):gsub("\xE2\x80[\x8B\x8E\x8F\xAA-\xAE]", ""):gsub("\xE2\x81[\xA0-\xAF]", "")
+		:gsub("\xEF\xBB\xBF", ""):match("^ *(.-) *$");
+end
 local function capped(name)
-	local n = name and utf8.len(name);
-	if not n then return nil end
+	if not (name and utf8.len(name)) then return nil end
+	name = shown(name);
+	local n = utf8.len(name);
+	if n == 0 then return nil end
 	return n > NAME_MAX and name:sub(1, utf8.offset(name, NAME_MAX + 1) - 1) or name;
 end
 local function short_id(id)
 	return id and #id <= ID_MAX and id or nil;
 end
 
--- The summary to seal and its JSON, within PLAIN_MAX: without its name,
--- nick and ids, one after the other, as far as needed; a wake when the chat
+-- The summary to seal and its JSON, within PLAIN_MAX: without its claimed
+-- name, name, nick and ids, one after the other, as far as needed; a wake when the chat
 -- alone is too long.
 local function fitted(summary)
 	local plain = json.encode(summary);
-	for _, f in ipairs { "name", "nick", "archive_id", "id" } do
+	for _, f in ipairs { "claimed", "name", "nick", "archive_id", "id" } do
 		if #plain <= PLAIN_MAX then return summary, plain end
 		summary[f] = nil;
 		plain = json.encode(summary);
@@ -855,11 +908,23 @@ local function fitted(summary)
 	return summary, json.encode(summary);
 end
 
-local function roster_name(username, from, msg)
+-- `name` is the contact list's name for the sender, or their bare address
+-- (a long one loses the end of its local part, never the domain): apps show
+-- it as it is. With no name in the list, the one the sender gives themselves
+-- (XEP-0172) is `claimed`.
+local function named(s, username, from, msg)
 	local roster = rostermanager.load_roster(username, host);
 	local item = roster and roster[jid_bare(from)];
-	if item and item.name and item.name ~= "" then return item.name end
-	return msg:get_child_text("nick", NS.nick);
+	s.name = capped(item and item.name);
+	if s.name then return s end
+	s.name, s.claimed = shown(key(from)), capped(msg:get_child_text("nick", NS.nick));
+	local node, domain = s.name:match("^([^@]+)@(.+)$");
+	if node and (utf8.len(s.name) or 0) > NAME_MAX then
+		local keep = math.max(0, NAME_MAX - 2 - utf8.len(domain));
+		if utf8.len(node) > keep then node = node:sub(1, utf8.offset(node, keep + 1) - 1) end
+		s.name = node .. "…@" .. domain;
+	end
+	return s;
 end
 
 -- The room's name in the user's bookmarks.
@@ -904,7 +969,7 @@ local function message_summary(username, account, msg, verdict)
 		s.nick = capped(nick);
 		s.name = capped(bookmark_name(username, key(msg.attr.from)));
 	else
-		s.name = capped(roster_name(username, msg.attr.from, msg));
+		named(s, username, msg.attr.from, msg);
 	end
 	s.id = short_id(msg.attr.id);
 	s.archive_id = short_id(archive_id(msg, account, chat));
@@ -947,9 +1012,8 @@ local function call_summary(username, account, msg)
 		if (m == "audio" or m == "video") and not seen[m] then seen[m] = true; media[#media + 1] = m end
 	end
 	table.sort(media);
-	return { v = 2, kind = "call", account = account, chat = key(msg.attr.from),
-		name = capped(roster_name(username, msg.attr.from, msg)), id = short_id(propose.attr.id),
-		media = array(media), t = now_ms() };
+	return named({ v = 2, kind = "call", account = account, chat = key(msg.attr.from),
+		id = short_id(propose.attr.id), media = array(media), t = now_ms() }, username, msg.attr.from, msg);
 end
 
 -- The form apushd gets: the summary sealed (not without a key: a
@@ -1546,8 +1610,8 @@ end
 
 -- Prosody 13's mod_cloud_notify never drops a registration for its App
 -- Server's errors: its handler expects a stanza and gets an error object. So
--- one that is refused for good (a dead token, no valid secret) is disabled
--- here, by mod_cloud_notify's own disable. Not for a wait, nor for what a
+-- one that is refused for good (a dead token, no valid secret) is dropped
+-- here. Not for a wait, nor for what a
 -- server on the way answers when the App Server is not reached.
 local published = cache.new(5000); -- a publish's id -> { username, push_info }
 local REFUSED = { ["forbidden"] = true, ["item-not-found"] = true, ["not-acceptable"] = true, ["policy-violation"] = true };
@@ -1559,15 +1623,7 @@ module:hook("iq/host", function (event)
 	local error_type, condition = iq:get_error();
 	if error_type == "wait" or not REFUSED[condition] then return end
 	module:log("info", "apush: %s refused a push (%s), dropping the registration", iq.attr.from, condition);
-	local session = { username = p.username, log = module._log };
-	for _, s in pairs(sessions_of(p.username)) do
-		if s.push_identifier == identifier_of(p.push_info) then session = s; break end
-	end
-	-- the session, but for the reply
-	local origin = setmetatable({ send = function () end }, { __index = session, __newindex = session });
-	module:fire_event("iq-set/self/" .. xmlns_push .. ":disable", { origin = origin,
-		stanza = st.iq({ type = "set", id = iq.attr.id })
-			:tag("disable", { xmlns = xmlns_push, jid = p.push_info.jid, node = p.push_info.node }):reset() });
+	drop_registration(p.username, p.push_info);
 end, 10);
 
 module:hook("cloud_notify/push", function (event)
@@ -1665,9 +1721,9 @@ end, 10);
 -- whose session is over. mod_cloud_notify asks about those only for what
 -- mod_mam archives, or when the account has no session at all; so a desktop
 -- left on made their rooms silent. Two ways: a message to the bare address
--- for a member with no session in the room (room_event), which is not
--- archived: it has no body of its own, and a store hint only as a XEP-0452
--- notification of MUX 0.4; and the room's groupchat message to a session
+-- for a member with no session in the room (room_event), which is
+-- archived only where it asks for it (mod_muc_sub's, and a XEP-0452
+-- notification of MUX 0.4); and the room's groupchat message to a session
 -- that is in it, which never is. Both are decided as if they had come for the
 -- phone alone, once, whichever way comes first (`seen`). A desktop that is
 -- used holds or drops them as ever (the grace period, a read); one that

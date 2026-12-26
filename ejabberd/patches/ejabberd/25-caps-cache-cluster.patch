@@ -1,0 +1,28 @@
+Subject: in a cluster `mod_caps` clears what it did not know from every node's cache once it has learnt it
+Why: another node could remember for two hours that it does not know a version of an app, and people on it sent no bookmarks,
+  avatars or moods to contacts who use that version
+Upstream: not offered
+Applies-to: ejabberd 26.12
+
+mod_caps: delete the learnt node from the cache of all nodes
+
+A lookup of unknown caps is cached as a miss (cache_missed). When the
+client's answer was written, the miss was deleted from the cache of the node
+that had asked, and stayed on the others for cache_life_time.
+
+diff --git a/src/mod_caps.erl b/src/mod_caps.erl
+index a08ded9..4e7c44b 100644
+--- a/src/mod_caps.erl
++++ b/src/mod_caps.erl
+@@ -452,7 +452,10 @@ feature_response(#iq{type = result, sub_els = [El]},
+ 		    ok ->
+ 			case use_cache(Mod, LServer) of
+ 			    true ->
+-				ets_cache:delete(caps_features_cache, NodePair);
++				%% On every node: another may remember
++				%% that it did not find them
++				ets_cache:delete(caps_features_cache, NodePair,
++						 ejabberd_cluster:get_nodes());
+ 			    false ->
+ 				ok
+ 			end,

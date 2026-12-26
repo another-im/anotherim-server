@@ -1,6 +1,6 @@
 /*
- * Copyright (C) 2026 Paavel A.
- * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Another Foundation MTÜ
+ * SPDX-License-Identifier: MPL-2.0
  */
 package im.another.openfire.server.quota;
 
@@ -97,27 +97,64 @@ class UploadsDatabaseTest extends DatabaseTest {
     @Test
     void ownLimits() throws Exception {
         file("a", ANN, 300, 300, 5);
-        assertEquals("{\"account\":\"ann@example.com\",\"uploads\":{\"limit\":1000,\"own\":false,\"used\":300},"
-            + "\"messages\":{\"limit\":2000,\"own\":false,\"used\":0}}", run("get", D, "ann"));
-        assertTrue(run("set", D, "ann", "uploads", "5G").contains("\"uploads\":{\"limit\":5368709120,\"own\":true,\"used\":300}"));
+        assertEquals("{\"account\":\"ann@example.com\",\"files\":{\"limit\":1000,\"own\":false,\"used\":300},"
+            + "\"messages\":{\"limit\":2000,\"own\":false,\"used\":0},"
+            + "\"uploads\":{\"limit\":1000,\"own\":false,\"used\":300}}", run("get", D, "ann"));
+        for (String word : List.of("uploads", "files")) { // the first: what files was called before, until 2027.02
+            assertTrue(run("set", D, "ann", word, "5G").contains("\"files\":{\"limit\":5368709120,\"own\":true,\"used\":300}"));
+        }
         assertEquals(5L << 30, Limits.own("uploads", "ann"));
         assertNull(Limits.own("messages", "ann"));
         assertTrue(run("set", D, "ann", "messages", "unlimited").contains("\"messages\":{\"limit\":null,\"own\":true"));
-        run("set", D, "bob", "uploads", "0");
+        run("set", D, "bob", "files", "0");
         file("g1", "1@telegram.example.com", 5, 5, 5);
         file("g2", "telegram.example.com", 6, 6, 5);
         Files.write(dir.resolve("nobodys"), new byte[9]);
-        assertEquals("{\"accounts\":[{\"account\":\"ann@example.com\",\"uploads\":5368709120,\"messages\":null},"
-            + "{\"account\":\"bob@example.com\",\"uploads\":0}],\"gateways\":[{\"address\":null,\"files\":1,\"bytes\":9},"
+        assertEquals("{\"accounts\":[{\"account\":\"ann@example.com\",\"files\":5368709120,\"messages\":null,\"uploads\":5368709120},"
+            + "{\"account\":\"bob@example.com\",\"files\":0,\"uploads\":0}],\"gateways\":[{\"address\":null,\"files\":1,\"bytes\":9},"
             + "{\"address\":\"telegram.example.com\",\"files\":2,\"bytes\":11}]}", run("list", D));
-        assertTrue(run("reset", D, "ann", "uploads").contains("\"uploads\":{\"limit\":1000,\"own\":false"));
+        assertTrue(run("reset", D, "ann", "files").contains("\"files\":{\"limit\":1000,\"own\":false"));
         assertEquals(Map.of("messages", Limits.NONE), Limits.all().get("ann"));
+        run("set", D, "ann", "files", "5G");
+        run("reset", D, "ann", "all");
+        assertNull(Limits.all().get("ann"));
+        run("set", D, "ann", "files", "5G");
         remove("ann");
         Limits.forget();
         assertEquals(java.util.Set.of("bob"), Limits.all().keySet());
         assertThrows(QuotaCommand.Refused.class, () -> run("get", D, "ann"));
-        assertThrows(IllegalArgumentException.class, () -> run("set", D, "bob", "files", "5G"));
+        assertThrows(IllegalArgumentException.class, () -> run("set", D, "bob", "total", "5G"));
+        assertThrows(IllegalArgumentException.class, () -> run("set", D, "bob", "all", "5G"));
         assertThrows(IllegalArgumentException.class, () -> run("set", D, "bob", "messages", "5"));
+    }
+
+    @Test
+    void theOthersAreToldOfALimit() throws Exception {
+        Path board = dir.resolve("board");
+        for (String d : List.of("limit", "used/chat", "used/cloud")) {
+            Files.createDirectories(board.resolve(d));
+        }
+        QuotaCommand.board = board;
+        try {
+            String name = Board.name(ANN);
+            file("a", ANN, 300, 300, 5);
+            assertTrue(run("get", D, "ann").contains("\"files\":{\"limit\":1000,\"own\":false,\"used\":300},"));
+            Files.createSymbolicLink(board.resolve("used/cloud").resolve(name), Path.of("70"));
+            assertEquals("{\"account\":\"ann@example.com\",\"files\":{\"limit\":5000,\"own\":true,\"used\":370,\"chats\":300,\"cloud\":70},"
+                + "\"messages\":{\"limit\":2000,\"own\":false,\"used\":0},\"uploads\":{\"limit\":5000,\"own\":true,\"used\":300}}",
+                run("set", D, "ann", "files", "5000"));
+            assertEquals("5000", Files.readSymbolicLink(board.resolve("limit").resolve(name)).toString());
+            assertEquals("300", Files.readSymbolicLink(board.resolve("used/chat").resolve(name)).toString());
+            run("set", D, "ann", "files", "unlimited");
+            assertEquals("none", Files.readSymbolicLink(board.resolve("limit").resolve(name)).toString());
+            run("reset", D, "ann", "all");
+            assertFalse(Files.isSymbolicLink(board.resolve("limit").resolve(name)));
+            Files.setLastModifiedTime(dir.resolve("a"), FileTime.fromMillis(System.currentTimeMillis() - 2 * 86_400_000L));
+            run("files", D, "ann", "1", "yes");
+            assertEquals("0", Files.readSymbolicLink(board.resolve("used/chat").resolve(name)).toString(), "deleted by the operator");
+        } finally {
+            QuotaCommand.board = Board.DIRECTORY;
+        }
     }
 
     @Test
@@ -138,6 +175,9 @@ class UploadsDatabaseTest extends DatabaseTest {
         assertThrows(QuotaCommand.Refused.class, () -> run("set", D, "ann", "messages", "2M"));
         assertThrows(QuotaCommand.Refused.class, () -> run("set", D, "ann", "messages", "2M", "no"));
         assertThrows(QuotaCommand.Refused.class, () -> run("reset", D, "ann", "messages"));
+        run("set", D, "ann", "files", "5G");
+        assertThrows(QuotaCommand.Refused.class, () -> run("reset", D, "ann", "all")); // and then neither goes
+        assertEquals(5L << 30, Limits.own("uploads", "ann"));
         assertEquals(4L << 20, Limits.own("messages", "ann"));
         run("set", D, "ann", "messages", "2M", "yes");
         run("reset", D, "ann", "messages", "yes");
@@ -237,5 +277,73 @@ class UploadsDatabaseTest extends DatabaseTest {
         assertEquals(new Uploads.Sum(1, 10), Uploads.used(dir, ANN));
         assertFalse(Files.exists(dir.resolve("old")));
         assertThrows(IllegalArgumentException.class, () -> run("files", D, "ann", "0", "yes"));
+    }
+
+    /** The files of an account that is gone are counted and deleted by its name, also those of today. */
+    @Test
+    void filesOfAnAccountThatIsGone() throws Exception {
+        file("zoe1", "zoe@" + D, 10, 10, 400 * 86400);
+        file("zoe2", "zoe@" + D, 20, 20, 5);
+        assertTrue(run("files", D, "zoe").startsWith("{\"account\":\"zoe@example.com\",\"files\":[{\"older_than_days\":0,\"files\":2,\"bytes\":30},"));
+        String of = "{\"account\":\"zoe@example.com\",\"older_than_days\":%s,\"files\":%s,\"bytes\":%s,\"deleted\":%s}";
+        assertEquals(of.formatted(365, 1, 10, false), run("files", D, "zoe", "365"));
+        assertEquals(of.formatted(365, 1, 10, true), run("files", D, "zoe", "365", "yes"));
+        assertEquals(of.formatted(0, 1, 20, false), run("files", D, "zoe", "0"));
+        assertEquals(of.formatted(0, 1, 20, true), run("files", D, "zoe", "0", "yes"));
+        assertFalse(Files.exists(dir.resolve("zoe1")) || Files.exists(dir.resolve("zoe2")));
+        assertThrows(IllegalArgumentException.class, () -> run("files", D, "zoe", "00", "yes"));
+        Sql.update("INSERT INTO ofProperty (name, propValue) VALUES ('provider.user.className', 'org.jivesoftware.openfire.ldap.LdapUserProvider')");
+        try {
+            assertThrows(IllegalArgumentException.class, () -> run("files", D, "zoe", "0", "yes"), "kept elsewhere: who is gone cannot be told");
+        } finally {
+            Sql.update("DELETE FROM ofProperty WHERE name = 'provider.user.className'");
+        }
+    }
+
+    @Test
+    void anAccountThatIsGoneKeepsNothingOnTheBoard() throws Exception {
+        Path board = dir.resolve("board");
+        for (String d : List.of("limit", "used/chat", "used/cloud")) {
+            Files.createDirectories(board.resolve(d));
+        }
+        QuotaCommand.board = board;
+        try {
+            String name = Board.name("zoe@" + D);
+            Files.createSymbolicLink(board.resolve("used/cloud").resolve(name), Path.of("70"));
+            Files.createSymbolicLink(board.resolve("limit").resolve(name), Path.of("0"));
+            file("zoe1", "zoe@" + D, 10, 10, 400 * 86400);
+            file("zoe2", "zoe@" + D, 20, 20, 5);
+            run("files", D, "zoe", "365", "yes");
+            assertEquals("0", Files.readSymbolicLink(board.resolve("limit").resolve(name)).toString());
+            assertEquals("0", Files.readSymbolicLink(board.resolve("used/chat").resolve(name)).toString());
+        } finally {
+            QuotaCommand.board = Board.DIRECTORY;
+        }
+    }
+
+    @Test
+    void nobodysFiles() throws Exception {
+        file("zoe1", "zoe@" + D, 10, 10, 400 * 86400);
+        file("ann1", ANN, 5, 5, 400 * 86400);
+        file("gate", "telegram.example.com", 7, 7, 400 * 86400);
+        Files.createDirectory(dir.resolve("a directory"));
+        for (int days : new int[] {0, 100}) {
+            Files.write(dir.resolve("old" + days), new byte[3]);
+            Files.setLastModifiedTime(dir.resolve("old" + days), FileTime.fromMillis(System.currentTimeMillis() - days * 86_400_000L - 5000));
+        }
+        Sql.transaction(tx -> Uploads.disown(tx, "zoe@" + D));
+        assertEquals(new Uploads.Sum(0, 0), Uploads.used(dir, "zoe@" + D));
+        assertEquals(Uploads.Deleted.NOT_YOURS, Uploads.delete(dir, "zoe@" + D, "zoe1").what());
+        assertEquals("{\"account\":null,\"files\":[{\"older_than_days\":0,\"files\":3,\"bytes\":16},{\"older_than_days\":30,\"files\":2,\"bytes\":13},"
+            + "{\"older_than_days\":90,\"files\":2,\"bytes\":13},{\"older_than_days\":365,\"files\":1,\"bytes\":10}]}", run("files", D, "--nobody"));
+        assertEquals("{\"account\":null,\"older_than_days\":30,\"files\":2,\"bytes\":13,\"deleted\":false}", run("files", D, "--nobody", "30"));
+        assertThrows(IllegalArgumentException.class, () -> run("files", D, "--nobody", "0", "yes"));
+        assertEquals("{\"account\":null,\"older_than_days\":30,\"files\":2,\"bytes\":13,\"deleted\":true}", run("files", D, "--nobody", "30", "yes"));
+        for (String gone : List.of("zoe1", "old100")) {
+            assertFalse(Files.exists(dir.resolve(gone)), gone);
+        }
+        for (String stays : List.of("old0", "ann1", "gate", "a directory")) {
+            assertTrue(Files.exists(dir.resolve(stays)), stays);
+        }
     }
 }

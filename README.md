@@ -10,30 +10,35 @@ What works with Dino, Conversations and Psi, tried by hand on all three servers:
 
 By default: **ejabberd** with its own rooms, a **PostgreSQL** database,
 history on all devices, file uploads, a relay for calls (TURN), and
-[apushd](https://dev.another.im/another-im/apushd), which wakes sleeping phones.
+[apushd](https://dev.another.im/another-im/apushd), which wakes sleeping phones. And a
+web client for `https://web.<domain>`, which is there once your TLS proxy leads to it
+([docs/web.md](docs/web.md)).
 
 Switched on by name:
 
 - `SERVER=prosody` or `SERVER=openfire`: another XMPP server in ejabberd's place
 - `ROOMS=mux`: MUX in place of the server's rooms, with channels, voice, invite links
   and guests; one or the other, chosen before the first start ([docs/rooms.md](docs/rooms.md))
-- `TACKYGRAM=1`: a Telegram gateway ([tackygram](https://dev.another.im/another-im/tackygram))
-- `WEB=1`: a web client at `https://web.<domain>` ([docs/web.md](docs/web.md))
-- `NTFY=1`: [ntfy](https://ntfy.sh), a UnifiedPush server of your own for
+- `WITH_TACKYGRAM=yes`: a Telegram gateway ([tackygram](https://dev.another.im/another-im/tackygram))
+- `AUTHENTICATION=keycloak` or `AUTHENTICATION=oidc`: one sign-on, by a Keycloak of your own or your company's provider or LDAP ([docs/sso.md](docs/sso.md)).
+  New: its page says what was not tried yet
+- `WITH_DELTAGRAM=yes`: chats with Delta Chat, and mail with mailboxes; a pre-release ([docs/deltagram.md](docs/deltagram.md))
+- `WITH_NTFY=yes`: [ntfy](https://ntfy.sh), a UnifiedPush server of your own for
   Android phones without Google ([docs/ntfy.md](docs/ntfy.md))
 - `PUSH_SERVICE=fpush`: Monal's push service in place of ours, for an app of your own;
   empty: none ([docs/push.md](docs/push.md#which-push-service))
-- `MODE=cluster`: several ejabberd hosts for one domain
+- `UPLOAD_STORE=s3`: the files people send in an S3 store, RustFS beside the server or one of
+  yours; there is no way back to the disk ([docs/uploads.md](docs/uploads.md#in-an-s3-store))
+- `WITH_SIP=yes`: [telephone calls](docs/sip.md) to and from ordinary numbers, by your own SIP operator or PBX.
+  New: its page says what was not tried yet
+- `WITH_NEXTCLOUD=yes`: files with Nextcloud and RustFS, **experimental** ([docs/nextcloud.md](docs/nextcloud.md))
+- `CLUSTER_ENABLED=yes`: several ejabberd hosts for one domain
 
 **Not in it yet:**
 
-- **SIP**: telephone calls to and from ordinary numbers, by FreeSWITCH
-- **Matrix**: chats, rooms and calls with people on Matrix servers
-- **Delta Chat**: chats with Delta Chat users, and a mail server for your domain
-- also Nextcloud, one sign-in for all of it (SSO), S3 for uploads, and moving
-  accounts from another server
+- **Matrix**: chats, rooms and calls with people on Matrix servers ([docs/matrix.md](docs/matrix.md))
 
-More: [docs/not-yet.md](docs/not-yet.md). Leave their switches alone.
+More: [docs/not-yet.md](docs/not-yet.md). Leave its switch alone.
 
 ## The shortest way to a running server
 
@@ -47,40 +52,27 @@ ports pass by `ufw`, and one small file saves memory and shows IPv6 clients.
 3478 and 49160-49199. With rootless Podman also run
 `sysctl net.ipv4.ip_unprivileged_port_start=80`.
 
-**2. Choose, and get the DNS records.**
+**2. One command**, with `ann` in place of your own name:
 
 ```sh
 git clone https://dev.another.im/another-im/anotherim-server.git
 cd anotherim-server
-git checkout 202612.2        # the newest release's tag
-make env DOMAIN=chat.example.org IP=203.0.113.7 CERTS=acme
-make dns DOMAIN=chat.example.org IP=203.0.113.7
+git checkout 2026.12-3       # the newest release's tag
+make setup DOMAIN=chat.example.org IP=203.0.113.7 ADMIN_USERNAME=ann TLS_CERTS=acme
 ```
 
-Enter the records it prints at your DNS provider and wait until they resolve.
-`CERTS=acme` gets a certificate from Let's Encrypt. For your own, leave it out
-and put the PEM files into `state/chat.example.org/certs/`; for a trial let
-`make certs-selfsigned DOMAIN=chat.example.org` make one. Dino does not connect
-with such a certificate; Conversations and Psi ask first.
+It stops and prints the DNS records you need. Enter them at your DNS provider, wait
+until they resolve, and give **the same command again**. It then starts the server,
+makes the administrator, checks everything and says what is left. The
+administrator's password is shown once, at the end: write it down.
 
-**3. Start it.**
+`TLS_CERTS=acme` gets a certificate from Let's Encrypt. For your own, leave it out
+and put the PEM files into `state/chat.example.org/certs/`. Any choice from
+[the list below](#what-you-choose) can stand in the command.
 
-```sh
-make up DOMAIN=chat.example.org
-```
-
-**4. Make the administrator**, with a long password. The first line waits until
-the server is up.
-
-```sh
-docker compose --env-file state/chat.example.org/compose.env exec ejabberd ejabberdctl started
-docker compose --env-file state/chat.example.org/compose.env exec ejabberd \
-    ejabberdctl register admin chat.example.org '<password>'
-```
-
-**5. Put a TLS proxy in front of the uploads.** Without it nobody can send a
+**3. Put a TLS proxy in front of the uploads.** Without it nobody can send a
 file or a picture. It needs a certificate for `upload.chat.example.org`. With
-`CERTS=acme` port 80 is the server's, so get that one by a DNS challenge, or take
+`TLS_CERTS=acme` port 80 is the server's, so get that one by a DNS challenge, or take
 a proxy that needs port 443 alone, such as Caddy. With nginx:
 
 ```nginx
@@ -98,30 +90,32 @@ server {
 }
 ```
 
-With `WEB=1` the same proxy serves the web client. It then also needs
-certificates for `web.chat.example.org` and `chat.example.org` itself, and a few
-lines there: [docs/web.md](docs/web.md).
+The same proxy serves the web client, if you want it: a record for
+`web.chat.example.org`, certificates for that name and for `chat.example.org` itself,
+and a few lines there: [docs/web.md](docs/web.md). It can wait.
 
-No proxy? Run `make env` again with
-`UPLOAD_URL=https://chat.example.org:5443/files/`, then `make up`.
+No proxy? Run `make env DOMAIN=chat.example.org IP=203.0.113.7
+UPLOAD_URL=https://chat.example.org:5443/files/`, then `make up DOMAIN=chat.example.org`.
+`make check DOMAIN=chat.example.org` looks at everything again: `ok`, `WRONG` or
+`--` (cannot be seen from here) for each thing.
 
-**6. Check it.**
+**4. Invite people.**
 
 ```sh
-make check DOMAIN=chat.example.org
+./invite.sh chat.example.org
 ```
 
-It prints `ok`, `WRONG` or `--` (cannot be seen from here) for each thing. Then
-register in an app: it computes for some seconds, or shows a web page that does.
-For apps that cannot, such as Conversations, make an invitation and send the
-link it prints: `./invite.sh chat.example.org`
-([what the person sees](docs/accounts.md#an-invitation)).
+It prints a link for an app, and with the web client one for a browser. Whoever opens
+it makes an account
+([what the person sees](docs/accounts.md#an-invitation)). To let people in without
+one: [who may register](docs/accounts.md#who-may-register).
 
-Steps 4 and 5 differ with [Prosody](docs/prosody.md) and
-[Openfire](docs/openfire.md). More: [docs/install.md](docs/install.md).
+With Openfire the proxy's path is another: [docs/openfire.md](docs/openfire.md).
+The same by hand, step by step: [docs/install.md](docs/install.md#by-hand).
 
 ## What you choose
 
+`make setup` takes them for a new server, `make env` and `make up` change them later.
 `make env` keeps every choice you do not name again. Those marked *fixed*
 cannot be changed after the first `make up`: they decide where data lies.
 
@@ -129,15 +123,17 @@ cannot be changed after the first `make up`: they decide where data lies.
 |---|---|---|
 | `DOMAIN`, `IP` | the domain (*fixed*) and the public IPv4 address | required |
 | `SERVER` | `ejabberd`, `prosody`, `openfire` (*fixed*) | `ejabberd` |
-| `CERTS` | `files`: your certificate; `acme`: Let's Encrypt | `files` |
-| `FEDERATION` | `on`, `off`, or the domains to talk to | `on` |
+| `TLS_CERTS` | `files`: your certificate; `acme`: Let's Encrypt | `files` |
+| `FEDERATION` | `yes`, `no`, or the domains to talk to | `yes` |
 | `ROOMS` | `muc`: the server's rooms; `mux`: [MUX](https://dev.another.im/another-im/mux), a pre-release, in their place (*fixed*) | `muc` |
-| `TACKYGRAM`, `WEB`, `NTFY` | 1 or 0, at any time | 0 |
-| `PUSH_SERVICE` | `apushd`, `fpush` or empty, at any time | `apushd` |
-| `SIP`, `MATRIGRAM`, `DELTAGRAM` | not available yet | - |
-| `MORE_DOMAINS` | more domains on one ejabberd | none |
+| `WEB_ENABLED` | the web client, `yes` or `no`, at any time | `yes` on a new deployment |
+| `WITH_TACKYGRAM`, `WITH_DELTAGRAM`, `WITH_NTFY`, `WITH_SIP`, `WITH_NEXTCLOUD` | `yes` or `no`, at any time | `no` |
+| `PUSH_SERVICE` | `apushd` or `fpush`, at any time; `PUSH_ENABLED=no`: none | `apushd` |
+| `AUTHENTICATION` | `local`, or one sign-on by `keycloak` or `oidc`, at any time | `local` |
+| `WITH_MATRIGRAM` | not available yet | - |
+| `DOMAINS` | `a.example.org,b.example.org` in place of `DOMAIN`: several on one ejabberd, the first is the main one | none |
 | `SQL_HOST` | a PostgreSQL of your own (*fixed*) | a bundled one |
-| `MODE` | `single` or `cluster` (*fixed*) | `single` |
+| `CLUSTER_ENABLED` | `yes`: one of several servers (*fixed*) | `no` |
 
 All settings: [docs/settings.md](docs/settings.md). `make show DOMAIN=...`: yours.
 
@@ -146,19 +142,21 @@ All settings: [docs/settings.md](docs/settings.md). `make show DOMAIN=...`: your
 | | ejabberd | Prosody | Openfire |
 |---|---|---|---|
 | state | ready | ready | ready, built from its main branch |
-| people join | openly after a proof of work, or invited | invited; openly after a proof of work with `OPEN_REGISTRATION=1` | openly after a proof of work, or invited |
+| people join | by invitation; if you want, openly after a proof of work, or from your own network | the same | the same |
 | federation | on, off, a list | on, off | on |
 | several domains, a cluster | yes | no | no |
-| its own rooms ring a closed app | yes, in our apps | until the phone's session ends, or while another device is in the room | the bookmarked ones, in our apps |
+| files in an S3 store | yes | yes | yes |
+| its own rooms ring a closed app | yes, in our apps | yes, in our apps | yes, in our apps |
 | turning Telegram on or off | disconnects nobody | disconnects everybody for half a minute | the same as Prosody |
 
-`SERVER` is fixed: this release moves no accounts from one server to another.
+`SERVER` is fixed. An ejabberd or a Prosody you have already, or several, can be brought into a new
+deployment on ejabberd, with people, history, rooms and files: [docs/migrate.md](docs/migrate.md).
 The whole comparison: [docs/servers.md](docs/servers.md).
 
 ## Features
 
 - Login with SCRAM and channel binding, SASL2, Bind 2, device tokens (FAST)
-- Registration behind a proof of work, invitation links, reserved names
+- Registration by invitation links, behind a proof of work, from your own network, open or closed; reserved names
 - A deleted account's name is never given to somebody else
 - The user sees which devices have access, and ends any of them
 - History (MAM), offline messages, carbons, bookmarks, avatars, blocking
@@ -168,8 +166,8 @@ The whole comparison: [docs/servers.md](docs/servers.md).
 - A mention in an encrypted room wakes the phone, if the app asks for it
 - Standard push (XEP-0357) for every other client
 - Uploads up to 100 MiB, which people can delete again if their app offers it
-- Limits for an account (1 GiB of files, 128 MiB of messages, or its own) and for
-  the size of a message
+- Limits for every account or for one, on its files and its messages, when you set
+  them; a limit on the size of a message
 - STUN and TURN for calls; a proxy for direct transfers between clients
 - Federation with everybody, with nobody, or with a list; WebSocket for web clients
 - Guests: people without an account enter a room by its link (`ROOMS=mux`)
@@ -178,11 +176,11 @@ The whole comparison: [docs/servers.md](docs/servers.md).
 
 ```sh
 make status DOMAIN=chat.example.org                              # is it up; also: make logs, make down
-make env    DOMAIN=chat.example.org IP=203.0.113.7 TACKYGRAM=1   # turn a part on (TACKYGRAM=0: off, its data stays) ...
+make env    DOMAIN=chat.example.org IP=203.0.113.7 WITH_TACKYGRAM=yes   # turn a part on (WITH_TACKYGRAM=no: off, its data stays) ...
 make up     DOMAIN=chat.example.org                              # ... and apply it
 make update DOMAIN=chat.example.org                              # newer images of the parts
 ./quota.sh chat.example.org get ann                              # what ann may keep, and what she uses
-./quota.sh chat.example.org set ann uploads 5G                   # more room for her files
+./quota.sh chat.example.org set ann files 5G                     # more room for her files
 ```
 
 A newer server is a newer tag. **Back up first**: the database, the uploads, the
@@ -206,78 +204,102 @@ with Openfire. Keep `state/<domain>/` safe: it holds every secret and key.
   alone, until you set it right.
 - **With Docker `ufw` does not close the published ports**, and the many ports for
   calls cost memory ([what to do](docs/install.md#with-docker)).
-- Nothing removes uploads by itself. An account past its 1 GiB sends no more files
-  until you give it room or delete old ones ([docs/accounts.md](docs/accounts.md),
-  "The quotas"). A gateway's files have no limit: watch the disk. On Openfire give
+- **No account has a limit at first, and nothing removes uploads by itself: one person
+  can fill the disk.** `QUOTA_FILES=1G QUOTA_MESSAGES=128M` at `make env` sets limits
+  for everybody, `./quota.sh` one for a single account ([docs/accounts.md](docs/accounts.md),
+  "The quotas"). A gateway's files never have one: watch the disk. On Openfire give
   the files one of their own ([docs/uploads.md](docs/uploads.md)).
 - **Coming from 0.1.x, 20261225.0 or .1?** Go to 202612.1 first, by that tag's pages:
   this release takes on nothing older ([docs/update-backup.md](docs/update-backup.md#coming-from-before-2026121)).
-- MUX 0.4.0-rc2, tackygram 0.7.0-rc2, apushd 0.6.0-rc2 and the web client
-  0.11-rc2 are pre-releases. A deployment keeps the ones it names; `make env`
+- MUX 0.4-rc3, tackygram 0.7-rc3, apushd 0.6-rc3 and the web client
+  1.5.0-beta1 are pre-releases. A deployment keeps the ones it names; `make env`
   says how to take these.
 - Nothing moves rooms between the server and MUX, and a deployment has one of the
   two: choose `ROOMS` before the first `make up`.
-- **Prosody keeps messages received while signed out twice** for apps that read the
-  archive first, as ours do. The copies count in the 128 MiB and are not cleaned up;
-  after very many of them (some hundred thousand) the archive is trimmed for them.
 - Guests' links to rooms do not work in the web client yet.
-- `:latest` is still the image of 0.1.x, which does not start on this line's
-  deployments, nor this line's on its.
+- `:latest` is the newest release's image, of ejabberd's, Prosody's and Openfire's each. A deployment
+  names its release and never `:latest`. The images and tags of earlier releases are gone.
 
 ## Tested
 
-Checks passed / failed, with Podman. Bold: the whole suite of that part; plain: a
-part of it. (1): ran on 202612.1 or before it, and not again on this release; what
+Checks passed / failed, with Podman, on 25 and 26 December 2026. Bold: the whole suite of that part; plain: a
+part of it. (1): ran on an earlier release, and not again on this one; what
 changed since is in [CHANGELOG.md](CHANGELOG.md). (2): the same, on ejabberd 26.09,
 Prosody 13.0 and an earlier build of our Openfire. (3): with a stand-in for the phone,
-not the ntfy app.
+not the ntfy app. (4): on this release's images or the ones of the same day before them.
+(7): twice 52/0 on the images of that morning; then 2 of 1,476 messages were lost as a node of 202612.2
+was stopped, cause not known. (8): on earlier images of 26 December, not on this release's; the import itself was
+mended after the first two of the three numbers. (9): one of twelve sign-ins on the three nodes was closed at once: a client
+that signs in on two nodes within a second can lose the new connection and has to connect again; and the nodes' logs had error lines of a supervisor that is told of a node which joins or goes; those do no harm.
 
 | | ejabberd 26.12 | Prosody 13 | Openfire |
 |---|---|---|---|
-| one person's day | **33/0** | **94/0** | **140/0** |
-| registration, invitations and rooms behind the proof of work | **61/0** | **59/0** | **59/0** |
-| pushes | **97/0** | in the first row | in the first row |
+| one person's day | **33/0** | **125/0** | **168/0** |
+| the proof of work before a registration, an invitation and a room | **64/0** | **62/0** | **62/0** |
+| who may register, by each way | **37/0** | **38/0** | **35/0** |
+| a deleted account's name given to somebody else | **34/0** | **42/0** | **37/0** |
+| pushes | **101/0** | in the first row | **53/0** |
 | pushes by fpush, Monal's (`PUSH_SERVICE=fpush`) | **68/0** | **68/0** | **65/0** |
-| pushes by ntfy (`NTFY=1`) (3) | **39/0** | **40/0** | **39/0** |
+| pushes by ntfy (`WITH_NTFY=yes`) (3) | **46/0** | **47/0** | **46/0** |
 | MUX as the rooms (`ROOMS=mux`) | **37/0**, pushes **43/0** | **35/0**, pushes **28/0** | **34/0** |
-| MUX as the rooms, with Telegram | **42/0** | in the first row | in the first row |
-| guests | **62/0** | in the first row | in the first row |
-| the limit on files, deleting them | **64/0** | **59/0** | **58/0** |
+| MUX as the rooms, with Telegram | **42/0** (1) | in the first row | in the first row |
+| guests | **65/0** | in the first row | in the first row |
+| the limit on files, deleting them | **70/0** | **66/0** | **64/0** |
+| files in an S3 store (`UPLOAD_STORE=s3`) | **67/0** | **65/0** | **65/0** |
 | the limit on a message's size: the server's rooms, MUX's | **69/0**, **75/0** | **67/0**, **73/0** | **66/0**, **72/0** |
-| the web client 0.11-rc2 in Chromium (1) | **15/0** | **15/0** | **15/0** |
-| each container killed, every part comes back | **50/0** | **54/0** | **54/0** |
-| update from 202612.1, and back | **45/0** | **46/0** | **45/0** |
+| the web client 1.5.0-beta1 in Chromium | **24/0** | **24/0** | **22/0** |
+| each container killed, every part comes back (without mail) | **50/0** | **54/0** | **54/0** |
+| update from 202612.2, and back | **33/0** | **34/0** | **38/0** |
 | parts turned on and off on a running server | **35/0** | **36/0** | **35/0** |
-| `CERTS=acme`, against a test authority | **9/0** | - | - |
-| several domains | **55/0** | - | - |
-| a cluster: three nodes, three hosts (1) | **108/0**, **52/0** | - | - |
-| a rolling upgrade of a cluster (1) | **52/0** | - | - |
-| [Dino 0.5.1, Conversations 2.21.5, Psi 2.1](docs/clients.md), by hand | work | work | work |
-| MUX 0.4.0-rc2, its own suite (1) | **274/0** | **261/0** | 74/0 |
-| tackygram 0.7.0-rc2, its own suite (2) | **2238/0** | **2342/0** | **2418/0** |
+| messages to and from another server, an ejabberd | - | **15/0** | - |
+| `TLS_CERTS=acme`, against a test authority | **9/0** | - | - |
+| several domains | **66/0** | - | - |
+| a cluster: three nodes, three hosts | **113/0**, **52/0** (1) | - | - |
+| a cluster whose nodes lose each other | **30/0** | - | - |
+| nodes of a cluster stopped, killed and replaced while people write | **22/0** | - | - |
+| a rolling upgrade of a cluster from 202612.2 (7) | **50/2** | - | - |
+| moving here: an ejabberd and a Prosody into one, ten times | **86/0** each | - | - |
+| moving here: an ejabberd 26.09, a Prosody 13 on PostgreSQL and one on its files with two domains | **204/0** | - | - |
+| the same, and then two nodes more beside it, a cluster of three with several domains (9) | **236/2** | - | - |
+| moving here by [the page's](docs/migrate.md) own commands | **49/0**, with S3 **52/0** | - | - |
+| moving here, and the database goes away at each step | **21/0** | - | - |
+| moving here: three other sets of servers; dumps made to harm (8) | **139/0**, **129/0**, **134/0**; **81/0** | - | - |
+| mail and Delta Chat (`WITH_DELTAGRAM=yes`) (4) | **91/0** | **91/0** | **90/0** |
+| Nextcloud (4) | **287/0** | 65/0 | **284/0** |
+| one sign-on, with our Keycloak (4) | **85/0** | **70/0** | **70/0** |
+| telephone calls, with an Asterisk as the company (4) | **116/1**, then 10/0 | **113/2**, then 6/0 | **115/0** |
+| [Dino 0.5.1, Conversations 2.21.5, Psi 2.1](docs/clients.md), by hand (1) | work | work | work |
+| MUX 0.4-rc3, its own suite end to end | **276/0** | **266/0** | 74/0 (1) |
+| tackygram 0.7-rc3, its own suite (2) | **2244/0** | **2186/1**, then 292/0 | **2237/0** |
 | tackygram 0.6.6, which older deployments keep (1) | **2200/0** | 0.6.5: 2162/0 | start and stop |
 
+The telephone's failed checks were the test's own and an image's health check; each was run again after its mend.
+tackygram's was the test's own: its scripted Telegram gave two messages out of order. That part was run again on the
+release's image after the mend; the full run was on a build of the same day, before its last small changes.
+
 The same with Docker: Engine 29.10 and Compose 5.8, on Debian 13 in a virtual machine.
-(4): with the server's images of 202612.1 and this release's tests, the other rows
-with this release's images. Where a row has fewer checks than above, they are those of
-Delta Chat, which has no public image yet, or of tests that have changed since.
+(5): on images of this release from 26 December, before its last changes. (6): with
+202612.1 or 202612.2, and not again. The others: on this release's images.
 
 | | ejabberd 26.12 | Prosody 13 | Openfire |
 |---|---|---|---|
-| one person's day | **33/0** | **90/0** | **135/0** (5) |
-| MUX, Telegram and the web client at once (4) | **43/0** | in the first row | in the first row |
-| this page's commands with every port open, a restart of the host, backup and restore | **30/0** | **27/0** | **27/0** |
-| each container killed, every part comes back (4) | **35/0** | **38/0** | **38/0** |
-| parts turned on and off on a running server (4) | **52/0** | **53/0** | **52/0** |
-| update from 20261225.1 to 202612.1, and back (4) | **34/0** | **35/0** | **34/0** |
-| from ProcessOne's package to the image, and back, by [the page](docs/move-from-package.md) | **53/0** | - | - |
+| one person's day | **33/0** (6) | **90/0** (6) | **165/0** (5) |
+| MUX, Telegram and the web client at once | **43/0** (6) | in the first row | in the first row |
+| this page's commands with every port open, a restart of the host, backup and restore | **30/0** (6) | **27/0** (5) | **27/0** (5) |
+| each container killed, every part comes back (6) | **35/0** | **38/0** | **38/0** |
+| who may register, with the clients' real addresses | **71/0** | - | - |
+| parts turned on and off on a running server | **52/0** (6) | **36/0** (5) | **35/0** (5) |
+| update from 202612.2, and back | **33/0** | **34/0** (5) | **38/0** (5) |
+| update from 20261225.1 to 202612.1, and back (6) | **34/0** | **35/0** | **34/0** |
+| from ProcessOne's package to the image, and back, by [the page](docs/move-from-package.md) (6) | **53/0** | - | - |
 
-(5): on 202612.1 one run of two was 132/1: for eleven seconds a gateway had no answer
-about one user. It has not come back; the cause is not known.
+On Openfire with Docker one check failed once after an update, a message between two people, and did not in ten more tries;
+on 202612.1 a gateway had no answer about one user for eleven seconds, once. Neither cause is known.
 
 Never run: rootless Docker; a cluster, fpush or ntfy on Docker; a cluster on separate
 machines, calls between different networks, pushes of other people's clients to a
-real phone, the web client in Firefox, Safari or a phone's browser.
+real phone, the web client in Firefox, Safari or a phone's browser; an import from Prosody
+0.12 or an ejabberd before 23.01.
 This deployment runs Openfire on PostgreSQL; its embedded
 database is for a trial and no more.
 
@@ -298,11 +320,13 @@ part of our lines that the unit tests in the image's build run.
 
 | | code | its unit tests | covered |
 |---|---|---|---|
-| modules for ejabberd, Erlang | 5,354 | 5,760 | 99.4 % |
-| modules for Prosody, Lua | 3,487 | 3,172 | not measured |
-| plugins for Openfire, Java | 10,890 | 7,561 | not measured |
-| the commands, compose files and images' build | 5,100 | live tests of all: 18,300 | - |
-| our changes in others' code, with their tests, lines of the patches | 9,900 | in them | - |
+| modules for ejabberd, Erlang | 6,070 | 6,290 | 99.4 % |
+| modules for Prosody, Lua | 4,890 | 4,950 | not measured |
+| plugins for Openfire, Java | 12,810 | 9,080 | not measured |
+| the parts' own programs (sign-on, the telephone, Nextcloud's, S3), Go, C and PHP | 9,880 | 5,030 | not measured |
+| the import from other servers, shell, Erlang, Lua and SQL | 3,360 | live tests | - |
+| the commands, compose files and images' build | 8,450 | live tests of all: 29,400 | - |
+| our changes in others' code, with their tests, lines of the patches | 12,600 | in them | - |
 
 ## Documentation
 
@@ -316,11 +340,15 @@ what we change in it, in [docs/upstream.md](docs/upstream.md). The first to know
 
 ## Licence
 
-MIT ([LICENSE](LICENSE)), with these exceptions:
+MPL 2.0 ([LICENSE](LICENSE)), from 2026.12-3 on; 202612.1 and 202612.2 stay under
+the MIT License. The exceptions:
 
+- `components/sip/mod_jingle/src/countries.h`: Apache-2.0, made from libphonenumber's metadata
 - `openfire/modules/privilege/`: GPL-3.0, after tackygram's plugin by og9jcr2gy
-- the patches to ejabberd: GPL-2.0 or later, as ejabberd
-- the patches to Openfire and Ignite Realtime's plugins: Apache-2.0
+- `components/nextcloud/signin/`: GPL-3.0, from deltagram
+- each patch is under the licence of the project it changes, so that its authors can
+  take it: ejabberd GPL-2.0 or later, Prosody and libstrophe MIT, Openfire and
+  Ignite Realtime's plugins Apache-2.0
 
 The images hold other people's software under its own licence; the ejabberd image
 as a whole is under the GPL. Each piece, its source and its licence:

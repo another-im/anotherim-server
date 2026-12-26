@@ -1,0 +1,17 @@
+# The uploads' content in an S3 store (UPLOAD_STORE=s3; docs/uploads.md, "In an S3
+# store"): a program of ours in front of the server's upload address. The
+# server goes on deciding who may send, read and delete, and counting.
+# docs/components.md describes the keys.
+title=the uploads in an S3 store
+switch=S3UPLOADS
+said=UPLOAD_STORE=s3
+order=80
+image=S3UPLOADS_IMAGE
+image_default=s3uploads:1.0
+stores=upload
+compose_ejabberd=components/s3uploads/compose.yaml
+# beside every node of a cluster: it has no name and no secret of its own
+compose_ejabberd_cluster=components/s3uploads/compose.yaml
+compose_prosody=components/s3uploads/compose.yaml
+compose_openfire=components/s3uploads/compose.yaml
+domains=all
