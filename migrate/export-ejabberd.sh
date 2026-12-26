@@ -53,6 +53,12 @@ if on ejabberdctl status > "$work/status" 2>&1; then
     on ejabberdctl dump_config "$there/config.yml" >/dev/null || die "ejabberdctl dump_config failed"
     on cat "$there/config.yml" | awk -f "$here/ejabberd-config.awk" > "$work/found"
     version=$(sed -n 's/^ejabberd \([^ ]*\) is running.*/\1/p' "$work/status")
+    # (how many rows each table has here, in the server that runs: the import compares what it reads with
+    # that, of this dump and of the last one, whose server is stopped. What is in memory alone is not kept)
+    [ "$to" = inspect ] || for t in $(on ejabberdctl mnesia_info 2>/dev/null | tr -d ' \n' | sed -n 's/.*{local_tables,\[\([^]]*\)\]}.*/\1/p' | tr ',' '\n' | grep -x '[a-z0-9_]*'); do
+        on ejabberdctl mnesia_table_info "$t" 2>/dev/null | tr -d ' \n' | sed -n '/{storage_type,ram_copies}/d; s/.*{size,\([0-9]*\)}.*/count\t-\t'"$t"'\t\1/p'
+        echo
+    done | grep . >> "$work/found" || true
     on find "$home" -maxdepth 4 -name schema.DAT 2>/dev/null | sed 's|/schema.DAT$||' | sort -u > "$work/spool" || true
 else
     [ "$to" != inspect ] || die "ejabberd does not answer (ejabberdctl status). It has to run for this"
@@ -155,6 +161,8 @@ else
     files() { [ -n "${CONTAINER:-}" ] || ls -ln --time-style=full-iso "$d"; }
     before=$(files)
     [ -z "${CONTAINER:-}" ] || [ "$("$ENGINE" inspect -f '{{.State.Running}}' "$CONTAINER")" = false ] || die "the container $CONTAINER runs, and ejabberd in it does not answer: stop the container"
+    n=0; [ -z "${CONTAINER:-}" ] || n=$("$ENGINE" inspect -f '{{.State.ExitCode}}' "$CONTAINER")
+    [ "$n" = 0 ] || echo "LOOK: ejabberd in $CONTAINER did not end in order (exit code $n): \"$(basename "$ENGINE") stop\" does that to some images, \"$(basename "$ENGINE") exec $CONTAINER ejabberdctl stop\" does not. The dump is made, and the import looks at each table. Do NOT start this ejabberd again before you have a copy of $d: an older Erlang can lose most of its tables while it repairs them (docs/migrate-details.md)" >&2
     if [ -n "${CONTAINER:-}" ]; then "$ENGINE" cp "$CONTAINER:$d/." - > "$dir/part"
     else
         [ -f "$d/schema.DAT" ] || die "no schema.DAT in $d"

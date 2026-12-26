@@ -44,6 +44,7 @@ rows(Dir) ->
     ok = file:write(Out, "BEGIN;\n"),
     each(File, fun record/1),
     close(),
+    fewer(),
     %% (what a record gives beside its own table waited in files)
     [begin
          ok = file:close(F),
@@ -54,6 +55,7 @@ rows(Dir) ->
      end || {{spill, T}, F} <- lists:sort(get()), is_tuple(F)],
     [left(T, "", N) || {{left, T}, N} <- lists:sort(get())],
     [left(T, "an entry that is not as this ejabberd or any before wrote it", N) || {{bad, T}, N} <- lists:sort(get())],
+    [left(list_to_atom(T), "unclosed", N) || {{unclosed, T}, N} <- lists:sort(get())],
     [begin header(elsewhere), line(get(out), elsewhere, [atom_to_binary(T), N]), close() end || {{elsewhere, T}, N} <- lists:sort(get())],
     ok = file:write(Out, "COMMIT;\n"),
     ok = file:close(Out).
@@ -61,6 +63,11 @@ rows(Dir) ->
 through(In, Out) -> case file:read(In, 1 bsl 20) of {ok, B} -> ok = file:write(Out, B), through(In, Out); eof -> file:close(In) end.
 %% (as a row: a table's name is the source's text like any other)
 left(T, Why, N) -> header(left_out), line(get(out), left_out, [atom_to_binary(T), list_to_binary(Why), N]), close().
+
+%% what the running server counted (export-ejabberd.sh), and what was read here: fewer is said
+fewer() ->
+    [left(T, "had " ++ integer_to_list(Had), Read)
+     || {{had, T}, Had} <- lists:sort(get()), not lists:member(T, ?FLEETING), Read <- [case get({read, T}) of undefined -> 0; N -> N end], Read < Had].
 
 %% each(File, Fun): Fun for every record of a backup. (mnesia:traverse_backup
 %% would call it in a process of its own.)
@@ -87,6 +94,7 @@ backup(Dir) ->
             {ok, All} = erl_tar:table(filename:join(Dir, "mnesia.tar")),
             ok = erl_tar:extract(filename:join(Dir, "mnesia.tar"), [{cwd, Copy}, {files, [F || F <- All, lists:member(filename:extension(F), [".DAT", ".DCD", ".DCL", ".LOG"])]}]),
             Schema = case filelib:wildcard(Copy ++ "/schema.DAT") ++ filelib:wildcard(Copy ++ "/*/schema.DAT") of [S | _] -> S; [] -> throw({failed, <<"no schema.DAT among Mnesia's files">>}) end,
+            [unclosed(F) || F <- lists:sort(filelib:wildcard(filename:dirname(Schema) ++ "/*.DAT")), filename:basename(F) =/= "schema.DAT"],
             {ok, D} = dets:open_file(schema, [{file, Schema}, {repair, false}, {keypos, 2}, {access, read}]),
             [{schema, schema, Props}] = dets:lookup(D, schema),
             ok = dets:close(D),
@@ -109,12 +117,62 @@ backup(Dir) ->
             "/tmp/mnesia.backup"
     end.
 
+%% A table on the disk alone is a dets file. One that was not closed (its server was killed) is repaired when
+%% it is opened, and Erlang/OTP 21 to 28.5.0.8 lose rows by that (OTP-20527): what hangs under one key, once
+%% it has grown past the largest there was at the last orderly close. So each such file is counted here by
+%% itself, and the repair is tried on a copy: what does not find every row does not go on.
+unclosed(File) ->
+    {ok, In} = file:open(File, [read, raw, binary]),
+    try file:pread(In, 0, 32) of
+        {ok, <<_:32, 16#0abcdef:32, 0:32, Type:32, _:96, Kp:32>>} ->
+            Seen = ets:new(seen, [set]),
+            ok = active(In, 1336, Type, Kp, Seen),
+            Held = ets:info(Seen, size),
+            ets:delete(Seen),
+            Try = File ++ ".try",
+            {ok, _} = file:copy(File, Try),
+            Rows = case dets:open_file(try_, [{file, Try}, {type, element(Type, {set, bag, duplicate_bag})}, {keypos, Kp}, {repair, true}]) of
+                       {ok, _} -> N = dets:info(try_, size), _ = dets:close(try_), N;
+                       {error, _} -> 0
+                   end,
+            _ = file:delete(Try),
+            T = filename:basename(File, ".DAT"),
+            Rows >= Held orelse
+                throw({failed, unicode:characters_to_binary(io_lib:format("the old server did not close its table ~ts, which holds ~b rows, and the Erlang of this image finds ~b of them (OTP-20527). An image with Erlang/OTP 28.5.0.9 or later reads it", [T, Held, Rows]))}),
+            Rows > 0 andalso put({unclosed, T}, Rows);
+        _ -> ok
+    after file:close(In)
+    end.
+%% (1336: the header, its reserve and the array of the segments' parts, dets_v9's BASE)
+%% every collection of rows that is in use, from Pos on: its size, its mark, the rows; it has a place of a power of two
+active(In, Pos, Type, Kp, Seen) ->
+    case file:pread(In, Pos, 8) of
+        {ok, <<Size:32, 16#12345678:32>>} when Size > 8 ->
+            Next = try {ok, B} = file:pread(In, Pos + 8, Size - 8),
+                       true = byte_size(B) == Size - 8,
+                       _ = [ets:insert(Seen, {digest(case Type of 1 -> element(Kp, binary_to_term(R)); _ -> R end)}) || R <- collected(Type, B)],
+                       place(Size, 16)
+                   catch _:_ -> 16
+                   end,
+            active(In, Pos + Next, Type, Kp, Seen);
+        {ok, <<_:64>>} -> active(In, Pos + 16, Type, Kp, Seen);
+        _ -> ok
+    end.
+digest(R) when is_binary(R) -> <<D:8/binary, _/binary>> = erlang:md5(R), D;
+digest(K) -> digest(<<0, (term_to_binary(K))/binary>>).
+place(Size, P) when P >= Size -> P;
+place(Size, P) -> place(Size, 2 * P).
+collected(_, <<>>) -> [];
+collected(1, <<N:32, B/binary>>) -> S = N - 4, <<R:S/binary, More/binary>> = B, [R | collected(1, More)];
+collected(T, <<N:32, B/binary>>) -> S = N - 4, <<Rs:S/binary, More/binary>> = B, collected(1, Rs) ++ collected(T, More).
+
 %% ---- what the configuration keeps there
 
 found(File) ->
     {ok, B} = file:read_file(File),
     Lines = [binary:split(L, <<"\t">>, [global]) || L <- binary:split(B, <<"\n">>, [global, trim_all])],
     put(hosts, [H || [<<"host">>, H | _] <- Lines]),
+    [put({had, binary_to_atom(T)}, binary_to_integer(N)) || [<<"count">>, <<"-">>, T, N] <- Lines],
     [put({mnesia, <<"ejabberd_auth">>, H}, true) || [<<"auth">>, H, <<"mnesia">> | _] <- Lines],
     [put({mnesia, M, H}, true) || [<<"store">>, H, M, <<"mnesia">> | _] <- Lines],
     [put({service, M, S}, H) || [<<"service">>, H, M, S | _] <- Lines].
@@ -129,6 +187,7 @@ record({schema, _, _}) -> ok;
 record({schema, _}) -> ok;
 record(R) when is_tuple(R) ->
     T = element(1, R),
+    add({read, T}),
     try case rows_of(R) of Rs when is_list(Rs) -> [{Q, cells(Q, Cs)} || {Q, Cs} <- Rs]; No -> No end of
         [] -> ok;
         [{Table, _} | _] = Rows ->

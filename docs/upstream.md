@@ -17,7 +17,7 @@ is another. The tables here are made from it and show twelve digits of the sum.
 | what | version | sum | licence | from |
 |---|---|---|---|---|
 | `ejabberd` | `26.12` | `sha256:9944fa2dcecb` | GPL-2.0-or-later | `https://github.com/processone/ejabberd/archive/refs/tags/26.12.tar.gz` |
-| `image/erlang` | `OTP-28` | `sha256:c4bccaf81286` | Apache-2.0 | `docker.io/library/erlang` |
+| `image/erlang` | `OTP-28.5.0.11` | `sha256:a352701da4ba` | Apache-2.0 | `docker.io/library/erlang` |
 | `image/debian` | `trixie` | `sha256:7792b1f7702a` | various | `docker.io/library/debian` |
 <!-- end -->
 

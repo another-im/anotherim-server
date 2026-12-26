@@ -47,7 +47,7 @@ case $command in
     *) die "there is no command $command" ;;
 esac
 for a in ${accepted[@]+"${accepted[@]}"}; do
-    case $a in table:?*|mnesia:?*|files:?*|lost:?*:?*|rooms:?*|nodes:?*|admin) ;; *) die "IMPORT_ACCEPT names each risk by itself, in the words of the check, not '$a'" ;; esac
+    case $a in table:?*|mnesia:?*|fewer:?*|files:?*|lost:?*:?*|rooms:?*|nodes:?*|admin) ;; *) die "IMPORT_ACCEPT names each risk by itself, in the words of the check, not '$a'" ;; esac
 done
 accept() { local a; for a in ${accepted[@]+"${accepted[@]}"}; do [ "$a" != "$1" ] || return 0; done; return 1; }
 list=${IMPORT_LIST:-}
@@ -441,7 +441,11 @@ plan_ejabberd() {
     if [ "$n" = t ]; then sh=t.server_host; else sh="($domains)[1]"; fi
 }
 # damaged: entries of Mnesia's nobody can read, a line a table: name, number
-damaged() { ask "$1" src "SELECT regexp_replace(name, '[^A-Za-z0-9_.]', '?', 'g'), n FROM left_out WHERE why <> '' ORDER BY 1"; }
+damaged() { ask "$1" src "SELECT regexp_replace(name, '[^A-Za-z0-9_.]', '?', 'g'), n FROM left_out WHERE why = 'an entry that is not as this ejabberd or any before wrote it' OR why = 'it cannot be read' ORDER BY 1"; }
+# fewer: the tables of which less was read than the server had when it ran: name, what it had, what was read
+fewer() { ask "$1" src "SELECT regexp_replace(name, '[^A-Za-z0-9_.]', '?', 'g'), substr(why, 5), n FROM left_out WHERE why ~ '^had [0-9]+\$' ORDER BY 1"; }
+# unclosed: the tables a server left open when it ended, each read whole (else migrate_mnesia.erl ends)
+unclosed() { ask "$1" src "SELECT string_agg(regexp_replace(name, '[^A-Za-z0-9_.]', '?', 'g') || ' (' || n || ')', ', ' ORDER BY name) FROM left_out WHERE why = 'unclosed'"; }
 # forms: the source's rooms are in a form this server can read
 forms() {
     local n; ask n src "SELECT CASE WHEN to_regclass('public.muc_room') IS NULL THEN 0 ELSE 1 END"
@@ -820,6 +824,14 @@ check() {
         while read -r name rest; do
             [ -z "$name" ] || problem "$(name_of "$s"): this server does not know the table $name, which has $rest rows" "table:$name"
         done <<<"$unknown"
+        fewer rest
+        [ -z "$rest" ] || while IFS="$sep" read -r name wrong n; do
+            problem "$(name_of "$s"): the old server had $wrong rows in $name when the first dump was made, and in this dump there are $n. What people did since can be the cause of a few; of more, make the dump again" "fewer:$name"
+        done <<<"$rest"
+        unclosed rest
+        [ -z "$rest" ] || echo "  look: the old ejabberd did not end in order and left tables open. They were read whole, rows in brackets: $rest. Do NOT start it again before you have a copy of its Mnesia directory (docs/migrate-details.md)"
+        [ -z "$(awk -F '\t' '$1 == "auth" && $3 == "mnesia" || $1 == "store" && $4 == "mnesia"' "$s/found")" ] || grep -q '^count' "$s/found" ||
+            echo "  look: this dump does not say how many rows the old server had, so nothing compares what was read with that: it is of an older export-ejabberd.sh, or the old server did not tell. Make both dumps again with this one"
         damaged rest
         [ -z "$rest" ] || while IFS="$sep" read -r name n; do problem "$(name_of "$s"): $n damaged entries of $name, which stay behind" "mnesia:$name"; done <<<"$rest"
     done
@@ -896,6 +908,10 @@ report() {
         ask there src "SELECT name, sum(n) FROM elsewhere GROUP BY name ORDER BY 1"
         [ -z "$there" ] || while IFS="$sep" read -r t n; do
             line "$t" "$n" 0 "$n" "ok; left out: of another domain or service, or from before its data went to another store"
+        done <<<"$there"
+        fewer there
+        [ -z "$there" ] || while IFS="$sep" read -r t n rows; do
+            line "$t" "$n" "$rows" "$((n - rows))" "$(accept "fewer:$t" && echo "ok: fewer than the old server had, as told" || echo "WRONG: the old server had $n rows when it ran")"
         done <<<"$there"
         damaged there
         [ -z "$there" ] || while IFS="$sep" read -r t n; do

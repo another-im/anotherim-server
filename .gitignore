@@ -4,3 +4,4 @@ state/
 backup/
 __pycache__/
 dist/
+/.migrate-mnesia-*/

@@ -14,7 +14,7 @@ What is marked † no test has shown yet.
 
 | from | kept in |
 |---|---|
-| ejabberd 21.12† or later; tried: 23.01, 26.09 and 26.12 | Mnesia, PostgreSQL, or both |
+| ejabberd 21.12† or later; tried: 23.01, 24.12, 26.09 and 26.12 | Mnesia, PostgreSQL, or both |
 | Prosody 0.12† or 13 | its own files, PostgreSQL, SQLite |
 
 One server or several, of one kind or of both. Not possible, and refused by name
@@ -80,7 +80,17 @@ decide, with the word that decides it ([below](#what-it-asks)). Do so until it s
 people when. Then:
 
 0. Work in `tmux` or `screen`, so that a lost connection breaks nothing off.
-1. Stop the old server, and see that it does not start again.
+1. Stop the old server **in order**, and see that it does not start again. An ejabberd:
+   `ejabberdctl stop`. One in a container, both commands, in this order:
+
+   ```sh
+   docker update --restart=no ejabberd        # else Docker starts it again at once
+   docker exec ejabberd ejabberdctl stop
+   ```
+
+   Not `docker stop` or `podman stop`: they kill ProcessOne's, and its tables are left open.
+   Was it killed? Copy its Mnesia directory first, before anything starts on it again
+   ([why](migrate-details.md#an-ejabberd-that-was-killed)).
 2. Step 2 once more, on the same directory, `rsync --delete` too. For an ejabberd with a
    database put `PGPASSWORD=<its password>` in front of the export: a stopped server does
    not tell it. The check says of each dump when it was made, and if the old server ran then.
@@ -91,7 +101,8 @@ people when. Then:
    make setup DOMAIN=chat.example.org IP=203.0.113.7 IMPORT=/srv/move/one ADMIN_USERNAME=boss
    ```
 
-   It brings everything in while nobody can reach the server, compares it with the dump, and
+   It brings everything in while nobody can reach the server, compares it with the dump, for an
+   ejabberd's Mnesia also with what the old server had counted while it ran, and
    ends with "everything accounted for". Then it goes on as every setup: it prints
    the DNS records and stops until they lead here.
 4. Enter the records, and give the same command again.
@@ -100,7 +111,7 @@ people when. Then:
 command begins it anew.
 
 **The way back** is free until people write here: start the old server, put the
-DNS records back. After that, going back loses what was written since. Keep the
+DNS records back. An ejabberd that was killed and not stopped: a copy of its Mnesia directory first. After that, going back loses what was written since. Keep the
 old host until you are sure.
 
 ### How long the old server is off
@@ -169,6 +180,7 @@ that nobody registers it and is taken for the old owner.
 | `nodes:ADDRESS` | pubsub nodes at another address than `pubsub.<domain>`. They stay behind |
 | `files:SOURCE` | the files people sent are not beside the dump, or not all. Without them their links are dead |
 | `table:NAME` | the old ejabberd has a table this server does not know. It stays behind |
+| `fewer:NAME` | the last dump has fewer rows of an ejabberd's table than the old server had at the first dump. A few can be people's own doing since; if it is more, do not accept it: make the dump again |
 | `mnesia:NAME`, `lost:HOST:KIND` | so many entries were damaged on the old server and cannot be read |
 
 ## Where the rooms are

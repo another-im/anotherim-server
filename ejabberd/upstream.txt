@@ -1,5 +1,5 @@
 # What ejabberd's image is made of (upstream.sh).
 # name, version, sha256, licence, from ({version} is the second word)
 ejabberd      26.12   9944fa2dcecbd6802ccd775d624292bfb0941be397984e7c41c21fdb5ff1eb62  GPL-2.0-or-later  https://github.com/processone/ejabberd/archive/refs/tags/{version}.tar.gz
-image/erlang  OTP-28  c4bccaf81286162e05f6fc6fef3d2d8d005c99a7bf16a8f6557435af75f14010  Apache-2.0        docker.io/library/erlang
+image/erlang  OTP-28.5.0.11  a352701da4ba68f5b29e3794e6cfbaa5ba09946a8a5404c41738a64727f9a7de  Apache-2.0        docker.io/library/erlang
 image/debian  trixie  7792b1f7702a86946cd518db72b6a407302c3e9bc1635634368b878189e8221c  various           docker.io/library/debian

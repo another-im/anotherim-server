@@ -64,6 +64,7 @@ The head of `tests/docker.sh` says the rest.
 | `test-migrate-page` | the steps of [migrate.md](migrate.md) by the page's own commands |
 | `test-migrate-rooms` | where imported rooms are: read out of the dumps, in `make env`, DNS, the certificate and the entry point; no container |
 | `test-migrate-undo` | an import that was broken off is taken back: only its own project, nothing when the project or the engine cannot be told, no database of your own; no container |
+| `test-migrate-mnesia` | an ejabberd with thousands of entries in every table of Mnesia, stopped in order and killed: each table's count in the old server and here |
 | `test-migrate-config`, `-hostile`, `-breaks`, `-size` | its parts: what a source's configuration says and is refused for; dumps made to harm; the database gone in the middle; a large archive's time and memory |
 | `tests/move-package.sh` (script; on a Debian 13 machine to be thrown away) | the move from ProcessOne's ejabberd package to the image, by the commands of [move-from-package.md](move-from-package.md), and back |
 | `test-federation [SERVER=prosody]` | `FEDERATION` on, a list, off, beside two other servers |

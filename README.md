@@ -57,7 +57,7 @@ ports pass by `ufw`, and one small file saves memory and shows IPv6 clients.
 ```sh
 git clone https://dev.another.im/another-im/anotherim-server.git
 cd anotherim-server
-git checkout 2026.12-3       # the newest release's tag
+git checkout 2026.12-4       # the newest release's tag
 make setup DOMAIN=chat.example.org IP=203.0.113.7 ADMIN_USERNAME=ann TLS_CERTS=acme
 ```
 
@@ -218,19 +218,17 @@ with Openfire. Keep `state/<domain>/` safe: it holds every secret and key.
   two: choose `ROOMS` before the first `make up`.
 - Guests' links to rooms do not work in the web client yet.
 - `:latest` is the newest release's image, of ejabberd's, Prosody's and Openfire's each. A deployment
-  names its release and never `:latest`. The images and tags of earlier releases are gone.
+  names its release and never `:latest`. 2026.12-3 stays, with its tag and images; those of the releases
+  before it are gone.
 
 ## Tested
 
 Checks passed / failed, with Podman, on 25 and 26 December 2026. Bold: the whole suite of that part; plain: a
-part of it. (1): ran on an earlier release, and not again on this one; what
+part of it. Prosody's and Openfire's images are the same as in 2026.12-3, and so are their numbers. ejabberd's
+column ran on this release's new image, but where a mark says otherwise. (1): ran on an earlier release, and not again on this one; what
 changed since is in [CHANGELOG.md](CHANGELOG.md). (2): the same, on ejabberd 26.09,
 Prosody 13.0 and an earlier build of our Openfire. (3): with a stand-in for the phone,
-not the ntfy app. (4): on this release's images or the ones of the same day before them.
-(7): twice 52/0 on the images of that morning; then 2 of 1,476 messages were lost as a node of 202612.2
-was stopped, cause not known. (8): on earlier images of 26 December, not on this release's; the import itself was
-mended after the first two of the three numbers. (9): one of twelve sign-ins on the three nodes was closed at once: a client
-that signs in on two nodes within a second can lose the new connection and has to connect again; and the nodes' logs had error lines of a supervisor that is told of a node which joins or goes; those do no harm.
+not the ntfy app. (4): on 2026.12-3's images or the ones of the same day before them.
 
 | | ejabberd 26.12 | Prosody 13 | Openfire |
 |---|---|---|---|
@@ -249,7 +247,7 @@ that signs in on two nodes within a second can lose the new connection and has t
 | the limit on a message's size: the server's rooms, MUX's | **69/0**, **75/0** | **67/0**, **73/0** | **66/0**, **72/0** |
 | the web client 1.5.0-beta1 in Chromium | **24/0** | **24/0** | **22/0** |
 | each container killed, every part comes back (without mail) | **50/0** | **54/0** | **54/0** |
-| update from 202612.2, and back | **33/0** | **34/0** | **38/0** |
+| update from 2026.12-3, and back; Prosody and Openfire from 202612.2 | **33/0** | **34/0** | **38/0** |
 | parts turned on and off on a running server | **35/0** | **36/0** | **35/0** |
 | messages to and from another server, an ejabberd | - | **15/0** | - |
 | `TLS_CERTS=acme`, against a test authority | **9/0** | - | - |
@@ -257,16 +255,17 @@ that signs in on two nodes within a second can lose the new connection and has t
 | a cluster: three nodes, three hosts | **113/0**, **52/0** (1) | - | - |
 | a cluster whose nodes lose each other | **30/0** | - | - |
 | nodes of a cluster stopped, killed and replaced while people write | **22/0** | - | - |
-| a rolling upgrade of a cluster from 202612.2 (7) | **50/2** | - | - |
-| moving here: an ejabberd and a Prosody into one, ten times | **86/0** each | - | - |
-| moving here: an ejabberd 26.09, a Prosody 13 on PostgreSQL and one on its files with two domains | **204/0** | - | - |
-| the same, and then two nodes more beside it, a cluster of three with several domains (9) | **236/2** | - | - |
+| a rolling upgrade of a cluster from 2026.12-3 | **52/0** | - | - |
+| moving here from an ejabberd on Mnesia, 26.09 and 26.12, killed and stopped in order: every table counted | **35/0** | - | - |
+| moving here from an ejabberd on Mnesia that was killed, ten times | **47/0** | - | - |
+| moving here: an ejabberd 26.09, a Prosody 13 on PostgreSQL and one on its files with two domains, then two nodes more beside it | **239/0** | - | - |
 | moving here by [the page's](docs/migrate.md) own commands | **49/0**, with S3 **52/0** | - | - |
 | moving here, and the database goes away at each step | **21/0** | - | - |
-| moving here: three other sets of servers; dumps made to harm (8) | **139/0**, **129/0**, **134/0**; **81/0** | - | - |
-| mail and Delta Chat (`WITH_DELTAGRAM=yes`) (4) | **91/0** | **91/0** | **90/0** |
+| moving here: four other sets of servers | **135/0**, **144/0**, **83/0**, **43/0** | - | - |
+| moving here: dumps made to harm | **81/0** | - | - |
+| mail and Delta Chat (`WITH_DELTAGRAM=yes`) | **91/0** | **91/0** (4) | **90/0** (4) |
 | Nextcloud (4) | **287/0** | 65/0 | **284/0** |
-| one sign-on, with our Keycloak (4) | **85/0** | **70/0** | **70/0** |
+| one sign-on, with our Keycloak (without our own library on ejabberd) | **83/0** | **70/0** (4) | **70/0** (4) |
 | telephone calls, with an Asterisk as the company (4) | **116/1**, then 10/0 | **113/2**, then 6/0 | **115/0** |
 | [Dino 0.5.1, Conversations 2.21.5, Psi 2.1](docs/clients.md), by hand (1) | work | work | work |
 | MUX 0.4-rc3, its own suite end to end | **276/0** | **266/0** | 74/0 (1) |
@@ -278,8 +277,9 @@ tackygram's was the test's own: its scripted Telegram gave two messages out of o
 release's image after the mend; the full run was on a build of the same day, before its last small changes.
 
 The same with Docker: Engine 29.10 and Compose 5.8, on Debian 13 in a virtual machine.
-(5): on images of this release from 26 December, before its last changes. (6): with
-202612.1 or 202612.2, and not again. The others: on this release's images.
+(5): on images from 26 December, before 2026.12-3's last changes. (6): with
+202612.1 or 202612.2, and not again. The others: on 2026.12-3's images; nothing ran with Docker
+on ejabberd's new one.
 
 | | ejabberd 26.12 | Prosody 13 | Openfire |
 |---|---|---|---|
@@ -324,7 +324,7 @@ part of our lines that the unit tests in the image's build run.
 | modules for Prosody, Lua | 4,890 | 4,950 | not measured |
 | plugins for Openfire, Java | 12,810 | 9,080 | not measured |
 | the parts' own programs (sign-on, the telephone, Nextcloud's, S3), Go, C and PHP | 9,880 | 5,030 | not measured |
-| the import from other servers, shell, Erlang, Lua and SQL | 3,360 | live tests | - |
+| the import from other servers, shell, Erlang, Lua and SQL | 3,430 | live tests | - |
 | the commands, compose files and images' build | 8,450 | live tests of all: 29,400 | - |
 | our changes in others' code, with their tests, lines of the patches | 12,600 | in them | - |
 

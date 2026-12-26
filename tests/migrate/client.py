@@ -57,7 +57,7 @@ class Scram1(x.Scram):
 
 
 class Client:
-    def __init__(self, host, port, jid, password, presence=True):
+    def __init__(self, host, port, jid, password, presence=True, resource="old"):
         self.jid, (user, self.domain) = jid, jid.split("@", 1)
         self.s = s = x.Stream(host, int(port), self.domain)
         s.expect("{http://etherx.jabber.org/streams}features")
@@ -72,7 +72,7 @@ class Client:
         s.open()
         s.expect("{http://etherx.jabber.org/streams}features")
         self.seen = []
-        self.iq("set", "", "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'><resource>old</resource></bind>")
+        self.iq("set", "", "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'><resource>%s</resource></bind>" % resource)
         self.iq("set", "", "<session xmlns='urn:ietf:params:xml:ns:xmpp-session'/>")
         if presence:
             s.write("<presence/>")
@@ -169,7 +169,9 @@ def room(c, jid, nick, password=""):
 def main(cmd, host, port, jid, password, *args):
     if cmd == "login":
         try:
-            Client(host, port, jid, password)
+            # (a resource of its own: of two sign-ins with the same one on two nodes within a second ejabberd may close
+            # the newer, since it orders sessions by the second and then by a counter each node has for itself)
+            Client(host, port, jid, password, resource="login-" + uuid.uuid4().hex[:8])
             print("login: accepted")
         except x.Refused as e:
             print("login: refused %s" % e)

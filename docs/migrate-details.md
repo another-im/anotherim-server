@@ -29,6 +29,24 @@ server. They are Erlang terms: they are looked at, never run, and one made to
 harm could end that container at most. A damaged entry stays behind and is
 counted; the check stops until you accept that (`IMPORT_ACCEPT=mnesia:roster`).
 
+### An ejabberd that was killed
+
+Most of what an ejabberd keeps in Mnesia lies in files that are whole only after an orderly
+end: accounts, contacts, the archive, waiting messages, vCards. After a kill they are repaired at the
+next start, and **Erlang/OTP 21 to 28.5.0.8 can lose rows by that, for good** (OTP-20527): most of
+the archive of somebody who writes much, a vCard with a picture. ProcessOne's container of 26.09
+kept 39 of 2,000 messages in our test. Up to that start everything is still in the files.
+
+- Stop it by `ejabberdctl stop`, one in a container by the two commands of [step 4](migrate.md#the-steps). `docker stop` and
+  `podman stop` kill ProcessOne's, however long they are told to wait.
+- If it was killed, copy the directory before anything starts: `docker cp NAME:/opt/ejabberd/database DIR`; of a
+  package `/var/lib/ejabberd`.
+- The dump can be made of such files. The export says so, and the import counts the rows of each open table by itself and
+  goes on only if every one of them was read. The dry run names the tables.
+
+The first dump, of the running server, says how many rows each table had. Fewer in the last one is a `PROBLEM`
+with both numbers. A dump that `export-ejabberd.sh` of 2026.12-3 made has no such count: make both again.
+
 **Prosody.** The script goes through Prosody's own storage, so files and SQL are the
 same to it. Prosody may run or not. What an earlier storage left lying about is
 not seen. An entry that Prosody itself can no longer read is counted, and

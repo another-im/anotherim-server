@@ -25,7 +25,7 @@
 # MANY=3000: so many people more in every domain. HUGE=1000000: messages of one more, talker@, in the
 # first domain of an ejabberd on PostgreSQL. How long the steps took stands at the end.
 # KEEP=1 leaves the containers and $W. READS=10: so many times a client reads the large archive; RED=DIR keeps what
-# there is of a reading that was not whole.
+# there is of a reading that was not whole. LOGINS=50: so many times somebody signs in on each node of a cluster.
 set -Eeuo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -34,6 +34,7 @@ SOURCES=${SOURCES:-ejabberd:red.example sql:blue.example files:green.example+gre
 NODES=${NODES:-3}
 BIG=${BIG:-2000}
 READS=${READS:-1}
+LOGINS=${LOGINS:-1}
 MANY=${MANY:-0} HUGE=${HUGE:-0}
 # (a large archive is on the disk, five times: the memory of the rig's containers is bounded)
 in_memory='--tmpfs /var/lib/postgresql/data'; [ "$HUGE" = 0 ] || in_memory=
@@ -176,14 +177,14 @@ fill_source() {
         more "$kind" "$n" "$d"
     done
     if [ "$kind" = ejabberd-updated ]; then
-        # one room is used and stored anew, the others stay as 26.09 wrote them
+        # one room is used and stored anew, the others stay as 26.09 wrote them. In that one 26.12 writes
+        # the entry it changes in its own form and leaves the others in theirs
         d=$(domains_of "$1")
         "$ENGINE" stop -t 30 "$s" >/dev/null; "$ENGINE" rm "$s" >/dev/null
         run_ejabberd "$n" "$EJABBERD_NEW_IMAGE"
-        box "src$n" ejabberdctl set_room_affiliation members "conference.$d" idle "$d" member >/dev/null
-        box "src$n" ejabberdctl set_room_affiliation members "conference.$d" idle "$d" none >/dev/null
+        box "src$n" ejabberdctl set_room_affiliation members "conference.$d" admin "$d" member >/dev/null
         live "src$n" "$d"
-        check "an updated base has rooms in both forms" [ "$(psql_src -d "ejabberd$n" -c "SELECT count(DISTINCT opts LIKE '%{affiliation,%') FROM muc_room")" = 2 ]
+        check "an updated base has rooms in both forms, and one with both in it" [ "$(psql_src -d "ejabberd$n" -c "SELECT count(DISTINCT opts LIKE '%{affiliation,%'), count(*) FILTER (WHERE opts LIKE '%{affiliation,member,%' AND opts LIKE '%{owner,%') FROM muc_room")" = "2|1" ]
     fi
     # through a real client as well: what the server itself makes of it
     if [ "$kind" = files ] || [ "$kind" = sql ] || [ "$kind" = sqlite ]; then
@@ -381,6 +382,8 @@ check "an admin@$first of a source would be the administrator here: refused unti
 risks=$(sed -n 's/^If all of that may be: IMPORT_ACCEPT="\(.*\)"$/\1/p' "$W/out")
 [ -z "$has_ejabberd" ] || check "it names the risks one by one" grep -q "table:old_module" <<<"$risks"
 check "but the administrator's by itself, not in the line to be copied" eval '! grep -qw admin <<<"$risks" && grep -q "PROBLEM: admin@.*IMPORT_ACCEPT=admin" "$W/out"'
+# (they are accepted below, whatever they are: this one is a loss)
+check "no table has fewer rows than its old server counted" eval '! grep -q "fewer:" <<<"$risks" && ! grep -q "does not say how many rows" "$W/out"'
 risks+=" admin"
 drafted=$state.import/list
 if [ -n "$shared" ]; then
@@ -518,6 +521,8 @@ for s in $SOURCES; do
         out=$(x $last "bob@$d" "$(pw "bob@$d")" archive "open@conference.$d" 2)
         check "its history, paged" eval 'grep -q "first in the room" <<<"$out" && grep -q "live in the room" <<<"$out"'
         check "the members' room lets a member in with its password" grep -q "^joined member" <<<"$(x $last "bob@$d" "$(pw "bob@$d")" room "members@conference.$d" Bob 'pass<w>')"
+        [ "${s%%:*}" != ejabberd-updated ] || check "so it does with who came to it after the update, and the owner from before is its owner" \
+            [ "$(for u in admin ann; do box node1 ejabberdctl get_room_affiliation members "conference.$d" "$u" "$d" </dev/null; done | xargs)" = "member owner" ]
         check "and nobody else" grep -q "refused" <<<"$(x $last "idle@$d" "$(pw "idle@$d")" room "members@conference.$d" Idle 'pass<w>')"
         out=$(x $last "idle@$d" "$(pw "idle@$d")" info "members@conference.$d")
         check "it is members-only and hidden as before" eval 'grep -qx "feature muc_membersonly" <<<"$out" && grep -qx "feature muc_hidden" <<<"$out"'
@@ -571,7 +576,12 @@ if [ "$NODES" -ge 3 ]; then
     cluster_has() { [ "$(box "node$1" ejabberdctl list_cluster 2>/dev/null | grep -c ejabberd@)" = "$2" ]; }
     for n in $(seq "$NODES"); do check "node$n lists all $NODES" cluster_has "$n" "$NODES"; done
     for d in $people; do
-        check "ann@$d signs in on every node" eval '(for n in $(seq "$NODES"); do [ "$(x "node$n" "ann@$d" "$(pw "ann@$d")" login)" = "login: accepted" ] || exit 1; done)'
+        bad=0
+        for k in $(seq "$LOGINS"); do for n in $(seq "$NODES"); do
+            out=$(x "node$n" "ann@$d" "$(pw "ann@$d")" login 2>&1) || true
+            [ "$out" = "login: accepted" ] || { bad=$((bad + 1)); echo "      $(date -u +%T) sign-in $k of ann@$d on node$n: ${out:-no word}"; "$ENGINE" logs --since 90s "$rig-node$n" 2>&1 | grep -v "Accepted c2s\|Closing" | sed -n '1,30s/^/        /p' | cut -c1-250 || true; }
+        done; done
+        check "ann@$d signs in on every node ($((LOGINS * NODES)) times, $bad not)" [ "$bad" = 0 ]
         for who in "idle@$d" "ann@$d"; do
             x node1 "$who" "$(pw "$who")" archive "" 100 > "$W/of1"
             check "the archive of $who is the same from every node" eval '[ -s "$W/of1" ] && (for n in $(seq 2 "$NODES"); do x "node$n" "$who" "$(pw "$who")" archive "" 100 | cmp -s - "$W/of1" || exit 1; done)'
@@ -610,9 +620,12 @@ if [ "$NODES" -ge 3 ]; then
     check "and node2 has them all in the archive, once" [ "$(x node2 "bob@$other" "$(pw "bob@$other")" archive "" 100 | numbers)" = "100 1" ]
 fi
 
-errors=$(for n in $(seq "$NODES"); do "$ENGINE" logs "$rig-node$n" 2>&1; done | grep -c '\[error\]' || true)
+# (one is none: with several domains mod_muc_mnesia, ejabberd's own, subscribes a supervisor to Mnesia's events, which
+# logs what it does not know. The module's worker hears them too, and clears a lost node's rooms of every domain)
+logged() { for n in $(seq "$NODES"); do "$ENGINE" logs "$rig-node$n" 2>&1 | grep -A4 '\[error\]' | grep -v 'Supervisor received unexpected message: {mnesia_system_event' || true; done; }
+logged > "$W/errors"; errors=$(grep -c '\[error\]' "$W/errors" || true)
 check "no error in the nodes' logs" [ "$errors" = 0 ]
-[ "$errors" = 0 ] || for n in $(seq "$NODES"); do "$ENGINE" logs "$rig-node$n" 2>&1 | grep -A4 '\[error\]' | head -20; done
+[ "$errors" = 0 ] || sed -n 1,40p "$W/errors"
 
 echo "took:$times; $(psql_dst -c "SELECT (SELECT count(DISTINCT (username, server_host)) FROM users) || ' accounts, ' || (SELECT count(*) FROM archive) || ' messages, ' || pg_size_pretty(pg_database_size(current_database()))")"
 [ "$fail" = 0 ] && echo "all checks pass" || echo "some checks FAILED"

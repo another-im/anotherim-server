@@ -499,7 +499,7 @@ test-megolm:
 
 # The migration (docs/migrate.md): an ejabberd, a Prosody on PostgreSQL and
 # one on files, filled with made-up data, into a cluster of two.
-.PHONY: test-migrate test-migrate-hostile test-migrate-size test-migrate-page test-migrate-config test-migrate-rooms test-migrate-undo test-migrate-breaks
+.PHONY: test-migrate test-migrate-hostile test-migrate-size test-migrate-page test-migrate-config test-migrate-rooms test-migrate-undo test-migrate-mnesia test-migrate-breaks
 test-migrate:
 	ENGINE=$(ENGINE) $(if $(SOURCES),SOURCES="$(SOURCES)") tests/migrate.sh $(IMAGE)
 
@@ -520,6 +520,9 @@ test-migrate-rooms:
 
 test-migrate-undo:
 	tests/migrate-undo.sh
+
+test-migrate-mnesia:
+	ENGINE=$(ENGINE) tests/migrate-mnesia.sh $(IMAGE)
 
 # the database goes away in the middle of each command (STEPS=0: at every step)
 test-migrate-breaks:

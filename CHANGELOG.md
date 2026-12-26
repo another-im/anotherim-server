@@ -11,6 +11,25 @@ tags v2026.10.26 and v2026.11.07.
 newer release refuses it and leaves it as it is. A 0.1.x one that does nothing goes on working with the image it has.
 One of v2026.10.26 or v2026.11.07 does **not** go to 202612.1, which would start with no accounts: [ask first](docs/update-backup.md#coming-from-before-2026121).
 
+## 2026.12-4 — 2026-12-26
+
+ejabberd's image is new. Prosody's and Openfire's are the same as in 2026.12-3, which stays, with its tag and images.
+
+### Security
+
+- ejabberd runs on Erlang/OTP 28.5.0.11, before on 28.5.0.7. Its authors closed several faults in between: in TLS and the check of
+  certificates, and in how packets are read from a connection
+
+### Fixed
+
+- ejabberd: a table that Mnesia keeps in a file of its own lost nearly all its rows when the server had been killed and the file was
+  repaired at the next start. Ours keeps its data in PostgreSQL and has no such table. **Does your own `ejabberd.yml` say
+  `db_type: mnesia` somewhere? Take this release before the server stops the next time**
+- the import of an ejabberd that keeps its data in Mnesia: when that server had been killed, by `docker stop` say, most of a long
+  archive did not come, and the report still said "everything accounted for". Now every table is counted in the old server
+  while it runs and again in its files, and fewer rows stop the import (docs/migrate.md). **Did you import from such an
+  ejabberd with 2026.12-3? Compare, and keep the old host's files; do not start it before you have copied them**
+
 ## 2026.12-3 — 2026-12-26
 
 ### What you must do or decide
