@@ -67,7 +67,7 @@ for c in $(components); do
     [ -f "$here/components/$c/free.sh" ] || continue
     if has_word "$c" $leave; then ! was_on "$c" && [ ! -d "$state/$c" ] || echo "free-name.sh: $(cget "$c" title) is left out: what it keeps of $user@$host is the next owner's" >&2; continue; fi
     if was_on "$c"; then
-        ! has_word "$c" $(saved compose.env PARTS_ELSEWHERE || :) || die "$(cget "$c" title) runs on another host of the cluster: run this there, on the one with CLUSTER_PARTS=yes"
+        ! has_word "$c" $(saved compose.env PARTS_ELSEWHERE || :) || die "$(cget "$c" title) runs on another host of the cluster: run this there, on the one with ENABLE_CLUSTER_PARTS=yes"
         . "$here/components/$c/free.sh"; parts="$parts $c"
     elif [ -d "$state/$c" ]; then
         die "$(cget "$c" title) is off now, and may keep something of $user@$host for the day it is on again. Turn it on, or say --leave $c if it has nothing or never comes back. The name stays shut"

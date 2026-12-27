@@ -88,7 +88,7 @@ for s in "S3_ENDPOINT=s3.example.com" "S3_ENDPOINT=https://s3.example.com/path" 
     "S3_ENDPOINT=https://s3.example.com ALPHA_S3_BUCKET=a-files ALPHA_S3_KEY_FILE=/dev/null" "ALPHA_S3_BUCKET=a-files" "S3_REGION=a_b"; do
     out=$(mk env $s || true); check "refused, nothing written: ${s//$tmp/}" eval 'matches "make env: .*S3_" && [ "$(cat "$state"/s3/*.env "$state/compose.env")" = "$before" ]'
 done
-out=$(mk env CLUSTER_ENABLED=1 CLUSTER_NODE=10.0.0.1 SQL_HOST=10.0.0.9 UPLOAD_DIR=/tmp || true); check "a cluster needs a store elsewhere: refused with RustFS" matches 'CLUSTER_ENABLED=yes: the hosts share one store'
+out=$(mk env ENABLE_CLUSTER=1 CLUSTER_NODE=10.0.0.1 SQL_HOST=10.0.0.9 UPLOAD_DIR=/tmp || true); check "a cluster needs a store elsewhere: refused with RustFS" matches 'ENABLE_CLUSTER=yes: the hosts share one store'
 out=$(mk env "${far[@]}" ALPHA_S3_BUCKET=files ALPHA_S3_KEY_FILE="$tmp/ka" BETA_S3_BUCKET=files BETA_S3_KEY_FILE="$tmp/kb" || true)
 check "two parts in one bucket: refused, nothing written" eval 'matches "the parts alpha and beta are given one bucket, files" && [ "$(cat "$state"/s3/*.env "$state/compose.env")" = "$before" ]'
 out=$(mk env "${far[@]}" ALPHA_S3_BUCKET=a-files ALPHA_S3_KEY_FILE="$tmp/ka" BETA_S3_BUCKET=b-files BETA_S3_KEY_FILE="$tmp/kb")

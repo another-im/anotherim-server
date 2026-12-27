@@ -1,5 +1,5 @@
 # The Matrix gateway, matrigram (https://dev.another.im/another-im/matrigram),
-# as the component matrix.<domain> (WITH_MATRIGRAM=yes at make env). It reaches
+# as the component matrix.<domain> (WITH_MATRIX=yes at make env). It reaches
 # its own component listener at ejabberd:5352, and other Matrix servers
 # reach its one listener on 8448. A plain component: ejabberd
 # grants it no privilege.

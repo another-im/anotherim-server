@@ -1,4 +1,4 @@
-# The mail side's part of make env (WITH_DELTAGRAM=yes), read by scripts/env.sh: the
+# The mail side's part of make env (WITH_MAIL=yes), read by scripts/env.sh: the
 # gateway deltagram 0.1 and the mail server beside it.
 #
 #   state/<domain>/deltagram/   0700
@@ -29,9 +29,9 @@
 # MAIL_ADMIN is the account that gets postmaster@ and abuse@: it has to be
 # given once. Where strangers may make an account (REGISTRATION=open, or by
 # the way captcha), they may then send mail as <name>@<domain>:
-# MAIL_FOR_EVERYBODY=yes says once that this is meant. The mail host is the
+# ENABLE_MAIL_FOR_STRANGERS=yes says once that this is meant. The mail host is the
 # domain itself, in the MX record, the certificate and the PTR; in a cluster
-# mail.<domain>, the one host mail runs on (MAIL_NAME in compose.env). WEBMAIL_ENABLED=yes adds web mail, on
+# mail.<domain>, the one host mail runs on (MAIL_NAME in compose.env). WITH_WEBMAIL=yes adds web mail, on
 # the host's loopback at WEBMAIL_PORT for the operator's HTTPS proxy. No
 # password is kept on the mail side: a mail program signs in with the
 # account's own, which the helper asks the XMPP server about.
@@ -70,7 +70,7 @@ deltagram_check() {
     # (`isolate: strict` of its networks: an older one cannot make them, and nothing would come up)
     [ "${ENGINE##*/}" != podman ] || ! dg_v=$("$ENGINE" version --format '{{.Client.Version}}' 2>/dev/null) ||
         ! echo "$dg_v" | awk -F. '{ exit !($1 < 4 || $1 == 4 && $2 < 6) }' ||
-        die "WITH_DELTAGRAM=yes needs Podman 4.6 or later, and this is $dg_v, which cannot keep the mail server's network apart from the others: take Docker or a newer Podman"
+        die "WITH_MAIL=yes needs Podman 4.6 or later, and this is $dg_v, which cannot keep the mail server's network apart from the others: take Docker or a newer Podman"
     [ -z "${LEGACY_MX:-}" ] ||
         die "LEGACY_MX is gone: with deltagram 0.1 the domain's mail comes into mailboxes here and none is passed on (docs/deltagram.md, \"From 0.0.6\")"
     case ${DELTAGRAM_IMAGE##*:} in 0.0.*|0.1.0)       # (0.1.0 was a tag alone, older than 0.1)
@@ -78,12 +78,12 @@ deltagram_check() {
     # an own list of reserved names has to keep the names that speak for the domain
     for n in $dg_masters; do
         [ -z "${reserved:-}" ] || has_word "$n" $reserved ||
-            die "$state/reserved-names lacks $n: with WITH_DELTAGRAM=yes that name is a mailbox, and whoever reads the mail of a domain's admin, administrator, webmaster, hostmaster or postmaster can get a certificate for it. The list needs: $dg_masters"
+            die "$state/reserved-names lacks $n: with WITH_MAIL=yes that name is a mailbox, and whoever reads the mail of a domain's admin, administrator, webmaster, hostmaster or postmaster can get a certificate for it. The list needs: $dg_masters"
     done
     dg_admin=$(pick mailhost/env MAIL_ADMIN '')
     dg_admin=${dg_admin%@"$DOMAIN"}
     case $dg_admin in
-        '') die "WITH_DELTAGRAM=yes needs MAIL_ADMIN: the account that gets the mail for postmaster@$DOMAIN and abuse@$DOMAIN" ;;
+        '') die "WITH_MAIL=yes needs MAIL_ADMIN: the account that gets the mail for postmaster@$DOMAIN and abuse@$DOMAIN" ;;
         postmaster|abuse) die "MAIL_ADMIN is another account than postmaster and abuse, whose mail it gets" ;;
         *[!a-z0-9._-]*) die "MAIL_ADMIN is an account of $DOMAIN, not '$dg_admin'" ;;
     esac
@@ -136,8 +136,8 @@ deltagram_check() {
     else dg_smart_user= dg_smart_pass=
     fi
     # web mail: off unless given
-    WEBMAIL_ENABLED=$(pick compose.env WEBMAIL_ENABLED 0)
-    case $WEBMAIL_ENABLED in 0) dg_web= ;; 1) dg_web=1 ;; *) die "WEBMAIL_ENABLED is yes or no, not '$WEBMAIL_ENABLED'" ;; esac
+    WITH_WEBMAIL=$(pick compose.env WITH_WEBMAIL 0)
+    case $WITH_WEBMAIL in 0) dg_web= ;; 1) dg_web=1 ;; *) die "WITH_WEBMAIL is yes or no, not '$WITH_WEBMAIL'" ;; esac
     dg_web_port=$(pick compose.env WEBMAIL_PORT 5450)
     case $dg_web_port in 0*|*[!0-9]*) die "WEBMAIL_PORT is a port, not '$dg_web_port'" ;; esac
     [ "$dg_web_port" -le 65535 ] || die "WEBMAIL_PORT is a port, not '$dg_web_port'"
@@ -164,10 +164,10 @@ deltagram_check_last() {
         for n in $cluster; do [ "$n" = "$node" ] || dg_servers=$SERVER:5222,nodes:5222; done
     fi
     # strangers may make an account: then they may send, signed as the domain
-    dg_open=$(pick compose.env MAIL_FOR_EVERYBODY 0)
-    case $dg_open in 0|1) ;; *) die "MAIL_FOR_EVERYBODY is yes or no, not '$dg_open'" ;; esac
+    dg_open=$(pick compose.env ENABLE_MAIL_FOR_STRANGERS 0)
+    case $dg_open in 0|1) ;; *) die "ENABLE_MAIL_FOR_STRANGERS is yes or no, not '$dg_open'" ;; esac
     [ "$dg_open" = 1 ] || { [ "$registration" != open ] && ! has_word captcha $ways; } ||
-        die "WITH_DELTAGRAM=yes where strangers may make an account (REGISTRATION=$registration${ways:+, by $ways}): one of them could send mail to the whole world as somebody@$DOMAIN, signed by you, until your address and your domain are on block lists; and whoever takes a name first gets that name's mail. Either REGISTRATION=restricted REGISTRATION_VIA=invite, or, if it is meant, say so once: MAIL_FOR_EVERYBODY=yes (docs/deltagram.md)"
+        die "WITH_MAIL=yes where strangers may make an account (REGISTRATION=$registration${ways:+, by $ways}): one of them could send mail to the whole world as somebody@$DOMAIN, signed by you, until your address and your domain are on block lists; and whoever takes a name first gets that name's mail. Either REGISTRATION=restricted REGISTRATION_VIA=invite, or, if it is meant, say so once: ENABLE_MAIL_FOR_STRANGERS=yes (docs/deltagram.md)"
     # a mailbox has the room a person's messages have; what is past it is refused to its sender, never deleted
     # (strangers fill a mailbox, not only its owner: where nobody named a size it is 1 GiB)
     case $quota_said/$message_quota in 0/*) dg_quota=1073741824 ;; 1/unlimited) dg_quota=0 ;; *) dg_quota=$message_quota ;; esac
@@ -216,15 +216,15 @@ deltagram_secrets() {
 
 deltagram_compose() {   # compose.env's lines
     printf '%s\n' "MAIL_ADMIN=$dg_admin" "MAIL_NAME=$dg_name"
-    [ "$dg_open" = 0 ] || echo "MAIL_FOR_EVERYBODY=1"
-    [ -z "$dg_web" ] || printf '%s\n' "WEBMAIL_ENABLED=1" "WEBMAIL_PORT=$dg_web_port" "WEBMAIL_NET=$dg_web_net"
+    [ "$dg_open" = 0 ] || echo "ENABLE_MAIL_FOR_STRANGERS=1"
+    [ -z "$dg_web" ] || printf '%s\n' "WITH_WEBMAIL=1" "WEBMAIL_PORT=$dg_web_port" "WEBMAIL_NET=$dg_web_net"
 }
 deltagram_files() { [ -z "$dg_web" ] || echo compose/webmail.yaml; }
 
 dg_env() {  # dg_env FILE NOTE LINE...: the lines, then every other KEY=value line of FILE as it was, but the settings that are gone
     f=$1 note=$2; shift 2
     own=" $(for l; do printf '%s ' "${l%%=*}"; done)$dg_gone "
-    (umask 077; { printf '%s\n' "# make env: $note (rewritten by every make env WITH_DELTAGRAM=yes;" \
+    (umask 077; { printf '%s\n' "# make env: $note (rewritten by every make env WITH_MAIL=yes;" \
         '# other KEY=value lines added by hand are kept, after these)'
         for l; do [ -z "${l#*=}" ] || printf '%s\n' "$l"; done
         [ ! -f "$f" ] || grep -E '^[A-Za-z_][A-Za-z0-9_]*=' "$f" | while IFS= read -r l; do
@@ -297,7 +297,7 @@ deltagram_write() {
             -c 'chown 65534:65534 /k/dkim.pem.tmp && chmod 0400 /k/dkim.pem.tmp && mv /k/dkim.pem.tmp /k/dkim.pem'
         mv "$dir/dkim.txt.tmp" "$dir/dkim.txt"
     fi
-    echo "make env: mail: this host is now the mail server of $DOMAIN: port 25 has to be open to the world, in and out (some hosting providers block it: ask yours first; out can go by MAIL_SMARTHOST), $dg_name needs a certificate from a public CA, and the domain the records make dns DOMAIN=$DOMAIN IP=$IP WITH_DELTAGRAM=yes prints" >&2
+    echo "make env: mail: this host is now the mail server of $DOMAIN: port 25 has to be open to the world, in and out (some hosting providers block it: ask yours first; out can go by MAIL_SMARTHOST), $dg_name needs a certificate from a public CA, and the domain the records make dns DOMAIN=$DOMAIN IP=$IP WITH_MAIL=yes prints" >&2
     echo "make env: mail: delta.$DOMAIN for Delta Chat, email.$DOMAIN for ordinary mail; postmaster@ and abuse@ go to $dg_admin@$DOMAIN, an account that has to be there${dg_web:+; web mail on 127.0.0.1:$dg_web_port, for your HTTPS proxy}. Back up state/$DOMAIN/deltagram (the master key and the DKIM key), apart from the volumes (docs/update-backup.md)" >&2
     [ -z "$dg_smart" ] ||
         echo "make env: mail: every mail leaves by $dg_smart, which reads what is not encrypted. Its provider says what the SPF record of $DOMAIN must have for it, mostly an include: (docs/deltagram.md, \"Through another server\")" >&2

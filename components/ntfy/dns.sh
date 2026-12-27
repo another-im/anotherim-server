@@ -9,7 +9,7 @@ ntfy_check_dns() {
     fi
     say ok "https://$_n/" "ntfy answers"
     # a topic this deployment's ntfy lets no stranger read
-    if [ "$(saved compose.env NTFY_ACCOUNTS || :)" = 0 ]; then _t=anotherim-check _w="closed to everything but UnifiedPush"
+    if [ "$(saved compose.env ENABLE_NTFY_ACCOUNTS || :)" = 0 ]; then _t=anotherim-check _w="closed to everything but UnifiedPush"
     else _t=upanotherimcheck _w="a stranger can read nothing"; fi
     if fetch "$_n" "/$_t/json?poll=1" | grep -q '^HTTP/[0-9.]* 403'; then say ok "https://$_n/ (access)" "$_w"
     else say WRONG "https://$_n/ (access)" "a stranger can read there, or it is not this deployment's ntfy; needed: $_to"; fi

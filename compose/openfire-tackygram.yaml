@@ -1,4 +1,4 @@
-# The Telegram gateway (WITH_TACKYGRAM=yes) with SERVER=openfire:
+# The Telegram gateway (WITH_TELEGRAM=yes) with SERVER=openfire:
 # compose/tackygram.yaml's services, reaching Openfire.
 services:
   tackygram:

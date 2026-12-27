@@ -44,8 +44,8 @@ what people have instead.
 | **Parts** | | | |
 | Telegram | yes | yes | yes; with tackygram 0.6, which an older deployment keeps, groups come as invitations |
 | Delta Chat and mail ([deltagram.md](deltagram.md)), a pre-release | yes | yes | yes |
-| MUX as the rooms (`ROOMS=mux`), with voice | yes | yes | yes |
-| MUX's guests from a link, with `GUESTS_ENABLED=yes` | our module | our module | our plugin |
+| MUX as the rooms (`WITH_MUX=yes`), with voice | yes | yes | yes |
+| MUX's guests from a link, with `ENABLE_GUESTS=yes` | our module | our module | our plugin |
 | Nextcloud, experimental | yes | yes | yes |
 | **Files and calls** | | | |
 | uploads | 100 MiB a file | 100 MiB a file | 100 MiB a file |

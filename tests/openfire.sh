@@ -112,7 +112,7 @@ patches=$("$ENGINE" run --rm --entrypoint cat "$IMAGE" /opt/openfire/patches.txt
 echo "      the image's patches: ${patches:-none}"
 
 # --- make env
-for s in CLUSTER_ENABLED=1 UPLOAD_DIR=/tmp ENV_VARS=HEAP=lots; do
+for s in ENABLE_CLUSTER=1 UPLOAD_DIR=/tmp ENV_VARS=HEAP=lots; do
     out=$(menv SERVER=openfire "$s" || true)
     check "make env SERVER=openfire $s is refused, saying why, and writes nothing" \
         eval 'matches "^make env: .*${s%%=*}" && [ ! -e "$state" ]'
@@ -124,8 +124,8 @@ check "a make env without SERVER keeps openfire and its settings" \
 # the users' bookmarks are the Telegram gateway's from tackygram 0.7 on, known by the image's tag
 out=$(for i in x.test/tackygram:0.6 x.test/tackygram:0.6.6 localhost/tackygram:0.6.5-review x.test/tackygram:0.7.0-rc2 x.test:5000/tackygram:0.10 \
         x.test/tackygram@sha256:0000000000000000000000000000000000000000000000000000000000000000 localhost/mine x.test/tackygram:latest x.test/tackygram; do
-    menv WITH_TACKYGRAM=1 TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x TACKYGRAM_IMAGE=$i >/dev/null; echo "$i $(sed -n 's/^TELEGRAM_BOOKMARKS=//p' "$state/settings.env")"; done | sed 's/^[^ ]*tackygram//')
-menv WITH_TACKYGRAM=0 TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" >/dev/null
+    menv WITH_TELEGRAM=1 TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x TACKYGRAM_IMAGE=$i >/dev/null; echo "$i $(sed -n 's/^TELEGRAM_BOOKMARKS=//p' "$state/settings.env")"; done | sed 's/^[^ ]*tackygram//')
+menv WITH_TELEGRAM=0 TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" >/dev/null
 check "make env: bookmarks for a Telegram gateway from 0.7 on, or by a digest or a local name ($(xargs <<<"$out" | tr -d '\n' | cut -c1-200))" \
     [ "$(awk '{print $NF}' <<<"$out" | xargs)" = "0 0 0 1 1 1 1 0 0" ]
 python3 - "$state/apushd/settings.json" <<'PY'
@@ -536,9 +536,9 @@ check "no stanza is in the log" eval '! logged openfire "<body>\|<message\|while
 
 # --- the parts whose images are here
 parts=()
-! "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1 || parts+=(ROOMS=mux GUESTS_ENABLED=1 CONVERTED=1 ROOMS_BY_JOIN=1)   # the rooms of its own are left behind
-! "$ENGINE" image inspect "$TACKYGRAM_IMAGE" >/dev/null 2>&1 || parts+=(WITH_TACKYGRAM=1 TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x)
-! "$ENGINE" image inspect "$DELTAGRAM_IMAGE" "$MAILHOST_IMAGE" >/dev/null 2>&1 || parts+=(WITH_DELTAGRAM=1 MAIL_ADMIN=ann MAIL_FOR_EVERYBODY=1)
+! "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1 || parts+=(WITH_MUX=yes ENABLE_GUESTS=1 CONVERTED=1 ENABLE_ROOMS_BY_JOIN=1)   # the rooms of its own are left behind
+! "$ENGINE" image inspect "$TACKYGRAM_IMAGE" >/dev/null 2>&1 || parts+=(WITH_TELEGRAM=1 TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x)
+! "$ENGINE" image inspect "$DELTAGRAM_IMAGE" "$MAILHOST_IMAGE" >/dev/null 2>&1 || parts+=(WITH_MAIL=1 MAIL_ADMIN=ann ENABLE_MAIL_FOR_STRANGERS=1)
 if [ ${#parts[@]} -gt 0 ]; then
     echo "      with ${parts[*]}"
     compose down >/dev/null 2>&1
@@ -547,7 +547,7 @@ if [ ${#parts[@]} -gt 0 ]; then
     mk up >/dev/null 2>&1 || true
     check "make up with them" wait_for 120 up
 fi
-case " ${parts[*]:-} " in *" ROOMS=mux "*)
+case " ${parts[*]:-} " in *" WITH_MUX=yes "*)
     wait_for 90 logged mux "connected as conference.$DOMAIN" || true
     check "the group rooms' component is connected, its certificate copied" logged mux "connected as conference.$DOMAIN"
     out=$(c muxroom ann@$DOMAIN secret-ann conference.$DOMAIN lounge)
@@ -584,7 +584,7 @@ case " ${parts[*]:-} " in *" ROOMS=mux "*)
         check "without our plugin the rooms take no guests" eval '! matches ANONYMOUS'
     fi ;;
 esac
-case " ${parts[*]:-} " in *" WITH_TACKYGRAM=1 "*)
+case " ${parts[*]:-} " in *" WITH_TELEGRAM=1 "*)
     wait_for 60 logged tackygram "connected as telegram.$DOMAIN" || true
     check "the Telegram gateway is connected" logged tackygram "connected as telegram.$DOMAIN"
     out=$(c info ann@$DOMAIN secret-ann telegram.$DOMAIN)
@@ -621,7 +621,7 @@ case " ${parts[*]:-} " in *" WITH_TACKYGRAM=1 "*)
             [ "$out" = "$(printf 'grant: iq=namespaces message=outgoing roster=both\ngrant: message=outgoing\ngrant: ')" ]
     fi ;;
 esac
-case " ${parts[*]:-} " in *" WITH_DELTAGRAM=1 "*)
+case " ${parts[*]:-} " in *" WITH_MAIL=1 "*)
     wait_for 60 logged deltagram "connected as delta.$DOMAIN" || true
     check "the Delta Chat gateway is connected" logged deltagram "connected as delta.$DOMAIN"
     out=$(c info ann@$DOMAIN secret-ann delta.$DOMAIN)
@@ -635,7 +635,7 @@ case " ${parts[*]:-} " in *" WITH_DELTAGRAM=1 "*)
         check "it has its grant ($out)" [ "$out" = "grant: iq=namespaces message=outgoing presence=roster roster=both" ]
     fi ;;
 esac
-if [[ " ${parts[*]:-} " = *" ROOMS=mux "* && " $plugins " = *" anotherim "* ]]; then
+if [[ " ${parts[*]:-} " = *" WITH_MUX=yes "* && " $plugins " = *" anotherim "* ]]; then
     # the parts' certificate: the sidecar writes where root alone may, and brings a new one after its restart
     leaf() { compose exec -T "$1" openssl x509 -in /tls/cert.pem -noout -fingerprint -sha256 2>/dev/null; }
     mk certs-selfsigned >/dev/null

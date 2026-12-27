@@ -1,4 +1,4 @@
-# The mail side (WITH_DELTAGRAM=yes) with SERVER=openfire: compose/deltagram.yaml's
+# The mail side (WITH_MAIL=yes) with SERVER=openfire: compose/deltagram.yaml's
 # services, started after Openfire, the certificate from where Openfire's is.
 services:
   openfire:

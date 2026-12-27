@@ -3,10 +3,10 @@
 `conference.<domain>` is the rooms' address. What serves it is your choice, one of
 the two and never both, made **before the first `make up`**:
 
-| `ROOMS` | what you have | what you give up |
+| `WITH_MUX` | what you have | what you give up |
 |---|---|---|
-| `muc` (the default) | the server's own rooms (XEP-0045), which every client knows | channels, voice and invite links; guests |
-| `mux` | [MUX](https://dev.another.im/another-im/mux): text, voice and feed channels in one room, members, roles, invite links, [guests](guests.md) | see below |
+| `no` (the default) | the server's own rooms (XEP-0045), which every client knows | channels, voice and invite links; guests |
+| `yes` | [MUX](https://dev.another.im/another-im/mux): text, voice and feed channels in one room, members, roles, invite links, [guests](guests.md) | see below |
 
 With either, an ordinary client joins rooms, talks in them and makes new ones.
 
@@ -20,7 +20,7 @@ which those two do not have. That is Psi's own limit, on any server.
 ## MUX as the rooms
 
 ```sh
-make env DOMAIN=<domain> IP=<address> ROOMS=mux      # before the first make up
+make env DOMAIN=<domain> IP=<address> WITH_MUX=yes      # before the first make up
 make dns DOMAIN=<domain> IP=<address>                # one name more: sfu., for voice
 ```
 
@@ -59,7 +59,7 @@ there it says "cannot read /run/tls/cert.pem" and tries again.
 The rooms are in the volume `mux`. **Back it up.** It is SQLite and not encrypted.
 
 **Who may make rooms:** this server's own accounts, in any client, by joining an
-address nobody uses (`ROOMS_BY_JOIN=no` leaves it to our apps). Guests and people of
+address nobody uses (`ENABLE_ROOMS_BY_JOIN=no` leaves it to our apps). Guests and people of
 other servers cannot. One person makes at most 10 rooms; one they delete counts for
 30 days more. At most 5 may be begun and not yet set up.
 
@@ -71,14 +71,14 @@ volume `mux`, then
 
 **Nothing moves a room between the server and MUX**: not its members, not its
 history. Going over means that the rooms there are lost to everybody.
-`make env` therefore refuses another `ROOMS` once the deployment has started.
+`make env` therefore refuses another `WITH_MUX` once the deployment has started.
 
-- To take MUX all the same: `ROOMS=mux CONVERTED=yes`. Every room people have now is
-  gone from their apps' reach, and so is its history. Tell them before. `ROOMS_BY_JOIN`
+- To take MUX all the same: `WITH_MUX=yes CONVERTED=yes`. Every room people have now is
+  gone from their apps' reach, and so is its history. Tell them before. `ENABLE_ROOMS_BY_JOIN`
   is 0 then: otherwise the first person whose app still has an old room bookmarked would
   own a new, empty room by its name. Set it to 1 when that no longer matters.
 - **202612.1 could run both**, with `MUX=1` at `mux.<domain>`. `make env` and
-  `make up` stop there and change nothing until you choose: `make env ... ROOMS=muc` keeps
+  `make up` stop there and change nothing until you choose: `make env ... WITH_MUX=no` keeps
   the server's rooms, and MUX stops with all of its rooms (the volume `mux` stays, nothing
   reads it); or stay on 202612.1.
 
@@ -88,7 +88,7 @@ The owner of a public room can keep robots out: "Make room CAPTCHA protected" in
 the room's settings (`captcha_protected`). It is off in a new room.
 
 - Who is no member then has to solve the server's CAPTCHA before they are in
-  ([accounts.md](accounts.md#the-captcha)): a proof of work, or with `CAPTCHA_ENABLED=image` the
+  ([accounts.md](accounts.md#the-captcha)): a proof of work, or with `CAPTCHA_TYPE=image` the
   text of a picture. Our apps do a proof of work by themselves, in some seconds, and show a picture. Other
   clients show a message with a link; its page solves the proof, or shows the picture and takes the text, and
   lets the person in. There are 120 seconds, for a picture five minutes.
@@ -158,7 +158,7 @@ also when all are signed out. Our apps follow by themselves every room they ente
 
 ## Options of MUX
 
-`make env` knows `GUESTS_WEB`, the web app whose page takes guests with `GUESTS_ENABLED=yes`
+`make env` knows `GUESTS_WEB`, the web app whose page takes guests with `ENABLE_GUESTS=yes`
 (`https://web.<domain>/`; empty for none). The web client of this release does
 not take them yet ([web.md](web.md)). Other options, such as
 administrators or who may create rooms (by default this server's users), are
@@ -212,7 +212,7 @@ podman run -d --name mux --network host --restart unless-stopped \
 
    `mod_muc` must be out of `ejabberd.yml`: it has the same name.
 3. The certificate in `certfiles` names `conference.<domain>`, and the DNS has its A
-   and SRV records (`make dns ... ROOMS=mux` prints them).
+   and SRV records (`make dns ... WITH_MUX=yes` prints them).
 4. The voice ports, the proxy for `sfu.<domain>` to `127.0.0.1:7880`, and
    `-tls-cert` and `-tls-key` for TURN over TLS are yours to set. `-turn off` is
    right only where ejabberd's TURN is on 3478.

@@ -53,7 +53,7 @@ cleanup() {
 on_exit cleanup
 
 rm -rf "$state"
-make_env IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" MUX_IMAGE="$MUX_IMAGE" ROOMS=mux 2>/dev/null
+make_env IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" MUX_IMAGE="$MUX_IMAGE" WITH_MUX=yes 2>/dev/null
 certs
 service=$(sed -n 's/^MUX_DOMAIN=//p' "$state/mux/env")
 conf=()

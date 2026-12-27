@@ -3,31 +3,31 @@
 title=Prosody
 protocol=xmpp
 has=component privilege anonymous
-# FEDERATION: with every server or with none (prosody.cfg.lua;
+# federation: with every server or with none (prosody.cfg.lua;
 # tests/federation.sh). No list: the community module for one,
 # mod_s2s_whitelist, compares whole names (no subdomains) and acts only on
 # the hosts it is loaded on.
 federation=on off
 # how the image shows that it knows the setting (scripts/up.sh): this file has this word
-knows=FEDERATION /etc/prosody/prosody.cfg.lua ENV_FEDERATION
-# ROOMS: its own rooms (muc), or the group rooms in their place (a component where its muc was)
+knows=ENABLE_FEDERATION /etc/prosody/prosody.cfg.lua ENV_FEDERATION
+# the rooms: its own (muc), or the group rooms in their place (a component where its muc was)
 rooms=muc mux
 domains=one
 domains_why=a second VirtualHost is not built into its configuration here
-knows=ROOMS /etc/prosody/prosody.cfg.lua ENV_ROOMS
+knows=WITH_MUX /etc/prosody/prosody.cfg.lua ENV_ROOMS
 # APUSHD=0: mod_apush off
 knows=APUSHD /etc/prosody/prosody.cfg.lua push_fence
-knows=AUTHENTICATION /etc/prosody/prosody.cfg.lua ENV_SSO
+knows=SSO_PROVIDER /etc/prosody/prosody.cfg.lua ENV_SSO
 knows=RESERVED_NAMES /etc/prosody/prosody.cfg.lua ENV_RESERVED_NAMES
 knows=SIP /etc/prosody/prosody.cfg.lua ENV_SIP
-# the mail side of WITH_DELTAGRAM=yes (compose.env has MAIL_ADMIN with it alone)
+# the mail side of WITH_MAIL=yes (compose.env has MAIL_ADMIN with it alone)
 knows=MAIL_ADMIN /etc/prosody/prosody.cfg.lua ENV_EMAIL_SECRET
-knows=WITH_MATRIGRAM /etc/prosody/prosody.cfg.lua ENV_MATRIGRAM
+knows=MATRIGRAM /etc/prosody/prosody.cfg.lua ENV_MATRIGRAM
 knows=UPLOAD_STORE /etc/prosody/prosody.cfg.lua ENV_UPLOAD_STORE
 knows=- /etc/prosody/prosody.cfg.lua ENV_COMPONENT_LISTEN
 # who may register: an older image would let people in by its own rule
 knows=- /etc/prosody/prosody.cfg.lua ENV_REGISTRATION_VIA
-knows=CAPTCHA_ENABLED=image /etc/prosody/prosody.cfg.lua captcha_image
+knows=CAPTCHA_TYPE=image /etc/prosody/prosody.cfg.lua captcha_image
 compose=compose.yaml:compose/prosody.yaml
 compose_postgres=compose/prosody-postgres.yaml
 compose_acme=compose/prosody-acme.yaml

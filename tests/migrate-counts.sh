@@ -18,7 +18,7 @@ EJABBERD_IMAGE=${EJABBERD_IMAGE:-ghcr.io/processone/ejabberd:26.12}
 NAME=${NAME:-migrate-counts-$$}
 PG_IMAGE=$(sed -n 's/^POSTGRES_IMAGE ?= //p' "$root/Makefile")
 W=$(mktemp -d "$root/.migrate-counts-XXXXXX"); chmod 755 "$W"
-on_exit '"$ENGINE" rm -fv -t 0 -v "$NAME-src" "$NAME-ej" >/dev/null 2>&1 || true; "$ENGINE" rm -f -t 0 -v "$NAME-pg" "$NAME" >/dev/null 2>&1 || true; "$ENGINE" unshare rm -rf -- "$W" 2>/dev/null || rm -rf -- "$W"'
+on_exit '"$ENGINE" rm -fv -t 0 "$NAME-src" "$NAME-ej" >/dev/null 2>&1 || true; "$ENGINE" rm -f -t 0 -v "$NAME-pg" "$NAME" >/dev/null 2>&1 || true; "$ENGINE" unshare rm -rf -- "$W" 2>/dev/null || rm -rf -- "$W"'
 D=red.example
 # the target's database, and the old servers'
 for n in "$NAME" "$NAME-pg"; do
@@ -98,7 +98,7 @@ ejabberd() {
 prosody() {
     local kind=$1 how=()
     case $kind in sql) how=(-e SQL_HOST=127.0.0.1); old -c "CREATE DATABASE prosody" >/dev/null ;; sqlite) how=(-e SQLITE=1) ;; esac
-    "$ENGINE" rm -fv -t 0 -v "$NAME-src" >/dev/null 2>&1 || true
+    "$ENGINE" rm -fv -t 0 "$NAME-src" >/dev/null 2>&1 || true
     rm -rf "$W/m"; cp -r "$root/migrate" "$W/m"; chmod -R a+rX "$W/m"
     "$ENGINE" run -d --name "$NAME-src" --network "container:$NAME-pg" -e DOMAINS="$D" ${how[@]+"${how[@]}"} -v "$here/migrate:/rig:ro,z" -v "$W/m:/migrate:ro,z" -u root --entrypoint sh "$PROSODY_IMAGE" -c '
         mkdir -p /etc/prosody/modules /etc/prosody/conf.d; cp /rig/prosody.cfg.lua /etc/prosody/; cp /rig/prosody-hosts.cfg.lua /etc/prosody/conf.d/hosts.cfg.lua; cp /rig/mod_migrate_fill.lua /etc/prosody/modules/

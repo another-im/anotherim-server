@@ -1,4 +1,4 @@
-# Web mail (Roundcube), with WITH_DELTAGRAM=yes WEBMAIL_ENABLED=yes at make env, with any
+# Web mail (Roundcube), with WITH_MAIL=yes WITH_WEBMAIL=yes at make env, with any
 # server: https://webmail.<domain>/ is your HTTPS proxy to
 # 127.0.0.1:WEBMAIL_PORT (docs/deltagram.md).
 #

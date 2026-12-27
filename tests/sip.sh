@@ -323,12 +323,12 @@ case_tls() {
     op sh -c 'printf "%s\n" "[tls]" type=transport protocol=tls bind=0.0.0.0:5061 cert_file=/optls/cert.pem priv_key_file=/optls/key.pem method=tlsv1_2 > /etc/asterisk/tls.conf
         sed -i "s/^media_encryption=no/media_encryption=sdes/; s/^media_encryption_optimistic=yes/media_encryption_optimistic=no/" /etc/asterisk/pjsip.conf'
     "$ENGINE" restart -t 3 "$(id operator)" >/dev/null
-    menv SIP_TRANSPORT=tls SIP_SRTP=1; up; sleep 20
+    menv SIP_TRANSPORT=tls ENABLE_SIP_SRTP=1; up; sleep 20
     check "tls: a certificate of nobody we know: no registration" eval '! registered'
     check "tls: the log says that it is not registered" wait_for 40 eval 'compose logs sip 2>&1 | grep "Failed Registration" >/dev/null'
-    menv SIP_TRANSPORT=tls SIP_SRTP=1 TLS_CA_BUNDLE="$state/optls/ca.pem"; up
+    menv SIP_TRANSPORT=tls ENABLE_SIP_SRTP=1 TLS_CA_BUNDLE="$state/optls/ca.pem"; up
     check "tls: with the company's CA in TLS_CA_BUNDLE: registered" back
-    menv SIP_TRANSPORT=tls SIP_SRTP=1 TLS_CA_BUNDLE=; cp "$state/optls/ca.pem" "$state/sip/table/ca.pem"
+    menv SIP_TRANSPORT=tls ENABLE_SIP_SRTP=1 TLS_CA_BUNDLE=; cp "$state/optls/ca.pem" "$state/sip/table/ca.pem"
     up
     check "tls: with it in the telephone's own table/ca.pem alone: registered" back
     check "tls: by TLS" by_tls
@@ -342,7 +342,7 @@ case_tls() {
     dev phone hangup >/dev/null; over "tls, in"
     op sed -i "s/^media_encryption=sdes/media_encryption=no/; s/^media_encryption_optimistic=no/media_encryption_optimistic=yes/" /etc/asterisk/pjsip.conf
     "$ENGINE" restart -t 3 "$(id operator)" >/dev/null
-    menv SIP_TRANSPORT=udp SIP_SRTP=0; up; back
+    menv SIP_TRANSPORT=udp ENABLE_SIP_SRTP=0; up; back
 }
 hit() {   # the process itself, as a crash does it: the restart policy brings it back
     kill -9 "$("$ENGINE" inspect -f '{{.State.Pid}}' "$(id "$1")")"

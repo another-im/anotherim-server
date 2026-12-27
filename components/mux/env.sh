@@ -1,12 +1,12 @@
-# The group rooms' part of make env (ROOMS=mux), read by scripts/env.sh.
+# The group rooms' part of make env (WITH_MUX=yes), read by scripts/env.sh.
 #
 #   state/<domain>/mux/   0700
 #     env   0600, rewritten: conference.<domain>, the server's domain, the port of
 #           its component listener (the server's component_port, else its
 #           own, 5348), its own secret, and MUX_WEB (GUESTS_WEB, mux -web: the web app
 #           whose guest page takes the rooms' guests, default
-#           https://web.<domain>/, empty for none and with GUESTS_ENABLED=no), and
-#           MUX_POLICY_CREATE_BY_PRESENCE (ROOMS_BY_JOIN, below)
+#           https://web.<domain>/, empty for none and with ENABLE_GUESTS=no), and
+#           MUX_POLICY_CREATE_BY_PRESENCE (ENABLE_ROOMS_BY_JOIN, below)
 
 # With more domains (DOMAINS, ROOMS_DOMAINS) there is one
 # MUX a domain that has rooms: the first domain's is the service `mux` as
@@ -56,20 +56,20 @@ mux_files() {   # compose files beside the description's
 # nobody uses, as it does on a server's own rooms (MUX's
 # -policy-create-by-presence, off in MUX itself; from MUX 0.4.0 on, by
 # MUX_POLICY_CREATE_BY_PRESENCE in its env, which an older MUX ignores).
-# ROOMS_BY_JOIN, 1 or 0, kept in compose.env. Not given: 1 for a deployment
-# made new with ROOMS=mux, 0 for one that had started before. There the
+# ENABLE_ROOMS_BY_JOIN, 1 or 0, kept in compose.env. Not given: 1 for a deployment
+# made new with WITH_MUX=yes, 0 for one that had started before. There the
 # server had rooms of its own, and an old room's address looks unused to
 # MUX: whoever still has it bookmarked would own a new, empty room by the
 # old name.
 mux_check() {
-    mux_by_join=${ROOMS_BY_JOIN:-$(saved compose.env ROOMS_BY_JOIN || :)}
+    mux_by_join=${ENABLE_ROOMS_BY_JOIN:-$(saved compose.env ENABLE_ROOMS_BY_JOIN || :)}
     [ -n "$mux_by_join" ] || mux_by_join=$(started && echo 0 || echo 1)
-    case $mux_by_join in 0|1) ;; *) die "ROOMS_BY_JOIN is yes or no, not '$mux_by_join'" ;; esac
+    case $mux_by_join in 0|1) ;; *) die "ENABLE_ROOMS_BY_JOIN is yes or no, not '$mux_by_join'" ;; esac
 }
 
 mux_compose() {     # compose.env's lines
     echo "MUX_PUBLIC_IP=$IP"
-    echo "ROOMS_BY_JOIN=$mux_by_join"
+    echo "ENABLE_ROOMS_BY_JOIN=$mux_by_join"
 }
 
 mux_write() {
@@ -91,7 +91,7 @@ mux_write() {
         has_word "$d" $(mux_others) || echo "make env: state/$DOMAIN/mux-$d is no instance's any more: its env is left there, its store is the volume mux-$(echo "$d" | tr . -)" >&2
     done
     if [ -n "$(mux_others)$(mux_norooms)" ]; then
-        { echo "# make env: one MUX for each other domain that has rooms (ROOMS=mux with DOMAINS; rewritten by every make env)"
+        { echo "# make env: one MUX for each other domain that has rooms (WITH_MUX=yes with DOMAINS; rewritten by every make env)"
           echo "services:"
           if [ -n "$(mux_norooms)" ]; then
               # compose/mux.yaml's command again, with the creation policy: the
@@ -135,8 +135,8 @@ mux_write() {
     if [ "$MUX_IMAGE" = "$(part_image mux || :)" ]; then echo "make env: rooms: these rooms run on $(cget mux image_note) ($MUX_IMAGE)" >&2
     else echo "make env: rooms: this deployment keeps its MUX, $MUX_IMAGE. An ordinary client makes a room by joining only with MUX 0.4 and later" >&2; fi
     case $mux_by_join in
-        1) echo "make env: rooms: a client makes a room by entering an address nobody uses, as on a server's own rooms (ROOMS_BY_JOIN=yes; from MUX 0.4.0 on)" >&2 ;;
-        0) echo "make env: rooms: ordinary clients cannot make rooms by entering an unused address (ROOMS_BY_JOIN=no): the address of a room that was left behind looks unused to MUX, and whoever still has it bookmarked would own a new, empty room by that name. ROOMS_BY_JOIN=yes turns it on" >&2 ;;
+        1) echo "make env: rooms: a client makes a room by entering an address nobody uses, as on a server's own rooms (ENABLE_ROOMS_BY_JOIN=yes; from MUX 0.4.0 on)" >&2 ;;
+        0) echo "make env: rooms: ordinary clients cannot make rooms by entering an unused address (ENABLE_ROOMS_BY_JOIN=no): the address of a room that was left behind looks unused to MUX, and whoever still has it bookmarked would own a new, empty room by that name. ENABLE_ROOMS_BY_JOIN=yes turns it on" >&2 ;;
     esac
     echo "make env: group rooms (MUX): conference.$DOMAIN, open to other servers; make dns lists it, the certificate names it; voice on UDP 50000-50200, TCP 7881, TURN UDP 3479 and TLS 5349, announced at $IP; sfu.$DOMAIN wants your TLS proxy to 127.0.0.1:7880" >&2
 }

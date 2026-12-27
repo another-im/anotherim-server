@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The group rooms' deployment: make env ROOMS=mux, make dns, make certs-selfsigned
+# The group rooms' deployment: make env WITH_MUX=yes, make dns, make certs-selfsigned
 # and compose config with compose/mux.yaml, for the test domain muxrig.test,
 # dry (nothing runs but python3 in a container, for reading compose's
 # JSON); then, when the component's image is there (MUX_IMAGE), the overlay
@@ -12,9 +12,9 @@
 # listener's port and its own secret, the one secrets.env's hosts map for
 # conference.<domain> holds, not the other components'), 0600 in a 0700
 # directory, rewritten and the secret kept by a second make env;
-# compose.env's file list, image and public address; ROOMS=muc
+# compose.env's file list, image and public address; WITH_MUX=no
 # dropping it all; make dns's A, AAAA and servers' SRV for conference and the
-# A for sfu, also with ROOMS=mux given to it, and no sfu without; the
+# A for sfu, also with WITH_MUX=yes given to it, and no sfu without; the
 # self-signed certificate naming conference.<domain>; compose config valid with the file, the component in
 # a network of its own with its env, the box's command (the public
 # address, TURN off, LiveKit's TURN on 3479, the certificate pair), the
@@ -24,7 +24,7 @@
 # -voice-bind 0.0.0.0:7880, no relay service; with the component's image
 # (MUX_IMAGE), its box's LiveKit in a container of its own answering a
 # port published to the host's loopback with -voice-bind, and not without.
-# With WITH_TACKYGRAM=1 beside it: the gateway's calls on 50300-50399 by
+# With WITH_TELEGRAM=1 beside it: the gateway's calls on 50300-50399 by
 # default and no UDP port published twice, a range overlapping the voice's
 # (given, or the old default kept from the gateway's env) or the TURN
 # relay's refused, and TACKYGRAM_TEST_DC=1 and other lines added by hand
@@ -66,11 +66,11 @@ mdns() {    # mdns SETTING...: make dns for the test domain, the zone's path
 }
 
 rm -rf "$state"
-out=$(menv ROOMS=mux)
+out=$(menv WITH_MUX=yes)
 echo "$out" | sed 's/^/      /'
 env=$state/mux/env
 secret=$(sed -n 's/^EJABBERD_MACRO_COMPONENT_SECRET=//p' "$state/secrets.env")
-check "make env ROOMS=mux writes the component's env: conference.<domain>" line "$env" "MUX_DOMAIN=conference.$DOMAIN"
+check "make env WITH_MUX=yes writes the component's env: conference.<domain>" line "$env" "MUX_DOMAIN=conference.$DOMAIN"
 check "the server's domain" line "$env" "MUX_SERVER=$DOMAIN"
 mux_secret=$(sed -n 's/^EJABBERD_MACRO_MUX_COMPONENT={conference\.'"$DOMAIN"': {password: \([A-Za-z0-9]*\)}}$/\1/p' "$state/secrets.env")
 check "secrets.env holds the group rooms' listener: conference.<domain> and a secret" [ -n "$mux_secret" ]
@@ -89,7 +89,7 @@ check "with TLS_CERTS=acme the files come after acme's, the certificate overlay 
     line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose/ejabberd.yaml:compose/postgres.yaml:compose/acme.yaml:compose/mux.yaml:compose/mux-acme.yaml
 # a make env given only the domain and address keeps TLS_CERTS and the parts
 menv >/dev/null
-check "and a make env given neither ROOMS nor TLS_CERTS keeps both" \
+check "and a make env given neither WITH_MUX nor TLS_CERTS keeps both" \
     line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose/ejabberd.yaml:compose/postgres.yaml:compose/acme.yaml:compose/mux.yaml:compose/mux-acme.yaml
 menv TLS_CERTS=files >/dev/null
 
@@ -200,8 +200,8 @@ assert tv["/database"]["type"] == "volume" and tv["/database"].get("read_only")'
 # beforehand, so make env hands nothing to the container's user.
 mkdir -p "$state/tackygram" && touch "$state/tackygram/key"
 tg=$state/tackygram/env
-out=$(menv WITH_TACKYGRAM=1 TACKYGRAM_IMAGE=unused)
-check "make env WITH_TACKYGRAM=1 beside it: the gateway's calls on 50300-50399 by default" \
+out=$(menv WITH_TELEGRAM=1 TACKYGRAM_IMAGE=unused)
+check "make env WITH_TELEGRAM=1 beside it: the gateway's calls on 50300-50399 by default" \
     eval 'line "$tg" TACKYGRAM_CALL_PORTS=50300-50399 && line "$state/compose.env" TELEGRAM_CALL_PORTS=50300-50399'
 check "compose config then publishes no UDP port twice" \
     eval 'u=$(config | ports | grep /udp | cut -d: -f2); [ -n "$u" ] && [ -z "$(sort <<<"$u" | uniq -d)" ] && grep -qx 50300 <<<"$u"'
@@ -209,20 +209,20 @@ tgsecret=$(sed -n "s/^EJABBERD_MACRO_TELEGRAM_COMPONENT={telegram\.$DOMAIN: {pas
 check "the gateway on its own component listener (5350) with its own secret" \
     eval '[ -n "$tgsecret" ] && line "$tg" "COMPONENT_SECRET=$tgsecret" && python -c "import json,sys
 assert json.load(sys.stdin)[\"services\"][\"tackygram\"][\"command\"][-2:] == [\"-port\", \"5350\"]" <<<"$(config)"'
-out=$(menv WITH_TACKYGRAM=1 TACKYGRAM_IMAGE=unused TELEGRAM_CALL_PORTS=50100-50199 || true)
+out=$(menv WITH_TELEGRAM=1 TACKYGRAM_IMAGE=unused TELEGRAM_CALL_PORTS=50100-50199 || true)
 check "a range inside the voice's is refused" grep -q "TELEGRAM_CALL_PORTS=50100-50199 overlaps the group rooms' voice" <<<"$out"
 sed -i 's/^TACKYGRAM_CALL_PORTS=.*/TACKYGRAM_CALL_PORTS=50000-50099/' "$tg"
-out=$(menv WITH_TACKYGRAM=1 TACKYGRAM_IMAGE=unused || true)
+out=$(menv WITH_TELEGRAM=1 TACKYGRAM_IMAGE=unused || true)
 check "and so is the old default, kept from the gateway's env" \
     eval 'grep -q "TELEGRAM_CALL_PORTS=50000-50099 overlaps the group rooms" <<<"$out" && line "$tg" TACKYGRAM_CALL_PORTS=50000-50099'
 check "and one over the TURN relay" \
-    grep -q "overlaps ejabberd's TURN relay" <<<"$(menv WITH_TACKYGRAM=1 TACKYGRAM_IMAGE=unused TELEGRAM_CALL_PORTS=49100-49160 || true)"
+    grep -q "overlaps ejabberd's TURN relay" <<<"$(menv WITH_TELEGRAM=1 TACKYGRAM_IMAGE=unused TELEGRAM_CALL_PORTS=49100-49160 || true)"
 check "and a range upside down" \
-    grep -q "TELEGRAM_CALL_PORTS is a range" <<<"$(menv WITH_TACKYGRAM=1 TACKYGRAM_IMAGE=unused TELEGRAM_CALL_PORTS=50399-50300 || true)"
-menv ROOMS=muc CONVERTED=1 WITH_TACKYGRAM=1 TACKYGRAM_IMAGE=unused >/dev/null
+    grep -q "TELEGRAM_CALL_PORTS is a range" <<<"$(menv WITH_TELEGRAM=1 TACKYGRAM_IMAGE=unused TELEGRAM_CALL_PORTS=50399-50300 || true)"
+menv WITH_MUX=no CONVERTED=1 WITH_TELEGRAM=1 TACKYGRAM_IMAGE=unused >/dev/null
 check "without MUX the old default stands" line "$tg" TACKYGRAM_CALL_PORTS=50000-50099
 printf '%s\n' 'TACKYGRAM_TEST_DC=1' 'TACKYGRAM_LOG=debug' '# a note' "TACKYGRAM_EXTRA=a b='c'" >> "$tg"
-out=$(menv ROOMS=mux CONVERTED=1 WITH_TACKYGRAM=1 TACKYGRAM_IMAGE=unused TELEGRAM_CALL_PORTS=50300-50399)
+out=$(menv WITH_MUX=yes CONVERTED=1 WITH_TELEGRAM=1 TACKYGRAM_IMAGE=unused TELEGRAM_CALL_PORTS=50300-50399)
 check "a later make env keeps TACKYGRAM_TEST_DC=1 added by hand, once" \
     eval '[ "$(grep -c "^TACKYGRAM_TEST_DC=" "$tg")" = 1 ] && line "$tg" TACKYGRAM_TEST_DC=1'
 kept() { line "$tg" TACKYGRAM_LOG=debug && line "$tg" "TACKYGRAM_EXTRA=a b='c'" &&
@@ -231,24 +231,24 @@ check "and the other KEY=value lines as they were, once each" kept
 check "its own lines rewritten (the new range), the env still 0600" \
     eval 'line "$tg" TACKYGRAM_CALL_PORTS=50300-50399 && [ "$(stat -c %a "$tg")" = 600 ]'
 check "make env says the gateway is on Telegram's test servers" grep -q "telegram.$DOMAIN on Telegram's test servers" <<<"$out"
-menv WITH_TACKYGRAM=1 TACKYGRAM_IMAGE=unused TELEGRAM_TEST_DC= >/dev/null
-check "TELEGRAM_TEST_DC= at make env drops it, the other lines kept" \
+menv WITH_TELEGRAM=1 TACKYGRAM_IMAGE=unused ENABLE_TELEGRAM_TEST= >/dev/null
+check "ENABLE_TELEGRAM_TEST= at make env drops it, the other lines kept" \
     eval '! grep -q "^TACKYGRAM_TEST_DC=" "$tg" && line "$tg" TACKYGRAM_LOG=debug'
-check "TELEGRAM_TEST_DC=yes is refused" \
-    grep -q "TELEGRAM_TEST_DC is yes or no" <<<"$(menv WITH_TACKYGRAM=1 TACKYGRAM_IMAGE=unused TELEGRAM_TEST_DC=perhaps || true)"
+check "ENABLE_TELEGRAM_TEST=yes is refused" \
+    grep -q "ENABLE_TELEGRAM_TEST is yes or no" <<<"$(menv WITH_TELEGRAM=1 TACKYGRAM_IMAGE=unused ENABLE_TELEGRAM_TEST=perhaps || true)"
 
-menv WITH_TACKYGRAM=0 TLS_CERTS=files >/dev/null
-check "make env without ROOMS keeps it, WITH_TACKYGRAM=0 drops the gateway" \
+menv WITH_TELEGRAM=0 TLS_CERTS=files >/dev/null
+check "make env without WITH_MUX keeps it, WITH_TELEGRAM=0 drops the gateway" \
     eval 'grep -q "compose/mux.yaml" "$state/compose.env" && ! grep -q "compose/tackygram\|^TACKYGRAM_" "$state/compose.env"'
-menv ROOMS=muc CONVERTED=1 >/dev/null
-check "make env ROOMS=muc: no file, no image, no address" \
+menv WITH_MUX=no CONVERTED=1 >/dev/null
+check "make env WITH_MUX=no: no file, no image, no address" \
     eval '! grep -q "compose/mux.yaml\|^MUX_IMAGE=\|^MUX_PUBLIC_IP=" "$state/compose.env"'
-check "WITH_DELTAGRAM=perhaps is refused" grep -q "WITH_DELTAGRAM is yes or no" <<<"$(menv WITH_DELTAGRAM=perhaps || true)"
+check "WITH_MAIL=perhaps is refused" grep -q "WITH_MAIL is yes or no" <<<"$(menv WITH_MAIL=perhaps || true)"
 zone=$(mdns)
 check "make dns then lists no sfu" eval '! grep -q "^sfu " "$zone"'
-zone=$(mdns ROOMS=mux)
-check "make dns ROOMS=mux lists it all the same" grep -qE "^sfu +IN A +$IP\$" "$zone"
-check "and MUX=1 is refused there too" grep -q "MUX=yes is ROOMS=mux now" <<<"$(make -C "$root" --no-print-directory -s dns DOMAIN=$DOMAIN IP=$IP MUX=1 2>&1 || true)"
+zone=$(mdns WITH_MUX=yes)
+check "make dns WITH_MUX=yes lists it all the same" grep -qE "^sfu +IN A +$IP\$" "$zone"
+check "and the old MUX=1 is understood there too" grep -q "MUX is WITH_MUX now" <<<"$(make -C "$root" --no-print-directory -s dns DOMAIN=$DOMAIN IP=$IP MUX=1 2>&1 || true)"
 
 make -C "$root" --no-print-directory -s certs-selfsigned DOMAIN=$DOMAIN >/dev/null
 check "make certs-selfsigned names conference.<domain>" \
@@ -262,7 +262,7 @@ check "and state/<domain> is 0700, the key no other host user's" [ "$(stat -c %a
 # connected, its certificate synced, the box's voice server started.
 if "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1; then
     project_free
-    menv ROOMS=mux CONVERTED=1 >/dev/null
+    menv WITH_MUX=yes CONVERTED=1 >/dev/null
     up=1
     upout=$(cd "$root" && $COMPOSE --env-file "$state/compose.env" up -d 2>&1) || echo "$upout" | tail -8 | sed 's/^/      up: /'
     logs() { (cd "$root" && $COMPOSE --env-file "$state/compose.env" logs --no-log-prefix "$1" 2>/dev/null); }

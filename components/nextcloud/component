@@ -3,7 +3,7 @@
 # docs/nextcloud.md; docs/components.md describes the keys.
 title=files with Nextcloud (experimental)
 switch=WITH_NEXTCLOUD
-yesno=NEXTCLOUD_LINKS
+yesno=ENABLE_NEXTCLOUD_LINKS
 order=60
 # nothing of the server but its client port, so it goes with every one
 image=NEXTCLOUD_SIGNIN_IMAGE
@@ -18,7 +18,7 @@ server_ejabberd=components/nextcloud/ejabberd.yaml
 server_ejabberd_cluster=components/nextcloud/ejabberd-cluster.yaml
 server_prosody=components/nextcloud/prosody.yaml
 server_openfire=components/nextcloud/openfire.yaml
-# in a cluster: one, on the host with CLUSTER_PARTS=yes; its sign-in program asks a node that lives
+# in a cluster: one, on the host with ENABLE_CLUSTER_PARTS=yes; its sign-in program asks a node that lives
 once=1
 compose_ejabberd_cluster=components/nextcloud/compose.yaml
 nodes_to=nextcloud-signin

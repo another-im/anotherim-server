@@ -17,6 +17,8 @@ gone_parts write
 # (one from before 202612.1 stays as it is: it is refused)
 if [ -n "$_old_state" ] && [ -z "$(before_202612)" ]; then
     new_names < "$state/compose.env" > "$state/compose.env.tmp"
+    grep -q '^COMPOSE_FILE=.' "$state/compose.env.tmp" ||
+        { echo "make: $state/compose.env could not be written in the new names. It is as it was" >&2; exit 1; }
     mv "$state/compose.env.tmp" "$state/compose.env"
     # up to 2026.12-4 the further domains' MUX took the first one's service from a file that is elsewhere now (components/mux/env.sh)
     ! grep -q 'extends: {file: compose\.mux\.yaml' "$state/compose.rooms.yaml" 2>/dev/null ||

@@ -1,4 +1,4 @@
-# One host of a cluster (make env CLUSTER_ENABLED=yes; docs/cluster.md): the
+# One host of a cluster (make env ENABLE_CLUSTER=yes; docs/cluster.md): the
 # node ejabberd@<CLUSTER_NODE> (settings.env's NODE, SEED, ERL_DIST_PORT), the
 # Erlang distribution's one port and the component listeners published on
 # the host's private address alone (CLUSTER_NODE), the uploads in the directory

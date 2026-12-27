@@ -18,22 +18,22 @@
 #            anew under the old name; disabled: a session that is open, its
 #            token and a new sign-in, and let back in; the operator's off and
 #            on; many at once; Keycloak away; the connector killed; the
-#            server killed; the key turned; AUTHENTICATION=local and back; the backup of
+#            server killed; the key turned; WITH_SSO=no and back; the backup of
 #            docs/update-backup.md and the restore.
 # ldap       people from an OpenLDAP: the company's password; the directory
 #            away shuts nobody; an entry out of it shuts; back in it: the same person.
-# dex        AUTHENTICATION=oidc with a Dex and the same directory behind it, which does
+# dex        WITH_SSO=yes SSO_PROVIDER=oidc with a Dex and the same directory behind it, which does
 #            not say who has left (500 invalid_request for one, and for all
 #            while the directory is away): the same rows.
 # names      the same Dex, whose identifiers are made of people's names (idAttr uid): who
 #            is given the name of somebody deleted does not get the account,
 #            shut or not, until the operator says so.
-# disk       AUTHENTICATION=keycloak and WITH_NEXTCLOUD=1 (NEXTCLOUD_SIGNIN_IMAGE): the button on
+# disk       WITH_SSO=yes SSO_PROVIDER=keycloak and WITH_NEXTCLOUD=1 (NEXTCLOUD_SIGNIN_IMAGE): the button on
 #            Nextcloud's page signs in without a password, WebDAV with the
 #            page's; a person who has left is out of a browser that is open
 #            and of a device's own password, and back in when let in again;
 #            another browser's state, and no state, are no way in.
-# mail       AUTHENTICATION=keycloak and WITH_DELTAGRAM=yes (DELTAGRAM_IMAGE, MAILHOST_IMAGE): the
+# mail       WITH_SSO=yes SSO_PROVIDER=keycloak and WITH_MAIL=yes (DELTAGRAM_IMAGE, MAILHOST_IMAGE): the
 #            mail server asks the connector who is shut. The page's password for
 #            the mailbox and for sending; who is shut, or has a new password, is
 #            out of a mail program that is open; the connector away puts nobody out.
@@ -113,7 +113,7 @@ openfire)
     ready() { compose exec -T openfire openfirectl status >/dev/null 2>&1; } ;;
 *) echo "tests/sso.sh: no server is called $SERVER"; exit 2 ;;
 esac
-# (closed with AUTHENTICATION=local too: a network that is made anew leaves behind who was in it)
+# (closed with WITH_SSO=no too: a network that is made anew leaves behind who was in it)
 printf 'networks:\n  default: {internal: true}\n' > "$RIG/net.yaml"; overlay=$overlay:$RIG/net.yaml
 printf '%s\n' 'services:' '  nextcloud: {ports: !reset [], cpus: 2}' 'networks:' '  nextcloud: {internal: true}' > "$RIG/disk.yaml"
 files() {   # compose's files for the deployment as it is
@@ -143,13 +143,13 @@ show() { sed 's/^/      /' <<<"$1" | cut -c1-400; }
 menv REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1 >/dev/null     # (one sign-on must shut it)
 # (by the rig's CA: our library takes no self-signed one)
 mkdir -p "$state/certs"; cat "$RIG/server.pem" "$RIG/server.key" > "$state/certs/server.pem"; chmod 0644 "$state/certs/server.pem"
-directory=(AUTHENTICATION=keycloak LDAP_URL=ldap://ldap.$D LDAP_KIND=other "LDAP_BASE=ou=people,dc=corp,dc=test" "LDAP_BIND=cn=reader,dc=corp,dc=test" LDAP_SECRET_FILE="$RIG/ldap-secret")
+directory=(WITH_SSO=yes SSO_PROVIDER=keycloak LDAP_URL=ldap://ldap.$D LDAP_KIND=other "LDAP_BASE=ou=people,dc=corp,dc=test" "LDAP_BIND=cn=reader,dc=corp,dc=test" LDAP_SECRET_FILE="$RIG/ldap-secret")
 case $WITH in
-keycloak) settings=(AUTHENTICATION=keycloak) ;;
-disk) settings=(AUTHENTICATION=keycloak WITH_NEXTCLOUD=1 NEXTCLOUD_SIGNIN_IMAGE="${NEXTCLOUD_SIGNIN_IMAGE:?}" NEXTCLOUD_KEEP_FREE=1G) ;;
-mail) settings=(AUTHENTICATION=keycloak WITH_DELTAGRAM=yes MAIL_ADMIN=admin DELTAGRAM_IMAGE="${DELTAGRAM_IMAGE:?}" MAILHOST_IMAGE="${MAILHOST_IMAGE:?}") ;;
+keycloak) settings=(WITH_SSO=yes SSO_PROVIDER=keycloak) ;;
+disk) settings=(WITH_SSO=yes SSO_PROVIDER=keycloak WITH_NEXTCLOUD=1 NEXTCLOUD_SIGNIN_IMAGE="${NEXTCLOUD_SIGNIN_IMAGE:?}" NEXTCLOUD_KEEP_FREE=1G) ;;
+mail) settings=(WITH_SSO=yes SSO_PROVIDER=keycloak WITH_MAIL=yes MAIL_ADMIN=admin DELTAGRAM_IMAGE="${DELTAGRAM_IMAGE:?}" MAILHOST_IMAGE="${MAILHOST_IMAGE:?}") ;;
 ldap) settings=("${directory[@]}") ;;
-dex | names) settings=(AUTHENTICATION=oidc OIDC_ISSUER=https://corp.$D/dex OIDC_CLIENT_ID=chat OIDC_CLIENT_SECRET_FILE="$RIG/dex-secret") ;;
+dex | names) settings=(WITH_SSO=yes SSO_PROVIDER=oidc OIDC_ISSUER=https://corp.$D/dex OIDC_CLIENT_ID=chat OIDC_CLIENT_SECRET_FILE="$RIG/dex-secret") ;;
 esac
 out=$(menv "${settings[@]}" SSO_IMAGE="${SSO_IMAGE:?}" TLS_CA_BUNDLE="$RIG/ca.pem"); show "$out"
 [ "$WITH" != mail ] || echo XMPP_CA=/etc/rig-ca.pem >> "$state/mailhost/env"
@@ -438,7 +438,7 @@ for q in ("", "?state="+"a"*40+"&code="+"b"*64):
 
     # two who had files here before one sign-on was turned on, with a password of the chat server's
     for u in sam eve; do person $u || check "Keycloak has $u" false; done
-    menv AUTHENTICATION=local >/dev/null; up; wait_for 180 ready || true
+    menv WITH_SSO=no >/dev/null; up; wait_for 180 ready || true
     near() { compose exec -T nextcloud curl -s -m 60 -o /dev/null -w '%{http_code}' -u "$1@$D:$2" -H "Host: cloud.$D" $4 "http://localhost/remote.php/dav/files/$1@$D/$3" 2>/dev/null; }
     for u in old sam eve ida; do account $u $u-password || true; done
     wait_for 200 eval 'grep -q "installed: true" <<<"$(occ status)"' || true
@@ -765,13 +765,13 @@ check "and who leaves is seen" eval 'kc config credentials --server http://local
 able bob true; wait_for 60 listed bob open || true; browse visit bob bob-pw > "$RIG/bob.out"
 check "bob has a password that is good" opens bob "$(of password "$(cat "$RIG/bob.out")")"
 able bob false; wait_for 60 listed bob "shut by the provider" || true
-menv AUTHENTICATION=local >/dev/null; up; wait_for 180 ready || true
-check "AUTHENTICATION=local: ann chats with the password she has, bob stays shut" eval 'wait_for 60 opens ann "$pw" && closed bob "$(of password "$(cat "$RIG/bob.out")")"'
+menv WITH_SSO=no >/dev/null; up; wait_for 180 ready || true
+check "WITH_SSO=no: ann chats with the password she has, bob stays shut" eval 'wait_for 60 opens ann "$pw" && closed bob "$(of password "$(cat "$RIG/bob.out")")"'
 check "nothing of it runs" eval '[ -z "$(compose ps -aq sso 2>/dev/null)" ]'
 out=$(c login "ann@$D" "$pw" "$pw-2"); show "$out"
 check "and a client changes the password again" grep -q 'password session: result' <<<"$out"
 menv "${settings[@]}" >/dev/null; up; wait_for 240 told || true
-check "AUTHENTICATION=keycloak again: the same person; a new password puts the page and the account right" wait_for 60 eval 'n=$(of password "$(browse again ann ann-pw)") && [ -n "$n" ] && opens ann "$n"'
+check "WITH_SSO=yes SSO_PROVIDER=keycloak again: the same person; a new password puts the page and the account right" wait_for 60 eval 'n=$(of password "$(browse again ann ann-pw)") && [ -n "$n" ] && opens ann "$n"'
 [ $SERVER != ejabberd ] || hooks_whole compose exec -T ejabberd
 secrets=$(cat "$state/sso/key" "$state/sso/client-secret"; echo "$pw")
 check "no password, key or secret is in the connector's log" eval 'l=$(compose logs sso 2>&1) && grep -q "account=ann" <<<"$l" && ! grep -qF "$secrets" <<<"$l"'

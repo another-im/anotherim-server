@@ -2,7 +2,7 @@
 
 ```sh
 make test                                             # the modules' unit tests, in the image's build
-make test-ejabberd SETTINGS="ROOMS=mux WITH_TACKYGRAM=yes"   # a deployment with these settings, used as a person uses it
+make test-ejabberd SETTINGS="WITH_MUX=yes WITH_TELEGRAM=yes"   # a deployment with these settings, used as a person uses it
 ```
 
 Everything runs in containers. The live tests make deployments and take them
@@ -35,18 +35,20 @@ The head of `tests/docker.sh` says the rest.
 | `tests/out-of-standard.sh` (script; also in `test-component`) | every name of ours in the code stands in [out-of-standard.md](out-of-standard.md) |
 | `tests/upstream.sh` (script; also in `test-component`) | every patch and every pinned version stands in [upstream.md](upstream.md) |
 | `test-component`, `test-compat` | the frame of `make env`, and `make setup` up to where a server is needed; state directories of older trees |
+| `test-debian` | the tests that need no container, on a bare Debian: dash as `/bin/sh`, mawk, and nothing but git, make and openssl |
+| `test-old-names` | every old name of a setting says and does what the new one does, in `make env`, `setup`, the import and `dns` |
 | `test-offered` | the servers this release has; a deployment on another is refused and left as it is; what a plain `make env` starts |
 | `test-setup [ADMIN_USERNAME=admin]` | live: `make setup` from nothing to its end, broken off twice on the way, and the administrator it makes |
 | `test-check` | `make check` |
 | `test-rustfs` | the S3 store of the parts: each key opens its own bucket alone; `DRY=1` needs no image |
-| `test-domains`, `test-rooms` | `DOMAINS`, `ROOMS`; `LIVE=1` runs them for real |
+| `test-domains`, `test-rooms` | `DOMAINS`, `WITH_MUX`; `LIVE=1` runs them for real |
 | `test-mux`, `test-ntfy`, `test-deltagram` | what `make env` writes and refuses for these parts |
 
 ## A whole deployment
 
 | `make` | tests |
 |---|---|
-| `test-ejabberd [SETTINGS=]`, `test-prosody`, `test-openfire` | one person's day on each server; about 6 minutes. `SETTINGS="ROOMS=mux WITH_TACKYGRAM=yes"`: with those parts |
+| `test-ejabberd [SETTINGS=]`, `test-prosody`, `test-openfire` | one person's day on each server; about 6 minutes. `SETTINGS="WITH_MUX=yes WITH_TELEGRAM=yes"`: with those parts |
 | `nextcloud-image`, `test-nextcloud [SERVER=] [SHORT=1]` | Nextcloud and its store: sign-in, quotas, links, backup and restore; `DRY=1` needs no image |
 | `test-nextcloud-web [SERVER=]` | the same without the internet, behind the nginx of its page, in a real browser |
 | `test-nextcloud-uploads [SERVER=] S3UPLOADS_IMAGE=` | the chat's files and Nextcloud's in one store: neither sees the other's, each is restored alone |
@@ -68,16 +70,16 @@ The head of `tests/docker.sh` says the rest.
 | `test-migrate-counts` | an ejabberd on PostgreSQL, also while it is written to, and a Prosody on files, SQLite and PostgreSQL: the old server's own count, and something taken out of each kind |
 | `test-migrate-config`, `-hostile`, `-breaks`, `-size` | its parts: what a source's configuration says and is refused for; dumps made to harm; the database gone in the middle; a large archive's time and memory |
 | `tests/move-package.sh` (script; on a Debian 13 machine to be thrown away) | the move from ProcessOne's ejabberd package to the image, by the commands of [move-from-package.md](move-from-package.md), and back |
-| `test-federation [SERVER=prosody]` | `FEDERATION` on, a list, off, beside two other servers |
+| `test-federation [SERVER=prosody]` | federation on, a list, off, beside two other servers |
 | `test-message-bounds [SERVER=]` | the limit on the size and structure of a message, beside another server |
 | `test-acme` | `TLS_CERTS=acme` against a test authority |
-| `test-captcha-image [SERVER=] [OLD_IMAGE=]` | `CAPTCHA_ENABLED=image`: the form, right and wrong texts, used up, too late, sixty a minute, the page in a phone's browser, rooms; about 9 minutes |
+| `test-captcha-image [SERVER=] [OLD_IMAGE=]` | `CAPTCHA_TYPE=image`: the form, right and wrong texts, used up, too late, sixty a minute, the page in a phone's browser, rooms; about 9 minutes |
 | `test-captcha [SERVER=]` | the proof of work before a registration and a room, its web page in a browser, invitations; about 6 minutes |
 | `test-registration [SERVER=]` | who may register: every way, whose address counts as your network, guests on and off. With Docker on a machine of its own: `tests/docker.sh run tests/registration.sh`; about 8 minutes |
 | `OLD_IMAGE= IMAGE= tests/offline-copies.sh` | Prosody: what waits for somebody signed out is kept once and comes once, over the update from 202612.2 |
 | `test-heir [SERVER=]` | an account deleted, its name given to somebody else, who finds nothing of it |
 | `test-follow [SERVER=]` | following a room (MUC/Sub), over a restart too |
-| `test-prosody-mux [ROOMS=muc]`, `test-prosody-combos [PUSH=] [OURS=]` | Prosody with MUX as its rooms; by combination of modules |
+| `test-prosody-mux [WITH_MUX=no]`, `test-prosody-combos [PUSH=] [OURS=]` | Prosody with MUX as its rooms; by combination of modules |
 
 The older images that `test-update` and `offline-copies.sh` begin with (`OLD_IMAGE=`):
 they are not in the registry any more. Build one from its commit with `make image`:

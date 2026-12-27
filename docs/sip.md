@@ -103,9 +103,9 @@ calls do not reach you: there is no open port for them yet.
 | `SIP_TRUNK` | the company's or PBX's `host[:port]` | none |
 | `SIP_USER`, `SIP_PASSWORD_FILE` | the account there; without a password there is no registration. (`SIP_PASSWORD=` works too, but shows in the list of processes, and make eats a `$` in it) | none |
 | `SIP_TRANSPORT` | `tls`, `tcp` or `udp`. With `tls` the company's certificate must be good for the host; one signed by an authority of its own needs that authority, in `TLS_CA_BUNDLE` ([settings.md](settings.md)) or, for the telephone alone, in `state/<domain>/sip/table/ca.pem`. A certificate that is refused shows in the log as `Failed Registration with status Request Timeout [408]` | `tls` |
-| `SIP_SRTP=yes` | the sound to the company encrypted too, or no call | no |
+| `ENABLE_SIP_SRTP=yes` | the sound to the company encrypted too, or no call | no |
 | `SIP_FROM` | more addresses its calls come from, by spaces | none |
-| `SIP_FOLLOW` | yes: the company's sound is taken from wherever it comes (below) | no; yes with rootless Podman or Docker |
+| `ENABLE_SIP_FOLLOW` | yes: the company's sound is taken from wherever it comes (below) | no; yes with rootless Podman or Docker |
 | `SIP_CALLER` | where the person's number stands: `pai` (P-Asserted-Identity) or `from` | `pai` |
 | `SIP_DIAL` | what the company wants before the country: `+`, `00` or nothing | `+` |
 | `SIP_IP` | the address the sound is sent to; give it at **every** `make env` | `IP` |
@@ -121,7 +121,7 @@ and the calls' keys**). The log names two of these as the module's own settings 
 ## Where the company's sound may come from
 
 By default from the one address its server names for the call, and from nowhere
-else. `SIP_FOLLOW=yes` takes it from whoever sends first instead. Two set-ups
+else. `ENABLE_SIP_FOLLOW=yes` takes it from whoever sends first instead. Two set-ups
 need that:
 
 - **A PBX behind a NAT** that names its inner address. Sign: she hears nothing,
@@ -133,19 +133,19 @@ need that:
 What one gives up: whoever sends sound to the right port in the first moments
 of a call takes the company's place in it, and hears what your person says.
 The port is one of a hundred and open for that call alone, but it can be
-guessed. With `SIP_SRTP=yes`, where the company offers it, a stranger can neither
+guessed. With `ENABLE_SIP_SRTP=yes`, where the company offers it, a stranger can neither
 hear nor speak, at worst cut the sound. Or run the engine as root.
 
 ## In a cluster
 
-One gateway runs, on the host with `CLUSTER_PARTS=yes`, for the people of all nodes
+One gateway runs, on the host with `ENABLE_CLUSTER_PARTS=yes`, for the people of all nodes
 ([cluster.md](cluster.md)). It is connected to one node; when that one is stopped or
 dies, it is at another within a minute. When the host vanishes without a word
 (power, cable), it takes about a minute and a half: the other nodes wait that long
 before they give a node up.
 
 - Turning it on for the first time: `make env ... WITH_SIP=yes` on the host with
-  `CLUSTER_PARTS=yes`, which makes a secret, the line `EJABBERD_MACRO_SIP_COMPONENT=` in
+  `ENABLE_CLUSTER_PARTS=yes`, which makes a secret, the line `EJABBERD_MACRO_SIP_COMPONENT=` in
   `state/<domain>/secrets.env`. **Copy that line into the same file of every other
   host before `make env ... WITH_SIP=yes` there**, or it makes one of its own, and that
   node will not take the gateway. Then `make up`, one host after the other.
@@ -158,7 +158,7 @@ before they give a node up.
 - A node that has lost the others, but not the gateway, keeps it: people at the other
   nodes cannot call until the hosts see each other again.
 - `state/<domain>/sip/table/people` counts on that host alone.
-- **To another host**: as MUX and the gateways, `CLUSTER_PARTS=no` there first. What
+- **To another host**: as MUX and the gateways, `ENABLE_CLUSTER_PARTS=no` there first. What
   moves is `state/<domain>/sip/`. Two gateways with one account at the company would take
   each other's calls.
 

@@ -11,7 +11,7 @@
 #       NEXTCLOUD_TOTAL      20G: everything together; uploads are refused
 #                            past it, with a warning in the log from 80 %
 #       NEXTCLOUD_KEEP_FREE  2G: nor with less than this free on the disk
-#       NEXTCLOUD_LINKS      0: no public links; 1: with a password, gone
+#       ENABLE_NEXTCLOUD_LINKS      0: no public links; 1: with a password, gone
 #                            after seven days
 #       NEXTCLOUD_PORT       5449: on the host's loopback, for the TLS proxy
 #       NEXTCLOUD_MEMORY     1g: the most Nextcloud itself may take
@@ -36,7 +36,7 @@ nextcloud_check() {
     done
     nc_total=$(pick nextcloud/env NEXTCLOUD_TOTAL 20G)
     nc_free=$(pick nextcloud/env NEXTCLOUD_KEEP_FREE 2G)
-    nc_links=$(pick nextcloud/env NEXTCLOUD_LINKS 0)
+    nc_links=$(pick nextcloud/env ENABLE_NEXTCLOUD_LINKS 0 NEXTCLOUD_LINKS)
     nc_port=$(pick nextcloud/env NEXTCLOUD_PORT 5449)
     nc_memory=$(pick nextcloud/env NEXTCLOUD_MEMORY 1g)
     nextcloud_size NEXTCLOUD_TOTAL "$nc_total"
@@ -45,7 +45,7 @@ nextcloud_check() {
     # RustFS counts a file that comes in pieces twice while it joins them, and what it refuses is a bare error 500
     s3_nextcloud_most=$(($(quota_bytes NEXTCLOUD_TOTAL "$nc_total" 1) * 2))
     nextcloud_size NEXTCLOUD_KEEP_FREE "$nc_free"
-    case $nc_links in 0|1) ;; *) die "NEXTCLOUD_LINKS is yes or no, not '$nc_links'" ;; esac
+    case $nc_links in 0|1) ;; *) die "ENABLE_NEXTCLOUD_LINKS is yes or no, not '$nc_links'" ;; esac
     case $nc_port in ''|0*|*[!0-9]*) die "NEXTCLOUD_PORT is a port, not '$nc_port'" ;; esac
     [ "$nc_port" -le 65535 ] || die "NEXTCLOUD_PORT is a port, not '$nc_port'"
     [ "$nc_port" != "$upload_port" ] || die "NEXTCLOUD_PORT and UPLOAD_PORT are both $nc_port"

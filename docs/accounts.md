@@ -54,7 +54,7 @@ removing accounts, restarting the server.
 
 ## Making accounts
 
-With one sign-on, `AUTHENTICATION=keycloak` or `oidc` ([sso.md](sso.md)), people get
+With one sign-on, `WITH_SSO=yes` ([sso.md](sso.md)), people get
 their accounts at their first sign-in there. Nobody registers, invites or changes a
 password in an app then; the rows "you make the account", "a new password", "remove
 it" and "list them" stay yours.
@@ -69,7 +69,7 @@ it" and "list them" stay yours.
 | list them | `ejabberdctl registered_users <domain>` | `prosodyctl shell user list <domain>` | `openfirectl users` |
 
 - People with an account invite others in the app, ten accounts each. With
-  `INVITES_ENABLED=no` only administrators do; others can still invite a contact who
+  `ENABLE_INVITES=no` only administrators do; others can still invite a contact who
   has an account. A deployment on Prosody from 202612.2 keeps what it had there, 0
   unless it was set.
 - **Conversations** cannot register by a proof of work: it does not know it, and says
@@ -102,7 +102,7 @@ same on each server, and you can change it at any time. A new deployment is
 |---|---|
 | `closed` | nobody; you make the accounts |
 | `restricted` | who has one of the ways in `REGISTRATION_VIA` |
-| `open` | everybody, robots too, without a proof and without a limit. Only with `FEDERATION=no`: other servers would soon block yours |
+| `open` | everybody, robots too, without a proof and without a limit. Only with `ENABLE_FEDERATION=no`: other servers would soon block yours |
 
 `REGISTRATION_VIA` names one or more ways. Who has one is not asked for another.
 
@@ -125,14 +125,14 @@ make up  DOMAIN=<domain>
   [The clients' addresses](certificates-dns-ports.md#the-clients-addresses).
 - With `captcha`, the invitations of somebody who was invited himself ask for the
   CAPTCHA too. Without it they simply count.
-- With `INVITES_ENABLED=no` invitations made before by people who are no
+- With `ENABLE_INVITES=no` invitations made before by people who are no
   administrators stop working too.
 - Without `invite` among the ways, or with `closed`, no invitation makes an account,
   and a link for a new password does nothing.
-- With `AUTHENTICATION=keycloak` or `oidc` it is `closed`, and another word beside
+- With `WITH_SSO=yes` it is `closed`, and another word beside
   it is refused. It stays `closed` when you turn that off, until you say otherwise.
 - After `closed`, `REGISTRATION=restricted` alone means by invitation again.
-- `CAPTCHA_ENABLED=no` asks nobody for anything. A room whose owner wanted a CAPTCHA
+- `ENABLE_CAPTCHA=no` asks nobody for anything. A room whose owner wanted a CAPTCHA
   then lets everybody in.
 
 **`lan`** needs your networks: `REGISTRATION_LAN="192.168.0.0/16 fd00::/8"`. They
@@ -152,11 +152,12 @@ by IPv6; without that file nobody counts by IPv6. Not tried: Podman as root.
 One kind for the whole server, for registrations and for
 [rooms whose owner wants one](rooms.md#a-room-behind-a-captcha):
 
-| `CAPTCHA_ENABLED` | what is asked | who can answer |
+| `CAPTCHA_TYPE` | what is asked | who can answer |
 |---|---|---|
-| `pow`, or `yes` | the device computes for some seconds (`CAPTCHA_DIFFICULTY`) | our apps by themselves; others on a web page, whose answer goes into the app |
+| `pow`, the default | the device computes for some seconds (`CAPTCHA_DIFFICULTY`) | our apps by themselves; others on a web page, whose answer goes into the app |
 | `image` | the six characters in a picture | apps that show such a picture, as Conversations and ours do; others on the web page |
-| `no` | nothing | |
+
+`ENABLE_CAPTCHA=no` asks nothing.
 
 **A picture stops few robots.** A common program that reads text (tesseract 5.5) got 11 of
 200 of ours right, as they came, and one trained for them will get most. The proof of
@@ -275,7 +276,7 @@ make up DOMAIN=<domain>
 It replaces the default list whole. On ejabberd it must keep `admin`. Prosody
 refuses look-alikes too, such as `аdmin` with a Cyrillic letter.
 
-With `ROOMS=mux` ejabberd also refuses names of 16 digits or more: those are the
+With `WITH_MUX=yes` ejabberd also refuses names of 16 digits or more: those are the
 guests' ([guests.md](guests.md)).
 
 ## Deleted accounts

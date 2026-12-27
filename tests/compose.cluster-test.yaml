@@ -6,7 +6,7 @@
 # the cookie among them) and certificate, a database volume each (mnesia:
 # the RAM tables' schema), one uploads volume they share, an apushd in each
 # node's network namespace; the component listeners on 0.0.0.0 as
-# CLUSTER_ENABLED=1 has them. The variables: IMAGE, APUSHD_IMAGE,
+# ENABLE_CLUSTER=1 has them. The variables: IMAGE, APUSHD_IMAGE,
 # POSTGRES_IMAGE, STATE (state/<domain>), ROOT (the repository); IMAGE1..3
 # for a node on another image (tests/cluster-roll.sh), SEED1 for a first
 # node that comes back empty, NODE_CPUS, NODE_MEM and PG_CPUS; STORE_PG,

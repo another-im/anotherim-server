@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The Matrix gateway in a deployment as an operator makes it (make env
-# WITH_MATRIGRAM=1, make up), beside a real Synapse: a chat, a room, a file each
+# WITH_MATRIX=1, make up), beside a real Synapse: a chat, a room, a file each
 # way, a renewed certificate, and each container dying.
 #
 #   SERVER=ejabberd|prosody|openfire tests/matrigram.sh
@@ -63,7 +63,7 @@ http {
 N
 chmod 0755 "$work" "$MG_CA"; chmod 0644 "$MG_CA"/*
 
-mk env IP=$MG_IP SERVER=$SERVER WITH_MATRIGRAM=1 MATRIGRAM_IMAGE="$MATRIGRAM_IMAGE" IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" REGISTRATION_INTERVAL=infinity > "$work/env" 2>&1 ||
+mk env IP=$MG_IP SERVER=$SERVER WITH_MATRIX=1 MATRIGRAM_IMAGE="$MATRIGRAM_IMAGE" IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" REGISTRATION_INTERVAL=infinity > "$work/env" 2>&1 ||
     { cat "$work/env"; exit 1; }
 served() { cat "$MG_CA/$1.crt" "$MG_CA/ca.crt" "$MG_CA/$1.key" > "$state/certs/new.tmp" && chmod 0644 "$state/certs/new.tmp" && mv "$state/certs/new.tmp" "$state/certs/server.pem"; }
 served server

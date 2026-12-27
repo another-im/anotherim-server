@@ -20,7 +20,7 @@ Know before you start:
 - **Nothing limits password guessing in a cluster.** Give the administrator a
   long random password.
 - `TLS_CERTS=acme` is refused. Every host has the same certificate files.
-- `CLUSTER_ENABLED` is fixed once a deployment has started.
+- `ENABLE_CLUSTER` is fixed once a deployment has started.
 
 ## Setting it up
 
@@ -33,7 +33,7 @@ between nodes is not encrypted. TLS for it is possible through `ERL_OPTIONS`
 **The first host**, private address 10.0.0.1:
 
 ```sh
-make env DOMAIN=chat.example IP=203.0.113.7 CLUSTER_ENABLED=yes CLUSTER_NODE=10.0.0.1 UPLOAD_DIR=/srv/uploads \
+make env DOMAIN=chat.example IP=203.0.113.7 ENABLE_CLUSTER=yes CLUSTER_NODE=10.0.0.1 UPLOAD_DIR=/srv/uploads \
     CLUSTER_NODES="10.0.0.1 10.0.0.2"       # every node's private address, for MUX and the gateways
 # the certificate goes into state/chat.example/certs/
 make up DOMAIN=chat.example
@@ -54,7 +54,7 @@ sudo tar --numeric-owner -C state --exclude chat.example/sso -cf - chat.example 
 **On each other host**:
 
 ```sh
-make env DOMAIN=chat.example IP=203.0.113.8 CLUSTER_ENABLED=yes CLUSTER_NODE=10.0.0.2 CLUSTER_SEED=10.0.0.1 \
+make env DOMAIN=chat.example IP=203.0.113.8 ENABLE_CLUSTER=yes CLUSTER_NODE=10.0.0.2 CLUSTER_SEED=10.0.0.1 \
     SQL_HOST=10.0.0.1 UPLOAD_DIR=/srv/uploads
 make up DOMAIN=chat.example
 make status DOMAIN=chat.example       # every node; an error when one it knows is missing
@@ -105,23 +105,23 @@ three nodes on one host over one directory; NFS between hosts we have only read 
 | put a new host in its place, at the same address | an empty volume `database`, `make env ... CLUSTER_SEED=<a host that runs>`, `make up`; no `forget` |
 | update | one host after the other |
 | restore the database | `make down` on every other host first, then [update-backup.md](update-backup.md) on the one with PostgreSQL |
-| move MUX and the gateways | there `make env ... CLUSTER_PARTS=no` and `make up`; copy the volumes `mux`, `tackygram` and `matrigram`, `state/<domain>/tackygram/` and `state/<domain>/sip/`; on the new host `CLUSTER_PARTS=yes CLUSTER_NODES="..."` and `make up`; change the records of `sfu.` and `matrix.` and open the ports |
+| move MUX and the gateways | there `make env ... ENABLE_CLUSTER_PARTS=no` and `make up`; copy the volumes `mux`, `tackygram` and `matrigram`, `state/<domain>/tackygram/` and `state/<domain>/sip/`; on the new host `ENABLE_CLUSTER_PARTS=yes CLUSTER_NODES="..."` and `make up`; change the records of `sfu.` and `matrix.` and open the ports |
 | move mail | [deltagram.md](deltagram.md#in-a-cluster) |
-| move Nextcloud | the same with `CLUSTER_PARTS`: copy the volumes `nextcloud`, `nextcloud-data` and `nextcloud-db`, `state/<domain>/nextcloud/` and `state/<domain>/s3/`, all after its `make down`; move your proxy and the record of `cloud.` |
+| move Nextcloud | the same with `ENABLE_CLUSTER_PARTS`: copy the volumes `nextcloud`, `nextcloud-data` and `nextcloud-db`, `state/<domain>/nextcloud/` and `state/<domain>/s3/`, all after its `make down`; move your proxy and the record of `cloud.` |
 
 **One sign-on** ([sso.md](sso.md)), seen on three nodes on one host with our own Keycloak; not
 with Nextcloud or mail beside it in a cluster:
 
-- *Turning it on.* First on the host with `CLUSTER_PARTS=yes`: `make env ...
-  AUTHENTICATION=keycloak` and `make up`. Then copy `state/<domain>/secrets.env` to each
+- *Turning it on.* First on the host with `ENABLE_CLUSTER_PARTS=yes`: `make env ...
+  WITH_SSO=yes` and `make up`. Then copy `state/<domain>/secrets.env` to each
   other host, **not** `state/<domain>/sso/`: that has the key of everybody's password,
   and only the host that runs it needs it. There `make env ...
-  AUTHENTICATION=keycloak` and `make up`. Until a host has done that, people can still
+  WITH_SSO=yes` and `make up`. Until a host has done that, people can still
   register and change passwords through it. The records of `sso.` and `id.` name
   the host that runs it.
-- *Moving it.* On the old host `make env ... CLUSTER_PARTS=no` and `make up`. Copy the
+- *Moving it.* On the old host `make env ... ENABLE_CLUSTER_PARTS=no` and `make up`. Copy the
   volumes `sso` and `keycloak-db`, and `state/<domain>/sso/`. On the new one
-  `CLUSTER_PARTS=yes CLUSTER_NODES="..."`, `make up` and the two sites of your TLS
+  `ENABLE_CLUSTER_PARTS=yes CLUSTER_NODES="..."`, `make up` and the two sites of your TLS
   proxy. Then change the records of `sso.` and `id.`.
 - When the node goes that it is connected to, it takes another by itself.
 - *Hosts that have lost sight of each other.* Who is shut is shut at each node by
@@ -134,8 +134,8 @@ with Nextcloud or mail beside it in a cluster:
 
 **Never let MUX, a gateway, one sign-on or Nextcloud run on two hosts**: the messages would split
 between them, and two Nextclouds write over each other's files. When their host died and you moved them, it still has the old
-ones: give it `CLUSTER_PARTS=no` **before it gets its network back** (`make env ...
-CLUSTER_PARTS=no`, `make up`). `make status` and `make check` say it when MUX
+ones: give it `ENABLE_CLUSTER_PARTS=no` **before it gets its network back** (`make env ...
+ENABLE_CLUSTER_PARTS=no`, `make up`). `make status` and `make check` say it when MUX
 or a gateway runs twice; of Nextcloud they cannot see it.
 
 "An empty volume `database`" is the node's own volume, `<project>_database`.
@@ -151,7 +151,7 @@ or a gateway runs twice; of Nextcloud they cannot see it.
   emptied.
 - **A node is to run alone again**: first `make down` on every other host, for
   good, or there are two servers on one database. Then here `make down`, empty
-  the `database` volume, `make env ... CLUSTER_SEED= CLUSTER_PARTS=yes CLUSTER_NODES=<this node's
+  the `database` volume, `make env ... CLUSTER_SEED= ENABLE_CLUSTER_PARTS=yes CLUSTER_NODES=<this node's
   private address>` and `make up`. `CLUSTER_SEED=` has to be given empty: left out, the
   old one is kept.
   With the bundled PostgreSQL only the first host can. On another host bring the
@@ -167,8 +167,8 @@ or a gateway runs twice; of Nextcloud they cannot see it.
 
 With a PostgreSQL of your own the others may run on (not run). Take only the
 first down, empty its `database` volume, then `make env ... CLUSTER_NODE=<new>
-CLUSTER_SEED=<a host that runs> CLUSTER_NODES="<new> ..." CLUSTER_PARTS=yes` and `make up`. Without
-`CLUSTER_PARTS=yes` MUX and the gateways would run nowhere.
+CLUSTER_SEED=<a host that runs> CLUSTER_NODES="<new> ..." ENABLE_CLUSTER_PARTS=yes` and `make up`. Without
+`ENABLE_CLUSTER_PARTS=yes` MUX and the gateways would run nowhere.
 
 ## When a node goes
 
@@ -207,6 +207,13 @@ get each other's messages only from the history, a room open on both sides is
 two rooms, and MUX and the gateways are there for one side alone. No side wins
 and nothing is merged.
 
+**What is written to a room in the seconds before anybody can know of the break
+can be gone without an error.** In our test it was 20 messages of one writer, in
+the first 13 seconds. The server had acknowledged them, but they did not come
+back from the room as a message does that has arrived. An app that waits for
+that can show them as not sent, or send them again. Chats between two people
+lost none.
+
 Each node looks for this every ten seconds. It then writes an error into its
 log, `make status` and `make check` say `serves apart` and fail, and the
 container counts as unhealthy (compose asks once a minute). So does a node that
@@ -239,6 +246,6 @@ any two of which carry the load; `SQL_POOL=32`; PostgreSQL's `max_connections`
 above the sum of the pools; `SERVER_NOFILE` 524288.
 
 Not tried: separate machines and what the engine publishes there, UDP, a
-firewall on the private ports, `SQL_SSL=yes`, `make pg-schema` over the host's
+firewall on the private ports, `ENABLE_SQL_TLS=yes`, `make pg-schema` over the host's
 network, an upload directory on NFS or CephFS. Limits on guests and on key
 requests count per node.

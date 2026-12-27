@@ -7,7 +7,7 @@ PYTHON_IMAGE=${PYTHON_IMAGE:-docker.io/library/python:3.13-slim}
 fail=0
 # a new deployment has the parts a test asks for alone; what it has by itself is tests/offered.sh's and setup.sh's
 export NEW_PARTS=${NEW_PARTS-}
-# the tests know the servers that are not offered yet too (the file offered); what is refused is tests/offered.sh's
+# the tests know the servers that are not offered yet too (the file scripts/offered); what is refused is tests/offered.sh's
 export SERVERS=${SERVERS-ejabberd openfire prosody}
 # the log driver of a rig's server whose log is read: under load the host's journal, Podman's own choice, drops lines
 export RIG_LOG=$(case $ENGINE in *podman) echo k8s-file ;; *) echo local ;; esac)

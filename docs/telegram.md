@@ -7,7 +7,7 @@ stickers, voice calls. Users of other servers cannot use it.
 ## Turning it on
 
 1. ```sh
-   make env DOMAIN=<domain> IP=<address> WITH_TACKYGRAM=yes
+   make env DOMAIN=<domain> IP=<address> WITH_TELEGRAM=yes
    make up  DOMAIN=<domain>
    ```
 2. Open TCP 5444 (files) and UDP 50300-50399 (calls).
@@ -21,7 +21,7 @@ stickers, voice calls. Users of other servers cannot use it.
 in the app, by QR code or phone number; other clients use the commands of
 `telegram.<domain>`. No DNS record is needed.
 
-`make env ... WITH_TACKYGRAM=no` and `make up` turn it off. The links are kept.
+`make env ... WITH_TELEGRAM=no` and `make up` turn it off. The links are kept.
 
 **Login codes** are asked of Telegram sparingly, since each one texts or calls a phone, perhaps a stranger's: 6 a day for one
 account, 4 a day for one phone number, 30 an hour and 100 a day in all. A line `TACKYGRAM_LOGIN_CODES=6,4,30,100` in
@@ -38,7 +38,7 @@ Make one at https://my.telegram.org, "API development tools"; a phone number can
 have one. Then give both; they are kept:
 
 ```sh
-make env DOMAIN=<domain> IP=<address> WITH_TACKYGRAM=yes TELEGRAM_API_ID=<id> TELEGRAM_API_HASH=<hash>
+make env DOMAIN=<domain> IP=<address> WITH_TELEGRAM=yes TELEGRAM_API_ID=<id> TELEGRAM_API_HASH=<hash>
 make up  DOMAIN=<domain>
 ```
 
@@ -104,7 +104,7 @@ should hold such links. ejabberd writes them only at `loglevel: debug`.
 | `TELEGRAM_CALL_PORTS=min-max` | the UDP ports. A call takes one or two, so they bound the calls at once | `50300-50399` |
 | `TELEGRAM_CALL_IP` | the public address the calls announce, or several by commas. Give it at every `make env` | `IP` |
 | `TELEGRAM_CALL_STUN` | the STUN server; empty for none | `stun:<domain>:3478` |
-| `TELEGRAM_TEST_DC=yes` | Telegram's test servers, for test accounts; empty turns it off | off |
+| `ENABLE_TELEGRAM_TEST=yes` | Telegram's test servers, for test accounts; empty turns it off | off |
 
 `make env` refuses ports that something else uses. Telegram's side of a call
 needs nothing opened. Calls between different networks were never tried.

@@ -1,4 +1,4 @@
-# The group rooms (ROOMS=mux) with SERVER=openfire: compose/mux.yaml's services,
+# The group rooms (WITH_MUX=yes) with SERVER=openfire: compose/mux.yaml's services,
 # reaching Openfire. Everything said there holds.
 services:
   mux:

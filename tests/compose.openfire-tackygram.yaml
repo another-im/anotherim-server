@@ -1,4 +1,4 @@
-# tests/openfire.sh's WITH_TACKYGRAM=1: the gateway on its engine's fake Telegram
+# tests/openfire.sh's WITH_TELEGRAM=1: the gateway on its engine's fake Telegram
 # (docs/telegram.md), no account and no API credentials needed.
 services:
   tackygram:

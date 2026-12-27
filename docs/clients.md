@@ -9,7 +9,7 @@ What people meet who use only these three on your server. Tried on 25 December
 | | Dino | Conversations | Psi |
 |---|---|---|---|
 | registration with `captcha` in `REGISTRATION_VIA` ([accounts.md](accounts.md#who-may-register)) | a link to the server's page; its answer goes into the form | no: "Registration failed" | as Dino; tried on ejabberd alone |
-| the same with [`CAPTCHA_ENABLED=image`](accounts.md#the-captcha) | not tried | yes: it shows the picture and takes the text (2.21.5, on ejabberd) | not tried |
+| the same with [`CAPTCHA_TYPE=image`](accounts.md#the-captcha) | not tried | yes: it shows the picture and takes the text (2.21.5, on ejabberd) | not tried |
 | an [invitation](accounts.md#an-invitation) | nothing happens | yes | nothing happens |
 | a self-signed certificate | no | asks | asks |
 | a new password, by the person | yes | [only right after adding the account](accounts.md#logging-in) | yes |

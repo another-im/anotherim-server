@@ -26,7 +26,7 @@ store_setting() {   # which parts store, and whether RustFS runs for them
     for _c in $(components); do ! is_on "$_c" || ! cget "$_c" stores >/dev/null || stores="$stores $_c"; done
     [ -n "$stores" ] || return 0
     [ -n "$s3_endpoint" ] || {
-        [ "$(pick compose.env CLUSTER_ENABLED 0)" != 1 ] || die "CLUSTER_ENABLED=yes: the hosts share one store, which RustFS here is not: S3_ENDPOINT names one (docs/store.md)"
+        [ "$(pick compose.env ENABLE_CLUSTER 0)" != 1 ] || die "ENABLE_CLUSTER=yes: the hosts share one store, which RustFS here is not: S3_ENDPOINT names one (docs/store.md)"
         RUSTFS=1
     }
     _taken=

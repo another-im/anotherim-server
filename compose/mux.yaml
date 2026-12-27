@@ -1,6 +1,6 @@
 # Group rooms, MUX (https://dev.another.im/another-im/mux; Multi-User
 # eXchange), as the rooms' service conference.<domain>, in place of the
-# server's own (ROOMS=mux at make env): rooms that hold several channels, with members,
+# server's own (WITH_MUX=yes at make env): rooms that hold several channels, with members,
 # roles (hats) and invite links, whose text channels every MUC client joins
 # as XEP-0045 rooms, and voice channels on the LiveKit server the image
 # runs itself (the box, its docs/in-a-box.md). It reaches its own

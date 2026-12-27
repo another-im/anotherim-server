@@ -1,5 +1,5 @@
 # The telephone beside the three nodes of tests/compose.cluster-test.yaml
-# (tests/sip-cluster.sh): the gateway as on the host with CLUSTER_PARTS=1,
+# (tests/sip-cluster.sh): the gateway as on the host with ENABLE_CLUSTER_PARTS=1,
 # connected to `nodes`, which names the three; an Asterisk that plays the
 # telephone company; the people's devices. A network with no way out.
 networks:

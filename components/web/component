@@ -2,7 +2,7 @@
 # https://web.<domain>/, static files behind the operator's TLS proxy
 # (docs/web.md). docs/components.md describes the keys.
 title=the web client
-switch=WEB_ENABLED
+switch=WITH_WEB
 new=1
 later=1
 order=5

@@ -1,4 +1,4 @@
-# make check for the web client (WEB_ENABLED=yes): the operator's proxy gives the page
+# make check for the web client (WITH_WEB=yes): the operator's proxy gives the page
 # at https://web.<domain>/, and at https://<domain>/.well-known/host-meta, for
 # every domain, where the WebSocket is. From 1.5.0 on the page finds the server
 # by its own site.json, and the latter is for other web clients alone: `--`, not
@@ -10,7 +10,7 @@ web_check_dns() {
     _to="your TLS proxy to 127.0.0.1:$(saved compose.env WEB_PORT || echo 5446) (docs/web.md)"
     case $(fetch "web.$DOMAIN" /healthz | sed -n 1p) in
         *' 200'*) say ok "https://web.$DOMAIN/" "the page is there" ;;
-        '') say -- "https://web.$DOMAIN/" "not set up yet: the web client waits for $_to; or WEB_ENABLED=no at make env"
+        '') say -- "https://web.$DOMAIN/" "not set up yet: the web client waits for $_to; or WITH_WEB=no at make env"
             return 0 ;;
         *) say WRONG "https://web.$DOMAIN/" "something else than the web client answers; needed: $_to" ;;
     esac

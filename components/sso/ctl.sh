@@ -17,8 +17,8 @@ DOMAIN=${1:?DOMAIN COMMAND ...} cmd=${2:-}
 state=$here/state/$DOMAIN
 [ ! -f "$state/compose.env" ] || DOMAIN=$DOMAIN "$here/scripts/gone.sh"
 . "$here/scripts/frame.sh"
-[ -f "$state/compose.env" ] && was_on sso || die "$DOMAIN has no one sign-on (make env ... AUTHENTICATION=keycloak or oidc)"
-! has_word sso $(saved compose.env PARTS_ELSEWHERE || :) || die "it does not run on this host: ask on the one with CLUSTER_PARTS=yes"
+[ -f "$state/compose.env" ] && was_on sso || die "$DOMAIN has no one sign-on (make env ... WITH_SSO=yes)"
+! has_word sso $(saved compose.env PARTS_ELSEWHERE || :) || die "it does not run on this host: ask on the one with ENABLE_CLUSTER_PARTS=yes"
 ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
 compose() { (cd "$here" && ${COMPOSE:-$ENGINE compose} --env-file "$state/compose.env" "$@"); }
 sso() { compose exec -T sso /sso ctl "$@"; }

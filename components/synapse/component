@@ -5,4 +5,4 @@ title=a separate Matrix homeserver (Synapse)
 switch=WITH_SYNAPSE
 order=45
 serves=matrix
-planned=a Matrix homeserver of its own is not built; the Matrix gateway is WITH_MATRIGRAM=yes (docs/matrix.md)
+planned=a Matrix homeserver of its own is not built; the Matrix gateway is WITH_MATRIX=yes (docs/matrix.md)

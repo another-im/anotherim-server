@@ -1,4 +1,4 @@
-# tests/openfire.sh's ROOMS=mux: limits of memory and CPU.
+# tests/openfire.sh's WITH_MUX=yes: limits of memory and CPU.
 services:
   mux:
     mem_limit: 384m

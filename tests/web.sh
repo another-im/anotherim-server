@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The web client (WEB_ENABLED=1) of a deployment made by make env, with a real
+# The web client (WITH_WEB=1) of a deployment made by make env, with a real
 # browser, on networks without a way out.
 #
 #   tests/web.sh [ejabberd|prosody|openfire]     `make test-web [SERVER=]`
@@ -48,7 +48,7 @@ cleanup() {
 on_exit cleanup
 wipe
 
-out=$(menv WEB_ENABLED=1) || { echo "$out"; exit 1; }
+out=$(menv WITH_WEB=1) || { echo "$out"; exit 1; }
 check "make env says where the page will be and what the proxy needs" grep -q "https://web.$DOMAIN/ .*a certificate for it and one for $DOMAIN, .*docs/web.md, both to 127.0.0.1:" <<<"$out"
 # one certificate for the server and the proxy; the browser knows it by its key
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj "/CN=$DOMAIN" \
@@ -175,13 +175,13 @@ check "the web client's process killed: it is there again by itself" wait_for 30
 
 # off and on again on the running deployment: the server is not touched
 before=$(id) since=$("$ENGINE" inspect -f '{{.State.StartedAt}}' "$(id)")
-out=$(menv WEB_ENABLED=0); rig 0
+out=$(menv WITH_WEB=0); rig 0
 mk up >"$state/up.log" 2>&1 || tail -5 "$state/up.log"
-check "WEB_ENABLED=0 and make up: the web client is gone, the server runs on untouched" \
+check "WITH_WEB=0 and make up: the web client is gone, the server runs on untouched" \
     eval '[ -z "$("$ENGINE" ps -aq --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" --filter label=com.docker.compose.service=web)" ] &&
           [ "$(id)" = "$before" ] && [ "$("$ENGINE" inspect -f "{{.State.StartedAt}}" "$before")" = "$since" ]'
-out=$(menv WEB_ENABLED=1); rig 1
+out=$(menv WITH_WEB=1); rig 1
 mk up >"$state/up.log" 2>&1 || tail -5 "$state/up.log"
-check "WEB_ENABLED=1 and make up: it is there, and the server runs on untouched" \
+check "WITH_WEB=1 and make up: it is there, and the server runs on untouched" \
     eval 'wait_for 60 there && [ "$(id)" = "$before" ] && [ "$("$ENGINE" inspect -f "{{.State.StartedAt}}" "$before")" = "$since" ]'
 exit $fail

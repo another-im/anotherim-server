@@ -52,7 +52,7 @@ run() { local name=$1; shift; "$ENGINE" run -d --name "$rig-$name" --hostname "$
 box() { local name=$1; shift; "$ENGINE" exec -i "$rig-$name" "$@"; }
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: $rig-*, $W"; return; fi
-    "$ENGINE" ps -aq --filter "name=^$rig-" | xargs -r "$ENGINE" rm -fv -t 0 -v >/dev/null 2>&1 || true
+    "$ENGINE" ps -aq --filter "name=^$rig-" | xargs -r "$ENGINE" rm -fv -t 0 >/dev/null 2>&1 || true
     "$ENGINE" network rm "$net" >/dev/null 2>&1 || true
     rm -rf "$state" "$state.import"
     "$ENGINE" run --rm -v "$W:/w:z" --entrypoint sh "$PROSODY_IMAGE" -c 'rm -rf /w/*' >/dev/null 2>&1 || true
@@ -180,7 +180,7 @@ fill_source() {
         # one room is used and stored anew, the others stay as 26.09 wrote them. In that one 26.12 writes
         # the entry it changes in its own form and leaves the others in theirs
         d=$(domains_of "$1")
-        "$ENGINE" stop -t 30 "$s" >/dev/null; "$ENGINE" rm "$s" >/dev/null
+        "$ENGINE" stop -t 30 "$s" >/dev/null; "$ENGINE" rm -v "$s" >/dev/null
         run_ejabberd "$n" "$EJABBERD_NEW_IMAGE"
         box "src$n" ejabberdctl set_room_affiliation members "conference.$d" admin "$d" member >/dev/null
         live "src$n" "$d"

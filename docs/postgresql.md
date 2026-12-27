@@ -26,7 +26,7 @@ make up DOMAIN=<domain>
 ```
 
 - `SQL_PORT` (5432), `SQL_DATABASE` and `SQL_USER` (the server's name) and
-  `SQL_SSL=yes` say the rest. `SQL_SSL=yes` was not tried.
+  `ENABLE_SQL_TLS=yes` say the rest. `ENABLE_SQL_TLS=yes` was not tried.
 - The password may hold letters, digits and `. _ ~ -`, and starts with a letter.
 - `SQL_HOST=postgres` goes back to the bundled one, until the first `make up`.
 - ejabberd opens `SQL_POOL` connections (10; take 32 past tens of thousands of

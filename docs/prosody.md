@@ -32,7 +32,7 @@ quota trim <domain>
 the running server, and past the names kept of deleted ones: leave them out.
 
 An administrator can make the first two in a client too. Everybody else invites
-new people in the app, ten each, unless `INVITES_ENABLED=no`. A deployment from
+new people in the app, ten each, unless `ENABLE_INVITES=no`. A deployment from
 202612.2 keeps what it had: administrators alone, unless `USER_INVITES=1` was given.
 
 ## Who may register
@@ -63,7 +63,7 @@ A room's owner can ask for a CAPTCHA before somebody joins:
   `mod_muc_captcha` for rooms; `mod_registration`, who may register;
   `mod_muc_sub`, by which a room rings a closed app; `mod_muc_account_gone`, by which
   a deleted account's rights in rooms go with it; `mod_push_fence`, which closes
-  `push.<domain>` to other servers; with `GUESTS_ENABLED=yes` `mod_guests`.
+  `push.<domain>` to other servers; with `ENABLE_GUESTS=yes` `mod_guests`.
 
 ## While PostgreSQL is away
 

@@ -4,10 +4,10 @@
 # alone), DMARC, the names mail programs look up, and the PTR to ask the
 # hosting provider for. And of make check: that the PTR, and the certificate
 # of the mail ports, are the domain's.
-dg_name() { saved compose.env MAIL_NAME || { [ "$(saved compose.env CLUSTER_ENABLED || :)" = 1 ] && echo "mail.$DOMAIN"; } || echo "$DOMAIN"; }
+dg_name() { saved compose.env MAIL_NAME || { [ "$(saved compose.env ENABLE_CLUSTER || :)" = 1 ] && echo "mail.$DOMAIN"; } || echo "$DOMAIN"; }
 deltagram_zone() {
     dg_host=$(dg_name)
-    echo "; mail (WITH_DELTAGRAM=yes): the mail server $dg_host on this host. With this MX all mail of $DOMAIN comes here."
+    echo "; mail (WITH_MAIL=yes): the mail server $dg_host on this host. With this MX all mail of $DOMAIN comes here."
     [ "$dg_host" = "$DOMAIN" ] || {     # (IPv4 alone, as the mail ports are)
         printf '%-30s IN A     %s\n' "${dg_host%.$DOMAIN}" "$IP"
         printf '%-30s IN TXT   "%s"\n' "${dg_host%.$DOMAIN}" 'v=spf1 a -all'; }
@@ -24,11 +24,11 @@ deltagram_zone() {
         else v=$(sed -n '$p' "$state/deltagram/dkim.txt")
             case $v in \"*) ;; *) v=$(printf %s "$v" | fold -w 250 | sed 's/.*/"&"/' | tr '\n' ' ') ;; esac
             printf '%-30s IN TXT   %s\n' deltagram._domainkey "$v"; fi
-    else echo "; deltagram._domainkey IN TXT: no DKIM key yet, make env DOMAIN=$DOMAIN ... WITH_DELTAGRAM=yes first"; fi
+    else echo "; deltagram._domainkey IN TXT: no DKIM key yet, make env DOMAIN=$DOMAIN ... WITH_MAIL=yes first"; fi
     # (quarantine and not reject: a mailing list breaks the signatures of what goes through it)
     printf '%-30s IN TXT   "%s"\n' _dmarc 'v=DMARC1; p=quarantine'
-    if [ "$(saved compose.env WEBMAIL_ENABLED || :)" = 1 ]; then
-        echo "; web mail (WEBMAIL_ENABLED=yes): https://webmail.$DOMAIN/, your TLS proxy to 127.0.0.1:$(saved compose.env WEBMAIL_PORT)"
+    if [ "$(saved compose.env WITH_WEBMAIL || :)" = 1 ]; then
+        echo "; web mail (WITH_WEBMAIL=yes): https://webmail.$DOMAIN/, your TLS proxy to 127.0.0.1:$(saved compose.env WEBMAIL_PORT)"
         a webmail
     fi
     echo "; PTR: ask the hosting provider to point $IP${IP6:+ and $IP6} back at $dg_host. (reverse DNS; most mail servers refuse mail without it)"

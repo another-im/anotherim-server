@@ -7,7 +7,7 @@
 #   tests/docker-operator.sh [ejabberd|prosody|openfire] first|after
 #
 # first: make env, dns, certs-selfsigned, up, the administrator, status, with
-# ROOMS=mux WITH_TACKYGRAM=1 WEB_ENABLED=1; how long make up took and what the containers'
+# WITH_MUX=yes WITH_TELEGRAM=1 WITH_WEB=1; how long make up took and what the containers'
 # memory is; from another host (a network namespace with an address of its
 # own) every published TCP port answers and those of the loopback do not; the
 # server sees that host's real IPv4 address; two people's day; then the
@@ -94,7 +94,7 @@ if [ "$half" = first ]; then
     [ ! -f "$state/compose.env" ] || { dc down -v >/dev/null 2>&1; as_root rm -rf "$state"; }
     COMPOSE_PROJECT_NAME=$P; project_free; unset COMPOSE_PROJECT_NAME
     more=(); [ $SERVER = ejabberd ] || more+=(SERVER=$SERVER)
-    make -s env DOMAIN=$D IP=$IP ROOMS=mux WITH_TACKYGRAM=1 TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x WEB_ENABLED=1 "${more[@]}" 2>&1 | sed 's/^/      /'
+    make -s env DOMAIN=$D IP=$IP WITH_MUX=yes WITH_TELEGRAM=1 TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x WITH_WEB=1 "${more[@]}" 2>&1 | sed 's/^/      /'
     make -s dns DOMAIN=$D IP=$IP >/dev/null
     make -s certs-selfsigned DOMAIN=$D >/dev/null
     for i in $(dc config --images); do "$ENGINE" image inspect "$i" >/dev/null 2>&1 || "$ENGINE" pull -q "$i" >/dev/null; done

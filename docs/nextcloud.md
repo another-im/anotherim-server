@@ -57,7 +57,7 @@ server {
 | `QUOTA_FILES` | what each person may store, here and in chats together; `unlimited`, or `0`: nothing ([accounts.md](accounts.md), "The quotas"). **With a limit, Nextcloud empties a person's trash and old versions before their two weeks** when files here and in chats fill it; the files themselves stay | `unlimited` |
 | `NEXTCLOUD_TOTAL` | the most for everything together; past it uploads are refused | `20G` |
 | `NEXTCLOUD_KEEP_FREE` | an upload that would leave less than this free on the disk is refused; the chat's database may be on it | `2G` |
-| `NEXTCLOUD_LINKS` | `yes`: public links, always with a password and gone after seven days | `no` |
+| `ENABLE_NEXTCLOUD_LINKS` | `yes`: public links, always with a password and gone after seven days | `no` |
 | `NEXTCLOUD_PORT` | the port on the host's loopback, for your proxy | 5449 |
 | `NEXTCLOUD_MEMORY` | the most Nextcloud itself may take | `1g` |
 
@@ -147,7 +147,7 @@ components/nextcloud/ctl.sh <domain> same ann       # her chat account was made 
 ## In a cluster
 
 With several ejabberd hosts ([cluster.md](cluster.md)) Nextcloud runs on one of them,
-the one with `CLUSTER_PARTS=yes`; its proxy and the record of `cloud.<domain>` belong to
+the one with `ENABLE_CLUSTER_PARTS=yes`; its proxy and the record of `cloud.<domain>` belong to
 that host.
 
 - Its files need a store all hosts have, so `S3_ENDPOINT` ([store.md](store.md)):

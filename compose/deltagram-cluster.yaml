@@ -1,6 +1,6 @@
-# The mail side in a cluster (CLUSTER_ENABLED=yes), laid over
+# The mail side in a cluster (ENABLE_CLUSTER=yes), laid over
 # compose/deltagram.yaml: the same services, on the host with
-# CLUSTER_PARTS=yes, which go on when this host's node stops
+# ENABLE_CLUSTER_PARTS=yes, which go on when this host's node stops
 # (compose/mux-cluster.yaml says what `nodes` is). The gateway connects to
 # any node. The mail server asks any node about a password: this host's by
 # the network `signin`, since its own network is kept apart from this

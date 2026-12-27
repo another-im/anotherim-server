@@ -1,11 +1,11 @@
-# One sign-on (AUTHENTICATION=keycloak or oidc at make env): the connector, a
+# One sign-on (WITH_SSO=yes at make env): the connector, a
 # component of the XMPP server and a web page at https://sso.<domain>. The
 # same file with every server; its settings and where the server's
 # component port is are in state/<domain>/sso/env (env.sh here).
 #
 # Networks: `default` for the server's component port; `sso`, for its port
 # on the host and its way to the provider; `sso-disk`, with no way out, where
-# Nextcloud asks it (compose.nextcloud.yaml here). With AUTHENTICATION=keycloak
+# Nextcloud asks it (compose.nextcloud.yaml here). With SSO_PROVIDER=keycloak
 # `sso-inside` too (compose.keycloak.yaml).
 #
 # What lasts: the volume `sso`, a small file a person: who has which

@@ -19,7 +19,7 @@
 # beside another's key, no certificate file) is one WRONG line naming what is there and what is
 # needed, and exit 1; a resolver that does not answer gives lines that are
 # not checkable and exit 0; the mail records are checked when the gateway is
-# on though WITH_DELTAGRAM=1 is not given; nothing outside is called (the stand-ins are the only
+# on though WITH_MAIL=1 is not given; nothing outside is called (the stand-ins are the only
 # things asked: the test runs with no dig, drill or host in PATH and no
 # engine).
 set -euo pipefail
@@ -79,9 +79,9 @@ for t in sh sed awk grep sort tr cat rm mkdir rmdir printf head cut paste dirnam
     ln -s "$(command -v $t)" "$tmp/bin/$t"
 done
 
-mk env DOMAIN=$D IP=$IP WITH_TACKYGRAM=1 WITH_DELTAGRAM=1 MAIL_ADMIN=ann MAIL_FOR_EVERYBODY=1 ROOMS=mux WITH_MATRIGRAM=1 MATRIGRAM_IMAGE=registry.example.org/im/matrigram:test >/dev/null 2>&1
+mk env DOMAIN=$D IP=$IP WITH_TELEGRAM=1 WITH_MAIL=1 MAIL_ADMIN=ann ENABLE_MAIL_FOR_STRANGERS=1 WITH_MUX=yes WITH_MATRIX=1 MATRIGRAM_IMAGE=registry.example.org/im/matrigram:test >/dev/null 2>&1
 mk certs-selfsigned DOMAIN=$D >/dev/null
-mk dns DOMAIN=$D IP=$IP IP6=$IP6 WITH_DELTAGRAM=1 > "$tmp/zone"
+mk dns DOMAIN=$D IP=$IP IP6=$IP6 WITH_MAIL=1 > "$tmp/zone"
 sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p' "$state/certs/server.pem" > "$tmp/cert.pem"
 # what the mail ports present: a certificate a CA signed, as other mail servers want it
 mailcert() {    # mailcert NAME
@@ -118,7 +118,7 @@ check "the zone's own name server is found and asked" \
     eval 'grep -q "DNS asked of ns1.example.net, a name server of the zone $D" <<<"$out" && grep -q "^A $D ns1.example.net" "$tmp/asked"'
 check "A, AAAA, SRV, MX, SPF, DKIM, DMARC and PTR are each ok" \
     eval 'for w in "A $D" "AAAA conference.$D" "SRV _xmpps-client._tcp.$D" "SRV _xmpp-server._tcp.conference.$D" "MX $D" "TXT $D (SPF)" "TXT deltagram._domainkey.$D (DKIM)" "TXT _dmarc.$D (DMARC)" "PTR $IP"; do grep -qF "ok     $w " <<<"$out" || { echo "      missing: $w"; exit 1; }; done'
-check "the mail records are checked though WITH_DELTAGRAM=1 was not given" grep -q "^ok .*MX $D" <<<"$out"
+check "the mail records are checked though WITH_MAIL=1 was not given" grep -q "^ok .*MX $D" <<<"$out"
 check "IP and IP6 are those of the last make dns" grep -q "^make check: $D at $IP and $IP6" <<<"$out"
 check "UDP ports are not checkable, TCP ones ok" \
     eval 'grep -q "^--     3478/udp" <<<"$out" && grep -q "^ok     5222/tcp" <<<"$out" && grep -q "^ok     8448/tcp" <<<"$out"'

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Guests: anonymous logins on the domain itself (GUESTS_ENABLED=1), end to end on the
+# Guests: anonymous logins on the domain itself (ENABLE_GUESTS=1), end to end on the
 # image with the environment `make env` writes, a real client and the
 # group rooms' component (MUX_IMAGE), whose rooms they are for.
 #
 #   tests/guests.sh [IMAGE]      `make test-guests`; IMAGE defaults to the Makefile's
 #
-# Checked: make env GUESTS_ENABLED=1 gives ejabberd the auth methods sql and
+# Checked: make env ENABLE_GUESTS=1 gives ejabberd the auth methods sql and
 # anonymous, make env without it sql alone, and a server run so offers no
 # ANONYMOUS. With it: ANONYMOUS offered beside SCRAM with the proof of work
 # (https://ns.another.im/pow/0, 1 digit: CAPTCHA_DIFFICULTY=1's); a
@@ -90,18 +90,18 @@ archived() {    # archived USER: rows of USER's own archive
 
 rm -rf "$state"
 menv
-check "make env without ROOMS=mux: the accounts' auth method alone" \
+check "make env without WITH_MUX=yes: the accounts' auth method alone" \
     grep -qxF "EJABBERD_MACRO_AUTH_METHOD=sql" "$state/settings.env"
 make -C "$root" --no-print-directory -s certs-selfsigned DOMAIN=$DOMAIN >/dev/null
 start
 out=$(client guest localhost 5223 $DOMAIN "ann@$DOMAIN" "lobby@conference.$DOMAIN" - 0 plain 2>&1 || true)
 check "and the server offers no ANONYMOUS" grep -q "no ANONYMOUS (SASL1 SCRAM-SHA-1 " <<<"$out"
 
-menv ROOMS=mux
-check "make env ROOMS=mux: the accounts alone, and no web app for guests" \
+menv WITH_MUX=yes
+check "make env WITH_MUX=yes: the accounts alone, and no web app for guests" \
     eval 'grep -qxF "EJABBERD_MACRO_AUTH_METHOD=sql" "$state/settings.env" && grep -qx "MUX_WEB=" "$state/mux/env"'
-menv GUESTS_ENABLED=1
-check "make env GUESTS_ENABLED=1: the accounts and anonymous logins" \
+menv ENABLE_GUESTS=1
+check "make env ENABLE_GUESTS=1: the accounts and anonymous logins" \
     grep -qxF "EJABBERD_MACRO_AUTH_METHOD=[sql, anonymous]" "$state/settings.env"
 check "and the group rooms' guests' web app for mux -web (MUX_WEB)" \
     grep -qxF "MUX_WEB=https://web.$DOMAIN/" "$state/mux/env"

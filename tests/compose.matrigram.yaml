@@ -1,4 +1,4 @@
-# tests/matrigram.sh's additions to a deployment with WITH_MATRIGRAM=1, whose files
+# tests/matrigram.sh's additions to a deployment with WITH_MATRIX=1, whose files
 # are used as they are: a Matrix server, and drivers for both sides, all on the
 # deployment's own network. The address IP of make env is a container's here,
 # as the host's is in life: the TLS proxy for the uploads is there, and, as no

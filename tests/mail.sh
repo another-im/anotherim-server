@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The mail side (WITH_DELTAGRAM=1), live, on a network with no way out: the
+# The mail side (WITH_MAIL=1), live, on a network with no way out: the
 # deployment as make env and make up make it, and beside it peer.test, a mail
 # server of its own with a real Delta Chat core and a mail program.
 #
@@ -40,7 +40,7 @@ RIG_WORK=$(mktemp -d "${RIG_TMP:-${TMPDIR:-/tmp}}/mail-rig.XXXXXX")
 
 mk() { make --no-print-directory -s "$@" DOMAIN=$DOMAIN; }
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
-files() { export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$RIG_WORK/server.yaml$(case $(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env") in *deltagram*) echo ":tests/compose.mail.yaml:$RIG_WORK/signin.yaml" ;; esac)$(! grep -q '^WEBMAIL_ENABLED=1' "$state/compose.env" || echo ":$RIG_WORK/web.yaml"); }
+files() { export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$RIG_WORK/server.yaml$(case $(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env") in *deltagram*) echo ":tests/compose.mail.yaml:$RIG_WORK/signin.yaml" ;; esac)$(! grep -q '^WITH_WEBMAIL=1' "$state/compose.env" || echo ":$RIG_WORK/web.yaml"); }
 people() { compose exec -T people python3 /t/people.py do "$1" 2>&1; }
 like() { [ "$1" = "$2" ] || [[ $1 == $2 ]]; }
 is() {      # is DESCRIPTION WANTED CODE: what the people say to CODE is WANTED (or matches it as a pattern)
@@ -48,7 +48,7 @@ is() {      # is DESCRIPTION WANTED CODE: what the people say to CODE is WANTED 
     check "$1" like "$got" "$2"
     like "$got" "$2" || printf '%s\n' "$got" | tail -5 | cut -c1-400 | sed 's/^/      /'
 }
-wipe() { [ ! -d "$1" ] || rm -rf -- "$1" 2>/dev/null || "$ENGINE" unshare rm -rf -- "$1"; }
+wipe() { [ ! -d "$1" ] || rm -rf -- "$1" 2>/dev/null || as_root rm -rf -- "$1"; }
 cleanup() {
     [ "$fail" = 0 ] || [ ! -f "$state/compose.env" ] || compose logs --no-color > "${LOG:-/dev/null}" 2>&1 || true
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: state/$DOMAIN, project $COMPOSE_PROJECT_NAME, $RIG_WORK"; return; fi
@@ -91,6 +91,8 @@ cert peer mail.peer.test; cp "$P/peer.pem" "$RIG_WORK/peer/fullchain.pem"; cp "$
 cert upload "upload.$DOMAIN"
 "$ENGINE" run --rm --network none -v "$RIG_WORK:/k:z" --entrypoint postimeesd "$MAILHOST_IMAGE" dkim-keygen -o /k/peer-dkim.pem | tail -n 1 > "$RIG_WORK/peer-dkim.txt"
 "$ENGINE" run --rm --network none -v "$RIG_WORK:/k:z" --entrypoint chmod "$MAILHOST_IMAGE" 0644 /k/peer-dkim.pem
+# (who knows compose's service names: Podman at the network's own address, Docker inside each container)
+case $("$ENGINE" --version) in [Dd]ocker*) export RIG_NEXT=127.0.0.11 ;; *) export RIG_NEXT=$RIG_NET.1 ;; esac
 printf 'nameserver %s.2\noptions ndots:0\n' "$RIG_NET" > "$RIG_WORK/resolv.conf"
 printf 'nameserver %s.2\noptions ndots:0\n' "$RIG_MAIL" > "$RIG_WORK/resolv-mail.conf"
 {   echo "services:"; echo "  $SERVER:"; echo "    ports: !reset []"
@@ -116,13 +118,13 @@ health() { "$ENGINE" exec "$(compose ps -q "$1")" "${@:2}" >/dev/null 2>&1; }
 mailup() { health mailhost /usr/local/bin/health && health deltagram /usr/local/bin/deltagram-health; }
 connected() { compose logs --no-color deltagram 2>/dev/null | grep -c "connected as $1.$DOMAIN" || true; }
 
-on=(WITH_DELTAGRAM=1 WEBMAIL_ENABLED=1 WEBMAIL_NET=10.253.${RIG_NET##*.} MAIL_ADMIN=ann MAIL_FOR_EVERYBODY=1)
+on=(WITH_MAIL=1 WITH_WEBMAIL=1 WEBMAIL_NET=10.253.${RIG_NET##*.} MAIL_ADMIN=ann ENABLE_MAIL_FOR_STRANGERS=1)
 mk env IP=$IP "${settings[@]}" "${images[@]}" "${on[@]}" >/dev/null 2>&1
 cert server $(DOMAIN=$DOMAIN scripts/dns.sh certnames)
 cat "$P/server.pem" "$P/ca.pem" "$P/server.key" > "$state/certs/server.pem"; chmod 0644 "$state/certs/server.pem"
 # (the rig's CA is not a public one: a line added by hand)
 echo "XMPP_CA=/etc/rig-ca.pem" >> "$state/mailhost/env"
-mk dns IP=$RIG_MAIL.11 WITH_DELTAGRAM=1 > "$RIG_WORK/dns.txt"
+mk dns IP=$RIG_MAIL.11 WITH_MAIL=1 > "$RIG_WORK/dns.txt"
 { rows "$RIG_WORK/dns.txt" | sed -E "s/^(upload\.$DOMAIN A) .*/\1 $RIG_NET.30/"
   echo "11.$(awk -F. '{print $3"."$2"."$1}' <<<"$RIG_MAIL").in-addr.arpa PTR $DOMAIN"
   echo "20.$(awk -F. '{print $3"."$2"."$1}' <<<"$RIG_MAIL").in-addr.arpa PTR mail.peer.test"
@@ -206,7 +208,7 @@ again "the gateway" deltagram
 again "the mail server" mailhost
 is "the mailbox has each of dora's mails, and the letters are there" 1 "len(box('$A', 'secret-ann', 'letter-in'))"
 for s in $SERVER mailhost deltagram mailhost-tls; do     # as a crash does it: nobody starts them again but the engine
-    kill -9 "$("$ENGINE" inspect -f '{{.State.Pid}}' "$(compose ps -q $s)")"; sleep 3
+    as_root kill -9 "$("$ENGINE" inspect -f '{{.State.Pid}}' "$(compose ps -q $s)")"; sleep 3
     check "$s killed: it comes back alone, all healthy" wait_for 240 eval 'ready && mailup'
 done
 is "after all that a message each way passes" "[1, 1]" "ann.say(at('dora@peer.test'), 'after the kill'); dora.chat('$A').send_text('and then'); until(lambda: dora.has('after the kill') and ann.archived('and then'), 180); [dora.has('after the kill'), ann.archived('and then')]"
@@ -227,8 +229,8 @@ rm "$RIG_WORK/dead"
 is "the name server is back: what ann wrote to dora meanwhile arrives, once" 1 "until(lambda: dora.has('written without a name server'), 900)"
 
 echo "--- a stranger guesses passwords over IMAP"
-stranger() {    # stranger NAME USER COUNT [RIGHT]: from an address of his own
-    "$ENGINE" run --rm --name "$COMPOSE_PROJECT_NAME-$1" --hostname "$1" --network "${COMPOSE_PROJECT_NAME}_mail" -v "$here/mail:/t:ro,z" -v "$P:/pki:ro,z" \
+stranger() {    # stranger NAME USER COUNT [RIGHT]: from an address of his own (AT=: this one)
+    "$ENGINE" run --rm ${AT:+--ip "$AT"} --name "$COMPOSE_PROJECT_NAME-$1" --hostname "$1" --network "${COMPOSE_PROJECT_NAME}_mail" -v "$here/mail:/t:ro,z" -v "$P:/pki:ro,z" \
         -v "$RIG_WORK/resolv-mail.conf:/etc/resolv.conf:ro,z" "$RIG_TOOLS" python3 /t/people.py guess "$DOMAIN" "${@:2}" 2>&1
 }
 # (the mail server was started again just now, and remembers nobody's places: she signs in once first)
@@ -240,7 +242,9 @@ is "after 45 wrong tries from four addresses ann still signs in to her mail wher
 is "and to chat" true "x.Session(SERVER, 5223, '$A', 'secret-ann').s.close() is None"
 # (Openfire shuts an address out after a hundred wrong tries at any names, and all of these come from the mail server's)
 for n in $(seq 11); do stranger many$n nobody$n@$DOMAIN 10 >/dev/null & done; wait
-check "110 wrong tries from eleven addresses, and bob signs in to his mail from an address of his own" eval 'grep -q "right one: yes" <<<"$(stranger bobnew $B 0 secret-bob)"'
+# (a fixed address: Docker gives the next container one that a guesser has just left)
+out=$(AT=$RIG_MAIL.40 stranger bobnew $B 0 secret-bob); tail -n 1 <<<"$out" | cut -c1-200 | sed 's/^/      /'
+check "110 wrong tries from eleven addresses, and bob signs in to his mail from an address of his own" grep -q "right one: yes" <<<"$out"
 
 echo "--- what the mail server's container can reach"
 open=$("$ENGINE" exec "$(compose ps -q mailhost)" bash -c 'for p in 25 80 443 1883 4369 4370 5222 5223 5269 5280 5281 5347 5348 5350 5351 5352 5443 5444 5445 5432 7070 7443 7777 9090 9091; do (exec 3<>/dev/tcp/'$SERVER'/$p) 2>/dev/null && printf "%s " $p; done; true' 2>/dev/null)
@@ -318,13 +322,13 @@ if grep -q "THE BACKUP IS WHOLE" <<<"$out"; then
 fi
 
 echo "--- off, and on again"
-apply "WITH_DELTAGRAM=0: the server answers" WITH_DELTAGRAM=0
+apply "WITH_MAIL=0: the server answers" WITH_MAIL=0
 left=$(compose ps -a --format '{{.Service}}' 2>/dev/null | sort -u | xargs)
 check "nothing of the mail side runs ($left)" eval '! grep -qE "mail|deltagram|webmail" <<<"$left"'
 { block "$(nth 'P=$(sed')"; block "$(nth 'THE BACKUP IS WHOLE')" | grep '^  V='; echo 'echo $V'; } > "$RIG_WORK/volumes.sh"
 out=$(bash "$RIG_WORK/volumes.sh" 2>&1 || true)
 check "a backup taken now has the mail side's volumes all the same ($(xargs <<<"$out"))" eval 'for v in deltagram mailboxes mailqueue; do grep -qw $v <<<"$out" || exit 1; done'
-apply "WITH_DELTAGRAM=1 again" "${on[@]}"
+apply "WITH_MAIL=1 again" "${on[@]}"
 check "the mail side is healthy" wait_for 240 mailup
 # (Openfire answers nobody who writes to a gateway that is not connected yet)
 wait_for 60 eval '[ "$(connected delta)" -ge 1 ]' || true

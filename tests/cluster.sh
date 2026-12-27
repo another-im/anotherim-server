@@ -45,7 +45,7 @@
 #    script finds) through the third, and the join done;
 #    mod_register_web's form through one node, sent through another.
 # 8. a component (a stub on the MUX port, which the rig's nodes listen on
-#    at 0.0.0.0 as CLUSTER_ENABLED=1 has them) answers users on every node; its
+#    at 0.0.0.0 as ENABLE_CLUSTER=1 has them) answers users on every node; its
 #    node stopped, it connects to another and answers again; meanwhile a
 #    push for a registration made through the stopped node still arrives,
 #    once (the other nodes' apushd carry it).

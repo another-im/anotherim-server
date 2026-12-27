@@ -14,9 +14,9 @@
 # compose config: a network of its own that no other service is on, one
 # port on the loopback, no secret and no file of the state, closed to all
 # but up*, nothing set that makes ntfy ask or serve anybody else, bounded and
-# without capabilities; NTFY_ACCOUNTS; its name in make dns; make check: ok,
+# without capabilities; ENABLE_NTFY_ACCOUNTS; its name in make dns; make check: ok,
 # no answer, an ntfy that is open to all; the refusals; another image given, kept and
-# told of; PUSH_SERVICE=fpush and none; in a cluster on the host with CLUSTER_PARTS=1 alone; WITH_NTFY=0 leaves the
+# told of; PUSH_SERVICE=fpush and none; in a cluster on the host with ENABLE_CLUSTER_PARTS=1 alone; WITH_NTFY=0 leaves the
 # files as they were before.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -44,7 +44,7 @@ for s in ejabberd prosody openfire; do
     cp -a "$t/state/$D" "$tmp/before-$s"
     out=$(mk env DOMAIN=$D IP=$IP WITH_NTFY=1)
     check "$s: WITH_NTFY=1: its file, image, port and access line; a stranger reads nothing" \
-        eval 'grep -q "^COMPOSE_FILE=.*:compose/ntfy.yaml\$" "$e" && line "$e" "NTFY_IMAGE=$image" && line "$e" NTFY_PORT=5451 && line "$e" NTFY_ACCOUNTS=1 && line "$e" "NTFY_ACCESS=*:up*:write-only"'
+        eval 'grep -q "^COMPOSE_FILE=.*:compose/ntfy.yaml\$" "$e" && line "$e" "NTFY_IMAGE=$image" && line "$e" NTFY_PORT=5451 && line "$e" ENABLE_NTFY_ACCOUNTS=1 && line "$e" "NTFY_ACCESS=*:up*:write-only"'
     check "  said, with the proxy and the accounts it wants" grep -q "UnifiedPush: https://ntfy.$D/, .*127.0.0.1:5451; each person needs an account" <<<"$out"
     check "  apushd may reach that one name on a private address" \
         python3 -c 'import json, sys; m = json.load(open(sys.argv[1]))["pushModules"]["anotherimWeb"]["webpush"]; assert m["privateHost"] == sys.argv[2] and "allowPrivateEndpoints" not in m' "$t/state/$D/apushd/settings.json" ntfy.$D
@@ -76,7 +76,7 @@ done
 # without apushd nothing names the private host anywhere, and it is said
 mkdir "$tmp/keys"; echo x > "$tmp/keys/app.p12"
 echo '{"app": {"type": "apple", "is_default_module": true, "apns": {"certFilePath": "/etc/fpush/app.p12", "certPassword": "x", "topic": "im.example"}}}' > "$tmp/keys/modules.json"
-for p in PUSH_SERVICE=fpush PUSH_ENABLED=0; do
+for p in PUSH_SERVICE=fpush WITH_PUSH=0; do
     D=p${p#*=}.example.org
     out=$(mk env DOMAIN=$D IP=$IP WITH_NTFY=1 $p PUSH_FPUSH_KEYS="$tmp/keys")
     check "$p with WITH_NTFY=1: ntfy is on, no privateHost anywhere, and that our app gets no push is said" \
@@ -84,10 +84,10 @@ for p in PUSH_SERVICE=fpush PUSH_ENABLED=0; do
 done
 
 D=n.example.org e=$t/state/$D/compose.env
-mk env DOMAIN=$D IP=$IP WITH_NTFY=1 NTFY_ACCOUNTS=0 NTFY_PORT=6447 >/dev/null
-check "NTFY_ACCOUNTS=0: whoever knows a topic reads it" line "$e" "NTFY_ACCESS=*:up*:read-write"
+mk env DOMAIN=$D IP=$IP WITH_NTFY=1 ENABLE_NTFY_ACCOUNTS=0 NTFY_PORT=6447 >/dev/null
+check "ENABLE_NTFY_ACCOUNTS=0: whoever knows a topic reads it" line "$e" "NTFY_ACCESS=*:up*:read-write"
 check "  compose passes it on" grep -q '"NTFY_AUTH_ACCESS": "\*:up\*:read-write"' <<<"$(config $D)"
-mk env DOMAIN=$D IP=$IP NTFY_ACCOUNTS=1 >/dev/null
+mk env DOMAIN=$D IP=$IP ENABLE_NTFY_ACCOUNTS=1 >/dev/null
 check "  and back; the port kept" eval 'line "$e" "NTFY_ACCESS=*:up*:write-only" && line "$e" NTFY_PORT=6447'
 
 z=$(mk dns DOMAIN=$D IP=$IP IP6=$IP6)
@@ -122,10 +122,10 @@ no() {      # no PATTERN SETTING...: refused with PATTERN, nothing written
     check "refused: $*" eval '[ $rc != 0 ] && grep -q "$p" <<<"$out" && cmp -s "$e" "$tmp/e"'
 }
 no 'NTFY is yes or no' NTFY=perhaps
-no 'NTFY_ACCOUNTS is yes or no' NTFY_ACCOUNTS=perhaps
+no 'ENABLE_NTFY_ACCOUNTS is yes or no' ENABLE_NTFY_ACCOUNTS=perhaps
 no 'NTFY_PORT is a port' NTFY_PORT=http
 no "is the uploads' port" NTFY_PORT=5445
-no "is the web client's port" NTFY_PORT=5446 WEB_ENABLED=1
+no "is the web client's port" NTFY_PORT=5446 WITH_WEB=1
 
 mk env DOMAIN=$D IP=$IP NTFY_IMAGE=registry.example.org/ntfy:mine >/dev/null
 check "NTFY_IMAGE: another image, kept" eval 'mk env DOMAIN=$D IP=$IP >/dev/null; line "$e" NTFY_IMAGE=registry.example.org/ntfy:mine'
@@ -133,8 +133,8 @@ check "  make show names it, and the one this tree would take" \
     eval 'out=$(mk show DOMAIN=$D); grep -q "images .*registry.example.org/ntfy:mine" <<<"$out" && grep -qF "NTFY_IMAGE=$image" <<<"$out"'
 
 C=c.example.org
-mk env DOMAIN=$C IP=$IP CLUSTER_ENABLED=1 CLUSTER_NODE=10.0.0.1 UPLOAD_DIR="$tmp/uploads" WITH_NTFY=1 >/dev/null
-check "CLUSTER_ENABLED=1: on the first host" eval 'grep -q "^COMPOSE_FILE=.*compose/ntfy.yaml" "$t/state/$C/compose.env" && config $C >/dev/null'
+mk env DOMAIN=$C IP=$IP ENABLE_CLUSTER=1 CLUSTER_NODE=10.0.0.1 UPLOAD_DIR="$tmp/uploads" WITH_NTFY=1 >/dev/null
+check "ENABLE_CLUSTER=1: on the first host" eval 'grep -q "^COMPOSE_FILE=.*compose/ntfy.yaml" "$t/state/$C/compose.env" && config $C >/dev/null'
 out=$(mk env DOMAIN=$C IP=$IP CLUSTER_NODE=10.0.0.2 CLUSTER_SEED=10.0.0.1 SQL_HOST=10.0.0.1)
 check "  and on no other: there it is known, and not run" \
     eval '! grep -q "^COMPOSE_FILE=.*ntfy" "$t/state/$C/compose.env" && grep -q "^PARTS_ELSEWHERE=.*ntfy" "$t/state/$C/compose.env" && grep -q "runs on another host" <<<"$out"'

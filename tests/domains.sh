@@ -17,7 +17,7 @@
 # all of them; the first alone clears it; a name twice, what is no domain,
 # another DOMAIN beside it and the list in another order are refused; the
 # list of 202612.2 is taken over; Prosody and Openfire refuse it with their
-# reason; ROOMS=mux beside it gives one MUX a domain that has rooms
+# reason; WITH_MUX=yes beside it gives one MUX a domain that has rooms
 # (ROOMS_DOMAINS; not given: all), each conference.<its domain> with a
 # secret, an env and a store of its own and no voice, the first domain's
 # keeping the voice, the guests and its secret, and taking the accounts of
@@ -35,7 +35,7 @@
 # account is deleted while the first's stays;
 # admin@<first>
 # is the administrator and admin@<second> is not, nor can a client register
-# it. With MUX_IMAGE too: ROOMS=mux for the two
+# it. With MUX_IMAGE too: WITH_MUX=yes for the two
 # domains, each one's own MUX connected as conference.<its domain>, the
 # second without voice.
 set -euo pipefail
@@ -90,10 +90,10 @@ check "with no upload, push or part's name of its own" eval '! grep -qE "^(uploa
 check "the certificate's names are all of them" \
     [ "$(DOMAIN=$D "$root/scripts/dns.sh" certnames)" = "$D conference.$D $B conference.$B three.domains.test conference.three.domains.test" ]
 check "make show names the domains" grep -q "domains  *$D, and beside it $B, three.domains.test" <<<"$(mk show DOMAIN=$D)"
-menv WEB_ENABLED=1 >/dev/null
+menv WITH_WEB=1 >/dev/null
 check "the web client proposes each of them, the first domain first, at the one address" \
     [ "$(cat "$state/web/site.json")" = "[$(for d in $D $B three.domains.test; do printf '{"domain":"%s","websocket":"wss://%s:5443/websocket"},' $d $D; done | sed 's/,$//')]" ]
-menv WEB_ENABLED=0 >/dev/null
+menv WITH_WEB=0 >/dev/null
 check "make env DOMAIN=<the first> alone keeps it" line "$state/compose.env" "$list"
 for bad in "$D,$B,$D" "$D $B $B" "$D,not_a_domain"; do
     out=$(menv DOMAINS="$bad" || true)
@@ -113,13 +113,13 @@ menv >/dev/null
 check "  and is DOMAINS after the next make env, the first domain in front" [ "$(cksum < "$state/compose.env")" = "$sum" ]
 out=$(menv DOMAIN_MORE="$B three.domains.test")
 check "the old name given is taken, and the new one said" eval 'line "$state/compose.env" "$list" && grep -q "DOMAIN_MORE=$B three.domains.test is $list now; the old name is understood until 2027.02" <<<"$out"'
-# ROOMS=mux with more domains: one MUX a domain that has rooms
+# WITH_MUX=yes with more domains: one MUX a domain that has rooms
 T=three.domains.test
 key() { sed -n 's/^COMPONENT_SECRET=//p' "$1"; }
-out=$(menv ROOMS=mux GUESTS_ENABLED=1 ROOMS_DOMAINS="$D $B")
+out=$(menv WITH_MUX=yes ENABLE_GUESTS=1 ROOMS_DOMAINS="$D $B")
 first=$(key "$state/mux/env")
 sed 's/^/      /' <<<"$out" | grep 'rooms' | cut -c1-260
-check "ROOMS=mux with it: anonymous logins (the guests) are the first domain's alone; the others have accounts" \
+check "WITH_MUX=yes with it: anonymous logins (the guests) are the first domain's alone; the others have accounts" \
     eval 'line "$state/settings.env" "EJABBERD_MACRO_AUTH_METHOD=sql" && line "$state/settings.env" "EJABBERD_MACRO_HOST_CONFIG={\"$D\": {auth_method: [sql, anonymous]}}"'
 check "and a MUX of its own for the second domain, its env and a secret of its own" \
     eval 'e=$state/mux-$B/env; line $e "MUX_DOMAIN=conference.$B" && line $e "MUX_SERVER=$B" && [ -n "$(key $e)" ] && [ "$(key $e)" != "$first" ]'
@@ -151,14 +151,14 @@ check "and one that names a domain that is not the deployment's" grep -q 'elsewh
 menv ROOMS_DOMAINS= >/dev/null
 check "ROOMS_DOMAINS= : every domain has its MUX, and nobody's accounts are added to the first's policy" \
     eval '[ -f "$state/mux-$T/env" ] && ! grep -q policy-local $r && grep -q "^  mux-three-domains-test:" $r && [ "$(key "$state/mux-$B/env")" = "$second" ]'
-menv ROOMS=muc >/dev/null
+menv WITH_MUX=no >/dev/null
 listeners=$({ cat ejabberd/ejabberd.yml components/*/ejabberd.yml 2>/dev/null || true; } | grep -v "^ *#" | grep "module: ejabberd_service")
 check "every component's listener gives it its own name alone (global_routes: false; $(wc -l <<<"$listeners") listeners)" \
     eval '[ "$(wc -l <<<"$listeners")" -ge 5 ] && ! grep -v "global_routes: false" <<<"$listeners"'
 check "back to the server's own rooms: no MUX among compose's files and no guests" \
     eval '! grep -q compose.rooms "$state/compose.env" && ! grep -q compose.mux "$state/compose.env" && ! grep -q "HOST_CONFIG" "$state/settings.env"'
 out=$(menv ROOMS_DOMAINS="$D" || true)
-check "ROOMS_DOMAINS without ROOMS=mux is refused" grep -q 'ROOMS_DOMAINS is for ROOMS=mux with several DOMAINS' <<<"$out"
+check "ROOMS_DOMAINS without WITH_MUX=yes is refused" grep -q 'ROOMS_DOMAINS is for WITH_MUX=yes with several DOMAINS' <<<"$out"
 menv DOMAINS=$D >/dev/null
 check "the first alone takes the others out: one domain as before" \
     eval '! grep -q "DOMAINS\|HOST_CONFIG\|DISCO_EXTRA" "$state/settings.env" "$state/compose.env" && line "$state/settings.env" "EJABBERD_MACRO_AUTH_METHOD=sql"'
@@ -238,10 +238,10 @@ s.close()' "ann@$D" secret-ann 2>&1 || true)
     hooks_whole compose exec -T ejabberd
     [ $fail = 0 ] || compose logs --tail 30 ejabberd
     if [ -n "${MUX_IMAGE:-}" ]; then
-        echo "--- live: ROOMS=mux, a MUX for each of the two domains"
+        echo "--- live: WITH_MUX=yes, a MUX for each of the two domains"
         compose down -v >/dev/null 2>&1 || true
         wipe
-        menv DOMAINS=$D,$B ROOMS=mux REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1 | sed 's/^/      /' | grep rooms | cut -c1-220
+        menv DOMAINS=$D,$B WITH_MUX=yes REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1 | sed 's/^/      /' | grep rooms | cut -c1-220
         openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3 -subj "/CN=$D" \
             -addext "subjectAltName=$(DOMAIN=$D "$root/scripts/dns.sh" certnames | sed 's/^/DNS:/; s/ /,DNS:/g')" \
             -keyout "$state/certs/k" -out "$state/certs/c" 2>/dev/null

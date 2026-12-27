@@ -34,7 +34,7 @@ DOMAIN=captcha-$SERVER.test
 state=$root/state/$DOMAIN
 cd "$root"
 mk() { make --no-print-directory -s "$@" DOMAIN=$DOMAIN; }
-menv() { mk env IP=192.0.2.90 SERVER=$SERVER IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" REGISTRATION_VIA=invite,captcha INVITES_ENABLED=1 CAPTCHA_DIFFICULTY=2 "$@" 2>&1; }
+menv() { mk env IP=192.0.2.90 SERVER=$SERVER IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" REGISTRATION_VIA=invite,captcha ENABLE_INVITES=1 CAPTCHA_DIFFICULTY=2 "$@" 2>&1; }
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
 wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || as_root rm -rf "$state"; }
 cleanup() {

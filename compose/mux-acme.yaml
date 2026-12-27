@@ -1,4 +1,4 @@
-# With ROOMS=mux and TLS_CERTS=acme: the database volume, where ejabberd keeps its
+# With WITH_MUX=yes and TLS_CERTS=acme: the database volume, where ejabberd keeps its
 # ACME certificate (acme/live/<hash>), read-only for scripts/tls-sync.sh
 # (compose/mux.yaml's mux-tls), as compose/tackygram-acme.yaml gives it to
 # the Telegram gateway's copy. Not the volume's acme/ alone: a volume's

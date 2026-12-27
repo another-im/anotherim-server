@@ -26,37 +26,38 @@ the descriptions say; run it after adding one.
 |---|---|---|
 | `title` | what it is, in a few words, as messages say it | `the group rooms (MUX)` |
 | `switch` | the variable that turns it on at `make env` (`yes` or `no`; 1 and 0 for the hooks and in `state/`) | `MUX` |
-| `yesno` | the part's other settings that are yes or no, in a line: the frame makes 1 and 0 of what is given | `ROOMS_BY_JOIN` |
+| `yesno` | the part's other settings that are yes or no, in a line: the frame makes 1 and 0 of what is given | `ENABLE_ROOMS_BY_JOIN` |
 | `values` | for a part that can be on in more than one way: the words its switch takes, first the one for off. The hooks find the word in the switch's variable, and `<name>_compose` prints it into `compose.env` | `local keycloak oidc` (sso) |
 | `order` | a number: where its compose files, lines and messages come among the parts' (default 50) | `30` |
 | `between` | for a gateway: the two protocols it stands between | `xmpp telegram` |
 | `serves` | the protocol it brings to the deployment, for `make show` | `matrix` |
 | `serves_note` | one line saying what one gets with that word today, and what not | |
-| `show` | `NAME WHAT`: a line of `compose.env` that `make show` prints with the part | `WEBMAIL_ENABLED web mail` |
+| `show` | `NAME WHAT`: a line of `compose.env` that `make show` prints with the part | `WITH_WEBMAIL web mail` |
 | `needs` | what it needs of the server: words the server's `has=` must contain | `component` |
 | `uses` | what it uses when the server has it and does without otherwise | `anonymous` |
 | `stores` | the part keeps files in S3: its bucket's name, three small letters or more. The store comes with it, [RustFS](store.md) or the operator's; its hooks and compose file read `state/<domain>/s3/<bucket>.env` (`S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_KEY`, `S3_SECRET`). `components/<name>/rustfs.yaml`, taken with RustFS alone, puts `rustfs` and the part on an internal network `s3-<bucket>` and lets the part wait for it. RustFS makes the bucket at every start when it is missing, so a part that must notice a lost store leaves a mark of its own in it | |
 | `servers`, `servers_why` | for a part that is inside one server: that server's name, and the reason in a line | `ejabberd` |
 | `image` | the variable that names its image; written into `compose.env` | `MUX_IMAGE` |
 | `image_default` | the image under `REGISTRY` when none is given and the deployment names none. A name with its registry is somebody else's image, taken as it is, by digest | `mux:0.4-rc3` |
-| `image_more` | one more image the part needs, once per image: `VARIABLE DEFAULT [SWITCH]`; with `SWITCH` only when that setting of the part's is 1. Taken, kept and shown as `image` is | `WEBMAIL_IMAGE deltagram-webmail:0.1-rc4 WEBMAIL_ENABLED` |
+| `image_more` | one more image the part needs, once per image: `VARIABLE DEFAULT [SWITCH]`; with `SWITCH` only when that setting of the part's is 1. Taken, kept and shown as `image` is | `WEBMAIL_IMAGE deltagram-webmail:0.1-rc4 WITH_WEBMAIL` |
 | `image_has` | `FILE WORD WHY`: `make up` refuses an image whose `FILE` has no `WORD`, being `WHY` | |
-| `once` | `1`: it has no `secret` and still runs once in a cluster, on the host with `CLUSTER_PARTS=yes` | `1` (ntfy) |
+| `once` | `1`: it has no `secret` and still runs once in a cluster, on the host with `ENABLE_CLUSTER_PARTS=yes` | `1` (ntfy) |
 | `image_note` | with `rooms_as`: a few words `make env` says of that default | `a pre-release of MUX` |
 | `secret` | `MACRO LETTER NAME`: a component secret made once in `secrets.env` as ejabberd's hosts map `MACRO` for `NAME.<domain>`, beginning with `LETTER`; the hooks get it as `$secret_NAME` | `MUX_COMPONENT m mux` |
 | `component_port` | the port of its own listener on the server (a server with one port for all says so itself) | `5348` |
 | `compose_<server>` | its compose file with that server, or several with `:` between, each laid over the one before; no such line means it does not go with that server yet | `compose/mux.yaml` |
 | `no_<server>` | why it has no compose file for a server that has all it needs, in a line; without it the refusal says there is none yet | |
 | `compose_<server>_acme` | one more file with `TLS_CERTS=acme` | `compose/mux-acme.yaml` |
-| `compose_<server>_cluster` | its file with `CLUSTER_ENABLED=yes`, in place of `compose_<server>`: the service, named as the part's directory, on a network of its own and connecting to `nodes` (`state/<domain>/compose.nodes.yaml` gives it the address of every node). A part with a `secret` runs once, on the host with `CLUSTER_PARTS=yes` | `compose/mux-cluster.yaml` |
+| `compose_<server>_cluster` | its file with `ENABLE_CLUSTER=yes`, in place of `compose_<server>`: the service, named as the part's directory, on a network of its own and connecting to `nodes` (`state/<domain>/compose.nodes.yaml` gives it the address of every node). A part with a `secret` runs once, on the host with `ENABLE_CLUSTER_PARTS=yes` | `compose/mux-cluster.yaml` |
 | `server_<server>` | a compose file with what the server's own service needs for it (a directory mounted), taken on every host of a cluster, also where the part does not run; `server_<server>_cluster`: one more there | `components/nextcloud/ejabberd.yaml` |
 | `nodes_to` | the services that connect to `nodes`, when it is not the one named as the part | `nextcloud-signin` |
 | `nodes` | `SERVICE [others]`: a further service of the part that gets the nodes' addresses as `nodes`; with `others` without this host's own | `mailhost others` |
 | `cluster_name` | the part's name under the domain in a cluster, where it runs on one host; the certificate must have it | `mail` |
 | `name` | `LABEL federated NOTE` or `LABEL host NOTE`, once per name: `LABEL.<domain>` gets A and AAAA in `make dns`; `federated` also the servers' SRV record, and the certificate must name it | `sfu host the voice signalling ...` |
 | `port` | `PORT/udp NOTE` or `PORT/tcp NOTE`, once per published port or range; instead of a number, the name of a `compose.env` variable that holds it. Two parts on one port are refused; `make check` tries the TCP ones | `3479/udp the group rooms' TURN` |
-| `rooms_as`, `rooms_note` | the part can be the rooms' service in place of the server's own (`ROOMS=<name>`): the label it then goes by (`conference`), and a line `make env` says when it is chosen. It is never beside the server's own: its switch follows `ROOMS`, and given by hand it is refused (`rooms_alone` in scripts/frame.sh) | `conference` |
-| `rooms_many` | it can be the rooms of several domains, an instance each (its hooks make them); without it `ROOMS=<name>` beside several `DOMAINS` is refused | `1` |
+| `rooms_as`, `rooms_note` | the part can be the rooms' service in place of the server's own when it is on: the label it then goes by (`conference`), and a line `make env` says when it is chosen. It is never beside the server's own | `conference` |
+| `rooms_many` | it can be the rooms of several domains, an instance each (its hooks make them); without it the part beside several `DOMAINS` is refused | `1` |
+| `only` | settings that say more of the part and are refused without it | `SSO_PROVIDER` |
 | `said` | how the operator asks for it, when that is not `SWITCH=1`: its switch is then an inner one, set by the setting named (`push_setting` in scripts/frame.sh) | `PUSH_SERVICE=fpush`, `UPLOAD_STORE=s3` |
 | `new` | `1`: on in a new deployment unless its switch is `no`. A deployment that is there keeps what it has | `1` (web) |
 | `later` | `1`: it waits for something the operator sets up, and nothing else suffers until then. `make check` says `--`, not WRONG, of its missing names; `make setup` does not stop for them and names it at the end by its `<name>_show` | `1` (web) |
@@ -77,7 +78,7 @@ A gateway says what it depends on as data: `between=xmpp telegram`,
 `has`; a part is refused with the reason and the servers that can carry it,
 both computed from the descriptions:
 
-    make env: SERVER=<server> has no WITH_DELTAGRAM=yes: the mail side needs privileged access (XEP-0356), which <server> has not. SERVER=ejabberd does.
+    make env: SERVER=<server> has no WITH_MAIL=yes: the mail side needs privileged access (XEP-0356), which <server> has not. SERVER=ejabberd does.
 
 ### Its hooks: `components/<name>/env.sh`
 
@@ -199,10 +200,10 @@ data is its own and stays), its image, its ports.
 | `title` | its name as messages say it | `Prosody` |
 | `protocol` | the protocol it speaks: the deployment's own | `xmpp` |
 | `has` | what it offers the parts: `component` (XEP-0114), `privilege` (XEP-0356), `anonymous` (anonymous logins), `cluster` | `component` |
-| `federation` | what it can do of `FEDERATION`: words of `on off list` | `on off` |
+| `federation` | what it can do of federation: words of `on off list`, with `ENABLE_FEDERATION` and `FEDERATION_DOMAINS` | `on off` |
 | `rooms`, `rooms_why` | what can serve its rooms: `muc` (its own) and the parts it can have in their place; the reason when a part is not among them | `muc mux` |
-| `compose`, `compose_postgres`, `compose_acme`, `compose_cluster`, `compose_cluster_postgres` | its compose files: always, with the bundled PostgreSQL, with `TLS_CERTS=acme`, with `CLUSTER_ENABLED=yes` | `compose.yaml:compose/prosody.yaml` |
-| `knows` | `SETTING FILE WORD`: the image knows `SETTING` when its `FILE` has `WORD`. `make up` asks the image for every such setting the deployment has in `compose.env` or `settings.env` and does not start one that lacks it (`scripts/up.sh`) | `FEDERATION /etc/prosody/prosody.cfg.lua ENV_FEDERATION` |
+| `compose`, `compose_postgres`, `compose_acme`, `compose_cluster`, `compose_cluster_postgres` | its compose files: always, with the bundled PostgreSQL, with `TLS_CERTS=acme`, with `ENABLE_CLUSTER=yes` | `compose.yaml:compose/prosody.yaml` |
+| `knows` | `SETTING FILE WORD`: the image knows `SETTING` when its `FILE` has `WORD`. `make up` asks the image for every such setting the deployment has in `compose.env` or `settings.env` and does not start one that lacks it (`scripts/up.sh`) | `ENABLE_FEDERATION /etc/prosody/prosody.cfg.lua ENV_FEDERATION` |
 | `domains`, `domains_why` | `many` when it can have more domains beside the first (`DOMAINS`), else `one` and the reason | `one` |
 | `upload_path` | the path of its uploads under `https://upload.<domain>/` | `files` |
 | `component_port` | if it has one port for every component | |
@@ -216,7 +217,7 @@ has none of; nothing written yet), `<server>_settings` (write
 `<server>_compose` (lines for `compose.env`). The image is built from
 `<server>/Dockerfile` by `make image SERVER=<server>`.
 
-A list for `FEDERATION` means: both directions, each domain and its
+A list (`FEDERATION_DOMAINS`) means: both directions, each domain and its
 subdomains, and the deployment's own names never asked about. A server
 says `list` only when its image does all of that; `tests/federation.sh`
 is the proof to run.
@@ -231,7 +232,7 @@ exists today.
 
     make test-compat      no image: state directories made by master's make env go on, byte for byte
     make test-check       no image: make check against a stand-in resolver
-    make test-federation  live: FEDERATION on, a list, off, against two other servers
+    make test-federation  live: federation on, a list, off, against two other servers
 
 Add a case to `tests/compat.sh` for a new server (one `run` line with the
 commit it came in), and a dry test like `tests/mux.sh` for a new part

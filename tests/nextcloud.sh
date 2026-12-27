@@ -25,7 +25,7 @@
 # an upload by WebDAV, past the quota 507, in pieces too; one account's
 # quota raised, kept over a restart; what trash and versions take is
 # bounded; past NEXTCLOUD_TOTAL uploads are refused and deleting is not; no
-# public link, and with NEXTCLOUD_LINKS=1 only with a password and seven
+# public link, and with ENABLE_NEXTCLOUD_LINKS=1 only with a password and seven
 # days; no app store, no list of accounts; an account removed on the XMPP
 # server, `ctl.sh off` ends its devices and keeps its files; down and up
 # keep all; WITH_NEXTCLOUD=0 and back keep all; usage shows the three numbers.
@@ -100,12 +100,12 @@ else
 fi
 wipe; menv >/dev/null
 on=(WITH_NEXTCLOUD=1 NEXTCLOUD_SIGNIN_IMAGE="$NEXTCLOUD_SIGNIN_IMAGE" NEXTCLOUD_PORT=$NEXTCLOUD_PORT)
-for s in NEXTCLOUD_QUOTA=5G NEXTCLOUD_QUOTAS=ann=5G NEXTCLOUD_TOTAL=0 NEXTCLOUD_LINKS=maybe \
+for s in NEXTCLOUD_QUOTA=5G NEXTCLOUD_QUOTAS=ann=5G NEXTCLOUD_TOTAL=0 ENABLE_NEXTCLOUD_LINKS=maybe \
     NEXTCLOUD_PORT=x NEXTCLOUD_PORT=5445 TLS_CA_BUNDLE=/dev/null; do
     out=$(menv "${on[@]}" "$s" || true)
     check "$s is refused and writes nothing" eval 'matches "make env: ${s%%=*}" && [ ! -e "$state/nextcloud" ]'
 done
-out=$(menv "${on[@]}" WEB_ENABLED=1 NEXTCLOUD_PORT=5446 || true)
+out=$(menv "${on[@]}" WITH_WEB=1 NEXTCLOUD_PORT=5446 || true)
 check "the web client's port is refused too" eval 'matches "make env: NEXTCLOUD_PORT and WEB_PORT" && [ ! -e "$state/nextcloud" ]'
 mk certs-selfsigned >/dev/null
 out=$(menv "${on[@]}" TLS_CA_BUNDLE="$state/ca.pem" QUOTA_FILES=10M NEXTCLOUD_TOTAL=300M NEXTCLOUD_KEEP_FREE=1G)
@@ -133,12 +133,12 @@ check "make dns has cloud.<domain>" matches "^cloud +IN A +$IP"
 out=$(mk show)
 check "make show names it" matches 'NEXTCLOUD: files with Nextcloud \(experimental\)'
 if [ "${DRY:-0}" = 1 ] && [ $SERVER = ejabberd ]; then      # (the others have no cluster; live: tests/nextcloud-cluster.sh)
-    wipe; mkdir "$tmp/up"; here_=(CLUSTER_ENABLED=1 CLUSTER_NODE=10.0.0.1 CLUSTER_NODES="10.0.0.1 10.0.0.2" SQL_HOST=10.0.0.9 UPLOAD_DIR="$tmp/up")
-    out=$(menv "${on[@]}" "${here_[@]}" || true); check "in a cluster: not with RustFS, which one host has alone" matches 'CLUSTER_ENABLED=yes: the hosts share one store'
+    wipe; mkdir "$tmp/up"; here_=(ENABLE_CLUSTER=1 CLUSTER_NODE=10.0.0.1 CLUSTER_NODES="10.0.0.1 10.0.0.2" SQL_HOST=10.0.0.9 UPLOAD_DIR="$tmp/up")
+    out=$(menv "${on[@]}" "${here_[@]}" || true); check "in a cluster: not with RustFS, which one host has alone" matches 'ENABLE_CLUSTER=yes: the hosts share one store'
     out=$(menv "${on[@]}" "${here_[@]}" S3_ENDPOINT=https://s3.example.com NEXTCLOUD_S3_BUCKET=their-files NEXTCLOUD_S3_KEY_FILE="$tmp/key")
     check "with a store elsewhere it runs here, and its sign-in program alone is told the nodes" eval 'grep -q "components/nextcloud/compose.yaml" "$state/compose.env" && line compose.env NEXTCLOUD_ASKS=nodes:5222 &&
         [ "$(sed -n "/^services:/,\$p" "$state/compose.nodes.yaml" | xargs)" = "services: nextcloud-signin: extra_hosts: - nodes:10.0.0.1 - nodes:10.0.0.2" ]'
-    out=$(menv CLUSTER_PARTS=0); check "with CLUSTER_PARTS=0 not on this host, whose server has the board all the same" eval '! grep -q "components/nextcloud/compose.yaml" "$state/compose.env" && [ -d "$tmp/up/.board/used/cloud" ] &&
+    out=$(menv ENABLE_CLUSTER_PARTS=0); check "with ENABLE_CLUSTER_PARTS=0 not on this host, whose server has the board all the same" eval '! grep -q "components/nextcloud/compose.yaml" "$state/compose.env" && [ -d "$tmp/up/.board/used/cloud" ] &&
         grep -q "components/nextcloud/ejabberd.yaml:components/nextcloud/ejabberd-cluster.yaml" "$state/compose.env" && grep -qxF "FILES_BOARD=$tmp/up/.board" "$state/compose.env" && grep -q "^PARTS_ELSEWHERE=.*nextcloud" "$state/compose.env"'
     out=$(ctl usage || true); check "and ctl.sh says where" matches 'runs on another host of the cluster'
 fi
@@ -616,9 +616,9 @@ for i in small.txt half3.txt; do dav ann "$PW" DELETE $i; done
 # --- links
 link() { ocs POST apps/files_sharing/api/v1/shares -u "ann@$DOMAIN:$PW" -d path=/six.bin -d shareType=3 "$@"; }
 link -d 'password=Long-enough-3x'
-check "no public link, NEXTCLOUD_LINKS being 0" eval '[ "$code" = 403 ] || [ "$code" = 404 ]'
-mk env IP=$IP NEXTCLOUD_LINKS=1 >/dev/null; files $rig; up
-link; check "NEXTCLOUD_LINKS=1: a link without a password is refused" eval '[ "$code" -ge 400 ]'
+check "no public link, ENABLE_NEXTCLOUD_LINKS being 0" eval '[ "$code" = 403 ] || [ "$code" = 404 ]'
+mk env IP=$IP ENABLE_NEXTCLOUD_LINKS=1 >/dev/null; files $rig; up
+link; check "ENABLE_NEXTCLOUD_LINKS=1: a link without a password is refused" eval '[ "$code" -ge 400 ]'
 link -d 'password=Long-enough-3x'; check "with one it is made" is 200
 until=$(grep -oE '"expiration":"[0-9-]+' "$tmp/body" | cut -d'"' -f4) ; url=$(grep -oE '"token":"[A-Za-z0-9]+' "$tmp/body" | cut -d'"' -f4)
 check "for seven days" eval '[ "$until" = "$(TZ=UTC date -d "+7 days" +%F)" ] || [ "$until" = "$(TZ=UTC date -d "+8 days" +%F)" ]'; echo "      until $until"

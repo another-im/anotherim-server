@@ -1,4 +1,4 @@
-# The web client (WEB_ENABLED=yes at make env): anotherim-js-web, an nginx with static
+# The web client (WITH_WEB=yes at make env): anotherim-js-web, an nginx with static
 # files, the same with every server. It asks nothing of the server and is on a
 # network of its own: the browser talks to the server itself. Plain HTTP on
 # the host's loopback (WEB_PORT) for the operator's TLS proxy (docs/web.md).

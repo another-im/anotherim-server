@@ -1,4 +1,4 @@
-# tests/mail.sh's additions to a deployment with WITH_DELTAGRAM=1, any server:
+# tests/mail.sh's additions to a deployment with WITH_MAIL=1, any server:
 # every network closed (no way out), nothing published, the rig's own DNS for
 # the mail side, and on the mail server's own network the world: peer.test, a
 # mail server of its own (the same image, alone), and the people
@@ -30,7 +30,7 @@ services:
   names:
     image: ${RIG_TOOLS:?}
     init: true
-    command: [python3, /t/names.py, /w/zone, "${RIG_NET:?}.1"]
+    command: [python3, /t/names.py, /w/zone, "${RIG_NEXT:?}"]
     volumes: ["./tests/mail:/t:ro", "${RIG_WORK:?}:/w:ro"]
     networks:
       default: {ipv4_address: "${RIG_NET:?}.2"}

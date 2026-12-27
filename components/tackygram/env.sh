@@ -1,10 +1,10 @@
-# The Telegram gateway's part of make env (WITH_TACKYGRAM=yes), read by scripts/env.sh.
+# The Telegram gateway's part of make env (WITH_TELEGRAM=yes), read by scripts/env.sh.
 #
 #   state/<domain>/tackygram/   0700
 #     env   0600, rewritten: the gateway's domain, its component secret,
 #           TELEGRAM_API_ID, TELEGRAM_API_HASH, the calls' settings and its HTTPS
 #           listener's (TELEGRAM_HTTPS_PORT, 5444), its plain loopback
-#           listener off (TACKYGRAM_HTTP_LISTEN), which nothing here uses; TELEGRAM_TEST_DC=yes (Telegram's
+#           listener off (TACKYGRAM_HTTP_LISTEN), which nothing here uses; ENABLE_TELEGRAM_TEST=yes (Telegram's
 #           test servers, for an interop stand's test accounts) when set,
 #           and every other KEY=value line added by hand kept as it is
 #     key   the master key, made once, 0400 owned by the container's user
@@ -12,7 +12,7 @@
 # TELEGRAM_API_ID and TELEGRAM_API_HASH not given: the pair in the file `api`
 # beside this one, marked in env by a comment with its checksum, so that the
 # next make env takes a changed file's; a pair of the operator's own is kept.
-# TELEGRAM_CALL_PORTS (default 50300-50399), TELEGRAM_CALL_STUN, TELEGRAM_TEST_DC and TELEGRAM_HTTPS_PORT are kept;
+# TELEGRAM_CALL_PORTS (default 50300-50399), TELEGRAM_CALL_STUN, ENABLE_TELEGRAM_TEST and TELEGRAM_HTTPS_PORT are kept;
 # TELEGRAM_CALL_IP is the environment's, else IP. The calls' range may not
 # overlap another UDP port the deployment publishes (the server's and the
 # other parts' port= lines).
@@ -43,7 +43,7 @@ tackygram_check() {
         if [ -n "$tg_api_id" ] && [ -n "$tg_api_hash" ]; then tg_api=ours; else tg_api_id= tg_api_hash=; fi
     fi
     tg_call_ports=$(keep tackygram/env TELEGRAM_CALL_PORTS 50300-50399 TACKYGRAM_CALL_PORTS)
-    tg_test_dc=$(keep tackygram/env TELEGRAM_TEST_DC '' TACKYGRAM_TEST_DC)
+    tg_test_dc=$(keep tackygram/env ENABLE_TELEGRAM_TEST '' TACKYGRAM_TEST_DC)
     tg_call_stun=$(keep tackygram/env TELEGRAM_CALL_STUN "stun:$DOMAIN:3478" TACKYGRAM_CALL_STUN)   # the server's own
     tg_call_ip=${TELEGRAM_CALL_IP:-$IP}
     tg_https_port=$(keep compose.env TELEGRAM_HTTPS_PORT 5444)
@@ -61,7 +61,7 @@ tackygram_check() {
     [ -z "$tg_clash" ] ||
         die "TELEGRAM_CALL_PORTS=$tg_call_ports overlaps $tg_clash, on UDP: give the gateway's calls another range, such as the default 50300-50399"
     [ "$tg_test_dc" != 0 ] || tg_test_dc=
-    case $tg_test_dc in ''|1) ;; *) die "TELEGRAM_TEST_DC is yes or no, not '$tg_test_dc'" ;; esac
+    case $tg_test_dc in ''|1) ;; *) die "ENABLE_TELEGRAM_TEST is yes or no, not '$tg_test_dc'" ;; esac
 }
 
 tackygram_compose() {   # compose.env's lines
@@ -80,7 +80,7 @@ tackygram_write() {
     own=$(echo TACKYGRAM_DOMAIN COMPONENT_SECRET TG_API_ID TG_API_HASH TACKYGRAM_CALL_PORTS TACKYGRAM_CALL_IP \
         TACKYGRAM_CALL_STUN TACKYGRAM_TEST_DC TACKYGRAM_HTTP_LISTEN TACKYGRAM_HTTPS_LISTEN \
         TACKYGRAM_TLS_CERT TACKYGRAM_TLS_KEY TACKYGRAM_PROXY_URL)
-    (umask 077; { printf '%s\n' '# make env: the Telegram gateway (rewritten by every make env WITH_TACKYGRAM=yes;' \
+    (umask 077; { printf '%s\n' '# make env: the Telegram gateway (rewritten by every make env WITH_TELEGRAM=yes;' \
         '# other KEY=value lines added by hand are kept, after these)'
         [ "$tg_api" != ours ] || echo "# the API id is the default of this tree, $(tackygram_sum "$tg_api_id" "$tg_api_hash")"
         printf '%s\n' \
@@ -103,5 +103,5 @@ tackygram_write() {
     fi
     echo "make env: Telegram: telegram.$DOMAIN$([ "$tg_test_dc" != 1 ] || echo " on Telegram's test servers"), calls on udp $tg_call_ports at $tg_call_ip, media links on https://$DOMAIN:$tg_https_port/tg/$([ "$tg_api" != ours ] || echo ", with our API id (docs/telegram.md)"
         [ -n "$tg_api_id" ] && [ -n "$tg_api_hash" ] ||
-        echo "; no Telegram API credentials yet: make env ... WITH_TACKYGRAM=yes TELEGRAM_API_ID= TELEGRAM_API_HASH=")" >&2
+        echo "; no Telegram API credentials yet: make env ... WITH_TELEGRAM=yes TELEGRAM_API_ID= TELEGRAM_API_HASH=")" >&2
 }

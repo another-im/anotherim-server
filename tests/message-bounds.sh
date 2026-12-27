@@ -7,7 +7,7 @@
 #   tests/message-bounds.sh [ejabberd|prosody|openfire]      `make test-message-bounds [SERVER=prosody]`
 #
 # IMAGE is the deployment's image. With MUX_IMAGE the rooms are MUX's
-# (ROOMS=mux), and the most a client may send goes into a room of theirs, which
+# (WITH_MUX=yes), and the most a client may send goes into a room of theirs, which
 # adds its own to each copy. The databases are in memory; the servers'
 # limits on a client's bytes a second are raised, for the test alone; nothing
 # is published on the host. KEEP=1 leaves the rig up.
@@ -61,7 +61,7 @@ cert() {    # cert NAME SAN...: RIG/NAME.crt and .key under the rig's CA
 }
 
 make -C "$root" --no-print-directory -s env DOMAIN=$DOMAIN IP=$IP SERVER=$SERVER IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" \
-    $([ $SERVER != ejabberd ] || echo REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1) ${MUX_IMAGE:+ROOMS=mux MUX_IMAGE="$MUX_IMAGE"} REGISTRATION_INTERVAL=infinity >/dev/null
+    $([ $SERVER != ejabberd ] || echo REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1) ${MUX_IMAGE:+WITH_MUX=yes MUX_IMAGE="$MUX_IMAGE"} REGISTRATION_INTERVAL=infinity >/dev/null
 mkdir -p "$RIG/friend" "$state/certs"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj "/CN=message bounds rig CA" \
     -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign \

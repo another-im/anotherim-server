@@ -17,7 +17,7 @@ state=$here/state/$DOMAIN
 [ ! -f "$state/compose.env" ] || DOMAIN=$DOMAIN "$here/scripts/gone.sh"
 . "$here/scripts/frame.sh"
 [ -f "$state/compose.env" ] && was_on nextcloud || die "$DOMAIN has no Nextcloud (make env ... WITH_NEXTCLOUD=yes)"
-! has_word nextcloud $(saved compose.env PARTS_ELSEWHERE || :) || die "Nextcloud runs on another host of the cluster, the one with CLUSTER_PARTS=yes: run this there"
+! has_word nextcloud $(saved compose.env PARTS_ELSEWHERE || :) || die "Nextcloud runs on another host of the cluster, the one with ENABLE_CLUSTER_PARTS=yes: run this there"
 . "$here/components/nextcloud/env.sh"
 ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
 compose() { (cd "$here" && ${COMPOSE:-$ENGINE compose} --env-file "$state/compose.env" "$@"); }

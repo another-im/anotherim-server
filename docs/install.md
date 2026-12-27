@@ -126,7 +126,7 @@ administrator's invitation, and no limit on their wrong passwords, since a priva
 address is never shut out. IPv4 clients are seen with their own address.
 
 **3. Docker runs two small processes for every published port**, and calls need many
-ports: 95 processes by default, about 700 with `ROOMS=mux WITH_TACKYGRAM=yes`. In eight
+ports: 95 processes by default, about 700 with `WITH_MUX=yes WITH_TELEGRAM=yes`. In eight
 measurements over the three servers those 700 took 1.3 to 3.2 GB of memory, on a
 machine of 5 GB; the server and its parts take 0.25 GB (ejabberd) to 0.6 GB
 (Openfire). With the file below there are none of these processes, about 4 GB of
@@ -182,7 +182,7 @@ these pages.
 ## What `make up` does
 
 - It asks the image whether it knows the deployment's settings
-  (`FEDERATION`, `ROOMS`, `DOMAINS`, the reserved names) and does not
+  (`ENABLE_FEDERATION`, `WITH_MUX`, `DOMAINS`, the reserved names) and does not
   start one that would ignore them.
 - It marks the deployment as started. Some choices are fixed from then on
   ([settings.md](settings.md)).

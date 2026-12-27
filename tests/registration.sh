@@ -153,8 +153,8 @@ case $SERVER in
         compose exec -T prosody prosodyctl shell "user:create('admin@$DOMAIN', 'secret-admin', 'prosody:admin')" </dev/null ;;
     openfire) compose exec -T openfire openfirectl register ann secret-ann </dev/null ;;
 esac >/dev/null 2>&1 || true
-now INVITES_ENABLED=1; got=$(may_invite); check "somebody with an account invites new ones ($got)" [ "$got" = "invite: account too" ]
-now INVITES_ENABLED=0; got=$(may_invite); check "with 0 not ($got)" [ "$got" != "invite: account too" ]
+now ENABLE_INVITES=1; got=$(may_invite); check "somebody with an account invites new ones ($got)" [ "$got" = "invite: account too" ]
+now ENABLE_INVITES=0; got=$(may_invite); check "with 0 not ($got)" [ "$got" != "invite: account too" ]
 
 echo "=== REGISTRATION_VIA=lan: who counts"
 if [ -n "$rootless" ]; then
@@ -187,7 +187,7 @@ fi
 
 echo "=== one account an address in a time, but for who has an administrator's invitation"
 wait=90
-now REGISTRATION_VIA="invite captcha" REGISTRATION_INTERVAL=$wait INVITES_ENABLED=1
+now REGISTRATION_VIA="invite captcha" REGISTRATION_INTERVAL=$wait ENABLE_INVITES=1
 invited_by() { token=$({ xmpp_client "container:$(id)" cinvite localhost 5223 $1@$DOMAIN secret-$1 2>&1 || true; } | sed -n 's/^token: //p'); [ -n "$token" ] || check "an invitation of $1's" false; }
 code; made "invited by the operator" $stranger inga "$token"; used=$token
 code; made "  and at once a second one, from the same address" $stranger igor "$token"
@@ -220,29 +220,29 @@ if [ $SERVER = prosody ]; then     # shut twice: by mod_registration, and by the
 fi
 out=$(from $stranger ask "$DOMAIN" || true); check "and the server names no registration" grep -qx "feature: no" <<<"$out"
 judged "nobody else is let in"
-now REGISTRATION=restricted CAPTCHA_ENABLED=0
+now REGISTRATION=restricted ENABLE_CAPTCHA=0
 offered $stranger "refused not-allowed"
 code; made "without a CAPTCHA by invitation" $stranger nora "$token"
 if [ $SERVER = openfire ]; then
     check "REGISTRATION=open is refused: Openfire federates always" grep -q "for a server that federates with nobody" <<<"$(menv REGISTRATION=open || true)"
-    now CAPTCHA_ENABLED=1
+    now ENABLE_CAPTCHA=1
 else
-    now FEDERATION=off REGISTRATION=open
+    now ENABLE_FEDERATION=no REGISTRATION=open
     for w in $places; do offered $w plain; done
     made "open: anybody" $stranger olga; made "  and at once another" $stranger otto
     judged "everybody is let in"
-    now FEDERATION=on REGISTRATION=restricted CAPTCHA_ENABLED=1
+    now ENABLE_FEDERATION=yes FEDERATION_DOMAINS= REGISTRATION=restricted ENABLE_CAPTCHA=1
 fi
 
 if [ -n "${MUX_IMAGE:-}" ]; then
     echo "=== guests"
-    check "in the server's own rooms: refused" grep -q "GUESTS_ENABLED=yes needs ROOMS=mux" <<<"$(menv GUESTS_ENABLED=1 || true)"
-    now ROOMS=mux CONVERTED=1
-    got=$(anon pow); check "with ROOMS=mux alone none ($got)" grep -q "^anonymous: refused no ANONYMOUS" <<<"$got"
-    now GUESTS_ENABLED=1 GUESTS_DIFFICULTY=2
-    got=$(anon nopow); check "GUESTS_ENABLED=1: not without the proof ($got)" grep -q "^anonymous: refused not-authorized" <<<"$got"
+    check "in the server's own rooms: refused" grep -q "ENABLE_GUESTS=yes needs WITH_MUX=yes" <<<"$(menv ENABLE_GUESTS=1 || true)"
+    now WITH_MUX=yes CONVERTED=1
+    got=$(anon pow); check "with WITH_MUX=yes alone none ($got)" grep -q "^anonymous: refused no ANONYMOUS" <<<"$got"
+    now ENABLE_GUESTS=1 GUESTS_DIFFICULTY=2
+    got=$(anon nopow); check "ENABLE_GUESTS=1: not without the proof ($got)" grep -q "^anonymous: refused not-authorized" <<<"$got"
     got=$(anon pow); check "with it in ($got)" [ "$got" = "anonymous: accepted" ]
-    now GUESTS_ENABLED=0
+    now ENABLE_GUESTS=0
     got=$(anon pow); check "off again: none ($got)" grep -q "^anonymous: refused no ANONYMOUS" <<<"$got"
 fi
 

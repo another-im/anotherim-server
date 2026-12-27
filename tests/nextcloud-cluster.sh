@@ -2,8 +2,8 @@
 # Copyright (c) 2026 Another Foundation MTÜ
 # SPDX-License-Identifier: MPL-2.0
 # Nextcloud beside a cluster: the three nodes of tests/compose.cluster-test.yaml
-# and one Nextcloud, as make env CLUSTER_ENABLED=1 WITH_NEXTCLOUD=1 makes it on
-# the host with CLUSTER_PARTS=1, its files in an S3 store elsewhere (Garage).
+# and one Nextcloud, as make env ENABLE_CLUSTER=1 WITH_NEXTCLOUD=1 makes it on
+# the host with ENABLE_CLUSTER_PARTS=1, its files in an S3 store elsewhere (Garage).
 #
 #   tests/nextcloud-cluster.sh [IMAGE]     `make test-nextcloud-cluster`
 #
@@ -41,11 +41,11 @@ printf 'KEYNAME\nits-secret\n' > "$work/key"
 cluster_env() { # cluster_env DOMAIN SETTING...: make env as on a host of the cluster
     local d=$1; shift
     make -C "$t" --no-print-directory -s env DOMAIN=$d IP=$IP ENGINE="$ENGINE" IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" \
-        CLUSTER_ENABLED=1 SQL_HOST=192.0.2.9 UPLOAD_DIR="$work/up" WITH_NEXTCLOUD=1 NEXTCLOUD_SIGNIN_IMAGE="$NEXTCLOUD_SIGNIN_IMAGE" \
+        ENABLE_CLUSTER=1 SQL_HOST=192.0.2.9 UPLOAD_DIR="$work/up" WITH_NEXTCLOUD=1 NEXTCLOUD_SIGNIN_IMAGE="$NEXTCLOUD_SIGNIN_IMAGE" \
         S3_ENDPOINT=http://far:3900 S3_REGION=garage NEXTCLOUD_S3_BUCKET=its-files NEXTCLOUD_S3_KEY_FILE="$work/key" QUOTA_FILES=10M "$@" 2>&1
 }
 # the nodes' addresses are known once they run, and they need the board before: another domain's make env makes it
-out=$(cluster_env first.test CLUSTER_NODE=10.0.0.2 CLUSTER_SEED=10.0.0.1 CLUSTER_PARTS=0) || { echo "$out"; exit 1; }
+out=$(cluster_env first.test CLUSTER_NODE=10.0.0.2 CLUSTER_SEED=10.0.0.1 ENABLE_CLUSTER_PARTS=0) || { echo "$out"; exit 1; }
 board=$work/up/.board
 check "make env makes the board in the directory of the uploads, on a host without Nextcloud too" [ -d "$board/used/cloud" ]
 files=$(sed -n 's/^COMPOSE_FILE=//p' "$t/state/first.test/compose.env")

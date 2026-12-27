@@ -5,4 +5,4 @@ title=mail alone (IMAP mailboxes, no XMPP server)
 switch=WITH_MAILHOST
 order=25
 serves=imap
-planned=a mail server without an XMPP server is not built; with one, mailboxes are WITH_DELTAGRAM=yes (docs/deltagram.md)
+planned=a mail server without an XMPP server is not built; with one, mailboxes are WITH_MAIL=yes (docs/deltagram.md)

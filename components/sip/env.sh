@@ -11,22 +11,22 @@
 #     table/ca.pem the operator's own: a CA its certificate is signed by
 #
 # SIP_TRUNK (host[:port]), SIP_USER, SIP_PASSWORD or SIP_PASSWORD_FILE,
-# SIP_TRANSPORT (tls), SIP_SRTP (no), SIP_FROM (none),
-# SIP_FOLLOW (no; yes with a rootless engine), SIP_CALLER (pai), SIP_DIAL (+) and SIP_RTP_PORTS (30400-30499) are kept;
+# SIP_TRANSPORT (tls), ENABLE_SIP_SRTP (no), SIP_FROM (none),
+# ENABLE_SIP_FOLLOW (no; yes with a rootless engine), SIP_CALLER (pai), SIP_DIAL (+) and SIP_RTP_PORTS (30400-30499) are kept;
 # SIP_IP is the environment's, else IP. WITH_SIP=no keeps all of it.
 # (the range is below 32768: from there on Linux gives ports to any program's
 # connections, and one in use by chance would keep the gateway from starting)
 
 sip_check() {
     sip_trunk=$(keep sip/env SIP_TRUNK '') sip_user=$(keep sip/env SIP_USER '') sip_transport=$(keep sip/env SIP_TRANSPORT tls)
-    sip_srtp=$(keep sip/env SIP_SRTP 0) sip_from=$(keep sip/env SIP_FROM '' | tr ',' ' ')
+    sip_srtp=$(keep sip/env ENABLE_SIP_SRTP 0 SIP_SRTP) sip_from=$(keep sip/env SIP_FROM '' | tr ',' ' ')
     sip_caller=$(keep sip/env SIP_CALLER pai) sip_dial=$(keep sip/env SIP_DIAL +) sip_ports=$(keep sip/env SIP_RTP_PORTS 30400-30499)
     sip_ip=${SIP_IP:-$IP}
     # A rootless engine shows an inner address in place of the sender's, and what
     # is sent from a published port first, before anything came in there, is lost:
     # the operator's sound has to be followed to where it comes from.
     sip_rootless=; case $("$ENGINE" info --format '{{.Host.Security.Rootless}}' 2>/dev/null || "$ENGINE" info --format '{{.SecurityOptions}}' 2>/dev/null || :) in true|*rootless*) sip_rootless=1 ;; esac
-    sip_follow=$(keep sip/env SIP_FOLLOW "${sip_rootless:-0}")
+    sip_follow=$(keep sip/env ENABLE_SIP_FOLLOW "${sip_rootless:-0}" SIP_FOLLOW)
     if [ -n "${SIP_PASSWORD_FILE:-}" ]; then
         [ -f "$SIP_PASSWORD_FILE" ] && [ -r "$SIP_PASSWORD_FILE" ] || die "SIP_PASSWORD_FILE=$SIP_PASSWORD_FILE: no such readable file"
         sip_password=$(cat "$SIP_PASSWORD_FILE")
@@ -38,8 +38,8 @@ sip_check() {
     # (compose and FreeSWITCH each give a $, a quote, a backslash and a blank a meaning)
     case $sip_password in *[!!-~]*|*'$'*|*'"'*|*"'"*|*'\'*|*'`'*) die "SIP_PASSWORD has a blank, a quote, a backslash or a \$ in it, which cannot be passed on: ask the operator for another" ;; esac
     case $sip_transport in tls|tcp|udp) ;; *) die "SIP_TRANSPORT is tls, tcp or udp, not '$sip_transport'" ;; esac
-    case $sip_srtp in 0|1) ;; *) die "SIP_SRTP is yes or no, not '$sip_srtp'" ;; esac
-    case $sip_follow in 0|1) ;; *) die "SIP_FOLLOW is yes or no, not '$sip_follow'" ;; esac
+    case $sip_srtp in 0|1) ;; *) die "ENABLE_SIP_SRTP is yes or no, not '$sip_srtp'" ;; esac
+    case $sip_follow in 0|1) ;; *) die "ENABLE_SIP_FOLLOW is yes or no, not '$sip_follow'" ;; esac
     case $sip_caller in pai|from) ;; *) die "SIP_CALLER is pai or from, not '$sip_caller'" ;; esac
     case $sip_dial in +|00|'') ;; *) die "SIP_DIAL is +, 00 or empty, not '$sip_dial'" ;; esac
     case $sip_from in *[!0-9a-fA-F.:/\ ]*) die "SIP_FROM is addresses (203.0.113.7 or 203.0.113.0/24), not '$sip_from'" ;; esac
@@ -85,7 +85,7 @@ sip_write() {
     chmod 0644 "$dir/table/people"
     sip_n=$(grep -cE '^[[:space:]]*[^#[:space:]]' "$dir/table/people" || true)
     echo "make env: the telephone: sip.$DOMAIN, sound on udp $sip_ports at $sip_ip; $([ -n "$sip_trunk" ] && echo "operator $sip_trunk by $sip_transport" || echo "no operator yet: make env ... SIP_TRUNK= SIP_USER= SIP_PASSWORD_FILE="); $sip_n in state/$DOMAIN/sip/table/people may use it" >&2
-    [ "$sip_follow" = 0 ] || echo "make env: the telephone: the company's sound is taken from wherever it comes (SIP_FOLLOW=yes$([ -z "$sip_rootless" ] || echo ", needed with a rootless engine")): docs/sip.md says what one gives up by it" >&2
-    [ -z "$sip_rootless" ] || [ "$sip_follow" = 1 ] || echo "make env: the telephone: SIP_FOLLOW=no with a rootless engine: calls will have no sound" >&2
+    [ "$sip_follow" = 0 ] || echo "make env: the telephone: the company's sound is taken from wherever it comes (ENABLE_SIP_FOLLOW=yes$([ -z "$sip_rootless" ] || echo ", needed with a rootless engine")): docs/sip.md says what one gives up by it" >&2
+    [ -z "$sip_rootless" ] || [ "$sip_follow" = 1 ] || echo "make env: the telephone: ENABLE_SIP_FOLLOW=no with a rootless engine: calls will have no sound" >&2
     echo "make env: the telephone: EMERGENCY NUMBERS (112, 911 ...) DO NOT WORK through it. Tell your people" >&2
 }

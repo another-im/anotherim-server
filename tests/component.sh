@@ -19,9 +19,9 @@
 # available yet; a withdrawn part is refused,
 # taken out of a deployment that has it, and let through by the variable
 # its description names; make up stops, before compose, on an image that
-# does not know a setting the deployment relies on (FEDERATION=off), and
+# does not know a setting the deployment relies on (ENABLE_FEDERATION=no), and
 # goes on with one that does; in a cluster the parts run on the host
-# without CLUSTER_SEED or with CLUSTER_PARTS=1 alone, connected to the nodes of
+# without CLUSTER_SEED or with ENABLE_CLUSTER_PARTS=1 alone, connected to the nodes of
 # CLUSTER_NODES, and make forget takes a lost node out; the tree's own scripts are
 # byte for byte the repository's.
 set -euo pipefail
@@ -105,7 +105,7 @@ echo "      $out"
 check "with SERVER=prosody, no compose file for it: refused, naming the server that has" \
     eval 'grep -q "SERVER=prosody has no BRIDGE=yes: there is no compose file for it with prosody yet" <<<"$out" && grep -q "SERVER=ejabberd does" <<<"$out" && [ ! -e "$t/state/p.$D" ]'
 echo "port=5555/tcp another thing" >> "$t/components/mux/component"
-out=$(mk env DOMAIN=$D IP=192.0.2.8 BRIDGE=1 ROOMS=mux || true)
+out=$(mk env DOMAIN=$D IP=192.0.2.8 BRIDGE=1 WITH_MUX=yes || true)
 echo "      $out"
 check "two parts on one port: refused, naming both" grep -q 'port 5555/tcp is asked for twice' <<<"$out"
 out=$(mk env DOMAIN=$D IP=192.0.2.8 WITH_SYNAPSE=1 || true)
@@ -117,16 +117,16 @@ check "SERVER_MODE=matrix and mail are not there yet; xmpp is what there is" \
 # the mail side (deltagram 0.1): the gateway and the mail server (on Prosody and Openfire it is written, and comes with those servers)
 refused() {     # refused DESCRIPTION PATTERN SETTING...: make env ends with a line that has PATTERN, and nothing is written
     local d=$1 p=$2; shift 2
-    out=$(mk env DOMAIN=aw.$D IP=192.0.2.8 WITH_DELTAGRAM=1 MAIL_FOR_EVERYBODY=1 "$@" 2>&1 || true)
+    out=$(mk env DOMAIN=aw.$D IP=192.0.2.8 WITH_MAIL=1 ENABLE_MAIL_FOR_STRANGERS=1 "$@" 2>&1 || true)
     check "$d" eval 'grep -qF -- "$p" <<<"$out" && [ ! -e "$t/state/aw.$D" ]'
     grep -qF -- "$p" <<<"$out" || head -3 <<<"$out"
 }
-refused "where strangers may make an account by a proof of work, they would send mail: the operator has to say that this is meant" 'if it is meant, say so once: MAIL_FOR_EVERYBODY=yes' MAIL_ADMIN=ann MAIL_FOR_EVERYBODY=0 'REGISTRATION_VIA=invite captcha'
-refused "  open to everybody the same" 'if it is meant, say so once: MAIL_FOR_EVERYBODY=yes' MAIL_ADMIN=ann MAIL_FOR_EVERYBODY=0 REGISTRATION=open FEDERATION=off
+refused "where strangers may make an account by a proof of work, they would send mail: the operator has to say that this is meant" 'if it is meant, say so once: ENABLE_MAIL_FOR_STRANGERS=yes' MAIL_ADMIN=ann ENABLE_MAIL_FOR_STRANGERS=0 'REGISTRATION_VIA=invite captcha'
+refused "  open to everybody the same" 'if it is meant, say so once: ENABLE_MAIL_FOR_STRANGERS=yes' MAIL_ADMIN=ann ENABLE_MAIL_FOR_STRANGERS=0 REGISTRATION=open ENABLE_FEDERATION=no
 refused "there is no name of its own for the mail host" 'there is no MAIL_HOSTNAME' MAIL_ADMIN=ann MAIL_HOSTNAME=mail.aw.$D
 refused "nor a quota of its own" 'there is no MAIL_QUOTA' MAIL_ADMIN=ann MAIL_QUOTA=2G
 refused "a mailbox the largest mail does not go into" 'QUOTA_MESSAGES is the size of a mailbox too' MAIL_ADMIN=ann QUOTA_MESSAGES=50M
-refused "the account for postmaster@ and abuse@ has to be named" 'WITH_DELTAGRAM=yes needs MAIL_ADMIN'
+refused "the account for postmaster@ and abuse@ has to be named" 'WITH_MAIL=yes needs MAIL_ADMIN'
 refused "it cannot be postmaster itself" 'MAIL_ADMIN is another account' MAIL_ADMIN=postmaster
 refused "nor an address of another domain" "MAIL_ADMIN is an account of aw.$D" MAIL_ADMIN=ann@other.example
 refused "LEGACY_MX is gone, and make env says what is so instead" 'LEGACY_MX is gone' MAIL_ADMIN=ann LEGACY_MX=mx.old.example
@@ -139,18 +139,18 @@ refused "a mail larger than the gateway takes" 'MAIL_SIZE is at most 128M' MAIL_
 refused "a block list that is no name" 'MAIL_BLOCKLISTS is names of DNS block lists' MAIL_ADMIN=ann 'MAIL_BLOCKLISTS=zen.spamhaus.org;x'
 refused "a bound on what an account sends that is none" 'MAIL_OUT_OPEN is recipients in an hour and in a day' MAIL_ADMIN=ann MAIL_OUT_OPEN=many
 mkdir "$t/old"; printf '#!/bin/sh\n[ "$1" != version ] || echo 4.3.1\n' > "$t/old/podman"; chmod +x "$t/old/podman"
-out=$(make -C "$t" --no-print-directory -s env DOMAIN=aw.$D IP=192.0.2.8 WITH_DELTAGRAM=1 MAIL_FOR_EVERYBODY=1 MAIL_ADMIN=ann REGISTRY=registry.example.org/im ENGINE="$t/old/podman" 2>&1 || true)
-check "Podman before 4.6 cannot make its networks: refused, and nothing written" eval 'grep -q "WITH_DELTAGRAM=yes needs Podman 4.6 or later, and this is 4.3.1" <<<"$out" && [ ! -e "$t/state/aw.$D" ]'
+out=$(make -C "$t" --no-print-directory -s env DOMAIN=aw.$D IP=192.0.2.8 WITH_MAIL=1 ENABLE_MAIL_FOR_STRANGERS=1 MAIL_ADMIN=ann REGISTRY=registry.example.org/im ENGINE="$t/old/podman" 2>&1 || true)
+check "Podman before 4.6 cannot make its networks: refused, and nothing written" eval 'grep -q "WITH_MAIL=yes needs Podman 4.6 or later, and this is 4.3.1" <<<"$out" && [ ! -e "$t/state/aw.$D" ]'
 sed -i 's/4.3.1/4.6.0/' "$t/old/podman"
-out=$(make -C "$t" --no-print-directory -s env DOMAIN=aw.$D IP=192.0.2.8 WITH_DELTAGRAM=1 MAIL_FOR_EVERYBODY=1 REGISTRY=registry.example.org/im ENGINE="$t/old/podman" 2>&1 || true)
+out=$(make -C "$t" --no-print-directory -s env DOMAIN=aw.$D IP=192.0.2.8 WITH_MAIL=1 ENABLE_MAIL_FOR_STRANGERS=1 REGISTRY=registry.example.org/im ENGINE="$t/old/podman" 2>&1 || true)
 check "  4.6.0 passes that check (and is asked for MAIL_ADMIN next)" grep -q "needs MAIL_ADMIN" <<<"$out"
 for s in ejabberd prosody openfire; do
     dg=$t/state/dg-$s.$D
-    # (people come by invitation, the default: MAIL_FOR_EVERYBODY is not asked for)
-    out=$(mk env DOMAIN=dg-$s.$D IP=192.0.2.8 SERVER=$s WITH_DELTAGRAM=1 MAIL_ADMIN=ann 2>&1)
+    # (people come by invitation, the default: ENABLE_MAIL_FOR_STRANGERS is not asked for)
+    out=$(mk env DOMAIN=dg-$s.$D IP=192.0.2.8 SERVER=$s WITH_MAIL=1 MAIL_ADMIN=ann 2>&1)
     f=compose/deltagram.yaml:compose/$s-deltagram.yaml
-    check "WITH_DELTAGRAM=1 with SERVER=$s: this tree's two images, its compose file, no web mail" \
-        eval 'line "$dg/compose.env" DELTAGRAM_IMAGE=registry.example.org/im/deltagram:0.1-rc4 && line "$dg/compose.env" MAILHOST_IMAGE=registry.example.org/im/deltagram-mail:0.1-rc4 && grep -q "^COMPOSE_FILE=.*:$f\$" "$dg/compose.env" && ! grep -q WEBMAIL_ENABLED "$dg/compose.env"'
+    check "WITH_MAIL=1 with SERVER=$s: this tree's two images, its compose file, no web mail" \
+        eval 'line "$dg/compose.env" DELTAGRAM_IMAGE=registry.example.org/im/deltagram:0.1-rc4 && line "$dg/compose.env" MAILHOST_IMAGE=registry.example.org/im/deltagram-mail:0.1-rc4 && grep -q "^COMPOSE_FILE=.*:$f\$" "$dg/compose.env" && ! grep -q WITH_WEBMAIL "$dg/compose.env"'
     check "  make env says what it means: port 25, a public certificate, records, providers that block it; and the keys to back up" \
         eval 'grep -q "port 25 has to be open to the world, in and out (some hosting providers block it" <<<"$out" && grep -q "a certificate from a public CA" <<<"$out" && grep -q "make dns" <<<"$out" && grep -q "Back up state/dg-$s.$D/deltagram" <<<"$out"'
     check "  no block list is asked about anybody, and nothing is said of it" eval '! grep -qiE "MAIL_BLOCKLISTS|spamhaus" <<<"$out" && ! grep -riqE "MAIL_BLOCKLISTS|spamhaus" "$t/state/dg-$s.$D"'
@@ -166,11 +166,11 @@ for s in ejabberd prosody openfire; do
     check "  the gateway's names and where it meets the mail server; the mail server's settings" \
         eval 'line "$dg/deltagram/env" DELTAGRAM_PLAIN_JID=email.dg-$s.$D && line "$dg/deltagram/env" DELTAGRAM_LMTP=unix:/run/deltagram/lmtp.sock && line "$dg/mailhost/env" "MAIL_DOMAIN=dg-$s.$D" &&
               line "$dg/mailhost/env" "MAIL_HOSTNAME=dg-$s.$D" && line "$dg/mailhost/env" MAIL_ADMIN=ann@dg-$s.$D && line "$dg/mailhost/env" XMPP_SERVER=$s:5222 && line "$dg/mailhost/env" "XMPP_TLS_NAME=dg-$s.$D"'
-    zone=$(mk dns DOMAIN=dg-$s.$D IP=192.0.2.8 WITH_DELTAGRAM=1)
+    zone=$(mk dns DOMAIN=dg-$s.$D IP=192.0.2.8 WITH_MAIL=1)
     check "  the zone: MX, the mail programs' SRV records, SPF, DKIM, DMARC, the PTR as a sentence" \
         eval 'grep -qE "^@ +IN MX +10 dg-$s.$D.$" <<<"$zone" && grep -qE "^_imaps._tcp +IN SRV +0 1 993 dg-$s.$D.$" <<<"$zone" && grep -qE "^_submissions._tcp +IN SRV +0 1 465 dg-$s.$D.$" <<<"$zone" &&
               grep -q "v=spf1 mx -all" <<<"$zone" && grep -q "_domainkey" <<<"$zone" && grep -q "v=DMARC1; p=quarantine" <<<"$zone" && grep -q "^; PTR: ask the hosting provider" <<<"$zone"'
-    check "  make dns without WITH_DELTAGRAM=1 has no mail in it" eval '! mk dns DOMAIN=dg-$s.$D IP=192.0.2.8 | grep "IN MX" >/dev/null'
+    check "  make dns without WITH_MAIL=1 has no mail in it" eval '! mk dns DOMAIN=dg-$s.$D IP=192.0.2.8 | grep "IN MX" >/dev/null'
     check "  a deployment without it has none of its settings" \
         eval 'mk env DOMAIN=nodg-$s.$D IP=192.0.2.8 SERVER=$s >/dev/null 2>&1; ! grep -rqiE "email\.|mailhost|MAIL_" "$t/state/nodg-$s.$D"'
 done
@@ -185,9 +185,9 @@ mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 QUOTA_MESSAGES=2G MAIL_SIZE=50M MAIL_O
 check "a mailbox of the size QUOTA_MESSAGES says and a mail's size in bytes, on both sides, the bound on what an account sends, and lines added by hand are kept" \
     eval 'line "$dg/mailhost/env" MAIL_QUOTA=2147483648 && line "$t/state/dg-prosody.$D/mailhost/env" MAIL_QUOTA=1073741824 && line "$dg/mailhost/env" MAIL_SIZE=52428800 && line "$dg/deltagram/env" DELTAGRAM_MEDIA_MAX=52428800 && line "$dg/mailhost/env" SPAM_FILTER=none && line "$dg/deltagram/env" DELTAGRAM_MEMORY=128MiB && line "$dg/deltagram/env" DELTAGRAM_OUT_OPEN=50/200'
 check "  a typed unlimited is none on the mailbox, and stays so" eval 'mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 QUOTA_MESSAGES=unlimited >/dev/null 2>&1 && mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 >/dev/null 2>&1 && line "$dg/mailhost/env" MAIL_QUOTA=0'
-o=dgq.$D; mk env DOMAIN=$o IP=192.0.2.8 QUOTA_MESSAGES=300M >/dev/null 2>&1; mk env DOMAIN=$o IP=192.0.2.8 WITH_DELTAGRAM=1 MAIL_ADMIN=ann > "$tmp/dgq" 2>&1
+o=dgq.$D; mk env DOMAIN=$o IP=192.0.2.8 QUOTA_MESSAGES=300M >/dev/null 2>&1; mk env DOMAIN=$o IP=192.0.2.8 WITH_MAIL=1 MAIL_ADMIN=ann > "$tmp/dgq" 2>&1
 check "  a size given before mail was turned on holds, and the 1 GiB is not spoken of" eval 'line "$t/state/$o/mailhost/env" MAIL_QUOTA=314572800 && ! grep -q "a mailbox holds 1 GiB" "$tmp/dgq"'
-o=dgr.$D; out=$(mk env DOMAIN=$o IP=192.0.2.8 WITH_DELTAGRAM=1 MAIL_ADMIN=ann 2>&1); mk env DOMAIN=$o IP=192.0.2.8 >/dev/null 2>&1
+o=dgr.$D; out=$(mk env DOMAIN=$o IP=192.0.2.8 WITH_MAIL=1 MAIL_ADMIN=ann 2>&1); mk env DOMAIN=$o IP=192.0.2.8 >/dev/null 2>&1
 check "  none given: 1 GiB, said in a line, the chats without a limit, and so at the next make env" \
     eval 'line "$t/state/$o/mailhost/env" MAIL_QUOTA=1073741824 && [ "$(grep -c "a mailbox holds 1 GiB" <<<"$out")" = 1 ] && grep -q "MESSAGE_QUOTA=unlimited" "$t/state/$o/settings.env"'
 sizes=$t/state/$o/mailhost/quota/sizes
@@ -219,7 +219,7 @@ EOF
 chmod +x "$tmp/fcompose"
 fn() { : > "$tmp/fcompose.log"; echo $o > "$tmp/fcompose.d"; out=$(COMPOSE="$tmp/fcompose" "$t/scripts/free-name.sh" $o "$@" 2>&1 </dev/null) && rc=0 || rc=$?; did=$(grep -vE 'list|tombstones$|users|quota.files' "$tmp/fcompose.log" || true); }
 for s in ejabberd prosody openfire; do
-    o=fn-$s.$D; mk env DOMAIN=$o IP=192.0.2.8 SERVER=$s ROOMS=mux WITH_TACKYGRAM=1 TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x >/dev/null
+    o=fn-$s.$D; mk env DOMAIN=$o IP=192.0.2.8 SERVER=$s WITH_MUX=yes WITH_TELEGRAM=1 TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x >/dev/null
     case $s in ejabberd) f="ejabberd ejabberdctl remove_tombstone_parts_done ann $o" ;; prosody) f="prosody prosodyctl shell tombstones free ann@$o parts-done" ;; openfire) f="openfire openfirectl free ann parts-done" ;; esac
     a="tackygram tackygram forget -jid ann@$o" m="mux mux forget -data /var/lib/mux -jid ann@$o"
     fn ann --yes; check "free-name.sh on $s: Telegram's link and every MUX's rights, then the name" \
@@ -240,7 +240,7 @@ for s in ejabberd prosody openfire; do
     touch "$tmp/fcompose.old"; fn ann --yes; rm "$tmp/fcompose.old"
     check "  a gateway that cannot end the link: the name stays shut, and the newer image is named" eval '[ $rc = 1 ] && ! grep -qxF "$f" <<<"$did" && grep -q "TACKYGRAM_IMAGE=.*" <<<"$out" && grep -q "stays shut" <<<"$out"'
     fn ann --yes --leave tackygram --leave mux; check "  every part left out: the name alone, by the command that frees it all the same" [ $rc = 0 -a "$did" = "$f" ]
-    mk env DOMAIN=$o IP=192.0.2.8 WITH_TACKYGRAM=0 >/dev/null
+    mk env DOMAIN=$o IP=192.0.2.8 WITH_TELEGRAM=0 >/dev/null
     fn ann --yes; check "  Telegram off, its links kept: refused" eval '[ $rc = 1 ] && [ -z "$did" ] && grep -q "is off now.*--leave tackygram" <<<"$out"'
     fn ann --yes --leave tackygram; check "  and freed with the word for it" eval '[ $rc = 0 ] && grep -qxF "$f" <<<"$did" && ! grep -q "^tackygram" <<<"$did" && grep -q "is the next owner" <<<"$out"'
 done
@@ -258,7 +258,7 @@ out=$(mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 MAIL_SMARTHOST=smtp.example.net 
 check "mail out by another server: port 587 when none is given, kept by the next make env, the password in a file of its own, 0600" \
     eval 'line "$dg/mailhost/env" MAIL_SMARTHOST=smtp.example.net:587 && line "$dg/mailhost/env" MAIL_SMARTHOST_USER=me@example.net && [ "$(cat "$sm")" = "a pass:word 1" ] && [ "$(stat -c %a "$sm")" = 600 ] && grep -q "every mail leaves by smtp.example.net:587" <<<"$out"'
 check "  the password is nowhere else and in no output" eval '[ "$(grep -rl "pass:word" "$dg")" = "$sm" ] && ! grep -q "pass:word" <<<"$out$(mk show DOMAIN=dg-ejabberd.$D)"'
-check "  make dns says what SPF needs" eval 'mk dns DOMAIN=dg-ejabberd.$D IP=192.0.2.8 WITH_DELTAGRAM=1 | grep "mail leaves by smtp.example.net:587: .*include:" >/dev/null'
+check "  make dns says what SPF needs" eval 'mk dns DOMAIN=dg-ejabberd.$D IP=192.0.2.8 WITH_MAIL=1 | grep "mail leaves by smtp.example.net:587: .*include:" >/dev/null'
 was=$(cat "$dg/mailhost/env"); mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 MAIL_SMARTHOST_SECRET_FILE="$tmp/smtp-password" >/dev/null 2>&1
 check "  the same password again changes nothing, so make up leaves the mail server alone" [ "$(cat "$dg/mailhost/env")" = "$was" ]
 sleep 1; MAIL_SMARTHOST_PASSWORD=other mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 >/dev/null 2>&1
@@ -266,27 +266,27 @@ check "  another password alone, from the environment: the mail server's setting
     eval '[ "$(cat "$sm")" = other ] && [ "$(diff <(echo "$was") "$dg/mailhost/env" | grep -c "^> MAIL_SMARTHOST_PASSWORD_OF=[0-9]*$")" = 1 ]'
 mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 MAIL_SMARTHOST= >/dev/null 2>&1
 check "  MAIL_SMARTHOST= ends it, the password goes" eval '! grep -q SMARTHOST "$dg/mailhost/env" && [ ! -e "$sm" ]'
-mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 WEBMAIL_ENABLED=1 >/dev/null 2>&1; mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 >/dev/null 2>&1
+mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 WITH_WEBMAIL=1 >/dev/null 2>&1; mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 >/dev/null 2>&1
 check "a block list turned on: make env says who learns what, and the way back" \
     grep -q 'bl.example.net is asked about the address of every server.*MAIL_BLOCKLISTS=none turns it off' "$tmp/dgbl"
 check "  as Postfix writes them, kept by the next make env; none turns them off, and that is kept" \
     eval 'line "$dg/mailhost/env" "MAIL_BLOCKLISTS=zen.spamhaus.org=127.0.0.[2..11],bl.example.net" && mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 MAIL_BLOCKLISTS=none >/dev/null 2>&1 && mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 >/dev/null 2>&1 && ! grep -q MAIL_BLOCKLISTS "$dg/mailhost/env"'
-check "WEBMAIL_ENABLED=1: its image, its compose file and its record; the mail server knows its address" \
-    eval 'line "$dg/compose.env" WEBMAIL_IMAGE=registry.example.org/im/deltagram-webmail:0.1-rc4 && grep -q "^COMPOSE_FILE=.*:compose/webmail.yaml" "$dg/compose.env" && line "$dg/mailhost/env" WEBMAIL_ADDRESS=10.254.25.3 && mk dns DOMAIN=dg-ejabberd.$D IP=192.0.2.8 WITH_DELTAGRAM=1 | grep -E "^webmail +IN A " >/dev/null'
+check "WITH_WEBMAIL=1: its image, its compose file and its record; the mail server knows its address" \
+    eval 'line "$dg/compose.env" WEBMAIL_IMAGE=registry.example.org/im/deltagram-webmail:0.1-rc4 && grep -q "^COMPOSE_FILE=.*:compose/webmail.yaml" "$dg/compose.env" && line "$dg/mailhost/env" WEBMAIL_ADDRESS=10.254.25.3 && mk dns DOMAIN=dg-ejabberd.$D IP=192.0.2.8 WITH_MAIL=1 | grep -E "^webmail +IN A " >/dev/null'
 out=$(mk show DOMAIN=dg-ejabberd.$D)
 check "make show: who gets postmaster's mail, web mail, the three images" \
-    eval 'grep -q "MAIL_ADMIN=ann" <<<"$out" && grep -q "WEBMAIL_ENABLED=yes" <<<"$out" && [ "$(grep -o "deltagram[a-z-]*:0.1" <<<"$out" | sort -u | wc -l)" = 3 ]'
-out=$(mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 WEB_ENABLED=1 WEBMAIL_PORT=5446 2>&1 || true)
+    eval 'grep -q "MAIL_ADMIN=ann" <<<"$out" && grep -q "WITH_WEBMAIL=yes" <<<"$out" && [ "$(grep -o "deltagram[a-z-]*:0.1" <<<"$out" | sort -u | wc -l)" = 3 ]'
+out=$(mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 WITH_WEB=1 WEBMAIL_PORT=5446 2>&1 || true)
 check "WEBMAIL_PORT on the web client's port is refused" grep -q "WEBMAIL_PORT=5446 is the web client's port" <<<"$out"
-mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 WEB_ENABLED=1 >/dev/null 2>&1
+mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 WITH_WEB=1 >/dev/null 2>&1
 check "  with their own ports the two go together, on no network in common" \
     eval 'line "$dg/compose.env" WEB_PORT=5446 && line "$dg/compose.env" WEBMAIL_PORT=5450 && ! grep -q "^  web:" "$t/compose/webmail.yaml"'
-mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 WEB_ENABLED=0 >/dev/null 2>&1
-mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 WEBMAIL_ENABLED=0 >/dev/null 2>&1
-check "WEBMAIL_ENABLED=0 takes it away again" eval '! grep -qi webmail "$dg/compose.env" "$dg/mailhost/env"'
+mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 WITH_WEB=0 >/dev/null 2>&1
+mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 WITH_WEBMAIL=0 >/dev/null 2>&1
+check "WITH_WEBMAIL=0 takes it away again" eval '! grep -qi webmail "$dg/compose.env" "$dg/mailhost/env"'
 # a cluster: the mail side on the host that runs the parts, by a name of its own
-dgc() { mk env DOMAIN=dgc$1.$D IP=192.0.2.$1 CLUSTER_ENABLED=1 CLUSTER_NODE=10.0.0.$1 UPLOAD_DIR="$tmp" "${@:2}" 2>&1; }
-out=$(dgc 1 CLUSTER_NODES="10.0.0.1 10.0.0.2 10.0.0.3" WITH_DELTAGRAM=1 MAIL_ADMIN=ann WEBMAIL_ENABLED=1); s=$t/state/dgc1.$D
+dgc() { mk env DOMAIN=dgc$1.$D IP=192.0.2.$1 ENABLE_CLUSTER=1 CLUSTER_NODE=10.0.0.$1 UPLOAD_DIR="$tmp" "${@:2}" 2>&1; }
+out=$(dgc 1 CLUSTER_NODES="10.0.0.1 10.0.0.2 10.0.0.3" WITH_MAIL=1 MAIL_ADMIN=ann WITH_WEBMAIL=1); s=$t/state/dgc1.$D
 check "a cluster: its own compose file, and mail.<domain> as the mail server's name, in the certificate's names too" \
     eval 'grep -q "^COMPOSE_FILE=.*:compose/deltagram.yaml:compose/deltagram-cluster.yaml:compose/webmail.yaml:state/dgc1.$D/compose.nodes.yaml" "$s/compose.env" && line "$s/compose.env" MAIL_NAME=mail.dgc1.$D && line "$s/mailhost/env" MAIL_HOSTNAME=mail.dgc1.$D &&
           line "$s/mailhost/env" MAIL_DOMAIN=dgc1.$D && line "$s/deltagram/env" MAIL_HOST=mail.dgc1.$D && grep -qw mail.dgc1.$D <<<"$(DOMAIN=dgc1.$D "$t/scripts/dns.sh" certnames)" && grep -q "mail.dgc1.$D needs a certificate" <<<"$out"'
@@ -295,11 +295,11 @@ check "  the gateway knows every node; the mail server asks this host's by its n
 dgc 1 CLUSTER_NODES=10.0.0.1 >/dev/null
 check "  a cluster of one node so far: no name for others that are not there" eval 'line "$s/mailhost/env" XMPP_SERVER=ejabberd:5222 && ! grep -q "^  mailhost:" "$s/compose.nodes.yaml"'
 dgc 1 CLUSTER_NODES="10.0.0.1 10.0.0.2 10.0.0.3" >/dev/null
-zone=$(mk dns DOMAIN=dgc1.$D IP=192.0.2.1 NODES="192.0.2.1 192.0.2.2 192.0.2.3" WITH_DELTAGRAM=1)
+zone=$(mk dns DOMAIN=dgc1.$D IP=192.0.2.1 NODES="192.0.2.1 192.0.2.2 192.0.2.3" WITH_MAIL=1)
 check "  the zone: one address for mail., the MX and the mail programs' records to it, the PTR" \
     eval '[ "$(grep -cE "^mail +IN A " <<<"$zone")" = 1 ] && grep -qE "^mail +IN A +192.0.2.1$" <<<"$zone" && grep -qE "^mail +IN TXT +\"v=spf1 a -all\"" <<<"$zone" && grep -qE "^@ +IN MX +10 mail.dgc1.$D.$" <<<"$zone" &&
           grep -qE "^_imaps._tcp +IN SRV +0 1 993 mail.dgc1.$D.$" <<<"$zone" && grep -q "PTR.*back at mail.dgc1.$D\." <<<"$zone"'
-out=$(dgc 2 CLUSTER_SEED=10.0.0.1 SQL_HOST=10.0.0.1 SQL_PASSWORD=x WITH_DELTAGRAM=1 MAIL_ADMIN=ann)
+out=$(dgc 2 CLUSTER_SEED=10.0.0.1 SQL_HOST=10.0.0.1 SQL_PASSWORD=x WITH_MAIL=1 MAIL_ADMIN=ann)
 check "  on another host of it no mail runs, no key is made and none of it is announced, and the certificate names it all the same" \
     eval '! grep -q "is now the mail server" <<<"$out" && [ ! -e "$t/state/dgc2.$D/deltagram/key" ] && ! grep -q "^COMPOSE_FILE=.*deltagram" "$t/state/dgc2.$D/compose.env" && grep -qw mail.dgc2.$D <<<"$(DOMAIN=dgc2.$D "$t/scripts/dns.sh" certnames)"'
 check "  a single server has no such name" eval '! grep -q "mail\.dg-ejabberd" <<<"$(DOMAIN=dg-ejabberd.$D "$t/scripts/dns.sh" certnames)" && line "$dg/compose.env" MAIL_NAME=dg-ejabberd.$D'
@@ -307,9 +307,9 @@ echo "admin root" > "$dg/reserved-names"
 check "an own list of reserved names without those that speak for the domain is refused" grep -q "reserved-names lacks administrator" <<<"$(mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 2>&1 || true)"
 echo "admin administrator webmaster hostmaster postmaster abuse" > "$dg/reserved-names"
 check "  and with them taken" mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8
-out=$(mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 WITH_DELTAGRAM=0 2>&1)
-check "WITH_DELTAGRAM=0 says what stays, and that the MX record has to change" eval 'grep -q "The mailboxes, the queue, the gateway.s store and the keys stay" <<<"$out" && grep -q "Change the MX record" <<<"$out"'
-check "WITH_DELTAGRAM=0 turns it off, its files and the map kept" \
+out=$(mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 WITH_MAIL=0 2>&1)
+check "WITH_MAIL=0 says what stays, and that the MX record has to change" eval 'grep -q "The mailboxes, the queue, the gateway.s store and the keys stay" <<<"$out" && grep -q "Change the MX record" <<<"$out"'
+check "WITH_MAIL=0 turns it off, its files and the map kept" \
     eval '! grep -qi "deltagram\|mail" "$dg/compose.env" && [ -s "$dg/deltagram/key" ] && grep -q "email.dg-ejabberd.$D" "$dg/secrets.env"'
 # a deployment of 0.0.6, as that line's make env left it: its image, its env without the mail server
 old=$t/state/dgold.$D
@@ -317,8 +317,8 @@ mk env DOMAIN=dgold.$D IP=192.0.2.8 >/dev/null 2>&1
 mkdir -p "$old/deltagram"; echo 0123 > "$old/deltagram/key"; echo pem > "$old/deltagram/dkim.pem"; echo 'v=DKIM1; k=rsa; p=OLD' > "$old/deltagram/dkim.txt"
 printf '%s\n' "DELTAGRAM_DOMAIN=delta.dgold.$D" "MAIL_DOMAIN=dgold.$D" COMPONENT_SECRET=dx LEGACY_MX=mx.old.example "SMARTHOST=smtp.old.example:465 gw:p:1" > "$old/deltagram/env"
 sed -i 's|^COMPOSE_FILE=.*|&:compose/deltagram.yaml:compose/ejabberd-deltagram.yaml|' "$old/compose.env"; echo DELTAGRAM_IMAGE=registry.example.org/im/deltagram:0.0.6 >> "$old/compose.env"
-check "a deployment on 0.0.6: MAIL_ADMIN is asked for first" grep -q 'needs MAIL_ADMIN' <<<"$(mk env DOMAIN=dgold.$D IP=192.0.2.8 MAIL_FOR_EVERYBODY=1 2>&1 || true)"
-out=$(mk env DOMAIN=dgold.$D IP=192.0.2.8 MAIL_ADMIN=ann MAIL_FOR_EVERYBODY=1 2>&1)
+check "a deployment on 0.0.6: MAIL_ADMIN is asked for first" grep -q 'needs MAIL_ADMIN' <<<"$(mk env DOMAIN=dgold.$D IP=192.0.2.8 ENABLE_MAIL_FOR_STRANGERS=1 2>&1 || true)"
+out=$(mk env DOMAIN=dgold.$D IP=192.0.2.8 MAIL_ADMIN=ann ENABLE_MAIL_FOR_STRANGERS=1 2>&1)
 check "  it is taken over: this tree's image, its keys as they were, the old settings gone, the old queue marked to be looked at once more" \
     eval 'line "$old/compose.env" DELTAGRAM_IMAGE=registry.example.org/im/deltagram:0.1-rc4 && line "$old/deltagram/key" 0123 && line "$old/deltagram/dkim.pem" pem && ! grep -q "LEGACY_MX\|SMARTHOST" "$old/deltagram/env" && line "$old/deltagram/old-queue" registry.example.org/im/deltagram:0.0.6'
 check "  make env says so: what ran, what is taken over, whose the MX, the certificate and the PTR are, and where the forwarded mail now stays" \
@@ -329,13 +329,13 @@ mk env DOMAIN=dgold.$D IP=192.0.2.8 >/dev/null 2>&1
 check "  a second make env leaves the mark for make up" [ -s "$old/deltagram/old-queue" ]
 # matrigram: its place on every server, taken once it has an image
 for s in ejabberd prosody openfire; do
-    out=$(mk env DOMAIN=mg-$s.$D IP=192.0.2.8 SERVER=$s WITH_MATRIGRAM=1 || true)
-    check "WITH_MATRIGRAM=1 with SERVER=$s and no image: not available yet, nothing written" \
-        eval 'grep -q "WITH_MATRIGRAM=yes is not available yet: matrigram, the Matrix gateway, has no released image yet. With an image of your own: MATRIGRAM_IMAGE=" <<<"$out" && [ ! -e "$t/state/mg-$s.$D" ]'
+    out=$(mk env DOMAIN=mg-$s.$D IP=192.0.2.8 SERVER=$s WITH_MATRIX=1 || true)
+    check "WITH_MATRIX=1 with SERVER=$s and no image: not available yet, nothing written" \
+        eval 'grep -q "WITH_MATRIX=yes is not available yet: matrigram, the Matrix gateway, has no released image yet. With an image of your own: MATRIGRAM_IMAGE=" <<<"$out" && [ ! -e "$t/state/mg-$s.$D" ]'
     mk env DOMAIN=mg-$s.$D IP=192.0.2.8 SERVER=$s >/dev/null
     check "  a deployment without it has no trace of it, no secret either" \
         eval '! grep -rqi "matrigram\|MATRIX_COMPONENT\|MATRIX_SECRET" "$t/state/mg-$s.$D" && [ ! -e "$t/state/mg-$s.$D/matrigram" ]'
-    mk env DOMAIN=mg-$s.$D IP=192.0.2.8 SERVER=$s WITH_MATRIGRAM=1 MATRIGRAM_IMAGE=registry.example.org/own/matrigram:1 >/dev/null
+    mk env DOMAIN=mg-$s.$D IP=192.0.2.8 SERVER=$s WITH_MATRIX=1 MATRIGRAM_IMAGE=registry.example.org/own/matrigram:1 >/dev/null
     mk env DOMAIN=mg-$s.$D IP=192.0.2.8 SERVER=$s >/dev/null
     pw=$(sed -n 's/^EJABBERD_MACRO_MATRIX_COMPONENT=.*password: \([A-Za-z0-9]*\).*/\1/p' "$t/state/mg-$s.$D/secrets.env")
     f=$([ $s = ejabberd ] && echo compose/matrigram.yaml || echo compose/matrigram.yaml:compose/$s-matrigram.yaml)
@@ -355,7 +355,7 @@ assert c[\"matrix\"]=={\"store\":\"/var/lib/matrigram/store\",\"listen\":\"0.0.0
     \"certificate_key\":\"/run/tls/key.pem\",\"allow_networks\":[\"192.0.2.8/32\"]}, c" "$t/state/mg-$s.$D/matrigram/config.json" mg-$s.$D "$pw" $port $s'
     out=$(mk show DOMAIN=mg-$s.$D)
     check "  make show: on, matrix among the protocols, whom it federates with, its image" \
-        eval 'grep -q "WITH_MATRIGRAM=yes" <<<"$out" && grep -q "protocols  *xmpp matrix" <<<"$out" && grep -q "the Matrix gateway (matrigram): with every Matrix server" <<<"$out" && grep -q "own/matrigram:1" <<<"$out"'
+        eval 'grep -q "WITH_MATRIX=yes" <<<"$out" && grep -q "protocols  *xmpp matrix" <<<"$out" && grep -q "the Matrix gateway (matrigram): with every Matrix server" <<<"$out" && grep -q "own/matrigram:1" <<<"$out"'
 done
 mk env DOMAIN=mg-prosody.$D IP=192.0.2.8 UPLOAD_URL=https://files.example.org:8443/up/ >/dev/null
 check "the uploads' own address, with its port, is the one whose links become files in Matrix" \
@@ -364,8 +364,8 @@ check "SERVER=prosody: MATRIGRAM=1 in settings.env and the secret in prosody.env
     eval 'line "$t/state/mg-prosody.$D/settings.env" MATRIGRAM=1 && grep -q "^MATRIX_SECRET=x" "$t/state/mg-prosody.$D/prosody.env"'
 check "SERVER=openfire: the same in its settings.env and openfire.env, the secret its own" \
     eval 'line "$t/state/mg-openfire.$D/settings.env" MATRIGRAM=1 && m=$(sed -n "s/^MATRIX_SECRET=\(x.*\)/\1/p" "$t/state/mg-openfire.$D/openfire.env") && [ -n "$m" ] && [ "$(grep -c "=$m\$" "$t/state/mg-openfire.$D/openfire.env")" = 1 ]'
-check "FEDERATION=off with it is refused: Matrix federates with every server or is off" \
-    grep -q 'FEDERATION=no and the Matrix gateway (matrigram): it would still federate with every Matrix server' <<<"$(mk env DOMAIN=mg-ejabberd.$D IP=192.0.2.8 FEDERATION=off || true)"
+check "ENABLE_FEDERATION=no with it is refused: Matrix federates with every server or is off" \
+    grep -q 'ENABLE_FEDERATION=no and the Matrix gateway (matrigram): it would still federate with every Matrix server' <<<"$(mk env DOMAIN=mg-ejabberd.$D IP=192.0.2.8 ENABLE_FEDERATION=no || true)"
 # UPLOAD_PATH is for a stock ejabberd's own path alone: the entry point takes no other, and the server would not start
 paths=
 for u in https://files.example.net/chat/upload/ https://@HOST@/u/ https://files.example.net/files/ https://@HOST@:5443/upload/ https://old.example.net/upload; do
@@ -387,27 +387,28 @@ mk env DOMAIN=mg-ejabberd.$D IP=192.0.2.8 >/dev/null
 check "MATRIX_ACCOUNTS=known is kept, and another word refused" \
     eval 'grep -q "\"accounts\": \"known\"" "$t/state/mg-ejabberd.$D/matrigram/config.json" && grep -q "MATRIX_ACCOUNTS is all or known" <<<"$(mk env DOMAIN=mg-ejabberd.$D IP=192.0.2.8 MATRIX_ACCOUNTS=some || true)"'
 mkdir -p "$t/up"
-mk env DOMAIN=mc.$D IP=192.0.2.8 CLUSTER_ENABLED=1 CLUSTER_NODE=10.0.0.1 CLUSTER_NODES="10.0.0.1 10.0.0.2" UPLOAD_DIR="$t/up" WITH_MATRIGRAM=1 MATRIGRAM_IMAGE=registry.example.org/own/matrigram:1 >/dev/null
+mk env DOMAIN=mc.$D IP=192.0.2.8 ENABLE_CLUSTER=1 CLUSTER_NODE=10.0.0.1 CLUSTER_NODES="10.0.0.1 10.0.0.2" UPLOAD_DIR="$t/up" WITH_MATRIX=1 MATRIGRAM_IMAGE=registry.example.org/own/matrigram:1 >/dev/null
 check "in a cluster: a file of its own, every node in its configuration, its own host's name in the links" \
     eval 'grep -q "^COMPOSE_FILE=.*:compose/matrigram.yaml" "$t/state/mc.$D/compose.env" && python3 -c "
 import json,sys
 c=json.load(open(sys.argv[1]))
 assert c[\"xmpp\"]==[\"10.0.0.1:5352\",\"10.0.0.2:5352\"] and c[\"matrix\"][\"public_url\"]==\"https://matrix.\"+sys.argv[2]+\":8448\", c" "$t/state/mc.$D/matrigram/config.json" mc.$D'
 check "  make dns there names that host for Matrix servers; on one host it has nothing of Matrix" \
-    eval 'grep -qE "^_matrix-fed._tcp +IN SRV +0 5 8448 matrix.mc.$D.\$" <<<"$(mk dns DOMAIN=mc.$D IP=192.0.2.8 NODES="192.0.2.8 192.0.2.9")" && ! grep -q "_matrix" <<<"$(mk dns DOMAIN=mg-ejabberd.$D IP=192.0.2.8 WITH_MATRIGRAM=1)"'
+    eval 'grep -qE "^_matrix-fed._tcp +IN SRV +0 5 8448 matrix.mc.$D.\$" <<<"$(mk dns DOMAIN=mc.$D IP=192.0.2.8 NODES="192.0.2.8 192.0.2.9")" && ! grep -q "_matrix" <<<"$(mk dns DOMAIN=mg-ejabberd.$D IP=192.0.2.8 WITH_MATRIX=1)"'
 check "  and the certificate names it there, not on one host" \
     eval 'grep -w "matrix.mc.$D" <<<"$(DOMAIN=mc.$D "$t/scripts/dns.sh" certnames)" >/dev/null && ! grep "matrix\." <<<"$(DOMAIN=mg-ejabberd.$D "$t/scripts/dns.sh" certnames)" >/dev/null'
-mgf() { mk env DOMAIN=mg-ejabberd.$D IP=192.0.2.8 FEDERATION=off "$@" || true; }
+mgf() { mk env DOMAIN=mg-ejabberd.$D IP=192.0.2.8 ENABLE_FEDERATION=no "$@" || true; }
 for w in yes 1 ON; do
-    check "  MATRIX_FEDERATION=$w says it is meant: taken, and kept as on" \
-        eval '! grep -q "Nothing was written\|it would still federate" <<<"$(mgf MATRIX_FEDERATION=$w)" && grep -qx MATRIX_FEDERATION=on "$t/state/mg-ejabberd.$D/compose.env"'
+    check "  ENABLE_MATRIX_FEDERATION=$w says it is meant: taken, and kept" \
+        eval '! grep -q "Nothing was written\|it would still federate" <<<"$(mgf ENABLE_MATRIX_FEDERATION=$w)" && grep -qx ENABLE_MATRIX_FEDERATION=1 "$t/state/mg-ejabberd.$D/compose.env"'
 done
-for w in no perhaps; do check "  MATRIX_FEDERATION=$w is refused" grep -q "MATRIX_FEDERATION is yes: " <<<"$(mgf MATRIX_FEDERATION=$w)"; done
-mk env DOMAIN=mg-ejabberd.$D IP=192.0.2.8 FEDERATION=yes MATRIX_FEDERATION= >/dev/null || true
+check "  ENABLE_MATRIX_FEDERATION=no is refused beside it" grep -q "it would still federate" <<<"$(mgf ENABLE_MATRIX_FEDERATION=no)"
+check "  another word is refused" grep -q "ENABLE_MATRIX_FEDERATION is yes or no" <<<"$(mgf ENABLE_MATRIX_FEDERATION=perhaps)"
+mk env DOMAIN=mg-ejabberd.$D IP=192.0.2.8 ENABLE_FEDERATION=yes FEDERATION_DOMAINS= ENABLE_MATRIX_FEDERATION=no >/dev/null || true
 check "make up does not start an Openfire image that does not know matrix.<domain>" \
-    grep -q 'make up: WITH_MATRIGRAM=yes is set, and the image .* does not know that setting' <<<"$(mk up COMPOSE="echo compose-would-run" DOMAIN=mg-openfire.$D || true)"
-mk env DOMAIN=mg-ejabberd.$D IP=192.0.2.8 WITH_MATRIGRAM=0 >/dev/null
-check "WITH_MATRIGRAM=0 turns it off; its file and its secret stay" \
+    grep -q 'make up: WITH_MATRIX=yes is set, and the image .* does not know that setting' <<<"$(mk up COMPOSE="echo compose-would-run" DOMAIN=mg-openfire.$D || true)"
+mk env DOMAIN=mg-ejabberd.$D IP=192.0.2.8 WITH_MATRIX=0 >/dev/null
+check "WITH_MATRIX=0 turns it off; its file and its secret stay" \
     eval '! grep -q matrigram "$t/state/mg-ejabberd.$D/compose.env" && [ -f "$t/state/mg-ejabberd.$D/matrigram/config.json" ] && grep -q MATRIX_COMPONENT "$t/state/mg-ejabberd.$D/secrets.env"'
 check "ejabberd.yml has an empty map for the listener of a deployment without it" \
     grep -q '^  MATRIX_COMPONENT: {}$' "$root/ejabberd/ejabberd.yml"
@@ -435,20 +436,20 @@ for s in ejabberd prosody openfire; do
     check "  on again: the operator, the password and the people as they were" \
         eval 'line "$st/sip/env" SIP_TRUNK=pbx.lan:5070 && line "$st/sip/env" "SIP_PASSWORD=a#b<&>c" && grep -q "^bob@$d" "$st/sip/table/people"'
 done
-mk env DOMAIN=tel-cluster.$D IP=192.0.2.8 WITH_SIP=1 SIP_IMAGE=registry.example.org/own/anotherim-server-sip:1 CLUSTER_ENABLED=1 CLUSTER_NODE=10.0.0.1 \
-    CLUSTER_NODES="10.0.0.1 10.0.0.2 10.0.0.3" CLUSTER_PARTS=1 UPLOAD_DIR="$tmp" >/dev/null; st=$t/state/tel-cluster.$D
+mk env DOMAIN=tel-cluster.$D IP=192.0.2.8 WITH_SIP=1 SIP_IMAGE=registry.example.org/own/anotherim-server-sip:1 ENABLE_CLUSTER=1 CLUSTER_NODE=10.0.0.1 \
+    CLUSTER_NODES="10.0.0.1 10.0.0.2 10.0.0.3" ENABLE_CLUSTER_PARTS=1 UPLOAD_DIR="$tmp" >/dev/null; st=$t/state/tel-cluster.$D
 check "in a cluster: its own compose file, and every node under the name it connects to" \
     eval 'grep -q "^COMPOSE_FILE=.*:compose/sip.yaml:.*compose.nodes.yaml" "$st/compose.env" && line "$st/sip/env" XMPP_SERVER=nodes &&
           [ "$(sed -n "/^  sip:/,\$p" "$st/compose.nodes.yaml" | grep -c "nodes:10.0.0.[123]")" = 3 ]'
 # (the hosts of a cluster have one domain; the two here have not, so the name in the line is changed)
 line=$(sed -n "/^EJABBERD_MACRO_SIP_COMPONENT=/s/tel-cluster\./tel-cluster2./p" "$st/secrets.env"); o=$t/state/tel-cluster2.$D
-mk env DOMAIN=tel-cluster2.$D IP=192.0.2.8 CLUSTER_ENABLED=1 CLUSTER_NODE=10.0.0.2 CLUSTER_SEED=10.0.0.1 SQL_HOST=10.0.0.9 UPLOAD_DIR="$tmp" >/dev/null; echo "$line" >> "$o/secrets.env"
+mk env DOMAIN=tel-cluster2.$D IP=192.0.2.8 ENABLE_CLUSTER=1 CLUSTER_NODE=10.0.0.2 CLUSTER_SEED=10.0.0.1 SQL_HOST=10.0.0.9 UPLOAD_DIR="$tmp" >/dev/null; echo "$line" >> "$o/secrets.env"
 mk env DOMAIN=tel-cluster2.$D IP=192.0.2.8 WITH_SIP=1 SIP_IMAGE=registry.example.org/own/anotherim-server-sip:1 >/dev/null
 check "  another host that was given the first one's secret keeps it, and does not run the gateway" \
     eval '[ "$(grep "^EJABBERD_MACRO_SIP_COMPONENT=" "$o/secrets.env")" = "$line" ] && ! grep -q "compose.sip" "$o/compose.env"'
 check "  its component port is open to the other nodes" grep -q ':5350-5354:5350-5354"' "$root/compose/cluster.yaml"
 st=$t/state/$d
-mk env DOMAIN=$d IP=192.0.2.8 WITH_SIP=on SIP_SRTP=yes SIP_FOLLOW=- >/dev/null
+mk env DOMAIN=$d IP=192.0.2.8 WITH_SIP=on ENABLE_SIP_SRTP=yes ENABLE_SIP_FOLLOW=- >/dev/null
 check "its switches take the words of yes and no, and the gateway reads 1 and 0" \
     eval 'line "$st/sip/env" SIP_SRTP=1 && line "$st/sip/env" SIP_FOLLOW=0 && line "$st/compose.env" WITH_SIP=1'
 mk env DOMAIN=$d IP=192.0.2.8 SIP_SRTP=no >/dev/null; check "  given once, kept" line "$st/sip/env" SIP_FOLLOW=0
@@ -473,8 +474,8 @@ check "with the variable its unless= names, it is on (a test rig)" grep -q compo
 # the web client: one file with every server, and the server's own WebSocket in host-meta
 for x in ejabberd/websocket prosody/websocket openfire/ws/; do
     s=${x%%/*} d=web-${x%%/*}.$D
-    mk env DOMAIN=$d IP=192.0.2.8 SERVER=$s WEB_ENABLED=1 >/dev/null
-    check "WEB_ENABLED=1 with SERVER=$s: its file, its port, and host-meta names wss://<domain>:5443/${x#*/}, readable to the container" \
+    mk env DOMAIN=$d IP=192.0.2.8 SERVER=$s WITH_WEB=1 >/dev/null
+    check "WITH_WEB=1 with SERVER=$s: its file, its port, and host-meta names wss://<domain>:5443/${x#*/}, readable to the container" \
         eval 'grep -q "^COMPOSE_FILE=.*:compose/web.yaml:compose/web-site.yaml$" "$t/state/$d/compose.env" && line "$t/state/$d/compose.env" WEB_PORT=5446 &&
               grep -qF "href=\"wss://$d:5443/${x#*/}\"" "$t/state/$d/web/host-meta" && python3 -c "import json,sys; assert json.load(open(sys.argv[1]))[\"links\"][0][\"href\"] == sys.argv[2]" "$t/state/$d/web/host-meta.json" "wss://$d:5443/${x#*/}" &&
               [ "$(stat -c %a "$t/state/$d/web" "$t/state/$d/web/host-meta" "$t/state/$d/web/host-meta.json" | xargs)" = "755 644 644" ]'
@@ -487,8 +488,8 @@ out=$(mk env DOMAIN=web-ejabberd.$D IP=192.0.2.8 WEB_PORT=5445 || true)
 check "WEB_PORT on the uploads' port is refused" grep -q "WEB_PORT=5445 is the uploads' port" <<<"$out"
 mk env DOMAIN=web-ejabberd.$D IP=192.0.2.8 WEB_PORT=6446 >/dev/null; mk env DOMAIN=web-ejabberd.$D IP=192.0.2.8 >/dev/null
 check "another WEB_PORT is kept" line "$t/state/web-ejabberd.$D/compose.env" WEB_PORT=6446
-mk env DOMAIN=web-ejabberd.$D IP=192.0.2.8 WEB_ENABLED=0 >/dev/null
-check "WEB_ENABLED=0 takes it out" eval '! grep -q "compose.web\|^WEB" "$t/state/web-ejabberd.$D/compose.env"'
+mk env DOMAIN=web-ejabberd.$D IP=192.0.2.8 WITH_WEB=0 >/dev/null
+check "WITH_WEB=0 takes it out" eval '! grep -q "compose.web\|^WEB" "$t/state/web-ejabberd.$D/compose.env"'
 # the operator's own compose file: last in the list, whatever make env is run for, on every server
 for s in ejabberd prosody openfire; do
     d=own-$s.$D
@@ -497,31 +498,31 @@ for s in ejabberd prosody openfire; do
     printf 'services:\n  %s:\n    labels: [own]\n' $s > "$t/state/$d/compose.local.yaml"; sum=$(cksum < "$t/state/$d/compose.local.yaml")
     mk env DOMAIN=$d IP=192.0.2.8 >/dev/null
     check "state/<domain>/compose.local.yaml with SERVER=$s: make env puts it last" line "$t/state/$d/compose.env" "$before:state/$d/compose.local.yaml"
-    mk env DOMAIN=$d IP=192.0.2.9 WEB_ENABLED=1 >/dev/null; mk env DOMAIN=$d IP=192.0.2.9 >/dev/null
+    mk env DOMAIN=$d IP=192.0.2.9 WITH_WEB=1 >/dev/null; mk env DOMAIN=$d IP=192.0.2.9 >/dev/null
     check "  a part turned on, and make env once more: still last, once, the file untouched" \
         eval 'grep -q "^COMPOSE_FILE=.*:compose/web.yaml:compose/web-site.yaml:state/$d/compose.local.yaml$" "$t/state/$d/compose.env" && [ "$(grep -o compose.local.yaml "$t/state/$d/compose.env" | wc -l)" = 1 ] && [ "$(cksum < "$t/state/$d/compose.local.yaml")" = "$sum" ]'
-    rm "$t/state/$d/compose.local.yaml"; mk env DOMAIN=$d IP=192.0.2.9 WEB_ENABLED=0 >/dev/null
+    rm "$t/state/$d/compose.local.yaml"; mk env DOMAIN=$d IP=192.0.2.9 WITH_WEB=0 >/dev/null
     check "  taken away: make env leaves it out" line "$t/state/$d/compose.env" "$before"
 done
 # make up asks the image whether it knows a setting the deployment relies on
 up() { mk up COMPOSE="echo compose-would-run" "$@" || true; }
-mk env DOMAIN=u.$D IP=192.0.2.8 FEDERATION=off IMAGE=registry.example.org/im/older:1 >/dev/null
+mk env DOMAIN=u.$D IP=192.0.2.8 ENABLE_FEDERATION=no IMAGE=registry.example.org/im/older:1 >/dev/null
 out=$(up DOMAIN=u.$D)
 echo "      $(head -1 <<<"$out")"
-check "FEDERATION=off on an image that does not know the setting: make up stops before compose, saying why and the ways out" \
-    eval 'grep -q "make up: FEDERATION=no is set, and the image registry.example.org/im/older:1 does not know that setting" <<<"$out" &&
-          grep -q "make image" <<<"$out" && grep -q "FEDERATION=yes" <<<"$out" && ! grep -q compose-would-run <<<"$out"'
+check "ENABLE_FEDERATION=no on an image that does not know the setting: make up stops before compose, saying why and the ways out" \
+    eval 'grep -q "make up: ENABLE_FEDERATION=no is set, and the image registry.example.org/im/older:1 does not know that setting" <<<"$out" &&
+          grep -q "make image" <<<"$out" && grep -q "ENABLE_FEDERATION=yes FEDERATION_DOMAINS=" <<<"$out" && ! grep -q compose-would-run <<<"$out"'
 mk env DOMAIN=u.$D IP=192.0.2.8 IMAGE=registry.example.org/im/knows:2 >/dev/null
 check "on an image that knows it: make up goes on" grep -q 'compose-would-run .* up -d' <<<"$(up DOMAIN=u.$D)"
-mk env DOMAIN=u.$D IP=192.0.2.8 FEDERATION=on IMAGE=registry.example.org/im/older:1 >/dev/null
+mk env DOMAIN=u.$D IP=192.0.2.8 ENABLE_FEDERATION=yes FEDERATION_DOMAINS= IMAGE=registry.example.org/im/older:1 >/dev/null
 check "an image from before REGISTRATION is not started: it would let people in by its own rule" \
     eval 'out=$(up DOMAIN=u.$D); grep -q "make up: the image registry.example.org/im/older:1 is older than this tree (its .*REGISTRATION_WAYS)" <<<"$out" && ! grep -q compose-would-run <<<"$out"'
 mk env DOMAIN=u.$D IP=192.0.2.8 IMAGE=registry.example.org/im/knows:2 >/dev/null
 out=$(mk update COMPOSE="echo compose-would-run" DOMAIN=u.$D || true)
 check "make update pulls the deployment's images first, then does make up" \
     eval '[ "$(sed -n "s/^compose-would-run .* \(pull\|up\)\( -d --remove-orphans\)\{0,1\}$/\1/p" <<<"$out" | xargs)" = "pull up" ]'
-mk env DOMAIN=up.$D IP=192.0.2.8 SERVER=prosody FEDERATION=off IMAGE=registry.example.org/im/older-prosody:1 >/dev/null
-check "the same with SERVER=prosody" grep -q 'make up: FEDERATION=no is set' <<<"$(up DOMAIN=up.$D)"
+mk env DOMAIN=up.$D IP=192.0.2.8 SERVER=prosody ENABLE_FEDERATION=no IMAGE=registry.example.org/im/older-prosody:1 >/dev/null
+check "the same with SERVER=prosody" grep -q 'make up: ENABLE_FEDERATION=no is set' <<<"$(up DOMAIN=up.$D)"
 # the server's container to be made anew, and others in its network (an
 # operator's own component): the images first (one that
 # is here is not asked for, whatever its tag), then the taking down
@@ -587,8 +588,8 @@ check "with them: copied, and the next make env needs none of it" \
 # the names of 202612.1 and .2: taken, said, and never beside the new one
 out=$(mk env DOMAIN=on.$D IP=192.0.2.8 TACKYGRAM=1 TG_API_HASH=v3ry-secret MODE=single PUSH_SERVICE= UPLOAD_QUOTA=2G)
 check "old names given: taken, each said with the new one, no secret among them" \
-    eval 'for w in "TACKYGRAM is WITH_TACKYGRAM now" "TG_API_HASH is TELEGRAM_API_HASH now" "MODE=single is CLUSTER_ENABLED=no now" "PUSH_SERVICE= is PUSH_ENABLED=no now" "UPLOAD_QUOTA is QUOTA_FILES now"; do grep -q "make env: $w" <<<"$out" || exit 1; done;
-          ! grep -q v3ry-secret <<<"$out" && line "$t/state/on.$D/compose.env" PUSH_ENABLED=0 && line "$t/state/on.$D/tackygram/env" TG_API_HASH=v3ry-secret && line "$t/state/on.$D/settings.env" EJABBERD_MACRO_UPLOAD_QUOTA=2147483648'
+    eval 'for w in "TACKYGRAM is WITH_TELEGRAM now" "TG_API_HASH is TELEGRAM_API_HASH now" "MODE=single is ENABLE_CLUSTER=no now" "PUSH_SERVICE= is WITH_PUSH=no now" "UPLOAD_QUOTA is QUOTA_FILES now"; do grep -q "make env: $w" <<<"$out" || exit 1; done;
+          ! grep -q v3ry-secret <<<"$out" && line "$t/state/on.$D/compose.env" WITH_PUSH=0 && line "$t/state/on.$D/tackygram/env" TG_API_HASH=v3ry-secret && line "$t/state/on.$D/settings.env" EJABBERD_MACRO_UPLOAD_QUOTA=2147483648'
 check "an old name beside the new one is refused, unless they say the same" \
     eval 'grep -q "CERTS is the old name of TLS_CERTS, and both are given" <<<"$(mk env DOMAIN=on.$D IP=192.0.2.8 CERTS=acme TLS_CERTS=files || true)" && mk env DOMAIN=on.$D IP=192.0.2.8 CERTS=acme TLS_CERTS=acme >/dev/null && line "$t/state/on.$D/compose.env" TLS_CERTS=acme'
 # the Telegram gateway's API id: ours, or the operator's own (a made-up pair in the place of ours: the real one is in no output)
@@ -599,7 +600,7 @@ cp "$t/components/tackygram/api" "$tmp/api.tree"
 has() { line "$t/state/ta.$D/tackygram/env" "TG_API_ID=$1" && line "$t/state/ta.$D/tackygram/env" "TG_API_HASH=$2"; }
 ta() { out=$(mk env DOMAIN=ta.$D IP=192.0.2.8 "$@"); shown=$(mk show DOMAIN=ta.$D); ! grep -q "0u7s\|m1ne\|1111\|2222\|7777" <<<"$out$shown"; }
 api 1111 0u7s-a
-check "WITH_TACKYGRAM=1 alone: our API id, said without the number" eval 'ta WITH_TACKYGRAM=1 && has 1111 0u7s-a && grep -q "with our API id" <<<"$out" && ! grep -q "no Telegram API credentials" <<<"$out" && grep -q "API id: ours" <<<"$shown"'
+check "WITH_TELEGRAM=1 alone: our API id, said without the number" eval 'ta WITH_TELEGRAM=1 && has 1111 0u7s-a && grep -q "with our API id" <<<"$out" && ! grep -q "no Telegram API credentials" <<<"$out" && grep -q "API id: ours" <<<"$shown"'
 check "  kept as ours by the next make env, one mark" eval 'ta && has 1111 0u7s-a && grep -q "API id: ours" <<<"$shown" && [ "$(grep -c "API id is the default" "$t/state/ta.$D/tackygram/env")" = 1 ]'
 api 2222 0u7s-b
 check "  ours changed in the tree: taken by the next make env" eval 'ta && has 2222 0u7s-b && grep -q "API id: ours" <<<"$shown"'
@@ -622,7 +623,7 @@ for v in '1|g;s|^|x|' '1&g' '1\\2g' '$(id)'; do
 done
 HEAP=a/b mk env DOMAIN=on.$D IP=192.0.2.8 >/dev/null
 check "and what may be one is written so" line "$t/state/on.$D/compose.env" ENV_VARS=HEAP=a/b
-check "PROTOCOLS says what to give now" grep -q 'PROTOCOLS is gone. .*WITH_DELTAGRAM=yes (imap)' <<<"$(mk env DOMAIN=on.$D IP=192.0.2.8 'PROTOCOLS=xmpp imap' || true)"
+check "PROTOCOLS says what to give now" grep -q 'PROTOCOLS is gone. .*WITH_MAIL=yes (imap)' <<<"$(mk env DOMAIN=on.$D IP=192.0.2.8 'PROTOCOLS=xmpp imap' || true)"
 # TLS_CA_BUNDLE: one file for every part that asks others by TLS, copied without the key, kept, and taken back
 COMPOSE=${COMPOSE:-$ENGINE compose}; export PODMAN_COMPOSE_WARNING_LOGS=false
 ca=$t/state/ca.$D parts=(UPLOAD_STORE=s3 WITH_NEXTCLOUD=1 NEXTCLOUD_SIGNIN_IMAGE=registry.example.org/x:1 WITH_SIP=1 SIP_IMAGE=registry.example.org/x:1)
@@ -660,7 +661,7 @@ for srv in ejabberd prosody openfire; do
     check "  UPLOAD_STORE=local, no file gone yet: as before" eval '! grep -q "UPLOAD_STORE\|s3uploads\|rustfs" "$up/compose.env" "$up/settings.env"'
 done
 printf 'chat\nt0psecret\n' > "$tmp/s3key"; mkdir -p "$tmp/updir"; up=$t/state/upc.$D
-upc() { mk env DOMAIN=upc.$D IP=192.0.2.8 CLUSTER_ENABLED=1 CLUSTER_NODE=10.0.0.1 UPLOAD_DIR="$tmp/updir" "$@"; }
+upc() { mk env DOMAIN=upc.$D IP=192.0.2.8 ENABLE_CLUSTER=1 CLUSTER_NODE=10.0.0.1 UPLOAD_DIR="$tmp/updir" "$@"; }
 check "a cluster with UPLOAD_STORE=s3 needs a store outside" eval 'grep -q "S3_ENDPOINT names one" <<<"$(upc UPLOAD_STORE=s3 || true)" && [ ! -e "$up" ]'
 out=$(upc UPLOAD_STORE=s3 S3_ENDPOINT=https://s3.example.com S3_REGION=garage UPLOAD_S3_BUCKET=files UPLOAD_S3_KEY_FILE="$tmp/s3key")
 check "  with one: the program over UPLOAD_DIR, no RustFS, the bucket and the key in their file alone" \
@@ -669,7 +670,7 @@ check "  make show: the bucket outside" grep -q "^  UPLOAD_STORE *s3: new files 
 cp "$up/s3/upload.env" "$tmp/s3env"; upc >/dev/null
 check "  kept by the next make env" cmp -s "$up/s3/upload.env" "$tmp/s3env"
 # a second host, made by itself: nothing in the program's settings is one host's alone
-upc2() { mk env DOMAIN=upd.$D IP=192.0.2.9 CLUSTER_ENABLED=1 CLUSTER_NODE=10.0.0.2 CLUSTER_SEED=10.0.0.1 SQL_HOST=10.0.0.1 UPLOAD_DIR="$tmp/updir" "$@"; }
+upc2() { mk env DOMAIN=upd.$D IP=192.0.2.9 ENABLE_CLUSTER=1 CLUSTER_NODE=10.0.0.2 CLUSTER_SEED=10.0.0.1 SQL_HOST=10.0.0.1 UPLOAD_DIR="$tmp/updir" "$@"; }
 s3out=(UPLOAD_STORE=s3 S3_ENDPOINT=https://s3.example.com S3_REGION=garage UPLOAD_S3_BUCKET=files UPLOAD_S3_KEY_FILE="$tmp/s3key")
 upc2 "${s3out[@]}" >/dev/null
 check "  two hosts of a cluster, each made by its own make env: the same settings for the program" eval 'diff <(sed s/upd/upc/ "$t/state/upd.$D/s3uploads/env") "$up/s3uploads/env" && cmp -s "$t/state/upd.$D/s3/upload.env" "$up/s3/upload.env"'
@@ -719,11 +720,11 @@ check "a node without s3 over a directory in use with it: make up stops" eval '[
 rc=0; out=$(IN_USE=125 start "upc.$D") || rc=$?
 check "  and where that cannot be told" eval '[ $rc != 0 ] && grep -q "cannot be looked at" <<<"$out"'
 mkdir "$tmp/updir/.s3uploads"
-check "  make env refuses it too, for a host made new" eval 'grep -q "nodes share is in use with UPLOAD_STORE=s3" <<<"$(mk env DOMAIN=upe.$D IP=192.0.2.9 CLUSTER_ENABLED=1 CLUSTER_NODE=10.0.0.3 CLUSTER_SEED=10.0.0.1 SQL_HOST=10.0.0.1 UPLOAD_DIR="$tmp/updir" || true)" && [ ! -e "$t/state/upe.$D" ]'
-check "  and takes it with s3" eval 'mk env DOMAIN=upe.$D IP=192.0.2.9 CLUSTER_ENABLED=1 CLUSTER_NODE=10.0.0.3 CLUSTER_SEED=10.0.0.1 SQL_HOST=10.0.0.1 UPLOAD_DIR="$tmp/updir" "${s3out[@]}" >/dev/null'
+check "  make env refuses it too, for a host made new" eval 'grep -q "nodes share is in use with UPLOAD_STORE=s3" <<<"$(mk env DOMAIN=upe.$D IP=192.0.2.9 ENABLE_CLUSTER=1 CLUSTER_NODE=10.0.0.3 CLUSTER_SEED=10.0.0.1 SQL_HOST=10.0.0.1 UPLOAD_DIR="$tmp/updir" || true)" && [ ! -e "$t/state/upe.$D" ]'
+check "  and takes it with s3" eval 'mk env DOMAIN=upe.$D IP=192.0.2.9 ENABLE_CLUSTER=1 CLUSTER_NODE=10.0.0.3 CLUSTER_SEED=10.0.0.1 SQL_HOST=10.0.0.1 UPLOAD_DIR="$tmp/updir" "${s3out[@]}" >/dev/null'
 check "S3UPLOADS= is no setting" grep -q 'S3UPLOADS is no setting: UPLOAD_STORE is local or s3' <<<"$(upenv S3UPLOADS=1 || true)"
 
-# PUSH_SERVICE, apushd or fpush, is push.<domain>, and PUSH_ENABLED=0 none; each one's files stay as they were while another is chosen
+# PUSH_SERVICE, apushd or fpush, is push.<domain>, and WITH_PUSH=0 none; each one's files stay as they were while another is chosen
 as=$t/state/as.$D fk=$tmp/fpush-keys
 asenv() { mk env DOMAIN=as.$D IP=192.0.2.8 "$@"; }
 asenv >/dev/null
@@ -732,12 +733,12 @@ check "the push service is apushd unless something else is chosen, and nothing i
 (cd "$as/apushd" && sha256sum *) > "$tmp/apushd.sums"
 check "and a push service there is not" grep -q "PUSH_SERVICE is apushd or fpush, not 'monal'" <<<"$(asenv PUSH_SERVICE=monal || true)"
 check "APUSHD= is no setting" grep -q 'APUSHD and FPUSH are no settings: PUSH_SERVICE is' <<<"$(asenv APUSHD=0 || true)"
-out=$(asenv PUSH_ENABLED=0)
-check "PUSH_ENABLED=0: the compose file that leaves apushd out, the server told, apushd's keys and settings untouched" \
+out=$(asenv WITH_PUSH=0)
+check "WITH_PUSH=0: the compose file that leaves apushd out, the server told, apushd's keys and settings untouched" \
     eval 'grep -q "^COMPOSE_FILE=.*:compose/no-apushd.yaml" "$as/compose.env" && line "$as/settings.env" APUSHD=0 && (cd "$as/apushd" && sha256sum --quiet -c "$tmp/apushd.sums") && grep -q "push: none here" <<<"$out"'
 asenv >/dev/null
-check "  kept by the next make env, as a line of its own" eval 'line "$as/settings.env" APUSHD=0 && line "$as/compose.env" PUSH_ENABLED=0'
-check "  make show says it; make dns has no push" eval 'grep -q "^  PUSH_ENABLED *no: none here" <<<"$(mk show DOMAIN=as.$D)" && ! mk dns DOMAIN=as.$D IP=192.0.2.8 | grep "^push " >/dev/null'
+check "  kept by the next make env, as a line of its own" eval 'line "$as/settings.env" APUSHD=0 && line "$as/compose.env" WITH_PUSH=0'
+check "  make show says it; make dns has no push" eval 'grep -q "^  WITH_PUSH *no: none here" <<<"$(mk show DOMAIN=as.$D)" && ! mk dns DOMAIN=as.$D IP=192.0.2.8 | grep "^push " >/dev/null'
 check "PUSH_SERVICE=fpush without keys is refused, and names what is missing" grep -q 'PUSH_SERVICE=fpush needs your app.s keys: PUSH_FPUSH_KEYS=' <<<"$(asenv PUSH_SERVICE=fpush || true)"
 mkdir -p "$fk"
 check "  a directory without modules.json too" grep -q 'there is no modules.json in it' <<<"$(asenv PUSH_SERVICE=fpush PUSH_FPUSH_KEYS="$fk" || true)"
@@ -776,10 +777,10 @@ check "  make up stops too, before compose" eval 'grep -q "PUSH_SERVICE=apushd-p
 asenv PUSH_SERVICE=apushd >/dev/null
 check "  told to go on: apushd for this server alone, the signing key where it was, and nothing more to say" \
     eval 'line "$as/compose.env" PUSH_SERVICE=apushd && ! grep -q PUBLIC_PUSH "$as/compose.env" && ! grep -q "\"public\"" "$as/apushd/settings.json" && [ "$(cat "$as/apushd/register-1.key")" = a-key ] && ! grep -q "is gone" <<<"$(asenv)"'
-rm "$as/apushd/register-1.key"; asenv PUSH_ENABLED=0 >/dev/null
+rm "$as/apushd/register-1.key"; asenv WITH_PUSH=0 >/dev/null
 for s in prosody openfire; do
-    mk env DOMAIN=as-$s.$D IP=192.0.2.8 SERVER=$s PUSH_ENABLED=0 >/dev/null || true
-    check "PUSH_ENABLED=0 with SERVER=$s: none, the server told" eval 'line "$t/state/as-$s.$D/settings.env" APUSHD=0 && line "$t/state/as-$s.$D/compose.env" PUSH_ENABLED=0 && grep -q compose/no-apushd.yaml "$t/state/as-$s.$D/compose.env"'
+    mk env DOMAIN=as-$s.$D IP=192.0.2.8 SERVER=$s WITH_PUSH=0 >/dev/null || true
+    check "WITH_PUSH=0 with SERVER=$s: none, the server told" eval 'line "$t/state/as-$s.$D/settings.env" APUSHD=0 && line "$t/state/as-$s.$D/compose.env" WITH_PUSH=0 && grep -q compose/no-apushd.yaml "$t/state/as-$s.$D/compose.env"'
 done
 # the reserved names: one list for the servers, and a deployment's own
 want=$(grep -v '^#' "$root/reserved-names" | xargs)
@@ -828,10 +829,10 @@ mk env DOMAIN=ro.$D IP=192.0.2.8 SERVER=openfire >/dev/null
 check "with it, RESERVED_NAMES is that list" line "$t/state/ro.$D/settings.env" 'RESERVED_NAMES=root front.desk'
 # a cluster: what runs once (a component with a secret) runs on the hosts
 # that say so; the settings of the server are the same on all
-cl=(CLUSTER_ENABLED=1 SQL_HOST=10.0.0.9 UPLOAD_DIR="$tmp" IP=192.0.2.8 BRIDGE_TEST=1)
-mk env DOMAIN=c1.$D "${cl[@]}" CLUSTER_NODE=10.0.0.1 ROOMS=mux GUESTS_ENABLED=1 BRIDGE=1 IMAGE=registry.example.org/im/knows:1 >/dev/null
+cl=(ENABLE_CLUSTER=1 SQL_HOST=10.0.0.9 UPLOAD_DIR="$tmp" IP=192.0.2.8 BRIDGE_TEST=1)
+mk env DOMAIN=c1.$D "${cl[@]}" CLUSTER_NODE=10.0.0.1 WITH_MUX=yes ENABLE_GUESTS=1 BRIDGE=1 IMAGE=registry.example.org/im/knows:1 >/dev/null
 c1=$t/state/c1.$D
-check "CLUSTER_ENABLED=1: the parts run on the first host" \
+check "ENABLE_CLUSTER=1: the parts run on the first host" \
     line "$c1/compose.env" COMPOSE_FILE=compose.yaml:compose/ejabberd.yaml:compose/cluster.yaml:compose/mux.yaml:compose/mux-cluster.yaml:components/bridge/cluster.yaml:state/c1.$D/compose.nodes.yaml
 check "with their cluster files, and one address of the nodes, its own, CLUSTER_NODES not given" \
     eval 'line "$c1/compose.env" CLUSTER_NODES=10.0.0.1 && [ "$(grep -c "nodes:" "$c1/compose.nodes.yaml")" = 2 ]'
@@ -845,29 +846,29 @@ check "CLUSTER_NODES without this CLUSTER_NODE, or with what is no address, is r
 cp "$c1/settings.env" "$tmp/settings.first"; cp "$c1/secrets.env" "$tmp/secrets.first"
 out=$(mk env DOMAIN=c1.$D "${cl[@]}" CLUSTER_NODE=10.0.0.2 CLUSTER_SEED=10.0.0.1)
 check "another host, that state copied and CLUSTER_SEED given: none of their services, and it says so" \
-    eval 'line "$c1/compose.env" COMPOSE_FILE=compose.yaml:compose/ejabberd.yaml:compose/cluster.yaml && line "$c1/compose.env" CLUSTER_PARTS=0 && grep -q "make env: .*not run on this host" <<<"$out"'
+    eval 'line "$c1/compose.env" COMPOSE_FILE=compose.yaml:compose/ejabberd.yaml:compose/cluster.yaml && line "$c1/compose.env" ENABLE_CLUSTER_PARTS=0 && grep -q "make env: .*not run on this host" <<<"$out"'
 check "the server's settings and the parts' secrets are the first host's, but for CLUSTER_NODE and CLUSTER_SEED" \
     eval 'cmp -s <(grep -v "^NODE=\|^SEED=" "$c1/settings.env") <(grep -v "^NODE=\|^SEED=" "$tmp/settings.first") &&
           cmp -s "$c1/secrets.env" "$tmp/secrets.first" && grep -q "AUTH_METHOD=\[sql, anonymous\]" "$c1/settings.env"'
 mk env DOMAIN=c1.$D "${cl[@]}" >/dev/null
 check "a second make env there: the same, the guests' logins too" \
     eval 'line "$c1/compose.env" "PARTS_ELSEWHERE=mux bridge" && grep -q "AUTH_METHOD=\[sql, anonymous\]" "$c1/settings.env"'
-check "make show says where they run" grep -q 'run on another host (CLUSTER_PARTS=no)' <<<"$(mk show DOMAIN=c1.$D)"
+check "make show says where they run" grep -q 'run on another host (ENABLE_CLUSTER_PARTS=no)' <<<"$(mk show DOMAIN=c1.$D)"
 check "make up there stops what it still ran of them; the first host's does not" \
     eval 'grep -q " up -d --remove-orphans$" <<<"$(mk up DOMAIN=c1.$D COMPOSE="echo compose-would-run")" &&
           ! grep -q remove-orphans <<<"$(mk up DOMAIN=plain.$D COMPOSE="echo compose-would-run")"'
-mk env DOMAIN=c1.$D "${cl[@]}" CLUSTER_PARTS=1 >/dev/null
+mk env DOMAIN=c1.$D "${cl[@]}" ENABLE_CLUSTER_PARTS=1 >/dev/null
 mk env DOMAIN=c1.$D "${cl[@]}" >/dev/null
-check "CLUSTER_PARTS=1 moves them there, and the next make env keeps it" \
-    eval 'grep -q "^COMPOSE_FILE=.*:compose/mux.yaml:compose/mux-cluster.yaml:" "$c1/compose.env" && line "$c1/compose.env" CLUSTER_PARTS=1'
+check "ENABLE_CLUSTER_PARTS=1 moves them there, and the next make env keeps it" \
+    eval 'grep -q "^COMPOSE_FILE=.*:compose/mux.yaml:compose/mux-cluster.yaml:" "$c1/compose.env" && line "$c1/compose.env" ENABLE_CLUSTER_PARTS=1'
 mk env DOMAIN=c1.$D "${cl[@]}" CLUSTER_NODE=10.0.0.3 >/dev/null
-check "that state copied to a third host: not there" line "$c1/compose.env" CLUSTER_PARTS=0
+check "that state copied to a third host: not there" line "$c1/compose.env" ENABLE_CLUSTER_PARTS=0
 mk env DOMAIN=c1.$D "${cl[@]}" CLUSTER_NODE=10.0.0.1 CLUSTER_SEED=10.0.0.2 >/dev/null
 check "the first host made anew with CLUSTER_SEED: it joins, and runs them only when told" \
-    eval 'line "$c1/settings.env" SEED=10.0.0.2 && line "$c1/compose.env" CLUSTER_PARTS=0'
-check "ROOMS=mux with rooms on a further domain is refused in a cluster, and taken with the first domain's alone" \
-    eval 'out=$(mk env DOMAIN=c3.$D "${cl[@]}" CLUSTER_NODE=10.0.0.1 ROOMS=mux DOMAINS=c3.$D,d.$D || true); grep -q "is not built yet: ROOMS_DOMAINS=c3.$D" <<<"$out" && [ ! -e "$t/state/c3.$D" ] &&
-          mk env DOMAIN=c3.$D "${cl[@]}" CLUSTER_NODE=10.0.0.1 ROOMS=mux DOMAINS=c3.$D,d.$D ROOMS_DOMAINS=c3.$D >/dev/null && grep -q "compose/mux-cluster.yaml" "$t/state/c3.$D/compose.env"'
+    eval 'line "$c1/settings.env" SEED=10.0.0.2 && line "$c1/compose.env" ENABLE_CLUSTER_PARTS=0'
+check "WITH_MUX=yes with rooms on a further domain is refused in a cluster, and taken with the first domain's alone" \
+    eval 'out=$(mk env DOMAIN=c3.$D "${cl[@]}" CLUSTER_NODE=10.0.0.1 WITH_MUX=yes DOMAINS=c3.$D,d.$D || true); grep -q "is not built yet: ROOMS_DOMAINS=c3.$D" <<<"$out" && [ ! -e "$t/state/c3.$D" ] &&
+          mk env DOMAIN=c3.$D "${cl[@]}" CLUSTER_NODE=10.0.0.1 WITH_MUX=yes DOMAINS=c3.$D,d.$D ROOMS_DOMAINS=c3.$D >/dev/null && grep -q "compose/mux-cluster.yaml" "$t/state/c3.$D/compose.env"'
 # make forget: the lost node is taken out by a running one, never a running one or this host's own
 fake=$tmp/compose
 cat > "$fake" <<'EOF'
@@ -880,8 +881,8 @@ check "make forget CLUSTER_NODE= of a lost node: ejabberdctl leave_cluster on th
     grep -q "^ran: .*exec -T ejabberd ejabberdctl leave_cluster ejabberd@10.0.0.3$" <<<"$(forget CLUSTER_NODE=10.0.0.3)"
 check "of one that runs: refused" eval 'out=$(forget CLUSTER_NODE=10.0.0.2); grep -q "ejabberd@10.0.0.2 runs" <<<"$out" && ! grep -q "^ran: .*leave_cluster" <<<"$out"'
 check "of this host's own: refused" eval 'out=$(forget CLUSTER_NODE=10.0.0.1); grep -q "own node" <<<"$out" && ! grep -q "^ran: .*leave_cluster" <<<"$out"'
-check "CLUSTER_PARTS=0 without CLUSTER_ENABLED=1 is refused" \
-    grep -q 'CLUSTER_PARTS is for CLUSTER_ENABLED=yes' <<<"$(mk env DOMAIN=c2.$D IP=192.0.2.8 CLUSTER_PARTS=0 || true)"
+check "ENABLE_CLUSTER_PARTS=0 without ENABLE_CLUSTER=1 is refused" \
+    grep -q 'ENABLE_CLUSTER_PARTS is for ENABLE_CLUSTER=yes' <<<"$(mk env DOMAIN=c2.$D IP=192.0.2.8 ENABLE_CLUSTER_PARTS=0 || true)"
 # make setup (setup.sh) up to where a server is needed; the rest is tests/setup.sh's, live
 sx=$t/state/sx.$D
 setup() {   # setup SETTING...: its output and status in $out, $rc, no terminal about it
@@ -891,13 +892,13 @@ setup() {   # setup SETTING...: its output and status in $out, $rc, no terminal 
 printf '#!/bin/sh\nawk -v t="$1" -v n="$2" '"'"'$1 == t && $2 == n { $1 = $2 = ""; sub(/^  /, ""); print }'"'"' "%s"\n' "$tmp/records" > "$tmp/dnsq"; chmod +x "$tmp/dnsq"
 echo "NS $D ns.$D." > "$tmp/records"; echo "SOA sx.$D x" >> "$tmp/records"
 setup; check "make setup without a terminal and without ADMIN_PASSWORD is refused, and writes nothing" eval '[ $rc != 0 ] && grep -q "no terminal here" <<<"$out" && [ ! -e "$sx" ]'
-for w in ADMIN_USERNAME=ann@other.example ADMIN_USERNAME=Ann ADMIN_USERNAME=a/b FEDERATION=may_be SERVER_MODE=matrix; do
+for w in ADMIN_USERNAME=ann@other.example ADMIN_USERNAME=Ann ADMIN_USERNAME=a/b ENABLE_FEDERATION=may_be SERVER_MODE=matrix; do
     setup ADMIN_PASSWORD=pw-typed "$w"; check "make setup $w: refused in words, and writes nothing" eval '[ $rc != 0 ] && grep -q "make \(setup\|env\): .*${w%%=*}" <<<"$out" && [ ! -e "$sx" ]'
 done
-setup ADMIN_PASSWORD=pw-typed ADMIN_USERNAME=ann@sx.$D FEDERATION=off
+setup ADMIN_PASSWORD=pw-typed ADMIN_USERNAME=ann@sx.$D ENABLE_FEDERATION=no
 check "make setup stops where the DNS records and the certificate are not there, says what to do, and starts nothing" \
     eval '[ $rc != 0 ] && grep -q "^@ .*IN A .*192.0.2.8" <<<"$out" && grep -q "Enter them at your DNS provider" <<<"$out" && grep -q "certs-selfsigned" <<<"$out" && ! grep -q compose-would-run <<<"$out"'
-check "  ann@<the domain> is ann, kept for the server; the choices are taken" eval 'line "$sx/settings.env" EJABBERD_MACRO_ADMIN_NAME=ann && line "$sx/compose.env" FEDERATION=off && line "$sx/setup" going'
+check "  ann@<the domain> is ann, kept for the server; the choices are taken" eval 'line "$sx/settings.env" EJABBERD_MACRO_ADMIN_NAME=ann && line "$sx/compose.env" ENABLE_FEDERATION=0 && line "$sx/setup" going'
 zone_records() { awk -v d=sx.$D '$2 == "IN" { n = $1 == "@" ? d : $1 "." d; t = $3; sub(/^[^ ]+ +IN +[A-Z]+ +/, ""); print t, n, $0 }' "$sx/dns.zone" >> "$tmp/records"; }
 zone_records
 mk certs-selfsigned DOMAIN=sx.$D >/dev/null
@@ -924,7 +925,7 @@ SETUP_ADMIN=ann mk env DOMAIN=sp.$D IP=192.0.2.8 SERVER=openfire >/dev/null; mk 
 check "Openfire of make setup: the administrator's name is reserved beside the default list, also after a make env, and no password of his is in state/" \
     eval 'line "$t/state/sp.$D/settings.env" ADMIN_NAME=ann && grep -q "^RESERVED_NAMES=.* root .* ann$" "$t/state/sp.$D/settings.env" && line "$t/state/sp.$D/openfire.env" ADMIN_PASSWORD='
 # a part's own names are looked at too, but not the part itself, which does not run yet
-for w in WEB_ENABLED=1 WITH_NTFY=1 "ROOMS=mux GUESTS_ENABLED=1" "WITH_TACKYGRAM=1 TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x" "WEB_ENABLED=1 WITH_NTFY=1 ROOMS=mux"; do
+for w in WITH_WEB=1 WITH_NTFY=1 "WITH_MUX=yes ENABLE_GUESTS=1" "WITH_TELEGRAM=1 TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x" "WITH_WEB=1 WITH_NTFY=1 WITH_MUX=yes"; do
     rm -rf -- "$sx"; echo "SOA sx.$D x" > "$tmp/records"
     setup ADMIN_PASSWORD=pw-typed $w; was=$rc
     zone_records; mk certs-selfsigned DOMAIN=sx.$D >/dev/null
@@ -956,65 +957,65 @@ refused() {  # refused WHAT SETTING...: make env stops with the fixed choice's s
         eval 'grep -q "is fixed once a deployment has started" <<<"$out" && grep -q "$what" <<<"$out" && grep -q "CONVERTED=yes" <<<"$out" && [ "$(snap "$fx")" = "$before" ]'
 }
 refused "the accounts" SERVER=prosody
-refused "the rooms" ROOMS=mux
+refused "the rooms" WITH_MUX=yes
 refused "the accounts, rosters, history and rooms are in the database" SQL_HOST=db2.example.org
 refused "are in the database" SQL_HOST=postgres
 refused "are in the database" SQL_PORT=5433
 refused "are in the database" SQL_DATABASE=other
 refused "the accounts and rooms of b.$D" DOMAINS=fx.$D
 refused "the accounts and rooms of b.$D" DOMAINS="fx.$D c.$D"
-refused "the uploads" CLUSTER_ENABLED=1 CLUSTER_NODE=10.0.0.1 UPLOAD_DIR="$tmp"
+refused "the uploads" ENABLE_CLUSTER=1 CLUSTER_NODE=10.0.0.1 UPLOAD_DIR="$tmp"
 echo "      $(fenv SQL_HOST=db2.example.org | head -1 | cut -c1-400)"
 check "the refusal ends with the other way: a new start, which loses everything" grep -q 'not that word but a new start (docs/install.md: its volumes and state directory go, and everything with them)' <<<"$(fenv SQL_HOST=db2.example.org)"
 check "a procedure that is not there yet is said plainly" grep -q 'there is no procedure for it yet' <<<"$(fenv SQL_HOST=db2.example.org)"
-out=$(fenv WITH_TACKYGRAM=1 FEDERATION=off DOMAINS="fx.$D, b.$D, d.$D" CAPTCHA_DIFFICULTY=7 UPLOAD_PORT=5446 IMAGE=registry.example.org/im/knows:3 TLS_CERTS=files SQL_POOL=20 SQL_USER=other)
+out=$(fenv WITH_TELEGRAM=1 ENABLE_FEDERATION=no DOMAINS="fx.$D, b.$D, d.$D" CAPTCHA_DIFFICULTY=7 UPLOAD_PORT=5446 IMAGE=registry.example.org/im/knows:3 TLS_CERTS=files SQL_POOL=20 SQL_USER=other)
 check "started: what is free changes as ever: a part on, federation, a domain added, limits, a port, an image, the database's user" \
-    eval 'grep -q ":compose/tackygram.yaml" "$fx/compose.env" && line "$fx/compose.env" FEDERATION=off && line "$fx/compose.env" "DOMAINS=fx.$D,b.$D,d.$D" &&
+    eval 'grep -q ":compose/tackygram.yaml" "$fx/compose.env" && line "$fx/compose.env" ENABLE_FEDERATION=0 && line "$fx/compose.env" "DOMAINS=fx.$D,b.$D,d.$D" &&
           line "$fx/compose.env" IMAGE=registry.example.org/im/knows:3 && line "$fx/settings.env" CAPTCHA_DIFFICULTY=7 && ! grep -q "is fixed" <<<"$out" && [ ! -e "$fx/unstarted" ]'
-fenv WITH_TACKYGRAM=0 FEDERATION=on PUSH_ENABLED=0 >/dev/null
-check "  and back: the part off again, and no push service" eval '! grep -q compose/tackygram.yaml "$fx/compose.env" && line "$fx/compose.env" PUSH_ENABLED=0'
-fenv SQL_HOST=db1.example.org SERVER=ejabberd ROOMS=muc CLUSTER_ENABLED=0 DOMAINS="fx.$D d.$D b.$D" >/dev/null
-check "a fixed choice given as it is, is no change" eval '! grep -q "is fixed" <<<"$(fenv SQL_HOST=db1.example.org SERVER=ejabberd ROOMS=muc CLUSTER_ENABLED=0)"'
+fenv WITH_TELEGRAM=0 ENABLE_FEDERATION=yes FEDERATION_DOMAINS= WITH_PUSH=0 >/dev/null
+check "  and back: the part off again, and no push service" eval '! grep -q compose/tackygram.yaml "$fx/compose.env" && line "$fx/compose.env" WITH_PUSH=0'
+fenv SQL_HOST=db1.example.org SERVER=ejabberd WITH_MUX=no ENABLE_CLUSTER=0 DOMAINS="fx.$D d.$D b.$D" >/dev/null
+check "a fixed choice given as it is, is no change" eval '! grep -q "is fixed" <<<"$(fenv SQL_HOST=db1.example.org SERVER=ejabberd WITH_MUX=no ENABLE_CLUSTER=0)"'
 out=$(fenv SQL_HOST=db2.example.org CONVERTED=1)
 check "CONVERTED=1, the one word for all: the operator moved the data, the choice is taken" line "$fx/settings.env" EJABBERD_MACRO_SQL_HOST=db2.example.org
-fenv ROOMS=mux CONVERTED=1 >/dev/null
-fenv FEDERATION=off PUSH_SERVICE=apushd >/dev/null; fenv FEDERATION= >/dev/null
-check "FEDERATION= given empty is not given: a closed server stays closed" line "$fx/compose.env" FEDERATION=off
-fenv FEDERATION=on >/dev/null
-check "  and FEDERATION=on opens it" eval '! grep -q "^FEDERATION=" "$fx/compose.env"'
+fenv WITH_MUX=yes CONVERTED=1 >/dev/null
+fenv ENABLE_FEDERATION=no PUSH_SERVICE=apushd >/dev/null; fenv ENABLE_FEDERATION=" " FEDERATION= >/dev/null
+check "FEDERATION= given empty is not given: a closed server stays closed" line "$fx/compose.env" ENABLE_FEDERATION=0
+fenv ENABLE_FEDERATION=yes FEDERATION_DOMAINS= >/dev/null
+check "  and ENABLE_FEDERATION=yes FEDERATION_DOMAINS= opens it" eval '! grep -q "FEDERATION" "$fx/compose.env"'
 check "the part's own fixed choice: a domain's rooms are not taken away (ROOMS_DOMAINS)" \
     grep -q "ROOMS_DOMAINS is fixed once a deployment has started.*the rooms of b.$D" <<<"$(fenv ROOMS_DOMAINS="fx.$D d.$D")"
 out=$(mk show DOMAIN=fx.$D)
 check "make show lists what is fixed, with its value, and what is free" \
     eval 'grep -q "fixed  *since the first start" <<<"$out" && grep -q "SERVER=ejabberd" <<<"$out" && grep -q "SQL_HOST=db2.example.org" <<<"$out" && grep -q "free  *.*the parts on and off" <<<"$out"'
-check "make show without a deployment says which choices are fixed once started" grep -q 'fixed once the deployment has started: DOMAIN, SERVER, ROOMS' <<<"$(mk show)"
+check "make show without a deployment says which choices are fixed once started" grep -q 'fixed once the deployment has started: DOMAIN, SERVER, WITH_MUX' <<<"$(mk show)"
 # a deployment made before there was a mark has started
 mk env DOMAIN=fo.$D IP=192.0.2.8 >/dev/null; rm -f "$t/state/fo.$D/unstarted"
 check "a deployment without the mark, as every one made before, counts as started" \
     grep -q 'SERVER is fixed once a deployment has started' <<<"$(mk env DOMAIN=fo.$D IP=192.0.2.8 SERVER=prosody || true)"
-mk env DOMAIN=fc.$D IP=192.0.2.8 CLUSTER_ENABLED=1 CLUSTER_NODE=10.0.0.1 SQL_HOST=10.0.0.9 UPLOAD_DIR="$tmp" $K >/dev/null; start fc.$D
+mk env DOMAIN=fc.$D IP=192.0.2.8 ENABLE_CLUSTER=1 CLUSTER_NODE=10.0.0.1 SQL_HOST=10.0.0.9 UPLOAD_DIR="$tmp" $K >/dev/null; start fc.$D
 check "the server's own fixed choice: the uploads' directory of a cluster" \
     grep -q 'UPLOAD_DIR is fixed once a deployment has started' <<<"$(mkdir -p "$tmp/u2"; mk env DOMAIN=fc.$D IP=192.0.2.8 UPLOAD_DIR="$tmp/u2" || true)"
-mk env DOMAIN=fh.$D IP=192.0.2.8 CLUSTER_ENABLED=1 CLUSTER_NODE=10.0.0.1 UPLOAD_DIR="$tmp" ROOMS=mux $K >/dev/null; start fh.$D
+mk env DOMAIN=fh.$D IP=192.0.2.8 ENABLE_CLUSTER=1 CLUSTER_NODE=10.0.0.1 UPLOAD_DIR="$tmp" WITH_MUX=yes $K >/dev/null; start fh.$D
 check "a started first host with the bundled database, its state copied to another host: SQL_HOST is the first's address there, and nothing is refused" \
-    eval 'out=$(mk env DOMAIN=fh.$D IP=192.0.2.8 CLUSTER_NODE=10.0.0.2 CLUSTER_SEED=10.0.0.1 SQL_HOST=10.0.0.1 || true); ! grep -q "is fixed" <<<"$out" && line "$t/state/fh.$D/settings.env" EJABBERD_MACRO_SQL_HOST=10.0.0.1 && line "$t/state/fh.$D/compose.env" CLUSTER_PARTS=0'
+    eval 'out=$(mk env DOMAIN=fh.$D IP=192.0.2.8 CLUSTER_NODE=10.0.0.2 CLUSTER_SEED=10.0.0.1 SQL_HOST=10.0.0.1 || true); ! grep -q "is fixed" <<<"$out" && line "$t/state/fh.$D/settings.env" EJABBERD_MACRO_SQL_HOST=10.0.0.1 && line "$t/state/fh.$D/compose.env" ENABLE_CLUSTER_PARTS=0'
 check "and on that host it is fixed again" grep -q 'SQL_HOST is fixed' <<<"$(mk env DOMAIN=fh.$D IP=192.0.2.8 SQL_HOST=10.0.0.9 || true)"
-mk env DOMAIN=fj.$D IP=192.0.2.8 CLUSTER_ENABLED=1 CLUSTER_NODE=10.0.0.1 UPLOAD_DIR="$tmp" $K >/dev/null; start fj.$D
+mk env DOMAIN=fj.$D IP=192.0.2.8 ENABLE_CLUSTER=1 CLUSTER_NODE=10.0.0.1 UPLOAD_DIR="$tmp" $K >/dev/null; start fj.$D
 before=$(snap "$t/state/fj.$D")
 check "a first host's copied state given another CLUSTER_NODE and no CLUSTER_SEED would be a second first node: refused, nothing written" \
     eval 'grep -q "CLUSTER_NODE=10.0.0.2 is another host than the one this state was made for (10.0.0.1), and no CLUSTER_SEED" <<<"$(mk env DOMAIN=fj.$D IP=192.0.2.8 CLUSTER_NODE=10.0.0.2 SQL_HOST=10.0.0.1 || true)" && [ "$(snap "$t/state/fj.$D")" = "$before" ]'
 check "  and it says what to do when it is this same host whose address changed" \
     grep -q "If it is this same host and its address changed: make down, empty its .database. volume" <<<"$(mk env DOMAIN=fj.$D IP=192.0.2.8 CLUSTER_NODE=10.0.0.2 SQL_HOST=10.0.0.1 || true)"
-mk env DOMAIN=fk.$D IP=192.0.2.8 CLUSTER_ENABLED=1 CLUSTER_NODE=10.0.0.1 UPLOAD_DIR="$tmp" $K >/dev/null; start fk.$D
+mk env DOMAIN=fk.$D IP=192.0.2.8 ENABLE_CLUSTER=1 CLUSTER_NODE=10.0.0.1 UPLOAD_DIR="$tmp" $K >/dev/null; start fk.$D
 check "  with CONVERTED=1 it is taken: the first host under its new address, still the one that runs the parts" \
-    eval 'mk env DOMAIN=fk.$D IP=192.0.2.8 CLUSTER_NODE=10.0.0.2 CLUSTER_NODES="10.0.0.2 10.0.0.3" CONVERTED=1 >/dev/null; line "$t/state/fk.$D/compose.env" CLUSTER_NODE=10.0.0.2 && line "$t/state/fk.$D/compose.env" CLUSTER_PARTS=1 && line "$t/state/fk.$D/compose.env" "CLUSTER_NODES=10.0.0.2 10.0.0.3"'
+    eval 'mk env DOMAIN=fk.$D IP=192.0.2.8 CLUSTER_NODE=10.0.0.2 CLUSTER_NODES="10.0.0.2 10.0.0.3" CONVERTED=1 >/dev/null; line "$t/state/fk.$D/compose.env" CLUSTER_NODE=10.0.0.2 && line "$t/state/fk.$D/compose.env" ENABLE_CLUSTER_PARTS=1 && line "$t/state/fk.$D/compose.env" "CLUSTER_NODES=10.0.0.2 10.0.0.3"'
 check "  and another host is given the first one's new address with CONVERTED=1 (without it, refused)" \
     eval 'e() { mk env DOMAIN=fl.$D IP=192.0.2.8 SQL_HOST=10.0.0.9 CLUSTER_SEED=10.0.0.9 CLUSTER_NODES="10.0.0.9 10.0.0.3" "$@" || true; }
-          mk env DOMAIN=fl.$D IP=192.0.2.8 CLUSTER_ENABLED=1 CLUSTER_NODE=10.0.0.3 CLUSTER_SEED=10.0.0.1 SQL_HOST=10.0.0.1 UPLOAD_DIR="$tmp" $K >/dev/null; start fl.$D
-          grep -q "SQL_HOST is fixed" <<<"$(e)" && e CONVERTED=1 >/dev/null && line "$t/state/fl.$D/settings.env" EJABBERD_MACRO_SQL_HOST=10.0.0.9 && line "$t/state/fl.$D/settings.env" SEED=10.0.0.9 && line "$t/state/fl.$D/compose.env" CLUSTER_PARTS=0'
-check "  with a PostgreSQL of one's own the first host joins the others under its new address, and CLUSTER_PARTS=1 keeps the parts there" \
-    eval 'mk env DOMAIN=fm.$D IP=192.0.2.8 CLUSTER_ENABLED=1 CLUSTER_NODE=10.0.0.1 SQL_HOST=10.0.0.50 UPLOAD_DIR="$tmp" $K >/dev/null; start fm.$D
-          mk env DOMAIN=fm.$D IP=192.0.2.8 CLUSTER_NODE=10.0.0.9 CLUSTER_SEED=10.0.0.2 CLUSTER_NODES="10.0.0.9 10.0.0.2" CLUSTER_PARTS=1 >/dev/null; line "$t/state/fm.$D/compose.env" CLUSTER_NODE=10.0.0.9 && line "$t/state/fm.$D/compose.env" CLUSTER_PARTS=1'
+          mk env DOMAIN=fl.$D IP=192.0.2.8 ENABLE_CLUSTER=1 CLUSTER_NODE=10.0.0.3 CLUSTER_SEED=10.0.0.1 SQL_HOST=10.0.0.1 UPLOAD_DIR="$tmp" $K >/dev/null; start fl.$D
+          grep -q "SQL_HOST is fixed" <<<"$(e)" && e CONVERTED=1 >/dev/null && line "$t/state/fl.$D/settings.env" EJABBERD_MACRO_SQL_HOST=10.0.0.9 && line "$t/state/fl.$D/settings.env" SEED=10.0.0.9 && line "$t/state/fl.$D/compose.env" ENABLE_CLUSTER_PARTS=0'
+check "  with a PostgreSQL of one's own the first host joins the others under its new address, and ENABLE_CLUSTER_PARTS=1 keeps the parts there" \
+    eval 'mk env DOMAIN=fm.$D IP=192.0.2.8 ENABLE_CLUSTER=1 CLUSTER_NODE=10.0.0.1 SQL_HOST=10.0.0.50 UPLOAD_DIR="$tmp" $K >/dev/null; start fm.$D
+          mk env DOMAIN=fm.$D IP=192.0.2.8 CLUSTER_NODE=10.0.0.9 CLUSTER_SEED=10.0.0.2 CLUSTER_NODES="10.0.0.9 10.0.0.2" ENABLE_CLUSTER_PARTS=1 >/dev/null; line "$t/state/fm.$D/compose.env" CLUSTER_NODE=10.0.0.9 && line "$t/state/fm.$D/compose.env" ENABLE_CLUSTER_PARTS=1'
 check "another CLUSTER_NODE beside a database that is not the first host's is still refused" \
     grep -q 'SQL_HOST is fixed' <<<"$(mk env DOMAIN=fj.$D IP=192.0.2.8 CLUSTER_NODE=10.0.0.2 CLUSTER_SEED=10.0.0.1 SQL_HOST=10.0.0.9 || true)"
 # a cluster whose hosts lost each other: make status and make check say so and fail (cluster.sh, on ejabberdctl's list)
@@ -1032,7 +1033,7 @@ check "a cluster whose node sees every node it knows running: ok, exit 0" \
 check "a known node that does not run: a WRONG line for each, naming it and both readings, exit 1" \
     eval 'rc=0; out=$(printf "%s\n" "$parted" | "$root/scripts/cluster.sh") || rc=$?; [ $rc = 1 ] && [ "$(grep -c "^WRONG " <<<"$out")" = 2 ] &&
           grep -q "the node ejabberd@10.0.0.3 is known .* it is stopped, or the hosts lost each other" <<<"$out"'
-mk env DOMAIN=cs.$D IP=192.0.2.8 CLUSTER_ENABLED=1 CLUSTER_NODE=10.0.0.1 SQL_HOST=10.0.0.9 UPLOAD_DIR="$tmp" >/dev/null
+mk env DOMAIN=cs.$D IP=192.0.2.8 ENABLE_CLUSTER=1 CLUSTER_NODE=10.0.0.1 SQL_HOST=10.0.0.9 UPLOAD_DIR="$tmp" >/dev/null
 printf '#!/bin/sh\ncase "$*" in *list_cluster_detailed*) cat "%s/parted" ;; *) echo "compose $*" ;; esac\n' "$tmp" > "$tmp/compose-stub"; chmod +x "$tmp/compose-stub"
 printf '%s\n' "$parted" > "$tmp/parted"
 check "make status on such a cluster ends with an error and the line" \
@@ -1050,7 +1051,7 @@ two() {
     chmod +x "$tmp/node"; rc=0; out=$("$root/scripts/once.sh" "$t/state/cs.$D" "$tmp/node") || rc=$?
 }
 check "a gateway that runs on two hosts is WRONG, by its name and with what to do; exit 1" \
-    eval 'two "telegram.cs.$D mux.cs.$D"; [ $rc = 1 ] && [ "$(grep -c "^WRONG .*connected twice, at the nodes ejabberd@a ejabberd@b.*CLUSTER_PARTS=no" <<<"$out")" = 2 ]'
+    eval 'two "telegram.cs.$D mux.cs.$D"; [ $rc = 1 ] && [ "$(grep -c "^WRONG .*connected twice, at the nodes ejabberd@a ejabberd@b.*ENABLE_CLUSTER_PARTS=no" <<<"$out")" = 2 ]'
 check "a whole cluster is ok: apushd, push.<domain>, is beside every node, and nobody asks for it" \
     eval 'two "push.cs.$D"; [ $rc = 0 ] && grep -q "^ok " <<<"$out" && grep -q "^EJABBERD_MACRO_PUSH_COMPONENT=" "$t/state/cs.$D/secrets.env"'
 printf '#!/bin/sh\ncat >/dev/null; exit 1\n' > "$tmp/node"
@@ -1090,22 +1091,25 @@ bad=; for v in yes YES Yes 1 on On + true ' yes '; do yn WITH_NTFY="$v"; ntfy ||
 check "yes, 1, on, + and true, in any case, turn a switch on, and a make env without it keeps it$bad" [ -z "$bad" ]
 bad=; for v in no NO No 0 off Off - false '' ' '; do yn WITH_NTFY=yes; yn WITH_NTFY="$v"; ! ntfy || bad="$bad '$v'"; yn; ! ntfy || bad="$bad '$v'(not kept)"; done
 check "no, 0, off, -, false, nothing and a space turn it off, and it stays off$bad" [ -z "$bad" ]
-yn WITH_NTFY=yes; WITH_NTFY= FEDERATION= NTFY= yn
-check "one that stands empty in the environment is not given: it turns nothing off" eval 'ntfy && ! grep -q "^FEDERATION=" "$yn"'
+yn WITH_NTFY=yes; WITH_NTFY= ENABLE_FEDERATION= NTFY= yn
+check "one that stands empty in the environment is not given: it turns nothing off" eval 'ntfy && ! grep -q "FEDERATION=" "$yn"'
 WITH_NTFY=no yn; check "one that has a value there is given" eval '! ntfy'
 bad=; for v in maybe 2 yess 'yes no' '*'; do yn WITH_NTFY="$v"; grep -qF "WITH_NTFY is yes or no, not '$v'" <<<"$out" || bad="$bad '$v'"; done
 check "anything else is refused, with yes and no$bad" eval '[ -z "$bad" ] && ! ntfy'
-bad=; for v in yes pow POW 1; do yn CAPTCHA_ENABLED=no; yn CAPTCHA_ENABLED=$v; line "$t/state/yn.$D/settings.env" CAPTCHA_ENABLED=1 || bad="$bad $v"; done
-for v in image IMAGE; do yn CAPTCHA_ENABLED=no; yn CAPTCHA_ENABLED=$v; line "$t/state/yn.$D/settings.env" CAPTCHA_ENABLED=image || bad="$bad $v"; done
-yn CAPTCHA_ENABLED=picture; check "CAPTCHA_ENABLED is pow, which yes is too, image or no$bad" eval '[ -z "$bad" ] && grep -q "CAPTCHA_ENABLED is yes or pow (a proof of work), image (a picture of characters) or no, not .picture" <<<"$out"'
-bad=; for v in no 0 off OFF -; do yn FEDERATION=yes; yn FEDERATION="$v"; line "$yn" FEDERATION=off || bad="$bad '$v'"; done
-for v in yes 1 on +; do yn FEDERATION=no; yn FEDERATION="$v"; ! grep -q "^FEDERATION=" "$yn" || bad="$bad '$v'"; done
-yn FEDERATION="friend.example.org, other.example.org"; check "FEDERATION: yes, no, or domains$bad" eval '[ -z "$bad" ] && line "$yn" "FEDERATION=friend.example.org other.example.org"'
-for had in friend.example.org no yes; do      # with a list, closed and open: nothing in it changes nothing
-    yn FEDERATION=$had; was=$(grep "^FEDERATION=" "$yn" || true)
-    bad=; for v in '' ' ' ','; do yn FEDERATION="$v"; [ "$(grep "^FEDERATION=" "$yn" || true)" = "$was" ] || bad="$bad '$v'"; done
-    check "FEDERATION= given empty is not given: with $had it stays so$bad" [ -z "$bad" ]
-done
+bad=; for v in yes 1 on; do yn ENABLE_CAPTCHA=no; yn ENABLE_CAPTCHA=$v; line "$t/state/yn.$D/settings.env" CAPTCHA_ENABLED=1 || bad="$bad $v"; done
+for v in image; do yn ENABLE_CAPTCHA=no; yn CAPTCHA_TYPE=$v; line "$t/state/yn.$D/settings.env" CAPTCHA_ENABLED=image || bad="$bad $v"; done
+yn CAPTCHA_TYPE=pow; line "$t/state/yn.$D/settings.env" CAPTCHA_ENABLED=1 || bad="$bad pow"
+yn CAPTCHA_TYPE=image; yn ENABLE_CAPTCHA=no; yn ENABLE_CAPTCHA=yes; line "$t/state/yn.$D/settings.env" CAPTCHA_ENABLED=image || bad="$bad kept"
+yn CAPTCHA_TYPE=picture; check "ENABLE_CAPTCHA and CAPTCHA_TYPE: a kind named turns it on, and is kept while it is off$bad" eval '[ -z "$bad" ] && grep -q "CAPTCHA_TYPE is pow (a proof of work) or image (a picture of characters), not .picture" <<<"$out"'
+yn CAPTCHA_TYPE=pow
+bad=; for v in no 0 off OFF -; do yn ENABLE_FEDERATION=yes; yn ENABLE_FEDERATION="$v"; line "$yn" ENABLE_FEDERATION=0 || bad="$bad '$v'"; done
+for v in yes 1 on +; do yn ENABLE_FEDERATION=no; yn ENABLE_FEDERATION="$v"; ! grep -q "FEDERATION" "$yn" || bad="$bad '$v'"; done
+yn ENABLE_FEDERATION=no; yn FEDERATION_DOMAINS="friend.example.org, other.example.org"
+check "ENABLE_FEDERATION is yes or no; domains named turn it on$bad" eval '[ -z "$bad" ] && line "$yn" "FEDERATION_DOMAINS=friend.example.org other.example.org" && ! grep -q ENABLE_FEDERATION "$yn"'
+yn ENABLE_FEDERATION=no; check "  off, the domains are kept, and nobody is let in" eval 'line "$yn" ENABLE_FEDERATION=0 && line "$yn" "FEDERATION_DOMAINS=friend.example.org other.example.org"'
+yn ENABLE_FEDERATION=yes; check "  on again, it is with them" eval 'line "$yn" "FEDERATION_DOMAINS=friend.example.org other.example.org" && ! grep -q ENABLE_FEDERATION "$yn"'
+yn FEDERATION_DOMAINS=; check "  FEDERATION_DOMAINS= is everybody again" eval '! grep -q FEDERATION "$yn"'
+yn ENABLE_FEDERATION=no FEDERATION_DOMAINS=friend.example.org; check "  no and domains at once is refused" grep -q "one or the other" <<<"$out"
 names=$(here=$t state=$t/state/yn.$D; . "$t/scripts/frame.sh"; yes_no_names | xargs)
 bad=; for n in $names; do
     yn $n=perhaps; grep -q "$n is yes" <<<"$out" || bad="$bad $n"
@@ -1113,15 +1117,15 @@ bad=; for n in $names; do
 done
 echo "      $names"
 check "every one of them speaks yes and no ($(wc -w <<<"$names"))$bad" eval '[ -z "$bad" ] && [ "$(wc -w <<<"$names")" -ge 20 ]'
-check "in the files 1 and 0 stand" eval 'line "$yn" CLUSTER_ENABLED=0 && line "$yn" SQL_SSL=0 && line "$t/state/yn.$D/settings.env" CAPTCHA_ENABLED=0 && ! grep -rqE "^[A-Z_]+=(yes|no)$" "$t/state/yn.$D"'
-yn WITH_WEB=yes; check "WITH_WEB is WEB_ENABLED now" eval 'grep -q "compose/web.yaml" "$yn" && grep -q "WITH_WEB is WEB_ENABLED now" <<<"$out"'
-yn WEB=1; yn WEB_ENABLED=no; check "  and no turns it off" eval '! grep -q "compose/web.yaml" "$yn"'
+check "in the files 1 and 0 stand" eval 'line "$yn" ENABLE_CLUSTER=0 && line "$yn" ENABLE_SQL_TLS=0 && line "$t/state/yn.$D/settings.env" CAPTCHA_ENABLED=0 && ! grep -rqE "^[A-Z_]+=(yes|no)$" "$t/state/yn.$D"'
+yn WEB_ENABLED=yes; check "WEB_ENABLED is WITH_WEB now" eval 'grep -q "compose/web.yaml" "$yn" && grep -q "WEB_ENABLED is WITH_WEB now" <<<"$out"'
+yn WEB=1; yn WITH_WEB=no; check "  and no turns it off" eval '! grep -q "compose/web.yaml" "$yn"'
 # an invitation: the server's link for an app, and with the web client the same behind the # of a web address
 printf '#!/bin/sh\nprintf "%%s\\t\\n" "$LINK"\n' > "$tmp/said"; chmod +x "$tmp/said"      # (ejabberdctl's tab behind it)
 inv() { LINK=$1 COMPOSE="$tmp/said" "$t/scripts/invite.sh" yn.$D; }
 app='xmpp:yn.example.org?register;preauth=a-B_9' person='xmpp:ann@yn.example.org?register;preauth=a-B_9;ibr=y'
 check "an invitation is one line, an app's link, without the web client" [ "$(inv "$app")" = "$app" ]
-mk env DOMAIN=yn.$D IP=192.0.2.8 WEB_ENABLED=yes >/dev/null
+mk env DOMAIN=yn.$D IP=192.0.2.8 WITH_WEB=yes >/dev/null
 check "and with it a second one for a browser, the token behind the #" \
     [ "$(inv "$app")" = "$app"$'\n'"https://web.yn.$D/i/#xmpp%3Ayn.example.org%3Fregister%3Bpreauth%3Da-B_9" ]
 check "  the same for one that names a person" \
@@ -1176,7 +1180,7 @@ check "and make env from a tree of another release says so in a line, with the w
     grep -q "make env: this tree is registry.example.org/im/anotherim-server:.*, the deployment runs registry.example.org/im/anotherim-server:20261224.1: make env DOMAIN=im-ejabberd.$D IP=... IMAGE=.* and make up DOMAIN=im-ejabberd.$D update it" <<<"$out"
 check "make show says the same" grep -q "this tree is .*, the deployment runs registry.example.org/im/anotherim-server:20261224.1: make env" <<<"$(mk show DOMAIN=im-ejabberd.$D)"
 # the parts' images and apushd's the same way: kept as named, and said when this tree would take another
-mk env DOMAIN=old.$D IP=192.0.2.8 ROOMS=mux WITH_TACKYGRAM=1 MUX_IMAGE=registry.example.org/im/mux:0.2 TACKYGRAM_IMAGE=registry.example.org/im/tackygram:0.6.4 APUSHD_IMAGE=registry.example.org/im/apushd:0.5.2 >/dev/null
+mk env DOMAIN=old.$D IP=192.0.2.8 WITH_MUX=yes WITH_TELEGRAM=1 MUX_IMAGE=registry.example.org/im/mux:0.2 TACKYGRAM_IMAGE=registry.example.org/im/tackygram:0.6.4 APUSHD_IMAGE=registry.example.org/im/apushd:0.5.2 >/dev/null
 out=$(mk env DOMAIN=old.$D IP=192.0.2.8)
 check "a deployment keeps the images of MUX, the Telegram gateway and apushd that it names" \
     eval 'line "$t/state/old.$D/compose.env" MUX_IMAGE=registry.example.org/im/mux:0.2 && line "$t/state/old.$D/compose.env" TACKYGRAM_IMAGE=registry.example.org/im/tackygram:0.6.4 && line "$t/state/old.$D/compose.env" APUSHD_IMAGE=registry.example.org/im/apushd:0.5.2'
@@ -1222,8 +1226,8 @@ check "make publish away from a release tag pushes nothing, and says that :lates
     eval 'out=$(pub VERSION=2026.12-3-3-gabc || true); grep -q "not at a release tag" <<<"$out" && ! grep -q engine-would-run <<<"$out"'
 check "at a release tag it pushes that one name" \
     eval '[ "$(pub VERSION=2026.12-3)" = "engine-would-run push registry.example.org/im/anotherim-server:2026.12-3" ]'
-# ejabberd runs on the image's own file unless ROOMS=mux or more domains ask for another, so that a change of the
-# file and a reload reach it; the guests' lines are in force with GUESTS_ENABLED=1 alone
+# ejabberd runs on the image's own file unless ROOMS=mux (WITH_MUX=yes) or more domains ask for another, so that a change of the
+# file and a reload reach it; the guests' lines are in force with ENABLE_GUESTS=1 alone
 runs_on() {     # runs_on SETTING...: what the entry point makes of ejabberd.yml: the file it runs on, and whether mod_guests is in it
     mkdir -p "$t/ep"; sed "s#/opt/ejabberd/conf/ejabberd.yml#$root/ejabberd/ejabberd.yml#; s#/tmp/ejabberd#$t/ep/ejabberd#g" "$root/ejabberd/entrypoint.sh" |
         sed -n '/^conf=/,/^# A cluster/p' > "$t/ep/part"
@@ -1231,28 +1235,28 @@ runs_on() {     # runs_on SETTING...: what the entry point makes of ejabberd.yml
 }
 check "ejabberd by default: its own file, no mod_guests" [ "$(runs_on GUESTS_ENABLED=0)" = "ejabberd.yml 0" ]
 check "with ROOMS=mux a copy, without guests too" [ "$(runs_on ROOMS=mux GUESTS_ENABLED=0)" = "ejabberd-main.yml 0" ]
-check "with GUESTS_ENABLED=1 mod_guests, and in a state from before that word" \
+check "with ENABLE_GUESTS=1 mod_guests, and in a state from before that word" \
     [ "$(runs_on ROOMS=mux GUESTS_ENABLED=1) $(runs_on ROOMS=mux)" = "ejabberd-main.yml 1 ejabberd-main.yml 1" ]
-# GUESTS_ENABLED: the same on every server
+# ENABLE_GUESTS: the same on every server
 for s in ejabberd prosody openfire; do
     g=$t/state/gu-$s.$D
     genv() { mk env DOMAIN=gu-$s.$D IP=192.0.2.8 "$@" 2>&1; }
     takes() { line "$g/settings.env" GUESTS_ENABLED=$1 && line "$g/mux/env" "MUX_WEB=$2" && { [ $s != ejabberd ] || { [ $1 = 1 ] && echo "[sql, anonymous]" || echo sql; } | grep -xF "$(sed -n s/^EJABBERD_MACRO_AUTH_METHOD=//p "$g/settings.env")" >/dev/null; }; }
     check "SERVER=$s: guests in the server's own rooms are refused, and nothing is written" \
-        eval 'grep -q "GUESTS_ENABLED=yes needs ROOMS=mux" <<<"$(genv SERVER=$s GUESTS_ENABLED=1 || true)" && [ ! -e "$g" ]'
-    genv SERVER=$s ROOMS=mux >/dev/null
-    check "$s: a new deployment with ROOMS=mux takes none, and MUX names no web app for them" takes 0 ""
-    genv GUESTS_ENABLED=1 GUESTS_WEB=https://im.example.net/ GUESTS_DIFFICULTY=4 >/dev/null; genv >/dev/null
+        eval 'grep -q "ENABLE_GUESTS=yes needs WITH_MUX=yes" <<<"$(genv SERVER=$s ENABLE_GUESTS=1 || true)" && [ ! -e "$g" ]'
+    genv SERVER=$s WITH_MUX=yes >/dev/null
+    check "$s: a new deployment with WITH_MUX=yes takes none, and MUX names no web app for them" takes 0 ""
+    genv ENABLE_GUESTS=1 GUESTS_WEB=https://im.example.net/ GUESTS_DIFFICULTY=4 >/dev/null; genv >/dev/null
     check "$s: turned on, kept" eval 'takes 1 https://im.example.net/ && line "$g/settings.env" GUESTS_DIFFICULTY=4'
-    genv GUESTS_ENABLED=0 >/dev/null; genv >/dev/null
+    genv ENABLE_GUESTS=0 >/dev/null; genv >/dev/null
     check "$s: turned off, kept" takes 0 ""
-    genv GUESTS_ENABLED=1 >/dev/null
+    genv ENABLE_GUESTS=1 >/dev/null
     check "$s: on again, with the web app there was" takes 1 https://im.example.net/
-    out=$(genv ROOMS=muc)
-    check "$s: gone with the rooms that took them, and said" eval 'line "$g/settings.env" GUESTS_ENABLED=0 && grep -q "GUESTS_ENABLED=no now" <<<"$out"'
+    out=$(genv WITH_MUX=no)
+    check "$s: gone with the rooms that took them, and said" eval 'line "$g/settings.env" GUESTS_ENABLED=0 && grep -q "ENABLE_GUESTS=no now" <<<"$out"'
 done
-check "GUESTS_ENABLED is yes or no; GUESTS_DIFFICULTY has a bound" \
-    eval 'grep -q "GUESTS_ENABLED is yes or no, not .perhaps." <<<"$(genv ROOMS=mux GUESTS_ENABLED=perhaps || true)" && grep -q "GUESTS_DIFFICULTY is auto" <<<"$(genv ROOMS=mux GUESTS_ENABLED=1 GUESTS_DIFFICULTY=17 || true)"'
+check "ENABLE_GUESTS is yes or no; GUESTS_DIFFICULTY has a bound" \
+    eval 'grep -q "ENABLE_GUESTS is yes or no, not .perhaps." <<<"$(genv WITH_MUX=yes ENABLE_GUESTS=perhaps || true)" && grep -q "GUESTS_DIFFICULTY is auto" <<<"$(genv WITH_MUX=yes ENABLE_GUESTS=1 GUESTS_DIFFICULTY=17 || true)"'
 # REGISTRATION and what belongs to it: the same words on every server
 r=$t/state/reg.$D
 renv() { mk env DOMAIN=reg.$D IP=192.0.2.8 "$@"; }
@@ -1269,34 +1273,34 @@ for s in ejabberd prosody openfire; do
     check "$s: the ways, in one order, kept" eval '[ "$(told)" = "REGISTRATION=restricted REGISTRATION_VIA=invite captcha" ] && line "$r/settings.env" CAPTCHA_DIFFICULTY=5'
     renv REGISTRATION= REGISTRATION_VIA= >/dev/null
     check "$s: given empty is not given" [ "$(told)" = "REGISTRATION=restricted REGISTRATION_VIA=invite captcha" ]
-    no "CAPTCHA_ENABLED=no asks nothing" CAPTCHA_ENABLED=0
-    renv CAPTCHA_ENABLED=0 REGISTRATION_VIA=invite >/dev/null
+    no "ENABLE_CAPTCHA=no asks nothing" ENABLE_CAPTCHA=0
+    renv ENABLE_CAPTCHA=0 REGISTRATION_VIA=invite >/dev/null
     check "$s: no CAPTCHA, by invitation" [ "$(told)" = "REGISTRATION=restricted CAPTCHA_ENABLED=0 REGISTRATION_VIA=invite" ]
-    renv CAPTCHA_ENABLED=image REGISTRATION_VIA=captcha >/dev/null; renv >/dev/null
-    check "$s: a picture in place of the proof, kept, and make show says so" eval 'line "$r/settings.env" CAPTCHA_ENABLED=image && line "$r/settings.env" REGISTRATION_VIA=captcha && grep -q "CAPTCHA_ENABLED  *image: the text of a picture" <<<"$(mk show DOMAIN=$(basename "$r"))"'
-    no "CAPTCHA_DIFFICULTY is the proof of work's, and CAPTCHA_ENABLED=image" CAPTCHA_DIFFICULTY=5
-    renv CAPTCHA_ENABLED=1 REGISTRATION=closed >/dev/null
+    renv CAPTCHA_TYPE=image REGISTRATION_VIA=captcha >/dev/null; renv >/dev/null
+    check "$s: a picture in place of the proof, kept, and make show says so" eval 'line "$r/settings.env" CAPTCHA_ENABLED=image && line "$r/settings.env" REGISTRATION_VIA=captcha && grep -q "CAPTCHA_TYPE  *image: the text of a picture" <<<"$(mk show DOMAIN=$(basename "$r"))"'
+    no "CAPTCHA_DIFFICULTY is the proof of work's, and CAPTCHA_TYPE=image" CAPTCHA_DIFFICULTY=5
+    renv ENABLE_CAPTCHA=1 REGISTRATION=closed >/dev/null
     check "$s: closed" [ "$(told)" = "REGISTRATION=closed" ]
     no "REGISTRATION is closed" REGISTRATION_VIA=invite
     renv REGISTRATION=restricted >/dev/null
     check "$s: and restricted again, by invitation" [ "$(told)" = "REGISTRATION=restricted REGISTRATION_VIA=invite" ]
     no "is for a server that federates with nobody" REGISTRATION=open
 done
-rm -rf "$r"; renv FEDERATION=off >/dev/null
-check "open with FEDERATION=off is taken, and said loudly" eval 'grep -q "makes as many accounts as they like" <<<"$(renv REGISTRATION=open)" && [ "$(told)" = REGISTRATION=open ]'
-no "is for a server that federates with nobody" FEDERATION=on
+rm -rf "$r"; renv ENABLE_FEDERATION=no >/dev/null
+check "open with ENABLE_FEDERATION=no is taken, and said loudly" eval 'grep -q "makes as many accounts as they like" <<<"$(renv REGISTRATION=open)" && [ "$(told)" = REGISTRATION=open ]'
+no "is for a server that federates with nobody" ENABLE_FEDERATION=yes FEDERATION_DOMAINS=
 renv REGISTRATION=restricted >/dev/null
 no "one or more of invite, captcha and lan, not .friends." REGISTRATION_VIA=friends
 no "closed, restricted or open, not .yes." REGISTRATION=yes
-no "1 to 16, not .0.: CAPTCHA_ENABLED=no asks nothing" CAPTCHA_DIFFICULTY=0
+no "1 to 16, not .0.: ENABLE_CAPTCHA=no asks nothing" CAPTCHA_DIFFICULTY=0
 no "1 to 16" CAPTCHA_DIFFICULTY=17
 check "the older words are taken, each said with the new one" \
-    eval 'for w in "OPEN_REGISTRATION=1 is REGISTRATION_VIA=invite,captcha now" "USER_INVITES is INVITES_ENABLED now" "POW_DIFFICULTY is CAPTCHA_DIFFICULTY now" "REGISTRATION_TIMEOUT is REGISTRATION_INTERVAL now"; do
+    eval 'for w in "OPEN_REGISTRATION=1 is REGISTRATION_VIA=invite,captcha now" "USER_INVITES is ENABLE_INVITES now" "POW_DIFFICULTY is CAPTCHA_DIFFICULTY now" "REGISTRATION_TIMEOUT is REGISTRATION_INTERVAL now"; do
               grep -q "make env: $w" <<<"$(renv OPEN_REGISTRATION=1 USER_INVITES=0 POW_DIFFICULTY=3 REGISTRATION_TIMEOUT=60)" || exit 1; done
           [ "$(told)" = "REGISTRATION=restricted REGISTRATION_VIA=invite captcha" ] && line "$r/settings.env" INVITES_ENABLED=0 && line "$r/settings.env" CAPTCHA_DIFFICULTY=3 && line "$r/settings.env" REGISTRATION_INTERVAL=60'
-check "  0 of the proof of work: CAPTCHA_ENABLED=0" eval 'grep -q "POW_DIFFICULTY=0 is CAPTCHA_ENABLED=no now" <<<"$(renv OPEN_REGISTRATION=0 POW_DIFFICULTY=0)" && [ "$(told)" = "REGISTRATION=restricted CAPTCHA_ENABLED=0 REGISTRATION_VIA=invite" ]'
-renv CAPTCHA_ENABLED=1 >/dev/null
-no "INVITES_ENABLED is yes or no, not .perhaps." INVITES_ENABLED=perhaps
+check "  0 of the proof of work: ENABLE_CAPTCHA=0" eval 'grep -q "POW_DIFFICULTY=0 is ENABLE_CAPTCHA=no now" <<<"$(renv OPEN_REGISTRATION=0 POW_DIFFICULTY=0)" && [ "$(told)" = "REGISTRATION=restricted CAPTCHA_ENABLED=0 REGISTRATION_VIA=invite" ]'
+renv ENABLE_CAPTCHA=1 >/dev/null
+no "ENABLE_INVITES is yes or no, not .perhaps." ENABLE_INVITES=perhaps
 no "needs your networks" REGISTRATION_VIA=lan
 no "not among the ways" REGISTRATION_LAN=10.0.0.0/8
 for n in 0.0.0.0/0 10.0.0.0/7 ::/0 fc00::/6 ::/7 100::/7 1::/8 ::ffff:0:0/96 ::ffff:c0a8:0/112 ::1 0:0:0:0:0:ffff:c0a8:0/112 12345::/32 chat.example.org 192.168.1/24; do no "networks such as" REGISTRATION_VIA=lan REGISTRATION_LAN=$n; done

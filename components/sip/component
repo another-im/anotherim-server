@@ -2,7 +2,7 @@
 # repository of its own; the image is made in this directory). docs/sip.md; docs/components.md describes the keys.
 title=the telephone (SIP)
 switch=WITH_SIP
-yesno=SIP_SRTP SIP_FOLLOW
+yesno=ENABLE_SIP_SRTP ENABLE_SIP_FOLLOW
 order=45
 between=xmpp sip
 # of the server: a component port, nothing else (no privilege)

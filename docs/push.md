@@ -84,7 +84,7 @@ A deployment has one push service or none, `push.<domain>`:
 |---|---|---|
 | `apushd` (the default) | ours | another.im's apps, this server's accounts |
 | `fpush` | [Monal's](https://github.com/monal-im/fpush) (MIT) | an app of your own that you publish yourself |
-| (`PUSH_ENABLED=no`) | none | |
+| (`WITH_PUSH=no`) | none | |
 
 `push.<domain>` is for this server's accounts alone, always: it is closed to other
 servers. A public push service, for accounts on any server, is not part of a
@@ -95,7 +95,7 @@ pushed there, over federation: Monal's and Conversations' users need nothing
 here.
 
 ```sh
-make env DOMAIN=<domain> IP=<address> PUSH_ENABLED=no
+make env DOMAIN=<domain> IP=<address> WITH_PUSH=no
 make up  DOMAIN=<domain>
 ```
 

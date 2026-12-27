@@ -66,7 +66,7 @@ With Openfire the address ends in `/httpfileupload/` here too.
   `scripts/quota.sh <domain> files ann 365 --delete`.
 - **People delete their own files** with a client that can: the server takes a
   request with the file's URL from whoever uploaded it, on any of their devices,
-  and from nobody else. The room is free at once. `make env UPLOAD_DELETE=no`
+  and from nobody else. The room is free at once. `make env ENABLE_UPLOAD_DELETE=no`
   turns it off. It is as proposed for XEP-0363 (xsf/xeps 1584, not adopted yet:
   it may change with that text). From 0.11-rc2 on anotherim-js deletes a file
   that is taken out of a draft while it still goes up; one that is up already

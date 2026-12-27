@@ -1,4 +1,4 @@
-# tests/openfire.sh's WITH_DELTAGRAM=1: limits of memory and CPU.
+# tests/openfire.sh's WITH_MAIL=1: limits of memory and CPU.
 services:
   deltagram:
     mem_limit: 256m

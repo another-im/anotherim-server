@@ -1272,8 +1272,8 @@ import_() {
         echo "import: $what is there already"; return 0
     fi
     [ "$(sed -n 's/^SERVER=//p' "$state/compose.env")" = ejabberd ] || die "the import is into SERVER=ejabberd (docs/migrate.md)"
-    [ "$(sed -n 's/^ROOMS=//p' "$state/compose.env")" != mux ] || die "with ROOMS=mux there is no import yet: ROOMS=muc takes the rooms along as the server's own"
-    [ "$(sed -n 's/^CLUSTER_ENABLED=//p' "$state/compose.env")" != 1 ] || die "the import is into one server, not into a cluster (docs/migrate.md)"
+    [ "$(sed -n 's/^WITH_MUX=//p' "$state/compose.env")" != 1 ] || die "with WITH_MUX=yes there is no import yet: WITH_MUX=no takes the rooms along as the server's own"
+    [ "$(sed -n 's/^ENABLE_CLUSTER=//p' "$state/compose.env")" != 1 ] || die "the import is into one server, not into a cluster (docs/migrate.md)"
     [ -f "$state/postgres.env" ] || die "the import is into the deployment's own PostgreSQL, not into one of yours (docs/migrate.md)"
     undo
     # (the name compose goes by: the environment's comes before the file's)

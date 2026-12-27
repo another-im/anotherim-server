@@ -1,6 +1,6 @@
 # One sign-on for chat, mail and files
 
-With `AUTHENTICATION=keycloak` or `oidc` people sign in at an identity provider, and that one sign-in gives
+With `WITH_SSO=yes` people sign in at an identity provider, and that one sign-in gives
 them chat, the mailbox and Nextcloud. The provider is a **Keycloak of your own**
 that comes with the deployment, or **the one your company has**: anything that
 speaks OpenID Connect. It goes with ejabberd, Prosody and Openfire alike.
@@ -24,7 +24,7 @@ Seen on a test deployment, from 25 to 27 December 2026:
   the files of who had an account before;
 - on ejabberd alone: people from an OpenLDAP; Dex 2.45 as another provider, also with identifiers made
   of names; the limits of files and messages set at Keycloak;
-- the **mail server** that comes with `WITH_DELTAGRAM=yes`, on the three servers: when somebody leaves or has a new
+- the **mail server** that comes with `WITH_MAIL=yes`, on the three servers: when somebody leaves or has a new
   password, an open mail program is put out; and nobody is while the connector is away.
 
 In a **cluster** of three ejabberd nodes on one host too: who is shut is out at each node, also at one that has lost
@@ -40,7 +40,7 @@ All of it on closed networks, without the internet.
 ## Turning it on: our own Keycloak
 
 ```sh
-make env DOMAIN=<domain> IP=<address> AUTHENTICATION=keycloak
+make env DOMAIN=<domain> IP=<address> WITH_SSO=yes
 make dns DOMAIN=<domain> IP=<address>      # now with sso.<domain> and id.<domain>
 make up  DOMAIN=<domain>                   # Keycloak's first start takes a minute or two
 ```
@@ -94,7 +94,7 @@ second factors, password rules and the like are yours to set in the realm.
 Our Keycloak reads the directory, and people sign in with the password they have:
 
 ```sh
-make env DOMAIN=<domain> IP=<address> AUTHENTICATION=keycloak \
+make env DOMAIN=<domain> IP=<address> WITH_SSO=yes \
     LDAP_URL=ldaps://ad.example.com LDAP_KIND=ad \
     LDAP_BASE="OU=People,DC=example,DC=com" \
     LDAP_BIND="CN=reader,OU=Service,DC=example,DC=com" \
@@ -120,7 +120,7 @@ make env DOMAIN=<domain> IP=<address> AUTHENTICATION=keycloak \
 ## With the provider your company has
 
 ```sh
-make env DOMAIN=<domain> IP=<address> AUTHENTICATION=oidc \
+make env DOMAIN=<domain> IP=<address> WITH_SSO=yes SSO_PROVIDER=oidc \
     OIDC_ISSUER=https://login.example.com/... \
     OIDC_CLIENT_ID=... OIDC_CLIENT_SECRET_FILE=/root/client-secret
 ```
@@ -177,13 +177,14 @@ providers' public documentation of December 2026. Tried in the tests: Keycloak
 
 | setting of `make env` | what it does | default |
 |---|---|---|
-| `AUTHENTICATION` | `keycloak` or `oidc`; `local`: without one sign-on, each account has a password of its own | `local` |
+| `WITH_SSO` | `yes`: one sign-on; `no`: each account has a password of its own | `no` |
+| `SSO_PROVIDER` | `keycloak`: a Keycloak of the deployment's own; `oidc`: your company's provider | `keycloak` |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET_FILE` | with `oidc`: the provider, to the letter as it calls itself; our client there; a file with its secret, copied once | required |
 | `OIDC_ALLOW` | who may sign in: `claim=value`, several with commas, one of which must hold. `groups=chat` | whoever the provider lets in |
 | `OIDC_NAME` | the claim an address is proposed from; `email` takes the part before the @, and only of an address the provider calls verified (`email_verified`). So does `OIDC_ALLOW=email=...` | `preferred_username` |
 | `LDAP_URL`, `LDAP_KIND`, `LDAP_BASE`, `LDAP_BIND`, `LDAP_SECRET_FILE`, `LDAP_FILTER` | with `keycloak`: the directory, above. `LDAP_URL=` takes it away | none |
 | `TLS_CA_BUNDLE` | the certificate of your own authority, for the provider or the directory; it goes for the other parts too ([settings.md](settings.md)) | the public ones |
-| `OIDC_QUOTA` | with `oidc`, `yes`: the provider says how much an account may keep ([below](#how-much-each-may-keep)) | `no` |
+| `ENABLE_SSO_QUOTA` | with `oidc`, `yes`: the provider says how much an account may keep ([below](#how-much-each-may-keep)) | `no` |
 | `SSO_PORT`, `KEYCLOAK_PORT` | the ports on the host's loopback, for your proxy | 5447, 5448 |
 
 `make check` looks at both names, at the provider and what it calls itself, at the
@@ -236,7 +237,7 @@ the same limits:
 - **Our own Keycloak:** Users, the person, "Files: limit" and "Messages: limit"; or
   Groups, the group, Attributes, `quota_files` and `quota_messages`. A size such as
   `500M`, `5G` or `unlimited`. Only the administrator sees and changes them.
-- **Another provider:** `OIDC_QUOTA=yes` at `make env`, and two claims of these names in
+- **Another provider:** `ENABLE_SSO_QUOTA=yes` at `make env`, and two claims of these names in
   the ID token. Before that they are not heeded: at some providers people can write
   such a value into their own account. Make sure that yours is not one.
 - Of several values, a person's own and those of all their groups, **the largest
@@ -261,7 +262,7 @@ Disable the person at the provider. It is asked about everybody every five minut
 | | shut after at most |
 |---|---|
 | chat, with every device that is signed in | 5 minutes |
-| mail (`WITH_DELTAGRAM=yes`), also a program that is connected | 7 minutes; it asks every minute who is shut |
+| mail (`WITH_MAIL=yes`), also a program that is connected | 7 minutes; it asks every minute who is shut |
 | files (Nextcloud), browsers and devices too | 10 minutes |
 
 - The account is shut, not deleted: its messages and files stay. Deleting is
@@ -300,7 +301,7 @@ from before one sign-on whose owner never came to the page.
   page and enters it on each of the others.
 - With one sign-on nobody registers, invites or changes a password in a program:
   that would be a way round the company. `REGISTRATION` is `closed` and
-  `INVITES_ENABLED` 0 of themselves; `make env` refuses anything else beside it, and
+  `ENABLE_INVITES` 0 of themselves; `make env` refuses anything else beside it, and
   `scripts/invite.sh` makes no links. Accounts you make by hand
   ([accounts.md](accounts.md)) work on, and so do the rooms' guests.
 - **`state/<domain>/sso/key` is everybody's password.** Whoever has it and the
@@ -312,7 +313,7 @@ from before one sign-on whose owner never came to the page.
 - **Away:** without the provider nobody new comes in and nobody is shut; without
   the connector the same. Chat, mail and files go on with the passwords people have.
 - **Without the internet, in a company's own network,** all of it works with
-  `AUTHENTICATION=keycloak`. With `oidc` it needs the provider and nothing else.
+  our own Keycloak. With `oidc` it needs the provider and nothing else.
 - Web mail asks for the password of the page; only Nextcloud's page has the
   button of the company's sign-in.
 - In a cluster it runs on one host ([cluster.md](cluster.md)). With several `DOMAINS` only the first domain's
@@ -346,16 +347,16 @@ list` who, and `off` shuts one. An account that was shut goes to nobody by a cod
 ## Turning it off
 
 ```sh
-make env DOMAIN=<domain> IP=<address> AUTHENTICATION=local
+make env DOMAIN=<domain> IP=<address> WITH_SSO=no
 make up  DOMAIN=<domain>
 ```
 
 Accounts and passwords stay as they are, those that are shut stay shut, and people
 change their passwords in their programs again. Nobody is shut any more when they
 leave. Registration stays closed until you say otherwise, for instance
-`REGISTRATION=restricted INVITES_ENABLED=yes` ([accounts.md](accounts.md#who-may-register)).
+`REGISTRATION=restricted ENABLE_INVITES=yes` ([accounts.md](accounts.md#who-may-register)).
 
-`AUTHENTICATION=keycloak` or `oidc` brings everything back. Everybody is asked
+`WITH_SSO=yes` brings everything back. Everybody is asked
 about once more, and who has left meanwhile is shut.
 Who changed their password in a program meanwhile finds the old one on the page:
 "Make a new password" there puts it right.

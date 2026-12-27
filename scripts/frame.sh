@@ -12,16 +12,20 @@
 # read, never run: a line is KEY=VALUE, a # line a comment; a key may come
 # more than once (port=, name=).
 
-die() { echo "${0##*/}: $*" >&2; exit 1; }
-[ "${0##*/}" != env.sh ] || die() { echo "make env: $*" >&2; exit 1; }
+die() { printf '%s\n' "${0##*/}: $*" >&2; exit 1; }     # (printf: a value in it is said as it was given, by dash too)
+[ "${0##*/}" != env.sh ] || die() { printf '%s\n' "make env: $*" >&2; exit 1; }
 
 # --- the settings' old names, understood until 2027.02 (the file old-names)
 _olds=$(grep '^[A-Z]' "$here/scripts/old-names")
-new_names() {   # stdin, a compose.env in old names, in the new ones
+new_names() {   # stdin, a compose.env in old names, in the new ones (printf and no echo: dash's makes a line's end of \n, and more of \1)
     sed "$(echo "$_olds" | while read -r _o _n _map; do
-        case $_map in *%*) continue ;; +) echo "s/^$_o=/$_n=+/"; continue ;; esac
-        for _m in $_map; do [ "$_m" = - ] || echo "s/^$_o=${_m%%=*}\$/$_n=${_m#*=}/"; done
-        case $_map in *-) ;; *) echo "s/^$_o=/$_n=/" ;; esac
+        [ "$_map" != + ] || { printf '%s\n' "s/^$_o=/$_n=+/"; continue; }
+        for _m in $_map; do
+            _x=${_m%%=*} _y=$(echo "${_m#*=}" | sed 's/;/\\n/; s/%/\\1/')     # (the other setting is a line of its own)
+            case $_x in -) continue ;; yes) _x='\(yes\|on\|1\)' ;; no) _x='\(no\|off\|0\)' ;; %) _x='\(.*\)' ;; esac
+            printf '%s\n' "s/^$_o=$_x\$/$_n=$_y/"
+        done
+        case $_map in *-) ;; *) printf '%s\n' "s/^$_o=/$_n=/" ;; esac
     done)" | awk -v d="${DOMAIN:-}" '/^DOMAIN=/ { d = substr($0, 8) }
         /^DOMAINS=\+/ { s = substr($0, 10); gsub(/[ ,]+/, ",", s); if (s != "") print "DOMAINS=" d "," s; next } { print }' | new_places
 }
@@ -54,20 +58,36 @@ old_names() {
         eval "_v=\${$_o-@}"
         [ "$_v" != @ ] || continue
         [ -n "$_v" ] || has_word "$_o" ${GIVEN_EMPTY:-} || continue      # it stands empty in the environment, and is not given
+        # (these three, given empty or as a list of nothing, never meant no)
+        case $_o in ROOMS|AUTHENTICATION|FEDERATION) [ -n "$(printf '%s' "$_v" | tr -d ', \t\n')" ] || { unset "$_o"; continue; } ;; esac
         [ -n "$_v" ] || GIVEN_EMPTY="$GIVEN_EMPTY $_n"
-        _to=$_v _hit=
+        _to=$_v _hit= _also=
+        _k=$(low "$_v"); case $_k in 1|on|+|true) _k=yes ;; 0|off|-|false) _k=no ;; esac
         for _m in $_map; do
             case $_m in
-                -) [ -n "$_hit" ] || continue 2 ;;
-                +) _to=$(echo $DOMAIN $(echo "$_v" | tr ',' ' ') | tr ' ' ',') ;;
-                %=*) [ -z "$_v" ] || { _to=${_m#*=}; _to=${_to%%\%*}$_v${_to#*\%}; } ;;
-                "$_v="*) _to=${_m#*=} _hit=1 ;;
+                -) [ -n "$_hit" ] || continue 2; continue ;;
+                +) _to=$(echo $DOMAIN $(echo "$_v" | tr ',' ' ') | tr ' ' ','); continue ;;
+                %=*) [ -n "$_v" ] && [ -z "$_hit" ] || continue ;;
+                "$_v="*|"$_k="*) [ -z "$_hit" ] || continue ;;
+                *) continue ;;
             esac
+            _hit=1 _to=${_m#*=}
+            case $_to in *\;*) _also=${_to#*;} _to=${_to%%;*} ;; esac
+            case $_to in *%*) _to=${_to%%\%*}$_v${_to#*\%} ;; esac
+            case $_also in *%*) _also=${_also%%\%*}$_v${_also#*\%} ;; esac
         done
         eval "_is=\${$_n:-}"
-        [ -z "$_is" ] || [ "$_is" = "$_to" ] || die "$_o is the old name of $_n, and both are given: leave $_o out"
+        [ -z "$_is" ] || [ "$_is" = "$_to" ] || { has_word "$_n" $(yes_no_names) && [ "$(yes_or_no "$_is")" = "$(yes_or_no "$_to")" ]; } ||
+            die "$_o is the old name of $_n, and both are given: leave $_o out"
+        if [ -n "$_also" ]; then
+            _n2=${_also%%=*} _to2=${_also#*=}
+            eval "_is=\${$_n2:-}"
+            [ -z "$_is" ] || [ "$_is" = "$_to2" ] || die "$_o=$_v says $_n2=$_to2 too, and $_n2=$_is is given: leave $_o out"
+            eval "$_n2=\$_to2"; export "$_n2"
+            [ -n "$_to2" ] || { GIVEN_EMPTY="${GIVEN_EMPTY:-} $_n2"; _also= ; }     # (everybody: nothing more to say)
+        fi
         # (the value is not said: it may be a secret)
-        if [ -n "$_map" ] && [ -n "$_to" ]; then printf '%s\n' "${_who:-make env}: $_o=$_v is $_n=$(in_words "$_n" "$_to") now; the old name is understood until 2027.02" >&2
+        if [ -n "$_map" ] && [ -n "$_to" ]; then printf '%s\n' "${_who:-make env}: $_o=$_v is $_n=$(in_words "$_n" "$_to")${_also:+ $_also} now; the old name is understood until 2027.02" >&2
         else echo "${_who:-make env}: $_o is $_n now; the old name is understood until 2027.02" >&2; fi
         unset "$_o"
         eval "$_n=\$_to"; export "$_n"
@@ -167,6 +187,8 @@ fixed_check() {
                 die "$_name is fixed once a deployment has started: this one has $_name=\"$_was\", and with $_gone taken out $(printf "$_what" "$_gone"). The procedure: $_proc. Nothing was written. If you have moved the data yourself, say so once: make env ... $_name=\"$_new\" CONVERTED=yes. If it was started only to try and holds nothing to keep, not that word but a new start (docs/install.md: its volumes and state directory go, and everything with them)" ;;
             *)
                 eval "_new=\${$_name:-}"
+                # (a part's switch that is off is empty by now)
+                for _c in $(components); do [ "$(cget "$_c" switch)" != "$_name" ] || { is_on "$_c" && _new=1 || _new=0; }; done
                 [ -n "$_new" ] && [ "$_new" != "$_was" ] || continue
                 die "$_name is fixed once a deployment has started: this one has $_name=$(in_words "$_name" "${_was:-(none)}"), and with $_name=$(in_words "$_name" "$_new") $_what. The procedure: $_proc. Nothing was written. If you have moved the data yourself, say so once: make env ... $_name=$(in_words "$_name" "$_new") CONVERTED=yes. If it was started only to try and holds nothing to keep, not that word but a new start (docs/install.md: its volumes and state directory go, and everything with them)" ;;
         esac
@@ -255,73 +277,42 @@ was_on() {
     done
     return 1
 }
-# ways NAME: the values its switch takes when the part is on: 1, or for a part that is on in more than one
-# way the words of values= in its description but the first, which is the word for off
-ways() { if _x=$(cget "$1" values); then echo "${_x#* }"; else echo 1; fi; }
-# way_kept NAME: the value the switch of a part has that the deployment has on: 1, or the word in compose.env
-way_kept() { if cget "$1" values >/dev/null; then saved compose.env "$(cget "$1" switch)"; else echo 1; fi; }
-# said NAME: how the operator asks for the part: PART=yes, or what said= in its description says, or the way it is on
-said() {
-    ! cget "$1" said || return 0
-    _s=$(cget "$1" switch) _y=$(ways "$1")
-    [ "$_y" != 1 ] || { echo "$_s=yes"; return 0; }
-    eval "_v=\${$_s:-}"
-    has_word "$_v" $_y || _v=$(saved compose.env "$_s") || _v=$(echo "$_y" | sed 's/ /|/g')
-    echo "$_s=$_v"
-}
+# said NAME: how the operator asks for the part: PART=yes, or what said= in its description says
+said() { cget "$1" said || echo "$(cget "$1" switch)=yes"; }
 # --- yes and no
 # yes_no_names: the settings that are one or the other: yesno= in the file `choices` and in the parts' descriptions, and
-# the parts' switches, but for those with words of their own (values=) or set by another setting (said=)
+# the parts' switches, but for those set by another setting (said=)
 yes_no_names() {
     getall "$here/scripts/choices" yesno
     for _c in $(components); do
         getall "$here/components/$_c/component" yesno
-        cget "$_c" said >/dev/null || cget "$_c" values >/dev/null || cget "$_c" switch
+        cget "$_c" said >/dev/null || cget "$_c" switch
     done
 }
+yes_or_no() { case $(low "$1") in yes|1|on|+|true) echo 1 ;; no|0|off|-|false) echo 0 ;; *) echo "$1" ;; esac; }
 low() { printf '%s' "$1" | tr 'A-Z\t\n' 'a-z  ' | sed 's/^ *//; s/ *$//'; }
 # switches_given: each of them that is given becomes 1 or 0, here and nowhere else. Given empty it is no; make says which
 # are (GIVEN_EMPTY: those empty on its own command line). One that merely stands empty in the environment is not given.
 switches_given() {
     for _n in $(yes_no_names); do
         eval "[ -n \"\${$_n+x}\" ]" || continue
-        eval "_v=\$$_n"; _t=$(low "$_v")
-        case $_n=$_t in
-            *=yes|*=1|*=on|*=+|*=true|CAPTCHA_ENABLED=pow) _t=1 ;;
-            *=no|*=0|*=off|*=-|*=false) _t=0 ;;
-            *=) has_word "$_n" ${GIVEN_EMPTY:-} || { unset "$_n"; continue; }; _t=0 ;;
-            CAPTCHA_ENABLED=image) _t=image ;;
-            CAPTCHA_ENABLED=*) die "CAPTCHA_ENABLED is yes or pow (a proof of work), image (a picture of characters) or no, not '$_v'" ;;
-            *) die "$_n is yes or no, not '$_v'" ;;
+        eval "_v=\$$_n"; _t=$(yes_or_no "$_v")
+        case $_t in
+            1|0) ;;
+            *) [ -z "$(low "$_v")" ] || die "$_n is yes or no, not '$_v'"
+                has_word "$_n" ${GIVEN_EMPTY:-} || { unset "$_n"; continue; }; _t=0 ;;
         esac
         eval "$_n=\$_t"; export "$_n"
-    done
-    # FEDERATION is one of them, or domains: a list, so nothing in it is no word for no. It is as if it had not been given
-    [ -n "$(printf '%s' "${FEDERATION:-}" | tr -d ', \t\n')" ] || unset FEDERATION
-    case $(low "${FEDERATION:-}") in
-        yes|1|on|+|true) FEDERATION=on; export FEDERATION ;;
-        no|0|off|-|false) FEDERATION=off; export FEDERATION ;;
-    esac
-    # and the same of a part that federates by itself (MATRIX_FEDERATION); given empty it is as if nobody had said it
-    for _c in $(components); do
-        cget "$_c" federation >/dev/null || continue
-        _n=$(cget "$_c" serves | tr a-z A-Z)_FEDERATION
-        eval "_v=\${$_n:-}"
-        case $(low "$_v") in
-            yes|1|on|+|true) eval "$_n=on"; export "$_n" ;;
-            no|0|off|-|false) eval "$_n=off"; export "$_n" ;;
-        esac
     done
 }
 # in_words NAME VALUE: the value as the operator says it
 in_words() {
     case $2 in
-        1|0) if [ "$1$2" = CAPTCHA_ENABLED1 ]; then echo pow; elif has_word "$1" $(yes_no_names); then [ "$2" = 1 ] && echo yes || echo no; else echo "$2"; fi ;;
-        on|off) if [ "${1%FEDERATION}" != "$1" ]; then [ "$2" = on ] && echo yes || echo no; else echo "$2"; fi ;;
-        *) echo "$2" ;;
+        1|0) if has_word "$1" $(yes_no_names); then [ "$2" = 1 ] && echo yes || echo no; else echo "$2"; fi ;;
+        *) printf '%s\n' "$2" ;;
     esac
 }
-# --- push.<domain>: PUSH_ENABLED, 1 (the default) or 0, none here; and
+# --- push.<domain>: WITH_PUSH, 1 (the default) or 0, none here; and
 # PUSH_SERVICE, apushd (the default) or fpush. It is for this server's own accounts:
 # push.<domain> is closed to other servers. push_setting sets $push to the
 # service, or none; $push_line to what compose.env keeps of it, no line where
@@ -329,25 +320,25 @@ in_words() {
 # behind it, APUSHD and FPUSH, which nobody gives. A service named turns it on.
 push_gone="PUSH_SERVICE=apushd-public is gone: phones with accounts on other servers get no push from here any more. apushd can still do it on its own: https://dev.another.im/another-im/apushd#other-servers. Say PUSH_SERVICE=apushd to go on"
 push_setting() {
-    [ -z "${APUSHD:-}${FPUSH:-}" ] || die "APUSHD and FPUSH are no settings: PUSH_SERVICE is apushd or fpush, and PUSH_ENABLED=no is none"
+    [ -z "${APUSHD:-}${FPUSH:-}" ] || die "APUSHD and FPUSH are no settings: PUSH_SERVICE is apushd or fpush, and WITH_PUSH=no is none"
     push_line=
     push=$(pick compose.env PUSH_SERVICE '')
     [ -z "$push" ] || push_line="PUSH_SERVICE=$push"
-    if [ -n "${PUSH_ENABLED:-}" ]; then _on=$PUSH_ENABLED
+    if [ -n "${WITH_PUSH:-}" ]; then _on=$WITH_PUSH
     elif [ -n "${PUSH_SERVICE:-}" ]; then _on=1
-    else _on=$(saved compose.env PUSH_ENABLED || echo 1); fi
+    else _on=$(saved compose.env WITH_PUSH || echo 1); fi
     case ${push:-apushd} in
         apushd) push=apushd APUSHD=1 FPUSH=0 ;;
         apushd-public) die "$push_gone" ;;
         fpush) APUSHD=0 FPUSH=1 ;;
-        *) die "PUSH_SERVICE is apushd or fpush, not '$push'; PUSH_ENABLED=no is none" ;;
+        *) die "PUSH_SERVICE is apushd or fpush, not '$push'; WITH_PUSH=no is none" ;;
     esac
     case $_on in
         1) ;;
         0) push=none APUSHD=0 FPUSH=0
             push_line="${push_line:+$push_line
-}PUSH_ENABLED=0" ;;
-        *) die "PUSH_ENABLED is yes or no, not '$_on'" ;;
+}WITH_PUSH=0" ;;
+        *) die "WITH_PUSH is yes or no, not '$_on'" ;;
     esac
 }
 # --- where the uploads' content lies, one setting: UPLOAD_STORE is local (the
@@ -369,9 +360,8 @@ push_words() {  # what $push is, in words
 # was_on) holds for; and the page where people get them
 accounts_by() { for _c in $(components); do ! cget "$_c" accounts >/dev/null || ! "$1" "$_c" || echo "$_c"; done; }
 accounts_page() { echo "https://$(cget "$1" accounts).$DOMAIN"; }
-is_on() {   # is_on NAME: its switch is 1, or one of its ways (after switches)
-    eval "_isv=\${$(cget "$1" switch):-0}"
-    has_word "$_isv" $(ways "$1")
+is_on() {   # is_on NAME: its switch is 1 (after switches)
+    eval "[ \"\${$(cget "$1" switch):-0}\" = 1 ]"
 }
 # new_parts: in a new deployment the parts with new=1 are on unless they are turned off; one that is there keeps what
 # it has. $new_on: those it turned on. NEW_PARTS in the environment is the list instead (the tests': none).
@@ -388,8 +378,8 @@ new_parts() {
 withdrawn() {
     _r=$(cget "$1" withdrawn) && ! { _u=$(cget "$1" unless) && eval "[ \"\${$_u:-}\" = 1 ]"; } && echo "$_r"
 }
-# switches: every part's switch (WITH_TACKYGRAM, MUX, ...) becomes 1 or empty: as
-# given (1 or 0, or the words of its values=), else as the deployment has it, else off. A part that is
+# switches: every part's switch (WITH_TELEGRAM, MUX, ...) becomes 1 or empty: as
+# given (1 or 0), else as the deployment has it, else off. A part that is
 # withdrawn (withdrawn=REASON in its description) is refused when asked
 # for, and a deployment that has it loses it at this make env and is told
 # so (what it kept stays), unless the variable its unless= names is 1.
@@ -397,11 +387,11 @@ switches() {
     for _c in $(components); do
         _sw=$(cget "$_c" switch) || die "components/$_c/component has no switch="
         eval "_v=\${$_sw:-}"
-        _off=$(cget "$_c" values || echo 0) _off=${_off%% *} _y=$(ways "$_c")
         case $_v in
-            "$_off") _v= ;;
+            0) _v= ;;
             '') ! was_on "$_c" || _v=had ;;
-            *) has_word "$_v" $_y || die "$_sw is $([ "$_y" = 1 ] && echo "yes or no" || echo "$_off, $(echo "$_y" | sed 's/ \([^ ]*\)$/ or \1/')"), not '$_v'" ;;
+            1) ;;
+            *) die "$_sw is yes or no, not '$_v'" ;;
         esac
         if [ -n "$_v" ] && _why=$(cget "$_c" withdrawn) &&
             ! { _u=$(cget "$_c" unless) && eval "[ \"\${$_u:-}\" = 1 ]"; }; then
@@ -409,8 +399,7 @@ switches() {
             echo "${0##*/}: $_why: this deployment goes on without it, what it kept (its keys, its data) stays" >&2
             _v=
         fi
-        # (the way a part is on is kept in compose.env, by its hook <part>_compose)
-        [ "$_v" != had ] || { _v=1; [ "$_y" = 1 ] || _v=$(saved compose.env "$_sw") || die "$state/compose.env has the part $_c and no $_sw="; }
+        [ "$_v" != had ] || _v=1
         eval "$_sw=\$_v"
     done
 }
@@ -481,22 +470,26 @@ fits() {    # fits NAME: the servers the part goes with, "A, B"
 # $rooms is muc, the server's own service (conference.<domain>), or the name
 # of a part whose description has rooms_as=LABEL (mux: conference): that part
 # is then the rooms' service under that label, and the server's own is not
-# loaded. One or the other, never both: ROOMS alone turns such a part on.
+# loaded. One or the other, never both: such a part's switch says which.
 rooms_label() { # rooms_label PART: the label PART goes by
     if [ "${rooms:-muc}" = "$1" ]; then cget "$1" rooms_as
     else set -- $(cget "$1" secret); echo "$3"; fi
 }
-rooms_alone() { # rooms_alone PART GIVEN: its switch given as 1 is refused
-    [ "$2" != 1 ] || die "$(cget "$1" switch)=yes is ROOMS=$1 now: $(cget "$1" title) takes the place of the server's rooms, both at once cannot be"
-}
 # both_rooms: prints the part whose rooms stand BESIDE the server's own, which
-# 202612.1 could do (MUX=1) and no later release does; nothing for any other
+# 202612.1 could do and no later release does; nothing for any other
 both_rooms() {
-    [ "$(saved compose.env ROOMS || echo muc)" = muc ] || return 0
-    for _c in $(components); do ! cget "$_c" rooms_as >/dev/null || ! was_on "$_c" || echo "$_c"; done
+    for _c in $(components); do
+        ! cget "$_c" rooms_as >/dev/null || ! was_on "$_c" || [ "$(saved compose.env "$(cget "$_c" switch)")" = 1 ] || echo "$_c"; done
+}
+# rooms_kept: what serves the deployment's rooms, muc or the part
+rooms_kept() {
+    for _c in $(components); do
+        cget "$_c" rooms_as >/dev/null && [ "$(saved compose.env "$(cget "$_c" switch)")" = 1 ] || continue
+        echo "$_c"; return; done
+    echo muc
 }
 both_words() {  # both_words PART: what such a deployment is told
-    echo "$state has rooms twice: the server's own at conference.$DOMAIN and those of $(cget "$1" title) at $1.$DOMAIN ($(cget "$1" switch)=yes). From 202612.2 on it is one or the other, and nothing moves a room from one to the other. Choose: ROOMS=muc given to make env keeps the server's rooms, and $(cget "$1" title) stops for good: its rooms are not reachable any more, its volume \`$1\` stays. Or stay on 202612.1, that tag's tree and images, where both go on"
+    echo "$state has rooms twice: the server's own at conference.$DOMAIN and those of $(cget "$1" title) at $1.$DOMAIN ($(cget "$1" switch)=yes). From 202612.2 on it is one or the other, and nothing moves a room from one to the other. Choose: $(cget "$1" switch)=no given to make env keeps the server's rooms, and $(cget "$1" title) stops for good: its rooms are not reachable any more, its volume \`$1\` stays. Or stay on 202612.1, that tag's tree and images, where both go on"
 }
 
 # has_rooms DOMAIN: the domain has a rooms' service (rooms_main, below):
@@ -562,10 +555,10 @@ rooms_words() {
 # this way to sign in or this database; fails when it can
 import_words() {
     case ${IMPORT:-}${IMPORT_DRY_RUN:-} in ''|0) return 1 ;; esac
-    _s=${SERVER:-$(saved compose.env SERVER || echo ejabberd)} _a=${AUTHENTICATION:-$(saved compose.env AUTHENTICATION || echo local)}
+    _s=${SERVER:-$(saved compose.env SERVER || echo ejabberd)} _a=${WITH_SSO:-$(saved compose.env SSO_PROVIDER >/dev/null && echo 1 || echo 0)}
     _h=${SQL_HOST:-$(saved settings.env SQL_HOST || echo postgres)}
     if [ "$_s" != ejabberd ]; then echo "IMPORT brings other servers' data into ejabberd alone, not into $_s: SERVER=ejabberd (docs/migrate.md). Nothing was written"
-    elif [ "$_a" != local ]; then echo "IMPORT brings people with their passwords, and with AUTHENTICATION=$_a they sign on elsewhere: the two do not go together (docs/migrate.md). Nothing was written"
+    elif [ "$(yes_or_no "$_a")" != 0 ]; then echo "IMPORT brings people with their passwords, and with WITH_SSO=yes they sign on elsewhere: the two do not go together (docs/migrate.md). Nothing was written"
     elif [ "$_h" != postgres ]; then echo "IMPORT goes into the PostgreSQL that comes with the deployment, not into one of yours (SQL_HOST=$_h) (docs/migrate.md). Nothing was written"
     else return 1; fi
 }
@@ -590,7 +583,7 @@ cert_names() {
     for _c in $(components); do
         ! is_on "$_c" || for _l in $(names_of "$_c" federated); do _n="$_n $_l.$DOMAIN"; done
         # (in a cluster, a part on one host may have a name: cluster_name=)
-        ! is_on "$_c" || [ "$(saved compose.env CLUSTER_ENABLED || :)" != 1 ] || ! _l=$(cget "$_c" cluster_name) || _n="$_n $_l.$DOMAIN"
+        ! is_on "$_c" || [ "$(saved compose.env ENABLE_CLUSTER || :)" != 1 ] || ! _l=$(cget "$_c" cluster_name) || _n="$_n $_l.$DOMAIN"
     done
     # the other domains of the deployment ($more): each, and
     # its rooms where it has any

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CAPTCHA_ENABLED=image, live: a picture of characters before a registration
+# CAPTCHA_TYPE=image, live: a picture of characters before a registration
 # and a room's join, on every server with the same answers.
 #
 #   tests/captcha-image.sh [ejabberd|prosody|openfire]     `make test-captcha-image [SERVER=openfire]`
@@ -50,7 +50,7 @@ f=$(mktemp /told/XXXXXXXX) && /real/captcha-image "$@" > "$f" && chmod 644 "$f" 
 EOF
 chmod 0755 "$work/captcha-image"
 
-menv REGISTRATION_VIA=invite,captcha REGISTRATION_INTERVAL=infinity CAPTCHA_ENABLED=image >/dev/null
+menv REGISTRATION_VIA=invite,captcha REGISTRATION_INTERVAL=infinity CAPTCHA_TYPE=image >/dev/null
 { echo "services:"
   echo "  $SERVER:"
   echo "    ports: !reset []"
@@ -65,12 +65,12 @@ menv REGISTRATION_VIA=invite,captcha REGISTRATION_INTERVAL=infinity CAPTCHA_ENAB
   echo "  default: {internal: true}"; } > "$state/rig.yaml"
 export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$state/rig.yaml:$(tests/noports.sh "$state")
 mk certs-selfsigned >/dev/null
-check "make show says which it is" grep -q "CAPTCHA_ENABLED  *image: the text of a picture" <<<"$(mk show)"
+check "make show says which it is" grep -q "CAPTCHA_TYPE  *image: the text of a picture" <<<"$(mk show)"
 if [ -n "${OLD_IMAGE:-}" ]; then
     cp "$state/compose.env" "$work/compose.env"; sed -i "s|^IMAGE=.*|IMAGE=$OLD_IMAGE|" "$state/compose.env"
     out=$(mk up 2>&1 || true); cp "$work/compose.env" "$state/compose.env"
     check "an image without the picture is not started: it would let everybody in" \
-        eval 'grep -q "CAPTCHA_ENABLED=image is set, and the image .* does not know that setting" <<<"$out" && [ -z "$(compose ps -q $SERVER 2>/dev/null)" ]'
+        eval 'grep -q "CAPTCHA_TYPE=image is set, and the image .* does not know that setting" <<<"$out" && [ -z "$(compose ps -q $SERVER 2>/dev/null)" ]'
     grep "make up:" <<<"$out" | cut -c1-400 | sed 's/^/      /' || true
 fi
 up() { grep -qi 'is running' <<<"$(mk status 2>&1)"; }

@@ -8,7 +8,7 @@
 # the last make dns (the first line of state/<domain>/dns.zone). What is
 # needed is the zone make dns writes for the deployment as it is in
 # state/<domain>/ (with the mail records when the mail side is on,
-# whether WITH_DELTAGRAM=yes is given here or not), and then:
+# whether WITH_MAIL=yes is given here or not), and then:
 #
 #   records   every A, AAAA, SRV, MX and TXT record of that zone; that there is no record a client
 #             or server would follow elsewhere (_xmpps-server: the servers

@@ -4,7 +4,7 @@ A chat server for your own domain: a standard XMPP server in containers, set up
 with a few `make` commands.  
 Any XMPP app can use it, among them Conversations, Dino, Gajim and [another.im](https://dev.another.im/another-im/anotherim-js).
 
-Release 2026.12-5, on its way.
+Release 2026.12-5.
 
 The servers and parts are other people's work and keep their authors' licences: ejabberd GPL-2.0 or later, Prosody MIT, Openfire Apache-2.0, and so on.  
 What we wrote ourselves is under the MPL 2.0, Copyright (c) 2026 Another Foundation MTÜ.  

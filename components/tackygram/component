@@ -1,8 +1,8 @@
 # The Telegram gateway, tackygram (https://dev.another.im/another-im/tackygram):
 # telegram.<domain>. docs/components.md describes the keys.
 title=the Telegram gateway
-switch=WITH_TACKYGRAM
-yesno=TELEGRAM_TEST_DC
+switch=WITH_TELEGRAM
+yesno=ENABLE_TELEGRAM_TEST
 order=10
 between=xmpp telegram
 # of the server: a component port; with privileged access (XEP-0356) it

@@ -13,7 +13,7 @@
 # s3uploads_ask IMAGE COMMAND: the program on the uploads' directory alone, no service and no
 # store. `look` prints "WHOLE BYTES HOLLOW OURS"; nothing when there is no volume yet
 s3uploads_ask() {
-    if [ "$(saved compose.env CLUSTER_ENABLED || echo 0)" = 1 ]; then _v=$(saved compose.env UPLOAD_DIR)
+    if [ "$(saved compose.env ENABLE_CLUSTER || echo 0)" = 1 ]; then _v=$(saved compose.env UPLOAD_DIR)
     else
         case $SERVER in ejabberd) _v=uploads ;; *) _v=$SERVER ;; esac
         _v=${COMPOSE_PROJECT_NAME:-$(saved compose.env COMPOSE_PROJECT_NAME)}_$_v && "$ENGINE" volume inspect "$_v" >/dev/null 2>&1 || return 0
@@ -45,7 +45,7 @@ s3uploads_off() {
         set -- $_n
         [ "${4:-0}" = 1 ] || die "UPLOAD_STORE=local: the uploads' directory has no trace of the store, though this deployment had one. Is it mounted? Nothing was written"
         [ "$3" = 0 ] || die "UPLOAD_STORE=local: the content of $3 files is in the S3 store alone, and there is no way back to the disk. UPLOAD_STORE=s3 stays. Nothing was written"
-    elif [ "$(pick compose.env CLUSTER_ENABLED 0)" = 1 ] && [ -d "$(pick compose.env UPLOAD_DIR /nowhere)/.s3uploads" ]; then
+    elif [ "$(pick compose.env ENABLE_CLUSTER 0)" = 1 ] && [ -d "$(pick compose.env UPLOAD_DIR /nowhere)/.s3uploads" ]; then
         die "$s3uploads_shared. Nothing was written"
     fi
 }
@@ -67,7 +67,7 @@ s3uploads_up() {
             [ -z "$_c" ] || "$ENGINE" start $_c >/dev/null
             die "UPLOAD_STORE=local cannot be: ${_e#s3uploads: }. make env ... UPLOAD_STORE=s3 takes it back. Nothing was changed"
         fi
-    elif [ "$(saved compose.env CLUSTER_ENABLED || echo 0)" = 1 ]; then
+    elif [ "$(saved compose.env ENABLE_CLUSTER || echo 0)" = 1 ]; then
         _r=0; "$ENGINE" run --rm --network none --security-opt label=disable --entrypoint test -v "$(saved compose.env UPLOAD_DIR):/u:ro" "$image" -d /u/.s3uploads || _r=$?
         [ $_r != 0 ] || die "$s3uploads_shared. Nothing was started"
         [ $_r = 1 ] || die "the uploads' directory $(saved compose.env UPLOAD_DIR) cannot be looked at. Nothing was started"

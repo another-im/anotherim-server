@@ -35,7 +35,7 @@ wipe_rig; mkdir -p "$RIG"
  openssl x509 -req -in proxy.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 30 -out proxy.pem -extfile <(echo "subjectAltName=DNS:sso.$D,DNS:id.$D"; echo "authorityKeyIdentifier=keyid")
  chmod 0644 *) 2>/dev/null
 
-rig_env AUTHENTICATION=keycloak REGISTRATION_VIA= SSO_IMAGE="$SSO_IMAGE" TLS_CA_BUNDLE="$RIG/ca.pem"
+rig_env WITH_SSO=yes SSO_PROVIDER=keycloak REGISTRATION_VIA= SSO_IMAGE="$SSO_IMAGE" TLS_CA_BUNDLE="$RIG/ca.pem"
 set -a; . <(grep -E '^(SSO_|KEYCLOAK_)' "$state/compose.env"); set +a
 COMPOSE="$COMPOSE --project-directory $root"
 COMPOSE_FILE=$COMPOSE_FILE:components/sso/compose.yaml:components/sso/compose.keycloak.yaml:tests/sso/compose.yaml:tests/sso/compose.keycloak.yaml:tests/sso/compose.cluster.yaml

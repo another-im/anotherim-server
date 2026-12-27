@@ -2,7 +2,7 @@
 # A cluster of three "hosts" on one machine, made as an operator makes one
 # (docs/cluster.md): each host a copy of the repository with
 # its own state/<domain>/ and compose project, made by the real make env
-# CLUSTER_ENABLED=1 CLUSTER_NODE=... [CLUSTER_SEED=...] SQL_HOST=... UPLOAD_DIR=...; each other
+# ENABLE_CLUSTER=1 CLUSTER_NODE=... [CLUSTER_SEED=...] SQL_HOST=... UPLOAD_DIR=...; each other
 # host's state directory the first's copied. Each project on its own
 # network, plus one shared network standing for the private link between
 # the hosts (CLUSTER_NODE: the node's address there), on which the operator's
@@ -138,12 +138,12 @@ PY
 }
 
 echo "1. host A, the first node"
-common=(CLUSTER_ENABLED=1 SQL_HOST=$ipP UPLOAD_DIR=$uploads IMAGE=$IMAGE APUSHD_IMAGE=$APUSHD_IMAGE
-        REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1 REGISTRATION_INTERVAL=infinity ${MUX_IMAGE:+ROOMS=mux MUX_IMAGE="$MUX_IMAGE" CLUSTER_NODES="$ipA $ipB $ipC"})
+common=(ENABLE_CLUSTER=1 SQL_HOST=$ipP UPLOAD_DIR=$uploads IMAGE=$IMAGE APUSHD_IMAGE=$APUSHD_IMAGE
+        REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1 REGISTRATION_INTERVAL=infinity ${MUX_IMAGE:+WITH_MUX=yes MUX_IMAGE="$MUX_IMAGE" CLUSTER_NODES="$ipA $ipB $ipC"})
 mk a env IP=192.0.2.21 CLUSTER_NODE=$ipA SQL_PASSWORD=$sqlpw "${common[@]}" >/dev/null
 mk a certs-selfsigned >/dev/null
 envA=$work/a/state/$DOMAIN/compose.env
-check "make env CLUSTER_ENABLED=1: compose/ejabberd.yaml and compose/cluster.yaml, no bundled PostgreSQL" \
+check "make env ENABLE_CLUSTER=1: compose/ejabberd.yaml and compose/cluster.yaml, no bundled PostgreSQL" \
     grep -qx "COMPOSE_FILE=compose.yaml:compose/ejabberd.yaml:compose/cluster.yaml${MUX_IMAGE:+:compose/mux.yaml:compose/mux-cluster.yaml:state/$DOMAIN/compose.nodes.yaml}" "$envA"
 check "the node's settings (CLUSTER_NODE, no CLUSTER_SEED, CLUSTER_PORT 4370, the components on 0.0.0.0)" \
     eval 'grep -qx "NODE=$ipA" "$work/a/state/$DOMAIN/settings.env" && grep -qx "SEED=" "$work/a/state/$DOMAIN/settings.env" &&

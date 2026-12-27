@@ -1,4 +1,4 @@
-# tests/cluster-hosts.sh, on the host where MUX runs (CLUSTER_PARTS=1),
+# tests/cluster-hosts.sh, on the host where MUX runs (ENABLE_CLUSTER_PARTS=1),
 # beside compose.cluster-hosts.yaml: nothing published on the machine, the
 # component on the private network, where the nodes of CLUSTER_NODES are.
 services:

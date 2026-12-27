@@ -8,15 +8,15 @@
 #                  certificate (check.sh)
 #
 # The Makefile runs it with DOMAIN, IP, IP6, NODES, UPLOAD_URL, SERVER,
-# PUSH_ENABLED, PUSH_SERVICE and the parts' switches as given. The zone: the host and the
+# WITH_PUSH, PUSH_SERVICE and the parts' switches as given. The zone: the host and the
 # MUC service, the SRV records clients, servers and calls look up; each name of a part that is on (name= in
-# components/<part>/component: ROOMS=mux gives sfu.<domain>); the uploads' host; and what a part's
+# components/<part>/component: WITH_MUX=yes gives sfu.<domain>); the uploads' host; and what a part's
 # own dns.sh adds (components/deltagram/dns.sh: the domain's mail). With
 # DOMAINS a zone for each of the other domains follows, in
 # state/<domain>/dns.<other>.zone: its host, its rooms and the SRV records;
 # the uploads, push and the parts stay the first domain's. A part
-# is on when its switch is given as 1 (ROOMS=mux: MUX's), else when the deployment has it
-# (compose.env); a part with zone=given in its description (WITH_DELTAGRAM) adds
+# is on when its switch is given as 1, else when the deployment has it
+# (compose.env); a part with zone=given in its description (WITH_MAIL) adds
 # its records to make dns only when its switch is given.
 set -eu
 : "${DOMAIN:?}"
@@ -30,7 +30,12 @@ SERVER=${SERVER:-$(saved compose.env SERVER || echo ejabberd)}
 [ -f "$here/$SERVER/server" ] || die "no server '$SERVER'"
 IP6=${IP6:-} NODES=$(echo ${NODES:-} | tr ',' ' ')
 new_parts
-rooms=${ROOMS:-$(saved compose.env ROOMS || echo muc)}
+rooms=$(rooms_kept)     # what serves them: as the switch of a part with rooms_as= is given, else as they are
+for c in $(components); do
+    cget "$c" rooms_as >/dev/null || continue
+    eval "v=\${$(cget "$c" switch):-}"
+    case $v in 1) rooms=$c ;; 0) [ "$rooms" != "$c" ] || rooms=muc ;; esac
+done
 more=$(others)
 rooms_domains=$(saved compose.env ROOMS_DOMAINS || :)
 for c in $(components); do [ ! -f "$here/components/$c/dns.sh" ] || . "$here/components/$c/dns.sh"; done
@@ -44,11 +49,11 @@ parts() {
     for c in $(components); do
         sw=$(cget "$c" switch)
         eval "v=\${$sw:-}"
-        if cget "$c" rooms_as >/dev/null; then rooms_alone "$c" "$v"; [ "$rooms" = "$c" ] && v=1 || v=0; fi
+        if cget "$c" rooms_as >/dev/null; then [ "$rooms" = "$c" ] && v=1 || v=0; fi
         case $v in
             1) ;;
-            '') if [ "$1" != 1 ] && [ "$(cget "$c" zone || :)" = given ]; then v=; elif was_on "$c"; then v=$(way_kept "$c"); fi ;;
-            *) has_word "$v" $(ways "$c") || v= ;;
+            '') if [ "$1" != 1 ] && [ "$(cget "$c" zone || :)" = given ]; then v=; elif was_on "$c"; then v=1; fi ;;
+            *) v= ;;
         esac
         eval "$sw=\$v"
     done
@@ -134,7 +139,7 @@ zone)
     done ;;
 certnames)  # the certificate's names: the deployment's, or with `all` every name a part could add
     if [ "${2:-}" = all ]; then
-        for c in $(components); do w=$(ways "$c"); eval "$(cget "$c" switch)=\${w%% *}"; done
+        for c in $(components); do eval "$(cget "$c" switch)=1"; done
     else parts 1; fi
     cert_names ;;
 check)

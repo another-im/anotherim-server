@@ -15,7 +15,7 @@ own; mind that its uploads' path is `/httpfileupload/`: [uploads.md](uploads.md)
 Keep `openfire.env` and `secrets.env`: the key of what is encrypted in the
 database is in them, and is lost with them.
 
-One of 202612.2 goes to 2026.12-3 as [update-backup.md](update-backup.md) says. What people
+One of 202612.2 goes to a newer release as [update-backup.md](update-backup.md) says. What people
 send can go to an S3 store: `UPLOAD_STORE=s3`
 ([uploads.md](uploads.md#in-an-s3-store)). A client in a browser signs in by its
 device's token over the WebSocket, `wss://<domain>:5443/ws/`.

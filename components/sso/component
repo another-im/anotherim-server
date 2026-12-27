@@ -1,11 +1,12 @@
 # One sign-on for chat, mail and disk: people sign in at an identity
 # provider (OpenID Connect), the connector makes and shuts their accounts.
-# AUTHENTICATION=keycloak brings a Keycloak of the deployment's own, AUTHENTICATION=oidc takes the
-# company's; local, the default, is without it. docs/sso.md; docs/components.md describes the keys.
+# SSO_PROVIDER=keycloak, the default, brings a Keycloak of the deployment's own, SSO_PROVIDER=oidc takes the
+# company's. docs/sso.md; docs/components.md describes the keys.
 title=one sign-on (SSO)
-switch=AUTHENTICATION
-values=local keycloak oidc
-yesno=OIDC_QUOTA SSO_OTHER_PROVIDER
+switch=WITH_SSO
+only=SSO_PROVIDER
+show=SSO_PROVIDER keycloak: our own; oidc: the company's
+yesno=ENABLE_SSO_QUOTA SSO_OTHER_PROVIDER
 order=70
 # it is a component and says what it wants by XEP-0133's commands
 needs=component

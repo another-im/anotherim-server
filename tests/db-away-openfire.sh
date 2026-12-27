@@ -38,7 +38,7 @@ cleanup() {
 }
 on_exit cleanup
 wipe
-mk env IP=127.0.0.1 SERVER=openfire WEB_ENABLED=no IMAGE="$IMAGE" ${APUSHD_IMAGE:+APUSHD_IMAGE="$APUSHD_IMAGE"} >/dev/null
+mk env IP=127.0.0.1 SERVER=openfire WITH_WEB=no IMAGE="$IMAGE" ${APUSHD_IMAGE:+APUSHD_IMAGE="$APUSHD_IMAGE"} >/dev/null
 mk certs-selfsigned >/dev/null
 export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$root/tests/compose.openfire.yaml:$("$here/noports.sh" "$state")
 mk up >/dev/null 2>&1 || true

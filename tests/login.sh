@@ -36,7 +36,7 @@
 # And mod_caps: a client of a new version gets the last items, and is asked
 # again what it can do when its line was lost before.
 # And the Telegram gateway's own HTTPS listener as compose runs it
-# (WITH_TACKYGRAM=1): make env writes its port (5444), listener, certificate and
+# (WITH_TELEGRAM=1): make env writes its port (5444), listener, certificate and
 # key paths and https://<domain>:5444/tg/ as its links' base, its plain
 # listener off; tls-sync.sh, with compose's two capabilities, copies the
 # server's certificate and key for it (state/<domain>/certs, then one in the
@@ -241,9 +241,9 @@ check "the first client of a new version gets the last items of the nodes it fol
 check "one that lost its line before it was asked is asked when it is there again, and gets what is new" \
     has "its line lost, and there again: asked yes, item yes" "its line lost with stream management, and there again: asked yes, item yes"
 
-# The gateway's HTTPS: make env WITH_TACKYGRAM=1, the certificate's copy, a
+# The gateway's HTTPS: make env WITH_TELEGRAM=1, the certificate's copy, a
 # stand-in on the port
-make_env WITH_TACKYGRAM=1 TACKYGRAM_IMAGE=unused IMAGE="$IMAGE"
+make_env WITH_TELEGRAM=1 TACKYGRAM_IMAGE=unused IMAGE="$IMAGE"
 tgenv() { sed -n "s/^$1=//p" "$state/tackygram/env"; }
 check "make env gives the gateway its HTTPS port, 5444" grep -qx "TELEGRAM_HTTPS_PORT=5444" "$state/compose.env"
 check "and its listener, certificate, key and links' base" \

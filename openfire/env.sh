@@ -4,13 +4,13 @@
 #
 #   settings.env   what is no secret (rewritten): XMPP_DOMAIN, TURN_IP,
 #                  who may register (scripts/env.sh's registration_lines),
-#                  GUESTS_ENABLED, GUESTS_DIFFICULTY, UPLOAD_URL (its path is
+#                  ENABLE_GUESTS, GUESTS_DIFFICULTY, UPLOAD_URL (its path is
 #                  /httpfileupload/ unless your proxy maps another to it),
 #                  ACME_URL, ACME_NAMES (the certificate's, with TLS_CERTS=acme),
 #                  the PostgreSQL's SQL_*, HEAP (512m, the Java heap's
 #                  bound; ENV_VARS), MUX, TACKYGRAM and DELTAGRAM; MATRIGRAM and SIP when they are on;
 #                  UPLOAD_QUOTA and MESSAGE_QUOTA (bytes, or unlimited),
-#                  UPLOAD_DELETE when it is 0
+#                  ENABLE_UPLOAD_DELETE when it is 0
 #                  TELEGRAM_BOOKMARKS with TACKYGRAM=1 (openfire_bookmarks)
 #   openfire.env   0600: the secrets Openfire reads (rewritten from
 #                  secrets.env, where they are kept): beside the parts',
@@ -23,7 +23,7 @@
 openfire_no() { die "SERVER=openfire has no $1: $2 (docs/servers.md); SERVER=ejabberd does"; }
 
 openfire_check() {
-    [ "${CLUSTER_ENABLED:-0}" = 0 ] || openfire_no "CLUSTER_ENABLED=$CLUSTER_ENABLED" "one Openfire on one host"
+    [ "${ENABLE_CLUSTER:-0}" = 0 ] || openfire_no "ENABLE_CLUSTER=$ENABLE_CLUSTER" "one Openfire on one host"
     for v in CLUSTER_NODE CLUSTER_SEED CLUSTER_PORT UPLOAD_DIR; do
         eval "[ -z \"\${$v:-}\" ]" || openfire_no "$v" "it is a cluster's setting"
     done
@@ -60,7 +60,7 @@ openfire_settings() {
         "UPLOAD_URL=$UPLOAD_URL" "ACME_URL=$acme_url" "ACME_NAMES=$names" \
         "SQL_HOST=$sql_host" "SQL_PORT=$sql_port" "SQL_DATABASE=$sql_db" "SQL_USER=$sql_user" \
         "SQL_POOL=$sql_pool" "SQL_SSL=$sql_ssl" \
-        "MUX=${MUX:-0}" "TACKYGRAM=${WITH_TACKYGRAM:-0}" "DELTAGRAM=${WITH_DELTAGRAM:-0}" > "$state/settings.env.tmp"
+        "MUX=${WITH_MUX:-0}" "TACKYGRAM=${WITH_TELEGRAM:-0}" "DELTAGRAM=${WITH_MAIL:-0}" > "$state/settings.env.tmp"
     case " $env_vars" in *' HEAP='*) ;; *) echo "HEAP=512m" >> "$state/settings.env.tmp" ;; esac
     { registration_lines; guests_lines; } >> "$state/settings.env.tmp"
     # (never named on a deployment from before: no line for messages. Setup.java leaves the number that is in the database then)
@@ -75,8 +75,8 @@ openfire_settings() {
     [ "${admin_name:-admin}" = admin ] || reserved="${reserved:-$(sed 's/#.*//' "$here/reserved-names" | xargs)} $admin_name"
     # the deployment's own reserved names, in place of the plugin's list
     [ -z "$reserved" ] || echo "RESERVED_NAMES=$reserved" >> "$state/settings.env.tmp"
-    [ "${WITH_TACKYGRAM:-0}" = 0 ] || echo "TELEGRAM_BOOKMARKS=$(openfire_bookmarks "$TACKYGRAM_IMAGE")" >> "$state/settings.env.tmp"
-    [ "${WITH_MATRIGRAM:-0}" = 0 ] || echo "MATRIGRAM=1" >> "$state/settings.env.tmp"
+    [ "${WITH_TELEGRAM:-0}" = 0 ] || echo "TELEGRAM_BOOKMARKS=$(openfire_bookmarks "$TACKYGRAM_IMAGE")" >> "$state/settings.env.tmp"
+    [ "${WITH_MATRIX:-0}" = 0 ] || echo "MATRIGRAM=1" >> "$state/settings.env.tmp"
     # the parts' services that ask Openfire about everybody's passwords, each from its one address (openfire/patches/20)
     # (a dot behind each: the name as it is, never with a search domain of the host's resolver behind it)
     hosts=$(for c in $(components); do ! is_on "$c" || cget "$c" signs_in || :; done | sed 's/$/./' | paste -sd, -)
@@ -94,7 +94,7 @@ openfire_settings() {
         "SQL_PASSWORD=$sql_password" "ADMIN_PASSWORD=$admin_password" "API_SECRET=$api_secret" \
         "PROPERTY_KEY=$property_key" "TURN_SECRET=$turn_secret" "PUSH_SECRET=$secret" \
         "MUX_SECRET=$secret_mux" "TELEGRAM_SECRET=$secret_telegram" "DELTA_SECRET=$secret_delta" > "$state/openfire.env.tmp"
-    [ "${WITH_MATRIGRAM:-0}" = 0 ] || echo "MATRIX_SECRET=$secret_matrix" >> "$state/openfire.env.tmp"
+    [ "${WITH_MATRIX:-0}" = 0 ] || echo "MATRIX_SECRET=$secret_matrix" >> "$state/openfire.env.tmp"
     ! is_on sip || echo "SIP_SECRET=$secret_sip" >> "$state/openfire.env.tmp"
     [ -z "${secret_email:-}" ] || ! is_on deltagram || echo "EMAIL_SECRET=$secret_email" >> "$state/openfire.env.tmp"
     ! is_on sso || echo "SSO_SECRET=$secret_sso" >> "$state/openfire.env.tmp"

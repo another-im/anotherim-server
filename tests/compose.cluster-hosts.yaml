@@ -1,5 +1,5 @@
 # tests/cluster-hosts.sh's overlay on a host's own compose files (make env
-# CLUSTER_ENABLED=1's: compose/ejabberd.yaml and compose/cluster.yaml): nothing published
+# ENABLE_CLUSTER=1's: compose/ejabberd.yaml and compose/cluster.yaml): nothing published
 # on the machine (a host's addresses are not the machine's here), the node
 # on PRIVATE_NET, the network standing for the link between the hosts, at
 # its CLUSTER_NODE address, beside its project's own network.

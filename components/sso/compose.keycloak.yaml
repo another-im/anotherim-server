@@ -1,4 +1,4 @@
-# With AUTHENTICATION=keycloak: a Keycloak of the deployment's own at
+# With SSO_PROVIDER=keycloak: a Keycloak of the deployment's own at
 # https://id.<domain>, near its defaults.
 #
 #   keycloak         the official image. It builds itself at every start, so

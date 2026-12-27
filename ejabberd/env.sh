@@ -5,11 +5,11 @@
 #                  XMPP_DOMAIN, TURN_IP, UPLOAD_URL, ACME_URL; who may
 #                  register (scripts/env.sh's registration_lines, without the prefix); the
 #                  PostgreSQL's (SQL_HOST, SQL_PORT 5432, SQL_DATABASE and
-#                  SQL_USER ejabberd, SQL_POOL 10, SQL_SSL); AUTH_METHOD,
-#                  which takes anonymous logins too with GUESTS_ENABLED=yes;
-#                  GUEST_SERVICES, the main address of the rooms; GUESTS_ENABLED and
+#                  SQL_USER ejabberd, SQL_POOL 10, ENABLE_SQL_TLS); AUTH_METHOD,
+#                  which takes anonymous logins too with ENABLE_GUESTS=yes;
+#                  GUEST_SERVICES, the main address of the rooms; ENABLE_GUESTS and
 #                  GUESTS_DIFFICULTY (without the prefix); COMPONENT_LISTEN; UPLOAD_QUOTA and
-#                  MESSAGE_QUOTA (bytes, or unlimited); UPLOAD_DELETE when
+#                  MESSAGE_QUOTA (bytes, or unlimited); ENABLE_UPLOAD_DELETE when
 #                  it is 0; in a cluster NODE, SEED
 #                  and ERL_DIST_PORT; each line a part that is on adds
 #                  (settings= in its description); with
@@ -36,7 +36,7 @@ ejabberd_check() {
 }
 
 ejabberd_settings() {
-    # with GUESTS_ENABLED=yes the domain takes anonymous
+    # with ENABLE_GUESTS=yes the domain takes anonymous
     # logins too (SASL ANONYMOUS beside the accounts' SCRAM and FAST)
     auth=sql; [ "$guests" = 0 ] || auth='[sql, anonymous]'
     # with more domains the guests are the first domain's alone: anonymous

@@ -4,7 +4,7 @@
 # its settings (compose/ntfy.yaml). docs/ntfy.md; the keys: docs/components.md.
 title=the UnifiedPush server (ntfy)
 switch=WITH_NTFY
-yesno=NTFY_ACCOUNTS
+yesno=ENABLE_NTFY_ACCOUNTS
 order=50
 image=NTFY_IMAGE
 # v2.39.0

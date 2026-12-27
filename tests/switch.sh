@@ -30,7 +30,7 @@
 #    said which containers it took away; every volume is still there; its
 #    address answers an error at once (no hang); the day.
 # 5. all on again: each answers, its _still, the day.
-# 6. the push service off (PUSH_ENABLED=0) and on again: its container goes
+# 6. the push service off (WITH_PUSH=0) and on again: its container goes
 #    and comes, its key stays, the parts are connected each time, the day.
 # At every make up it is said whether the server's container was started
 # anew (a restart a part should not need is for the notes, not a failure),
@@ -130,7 +130,7 @@ for f in "$root"/components/*/component; do
     if why=$(cval "$p" withdrawn) && [ -n "$why" ]; then left+=("$p: withdrawn"); continue; fi
     if why=$(cval "$p" said) && [ -n "$why" ]; then left+=("$p: chosen by $why, which tests/push-fpush.sh changes there and back"); continue; fi
     [ -z "$(cval "$p" values)" ] || { left+=("$p: its switch takes a word ($(cval "$p" values)), and tests/$p.sh turns it on, off and on again"); continue; }
-    [ -z "$(cval "$p" rooms_as)" ] || { left+=("$p: the rooms' service, chosen before the first start (ROOMS=$p; tests/rooms.sh)"); continue; }
+    [ -z "$(cval "$p" rooms_as)" ] || { left+=("$p: the rooms' service, chosen before the first start (WITH_MUX; tests/rooms.sh)"); continue; }
     [ -n "$(cval "$p" "compose_$SERVER")" ] || { left+=("$p: no overlay for $SERVER"); continue; }
     [ -n "$(cval "$p" secret)" ] || { left+=("$p: it has no address on the server (the web client: tests/web.sh)"); continue; }
     [ -n "$img" ] || { left+=("$p: its description names no image"); continue; }
@@ -256,7 +256,7 @@ linked() { [ "$(links "$(compose ps -q "$SERVER")")" = "$1" ]; }
 n=$((${#parts[@]} + 1))
 check "with the push service: all parts and it are connected ($n)" wait_for 90 linked $n
 kept=$(volumes) keys=$(cd "$state/apushd" && sha256sum vapid.pem)
-apply "no push service" PUSH_ENABLED=0 || true
+apply "no push service" WITH_PUSH=0 || true
 check "no push service: its container is gone, the parts are connected again ($((n - 1)))" \
     eval '! has_word_in apushd "$(services)" && wait_for 90 linked $((n - 1))'
 day "no push service"

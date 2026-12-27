@@ -24,15 +24,15 @@
 #               @SERVER: the server's name; @DOMAINS: every domain)
 #     WHAT      what would be left behind (after "with NAME=<new> ")
 #     PROCEDURE how it is moved, or that there is no procedure yet
-yesno=INVITES_ENABLED CAPTCHA_ENABLED GUESTS_ENABLED UPLOAD_DELETE SQL_SSL CLUSTER_ENABLED CLUSTER_PARTS PUSH_ENABLED CONVERTED DNS_CHECK LEGACY_SCRAM IMPORT_DRY_RUN
+yesno=ENABLE_INVITES ENABLE_CAPTCHA ENABLE_FEDERATION ENABLE_GUESTS ENABLE_UPLOAD_DELETE ENABLE_SQL_TLS ENABLE_CLUSTER ENABLE_CLUSTER_PARTS WITH_PUSH CONVERTED DNS_CHECK LEGACY_SCRAM IMPORT_DRY_RUN
 fixed=DOMAIN - value - the domain is in every address, and the state directory is named by it | there is no procedure for it yet: another domain is another deployment, or one more beside this one (DOMAINS)
 fixed=SERVER compose.env value ejabberd the accounts, their rosters, the history and the rooms would be left behind: they are in that server's own tables | none in place: make setup makes a new deployment on ejabberd, and IMPORT brings an ejabberd's or a Prosody's data into it (docs/migrate.md)
-fixed=ROOMS compose.env value muc the rooms that are there, their members and their history would be lost to everybody | there is none: nothing moves a room between the server and MUX, and with CONVERTED=yes those rooms are given up
+fixed=WITH_MUX compose.env value 0 the rooms that are there, their members and their history would be lost to everybody | there is none: nothing moves a room between the server and MUX, and with CONVERTED=yes those rooms are given up
 fixed=SQL_HOST settings.env value postgres the accounts, rosters, history and rooms are in the database that is there now, and the server would start on an empty one | there is no procedure for it yet: pg_dump there and restore here is the operator's
 fixed=SQL_PORT settings.env value 5432 the accounts, rosters, history and rooms are in the database that is there now, and the server would start on another | there is no procedure for it yet: pg_dump there and restore here is the operator's
 fixed=SQL_DATABASE settings.env value @SERVER the accounts, rosters, history and rooms are in the database that is there now, and the server would start on another | there is no procedure for it yet: pg_dump there and restore here is the operator's
 fixed=DOMAINS compose.env list - the accounts and rooms of %s would be left behind in the database, unreachable | there is no procedure for it yet
-fixed=CLUSTER_ENABLED compose.env value 0 the uploads would be left behind (a volume with one server, a directory the nodes share in a cluster), and the database with them unless it is the same | there is no procedure for it yet
+fixed=ENABLE_CLUSTER compose.env value 0 the uploads would be left behind (a volume with one server, a directory the nodes share in a cluster), and the database with them unless it is the same | there is no procedure for it yet
 # A part this tree had once and has no more:
 #
 #   gone=SWITCH FILE TEXT    its switch, the compose file it had, and what
@@ -41,4 +41,4 @@ fixed=CLUSTER_ENABLED compose.env value 0 the uploads would be left behind (a vo
 # A deployment that still has it goes on without it and is told so once
 # (frame.sh: gone_parts); its switch, given to make env, is passed over.
 # what stays free, for make show
-free=the parts on and off (their data is their own and stays), images, ports, certificates, limits, FEDERATION, REGISTRATION and its ways, AUTHENTICATION, PUSH_ENABLED and PUSH_SERVICE, adding a domain, the database's user and password
+free=the parts on and off (their data is their own and stays), images, ports, certificates, limits, ENABLE_FEDERATION and FEDERATION_DOMAINS, REGISTRATION and its ways, SSO_PROVIDER, PUSH_SERVICE, adding a domain, the database's user and password

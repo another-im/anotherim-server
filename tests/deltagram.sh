@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The mail side (WITH_DELTAGRAM=1) without its images: `make test-deltagram`
+# The mail side (WITH_MAIL=1) without its images: `make test-deltagram`
 # (tests/deltagram.sh). Nothing runs but the short containers make env and
 # make up themselves run, in a stand-in image built here on Debian's slim
 # base: a shell script `postimeesd` that makes keys as the real one does and
@@ -74,7 +74,7 @@ printf 'FROM %s\nUSER 0\nRUN echo "an older engine" > /usr/local/bin/postimeesd\
 line() { grep -qxF "$2" "$1"; }
 menv() {    # menv DOMAIN SETTING...: make env there, with the stand-ins
     local d=$1; shift
-    make -C "$root" --no-print-directory -s env DOMAIN=$d IP=$IP ENGINE="$ENGINE" IMAGE="$STAND" APUSHD_IMAGE=x MAIL_FOR_EVERYBODY=1 \
+    make -C "$root" --no-print-directory -s env DOMAIN=$d IP=$IP ENGINE="$ENGINE" IMAGE="$STAND" APUSHD_IMAGE=x ENABLE_MAIL_FOR_STRANGERS=1 \
         DELTAGRAM_IMAGE="$STAND" MAILHOST_IMAGE="$STAND" WEBMAIL_IMAGE="$STAND" "$@" 2>&1
 }
 made() {    # the same where it has to go well: its words are shown when it does not
@@ -88,12 +88,12 @@ keys() {    # owner, mode and checksum of the two keys, as the container sees th
 
 # --- the keys
 mkdir -p "$root/state/e.$D/deltagram"; echo half > "$root/state/e.$D/deltagram/dkim.pem.tmp"    # a make env cut short
-made e.$D WITH_DELTAGRAM=1 MAIL_ADMIN=ann
+made e.$D WITH_MAIL=1 MAIL_ADMIN=ann
 first=$(keys e.$D); sed 's/^/      /' <<<"$first"
 check "both keys are 65534's and 0400, a half-made one made anew" [ "$(grep -c ' 65534:65534 400 ' <<<"$first")" = 2 ]
-made e.$D WEBMAIL_ENABLED=1 TLS_CERTS=acme
+made e.$D WITH_WEBMAIL=1 TLS_CERTS=acme
 check "a second make env keeps them" [ "$(keys e.$D)" = "$first" ]
-make -C "$root" --no-print-directory -s dns DOMAIN=e.$D IP=$IP WITH_DELTAGRAM=1 > "$ctx/zone"
+make -C "$root" --no-print-directory -s dns DOMAIN=e.$D IP=$IP WITH_MAIL=1 > "$ctx/zone"
 dkim() {    # the zone's DKIM record is the value dkim-keygen printed last, in strings of 250 at most
     local s; s=$(sed -n 's/^deltagram\._domainkey  *IN TXT  *//p' "$ctx/zone" | grep -o '"[^"]*"')
     [ "$(wc -l <<<"$s")" -ge 2 ] && ! awk 'length > 252 { b = 1 } END { exit !b }' <<<"$s" &&
@@ -102,8 +102,8 @@ dkim() {    # the zone's DKIM record is the value dkim-keygen printed last, in s
 check "the DKIM record is the last line dkim-keygen printed, in strings a DNS server takes" dkim
 
 # --- compose config
-made p.$D SERVER=prosody WITH_DELTAGRAM=1 MAIL_ADMIN=ann WEBMAIL_ENABLED=1
-made o.$D SERVER=openfire WITH_DELTAGRAM=1 MAIL_ADMIN=ann
+made p.$D SERVER=prosody WITH_MAIL=1 MAIL_ADMIN=ann WITH_WEBMAIL=1
+made o.$D SERVER=openfire WITH_MAIL=1 MAIL_ADMIN=ann
 shape() {   # shape SERVER: what $ctx/config has, by its JSON
     "$ENGINE" run --rm -i --network none "$PYTHON_IMAGE" python3 -c '
 import json, sys
@@ -137,7 +137,7 @@ s=$root/state/$D
 made $D
 mkdir -p "$s/deltagram"; echo key > "$s/deltagram/key"; echo pem > "$s/deltagram/dkim.pem"; echo 'v=DKIM1; p=x' > "$s/deltagram/dkim.txt"
 printf '%s\n' "DELTAGRAM_DOMAIN=delta.$D" "MAIL_DOMAIN=$D" COMPONENT_SECRET=dx LEGACY_MX= SMARTHOST= > "$s/deltagram/env"
-sed -i 's|^COMPOSE_FILE=.*|&:compose/deltagram.yaml|' "$s/compose.env"; echo "DELTAGRAM_IMAGE=$OLD" >> "$s/compose.env"
+sed -i 's|^COMPOSE_FILE=.*|&:compose/deltagram.yaml:compose/ejabberd-deltagram.yaml|' "$s/compose.env"; echo "DELTAGRAM_IMAGE=$OLD" >> "$s/compose.env"
 up() { DOMAIN=$D ENGINE="$ENGINE" "$@" "$root/scripts/up.sh" 2>&1; }
 sum() { (cd "$s" && find . -type f ! -name '*.tmp' | sort | xargs cksum) | cksum; }
 queue() { "$ENGINE" exec "$old" sh -c "$1 /var/lib/deltagram/queue"; }

@@ -11,11 +11,11 @@ It must name:
 
 | name | when |
 |---|---|
-| `<domain>`, `conference.<domain>` | always; from a public CA with `WITH_DELTAGRAM=yes` |
+| `<domain>`, `conference.<domain>` | always; from a public CA with `WITH_MAIL=yes` |
 | every domain of `DOMAINS` and its `conference.` | with more domains |
 
 `upload.<domain>`, `web.<domain>`, `ntfy.<domain>` and `sfu.<domain>` are your TLS proxy's names;
-it has certificates of its own, with `WEB_ENABLED=yes` one for `<domain>` too.
+it has certificates of its own, with `WITH_WEB=yes` one for `<domain>` too.
 
 **`TLS_CERTS=acme`: Let's Encrypt.** Port 80 must reach this host for each name, so
 enter the DNS records first. `make up` asks for the certificate and stops with
@@ -29,9 +29,9 @@ certbot leaves them. A wildcard certificate will do.
 
 - The files must be readable by everyone (0644), since the server runs as uid
   9000. No other user of the host can enter `state/<domain>/`.
-- With `WITH_TACKYGRAM=yes` one certificate must name `<domain>` itself, not only
+- With `WITH_TELEGRAM=yes` one certificate must name `<domain>` itself, not only
   `*.<domain>`.
-- With `WITH_DELTAGRAM=yes` one certificate must name the mail host.
+- With `WITH_MAIL=yes` one certificate must name the mail host.
 - After a renewal put the new files in place of the old. Prosody and Openfire
   take them by themselves. **ejabberd must be told**, in a cluster on every
   host; no client is dropped:
@@ -46,11 +46,11 @@ certbot leaves them. A wildcard certificate will do.
 
 | records | for |
 |---|---|
-| A, AAAA | `<domain>`, `conference`, `upload`; with `ROOMS=mux` `sfu`; with parts `web`, `ntfy` |
+| A, AAAA | `<domain>`, `conference`, `upload`; with `WITH_MUX=yes` `sfu`; with parts `web`, `ntfy` |
 | SRV `_xmpp-client._tcp` 5222, `_xmpps-client._tcp` 5223 | clients |
 | SRV `_xmpp-server._tcp` 5269, also for `conference` | other servers |
 | SRV `_stun`, `_turn`, udp and tcp, 3478 | calls |
-| MX, TXT (SPF, DKIM, DMARC), SRV `_imaps`, `_pop3s`, `_submissions`; as a sentence the PTR, which your hosting provider sets | mail, with `make dns ... WITH_DELTAGRAM=yes` |
+| MX, TXT (SPF, DKIM, DMARC), SRV `_imaps`, `_pop3s`, `_submissions`; as a sentence the PTR, which your hosting provider sets | mail, with `make dns ... WITH_MAIL=yes` |
 
 `telegram.<domain>`, `delta.<domain>`, `email.<domain>`, `proxy.<domain>` and
 `pubsub.<domain>` need no record.
@@ -61,24 +61,24 @@ Never add `_xmpps-server`: there is no direct TLS port for servers.
 | port | for | open to |
 |---|---|---|
 | 5222, 5223 tcp | clients: STARTTLS, direct TLS | everybody |
-| 5269 tcp | other servers | everybody, unless `FEDERATION=no` |
+| 5269 tcp | other servers | everybody, unless `ENABLE_FEDERATION=no` |
 | 5443 tcp | web clients: WebSocket; the proof of work's page | everybody |
 | 3478 udp and tcp, 49160-49199 udp | calls: STUN, TURN and its relay | everybody |
 | 7777 tcp | file transfers between two clients; not on Openfire. On ejabberd 2 MiB/s each, ten at once a user | everybody |
 | 80 tcp | Let's Encrypt, with `TLS_CERTS=acme` | everybody |
 | 443 tcp | your TLS proxy: `upload.`, `web.`, `cloud.`, `ntfy.`, `sfu.`, and `<domain>` for the web client | everybody |
 | 5445 tcp (`UPLOAD_PORT`) | uploads, on the host's loopback | your proxy |
-| 5446 tcp (`WEB_PORT`) | the web client, on the host's loopback, with `WEB_ENABLED=yes` | your proxy |
+| 5446 tcp (`WEB_PORT`) | the web client, on the host's loopback, with `WITH_WEB=yes` | your proxy |
 | 5449 tcp (`NEXTCLOUD_PORT`) | Nextcloud, on the host's loopback, with `WITH_NEXTCLOUD=yes` | your proxy |
 | 5451 tcp (`NTFY_PORT`) | [ntfy](ntfy.md), on the host's loopback, with `WITH_NTFY=yes` | your proxy |
-| 5444 tcp (`TELEGRAM_HTTPS_PORT`) | Telegram's files, with `WITH_TACKYGRAM=yes` | everybody |
-| 8448 tcp | Matrix servers, and your users' apps for files from Matrix, with `WITH_MATRIGRAM=yes` | everybody |
-| 50300-50399 udp (`TELEGRAM_CALL_PORTS`) | Telegram calls, with `WITH_TACKYGRAM=yes` | everybody |
+| 5444 tcp (`TELEGRAM_HTTPS_PORT`) | Telegram's files, with `WITH_TELEGRAM=yes` | everybody |
+| 8448 tcp | Matrix servers, and your users' apps for files from Matrix, with `WITH_MATRIX=yes` | everybody |
+| 50300-50399 udp (`TELEGRAM_CALL_PORTS`) | Telegram calls, with `WITH_TELEGRAM=yes` | everybody |
 | 30400-30499 udp (`SIP_RTP_PORTS`) | telephone calls, with `WITH_SIP=yes` ([sip.md](sip.md)) | everybody |
-| 25 tcp, in and out | mail with other servers, with `WITH_DELTAGRAM=yes`; some hosting providers block it | everybody |
+| 25 tcp, in and out | mail with other servers, with `WITH_MAIL=yes`; some hosting providers block it | everybody |
 | 465, 993, 995 tcp | mail programs: sending, IMAP, POP3. These and 25 on IPv4 alone | everybody |
-| 5450 tcp (`WEBMAIL_PORT`) | web mail, with `WEBMAIL_ENABLED=yes`, on the host's loopback | your proxy |
-| 50000-50200 udp, 7881 tcp | voice, with `ROOMS=mux` | everybody |
+| 5450 tcp (`WEBMAIL_PORT`) | web mail, with `WITH_WEBMAIL=yes`, on the host's loopback | your proxy |
+| 50000-50200 udp, 7881 tcp | voice, with `WITH_MUX=yes` | everybody |
 | 3479 udp, 5349 tcp | TURN for that voice | everybody |
 | 7880 tcp | its signalling, on the host's loopback | your proxy |
 | 4370, 5347, 5348, 5350-5354, 5432 tcp | a cluster, on the private address | the nodes alone |
@@ -101,12 +101,12 @@ needed, or `--` for what cannot be seen from here. It exits 1 when a line is
 - **Ports**: every TCP port at `IP`, and the uploads' address. UDP cannot be
   seen. Run on the server itself, it does not show what a firewall in front
   does.
-- **The web client**, with `WEB_ENABLED=yes`: the page, and the address of the server that
+- **The web client**, with `WITH_WEB=yes`: the page, and the address of the server that
   it asks for at `https://<domain>`.
 - **Certificate**: the names, in the files and as the server presents them.
 - **Registration**: what the server offers somebody on this host, against
   `REGISTRATION`.
-- **Mail**, with `WITH_DELTAGRAM=yes`: the PTR, the mail ports' certificate, and
+- **Mail**, with `WITH_MAIL=yes`: the PTR, the mail ports' certificate, and
   whether the mail server sees who connects (ask from another host), and
   what waits to go out and why. Port 25 outwards it tries only where you name a server
   for it ([deltagram.md](deltagram.md#through-another-server)).

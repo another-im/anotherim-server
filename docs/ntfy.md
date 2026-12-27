@@ -55,7 +55,7 @@ dc exec ntfy ntfy access ann 'up*' read-write
 |---|---|---|
 | `WITH_NTFY` | `yes` or `no`, at any time | `no` |
 | `NTFY_PORT` | its port on the host's loopback | 5451 |
-| `NTFY_ACCOUNTS` | `no`: no accounts, and strangers can use it too (below) | `yes` |
+| `ENABLE_NTFY_ACCOUNTS` | `no`: no accounts, and strangers can use it too (below) | `yes` |
 | `NTFY_IMAGE` | another image | ntfy's own, 2.39.0 by digest |
 
 ## On the phone
@@ -82,7 +82,7 @@ env` already writes the setting, `privateHost`; restart apushd once after
 
 The proxy's certificate must be from a public authority: apushd knows no other.
 
-Our app gets no push through it with `PUSH_SERVICE=fpush` or `PUSH_ENABLED=no`: it needs our
+Our app gets no push through it with `PUSH_SERVICE=fpush` or `WITH_PUSH=no`: it needs our
 [push service](push.md#which-push-service), apushd.
 
 ## What strangers can do
@@ -96,7 +96,7 @@ ntfy is a message board for anybody by default. This one takes pushes alone.
   knew a person's topic could send junk there, which the app throws away.
 - An account reads every such topic. The names are random, and only the phone
   and its push services know them.
-- `NTFY_ACCOUNTS=no` spares people the name and password. Then strangers can use
+- `ENABLE_NTFY_ACCOUNTS=no` spares people the name and password. Then strangers can use
   your ntfy for their own phones, and pass each other short texts.
 - ntfy asks nobody outside for anything.
 
@@ -116,7 +116,7 @@ services send may be plain, and then it can.**
 - `WITH_NTFY=no` stops it, and the volume stays. The phones' registrations point at
   it, so the people have to choose another way in the app.
 
-In a cluster it runs once, on the host with `CLUSTER_PARTS=yes`; the proxy must lead
+In a cluster it runs once, on the host with `ENABLE_CLUSTER_PARTS=yes`; the proxy must lead
 there.
 
 ## Not tried

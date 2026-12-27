@@ -1,5 +1,5 @@
 # tests/uploads-s3-cluster.sh: UPLOAD_STORE=s3 on the three nodes of
-# compose.cluster-test.yaml, a program beside each as make env CLUSTER_ENABLED=1 has
+# compose.cluster-test.yaml, a program beside each as make env ENABLE_CLUSTER=1 has
 # it, over the one uploads' volume; and the store outside the deployment, a
 # RustFS by itself, as a cluster needs one.
 x-s3: &s3

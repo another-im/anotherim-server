@@ -79,8 +79,8 @@ explained() {
         # the settings' names (old-names); Openfire's HEAP is in ENV_VARS now, what goes with Apple's key is kept
         compose.env) in_new_names | grep -v '^ENV_VARS=HEAP=\|^PUSH_APNS_\|^QUOTA_MESSAGES_GIVEN=' ;;
         # the settings' names in comments; without an API id of the operator's there was none, and now it is ours
-        tackygram/env) sed '/^#/{s/WITH_//g;s/=yes/=1/}' | if grep -q '^# the API id is the default of this tree, ' "$file"; then sed '/^# the API id is the default of this tree, /d; s/^\(TG_API_ID\|TG_API_HASH\)=.*/\1=/'; else cat; fi ;;
-        deltagram/env) sed '/^#/{s/WITH_//g;s/=yes/=1/}' ;;
+        tackygram/env) sed '/^#/{s/WITH_//g;s/=yes/=1/;s/ TACKYGRAM=1/ TELEGRAM=1/}' | if grep -q '^# the API id is the default of this tree, ' "$file"; then sed '/^# the API id is the default of this tree, /d; s/^\(TG_API_ID\|TG_API_HASH\)=.*/\1=/'; else cat; fi ;;
+        deltagram/env) sed '/^#/{s/WITH_//g;s/=yes/=1/;s/ DELTAGRAM=1/ MAIL=1/}' ;;
         # the further domains' MUX, written out where it took the first one's service
         compose.rooms.yaml) sed '/^# /d; /^    \(extends\|image\|depends_on\|environment\|restart\|ports\): /d; s/: !override$/:/; /^$/d' ;;
         compose.*.yaml) sed 's/^# \(.*\)MORE_DOMAINS/# \1DOMAINS/; s/(CLUSTER)/(CLUSTER_NODES)/' ;;
@@ -212,9 +212,9 @@ for s in ejabberd prosody openfire; do
     d=guests-$s.example.org
     mk $o env $d SERVER=$s ROOMS=mux MUX_WEB=https://im.example.net/; copy "$(st $o $d)" "$(st new $d)"; mk new env $d
     check "$s: the rooms' guests stay, and make env says so" \
-        eval 'grep -qx GUESTS_ENABLED=1 "$(st new $d)/settings.env" && grep -qx GUESTS_DIFFICULTY=auto "$(st new $d)/settings.env" && grep -qx "MUX_WEB=https://im.example.net/" "$(st new $d)/mux/env" && grep -q "GUESTS_ENABLED=no shuts them out" "$tmp/out"'
+        eval 'grep -qx GUESTS_ENABLED=1 "$(st new $d)/settings.env" && grep -qx GUESTS_DIFFICULTY=auto "$(st new $d)/settings.env" && grep -qx "MUX_WEB=https://im.example.net/" "$(st new $d)/mux/env" && grep -q "ENABLE_GUESTS=no shuts them out" "$tmp/out"'
     mk new env $d
-    check "$s: once" eval 'grep -qx GUESTS_ENABLED=1 "$(st new $d)/settings.env" && ! grep -q GUESTS_ENABLED "$tmp/out"'
+    check "$s: once" eval 'grep -qx GUESTS_ENABLED=1 "$(st new $d)/settings.env" && ! grep -q ENABLE_GUESTS "$tmp/out"'
 done
 # iOS push: apns.p8 put there by hand, its settings given at every make env
 d=apns.example.org
@@ -253,7 +253,7 @@ mk $o env $d MODE=cluster NODE=10.0.0.1 CERTS=files UPLOAD_DIR="$tmp/uploads" TA
 before=$(cksum < "$(st new $d)/compose.env")
 mk new show $d
 check "make show reads old names, and writes nothing" \
-    eval 'grep -q "CLUSTER_ENABLED *yes: node 10.0.0.1" "$tmp/out" && grep -q "PUSH_ENABLED *no" "$tmp/out" && grep -q "WITH_TACKYGRAM=yes" "$tmp/out" && [ "$(cksum < "$(st new $d)/compose.env")" = "$before" ]'
+    eval 'grep -q "ENABLE_CLUSTER *yes: node 10.0.0.1" "$tmp/out" && grep -q "WITH_PUSH *no" "$tmp/out" && grep -q "WITH_TELEGRAM=yes" "$tmp/out" && [ "$(cksum < "$(st new $d)/compose.env")" = "$before" ]'
 mk new down $d COMPOSE="echo compose-would-run"
 check "make down writes them anew first, once, and says so" \
     eval 'grep -q "new names now" "$tmp/out" && not_old "$(st new $d)" && grep -qx CLUSTER_NODE=10.0.0.1 "$(st new $d)/compose.env" && grep -qx SERVER_NOFILE=65536 "$(st new $d)/compose.env" && mk new down $d COMPOSE="echo compose-would-run" && ! grep -q "new names" "$tmp/out"'

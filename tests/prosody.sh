@@ -11,7 +11,7 @@
 # ejabberd's; Prosody not root; no password mechanism but SCRAM-SHA-256,
 # none before TLS; registration without an invitation refused, with one
 # done, the invitation spent, a deleted name not registered again; an
-# account's invitation makes one too, and none with INVITES_ENABLED=0; SCRAM and a
+# account's invitation makes one too, and none with ENABLE_INVITES=0; SCRAM and a
 # FAST token over SASL2 and Bind 2, a password change ending the old token;
 # XEP-0494's list; the WebSocket and host-meta; an offline message and the
 # archive; a room, its archive and a stranger's component unable to make
@@ -67,7 +67,7 @@ on_exit cleanup
 wipe
 
 # --- make env
-for s in CLUSTER_ENABLED=1 CAPTCHA_DIFFICULTY=0 REGISTRATION=yes GUESTS_DIFFICULTY=x SQL_POOL=20 UPLOAD_DIR=/tmp INVITES_ENABLED=maybe; do
+for s in ENABLE_CLUSTER=1 CAPTCHA_DIFFICULTY=0 REGISTRATION=yes GUESTS_DIFFICULTY=x SQL_POOL=20 UPLOAD_DIR=/tmp ENABLE_INVITES=maybe; do
     out=$(menv SERVER=prosody "$s" || true)
     check "make env SERVER=prosody $s is refused, saying why, and writes nothing" \
         eval 'matches "^make env: .*${s%%=*}" && [ ! -e "$state" ]'
@@ -442,13 +442,13 @@ done
 
 # --- TLS_CERTS=acme, with the parts whose images are here
 parts=()
-! "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1 || parts+=(ROOMS=mux GUESTS_ENABLED=1 CONVERTED=1 ROOMS_BY_JOIN=1)   # the rooms of its own are left behind
-! "$ENGINE" image inspect "$TACKYGRAM_IMAGE" >/dev/null 2>&1 || parts+=(WITH_TACKYGRAM=1 TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x)
-! "$ENGINE" image inspect "$DELTAGRAM_IMAGE" "$MAILHOST_IMAGE" >/dev/null 2>&1 || parts+=(WITH_DELTAGRAM=1 MAIL_ADMIN=ann)
+! "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1 || parts+=(WITH_MUX=yes ENABLE_GUESTS=1 CONVERTED=1 ENABLE_ROOMS_BY_JOIN=1)   # the rooms of its own are left behind
+! "$ENGINE" image inspect "$TACKYGRAM_IMAGE" >/dev/null 2>&1 || parts+=(WITH_TELEGRAM=1 TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x)
+! "$ENGINE" image inspect "$DELTAGRAM_IMAGE" "$MAILHOST_IMAGE" >/dev/null 2>&1 || parts+=(WITH_MAIL=1 MAIL_ADMIN=ann)
 echo "      with TLS_CERTS=acme ${parts[*]:-and no optional part (their images are not here)}"
 log_look
 compose down >/dev/null 2>&1
-menv TLS_CERTS=acme INVITES_ENABLED=0 GUESTS_DIFFICULTY=1 TLS_ACME_URL=https://localhost:9000/acme/acme/directory ${parts[@]+"${parts[@]}"} | sed 's/^/      /'
+menv TLS_CERTS=acme ENABLE_INVITES=0 GUESTS_DIFFICULTY=1 TLS_ACME_URL=https://localhost:9000/acme/acme/directory ${parts[@]+"${parts[@]}"} | sed 's/^/      /'
 "$ENGINE" volume rm -f "$STEP_VOLUME" >/dev/null 2>&1 || true
 "$ENGINE" volume create "$STEP_VOLUME" >/dev/null
 "$ENGINE" run --rm -v "$STEP_VOLUME:/home/step" -e DOCKER_STEPCA_INIT_NAME=acme-test \
@@ -456,7 +456,7 @@ menv TLS_CERTS=acme INVITES_ENABLED=0 GUESTS_DIFFICULTY=1 TLS_ACME_URL=https://l
     step ca provisioner update acme --x509-default-dur 168h1m --x509-max-dur 168h1m \
     --ca-config /home/step/config/ca.json >/dev/null 2>&1
 "$ENGINE" run --rm -v "$STEP_VOLUME:/home/step" --entrypoint cat "$STEP_IMAGE" /home/step/certs/root_ca.crt > "$STEP_ROOT"
-files tests/compose.prosody-acme.yaml$(case " ${parts[*]:-} " in *" WITH_TACKYGRAM=1 "*) echo :tests/compose.prosody-tackygram.yaml ;; esac)
+files tests/compose.prosody-acme.yaml$(case " ${parts[*]:-} " in *" WITH_TELEGRAM=1 "*) echo :tests/compose.prosody-tackygram.yaml ;; esac)
 out=$(mk up 2>&1 || true)
 check "make up says who asks for the certificate" matches 'the service acme asks'
 check "Prosody starts once it is there" wait_for 120 up
@@ -468,8 +468,8 @@ old=$(fingerprint) t0=$(started)
 check "a renewed one is served" wait_for 90 changed
 check "without a restart" [ "$(started)" = "$t0" ]
 out=$(c cinvite ann@$DOMAIN secret-ann)
-check "with INVITES_ENABLED=0 an account's invitation makes a contact, no account" has "invite: contact only"
-case " ${parts[*]:-} " in *" ROOMS=mux "*)
+check "with ENABLE_INVITES=0 an account's invitation makes a contact, no account" has "invite: contact only"
+case " ${parts[*]:-} " in *" WITH_MUX=yes "*)
     mux=1
     wait_for 90 logged mux "connected as conference.$DOMAIN" || true
     check "the group rooms' component is connected, its certificate copied" logged mux "connected as conference.$DOMAIN"
@@ -531,7 +531,7 @@ case " ${parts[*]:-} " in *" ROOMS=mux "*)
     check "past 20 logins a minute an address is refused ($(xargs <<<"$out"))" \
         eval '! matches "refused 0" && matches "first refusal: temporary-auth-failure (too many guests from this address"' ;;
 esac
-case " ${parts[*]:-} " in *" WITH_TACKYGRAM=1 "*)
+case " ${parts[*]:-} " in *" WITH_TELEGRAM=1 "*)
     wait_for 60 logged tackygram "connected as telegram.$DOMAIN" || true
     check "the Telegram gateway is connected" logged tackygram "connected as telegram.$DOMAIN"
     out=$(c info ann@$DOMAIN secret-ann telegram.$DOMAIN)
@@ -547,7 +547,7 @@ case " ${parts[*]:-} " in *" WITH_TACKYGRAM=1 "*)
     [ -z "${mux:-}" ] ||
         check "MUX's name is granted nothing" [ "$(client component localhost 5348 conference.$DOMAIN "$(secret MUX_SECRET)" | xargs)" = "handshake: ok privilege: none" ] ;;
 esac
-case " ${parts[*]:-} " in *" WITH_DELTAGRAM=1 "*)
+case " ${parts[*]:-} " in *" WITH_MAIL=1 "*)
     wait_for 60 logged deltagram "connected as delta.$DOMAIN" || true
     check "the Delta Chat gateway is connected" logged deltagram "connected as delta.$DOMAIN"
     out=$(c info ann@$DOMAIN secret-ann delta.$DOMAIN)

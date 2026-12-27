@@ -13,7 +13,7 @@ a pre-release.
 signed by you.** Where strangers may make an account, a few of them can bring
 your address and your domain on block lists, and then nobody's mail or Delta Chat
 message arrives. So with `REGISTRATION=open`, or `captcha` among the ways of
-`REGISTRATION_VIA`, `make env` wants `MAIL_FOR_EVERYBODY=yes`. By invitation, the
+`REGISTRATION_VIA`, `make env` wants `ENABLE_MAIL_FOR_STRANGERS=yes`. By invitation, the
 default, it asks nothing. An
 account's mail may go to 100 recipients elsewhere in an hour and 500 in a
 day, sealed Delta Chat mail to 5000 and 20000. That slows an abuser and does not
@@ -47,8 +47,8 @@ stop many accounts.
 ## Turning it on
 
 ```sh
-make env DOMAIN=<domain> IP=<address> WITH_DELTAGRAM=yes MAIL_ADMIN=<account>
-make dns DOMAIN=<domain> IP=<address> WITH_DELTAGRAM=yes       # MX, SPF, DKIM, DMARC and the rest: enter them
+make env DOMAIN=<domain> IP=<address> WITH_MAIL=yes MAIL_ADMIN=<account>
+make dns DOMAIN=<domain> IP=<address> WITH_MAIL=yes       # MX, SPF, DKIM, DMARC and the rest: enter them
 make up  DOMAIN=<domain>                                # everybody is disconnected for half a minute
 make check DOMAIN=<domain>
 ```
@@ -67,12 +67,12 @@ how to ask the server who has an account once somebody has written to it, and ag
 after each of its restarts. Before that, mail for an account it does not know yet is
 put off: another server sends it again by itself, a mail program shows an error.
 
-`make env ... WITH_DELTAGRAM=no` and `make up` turn it off. The mailboxes, the keys and
+`make env ... WITH_MAIL=no` and `make up` turn it off. The mailboxes, the keys and
 the Delta Chat contacts stay, and a backup still takes them. Wait until nothing is
 on its way (`docker compose --env-file state/<domain>/compose.env exec mailhost
 postqueue -p`): after two days without the mail server it goes back as a failure.
 Change the MX record too, or mail for your domain finds nobody. Turned on again,
-web mail has to be named again (`WEBMAIL_ENABLED=yes`).
+web mail has to be named again (`WITH_WEBMAIL=yes`).
 
 ## For your users
 
@@ -101,7 +101,7 @@ docker compose --env-file state/<domain>/compose.env exec mailhost adapter kick 
 | setting of `make env` | what it does | default |
 |---|---|---|
 | `MAIL_ADMIN` | the account for `postmaster@` and `abuse@` | needed |
-| `MAIL_FOR_EVERYBODY` | `yes`: strangers who make an account may send mail | needed where they can |
+| `ENABLE_MAIL_FOR_STRANGERS` | `yes`: strangers who make an account may send mail | needed where they can |
 | `QUOTA_MESSAGES` | the size of a mailbox, [below](#how-full-a-mailbox-may-be) | 1 GiB for a mailbox alone |
 | `MAIL_SIZE` | the largest mail, at most `128M`. A file grows by a third in it | 100 MiB |
 | `MAIL_OUT_TLS` | `may`: do not look at DANE when sending | `dane` |
@@ -110,7 +110,7 @@ docker compose --env-file state/<domain>/compose.env exec mailhost adapter kick 
 | `MAIL_BLOCKLISTS` | the DNS block lists a sending server is looked up in, [below](#block-lists); `none` turns them off again | none |
 | `MAIL_OUT_OPEN` | how many recipients elsewhere an account's mail may have in an hour and in a day, `HOUR/DAY`; a 0 in place of a number is no bound for it, `0/0` none at all | `100/500` |
 | `MAIL_OUT_SEALED` | the same for sealed Delta Chat mail; each line in a group counts every member | `5000/20000` |
-| `WEBMAIL_ENABLED` | `yes`: web mail | `no` |
+| `WITH_WEBMAIL` | `yes`: web mail | `no` |
 | `WEBMAIL_PORT`, `WEBMAIL_NET` | its port on this host's loopback; the first three numbers of its own small networks | 5450, `10.254.25` |
 
 A renewed certificate reaches the mail server within two hours by itself.
@@ -139,7 +139,7 @@ each up to that size. They are not added up.
 
 ## In a cluster
 
-With `CLUSTER_ENABLED=yes` mail runs on the one host with `CLUSTER_PARTS=yes`, and goes
+With `ENABLE_CLUSTER=yes` mail runs on the one host with `ENABLE_CLUSTER_PARTS=yes`, and goes
 on when the ejabberd of that host stops. Since `<domain>` is the address of every
 node there, the mail server has a name of its own, **`mail.<domain>`**: `make dns`
 prints its records, and the certificate must name it. Addresses stay
@@ -149,9 +149,9 @@ Port 5222 of every node must be reachable from that host by the private
 addresses: the mail server asks there about passwords.
 
 While that host is away there is no mail; other servers try again for some days.
-To move it: `make env ... CLUSTER_PARTS=no` and `make up` there, copy the volumes
+To move it: `make env ... ENABLE_CLUSTER_PARTS=no` and `make up` there, copy the volumes
 `mailboxes`, `mailqueue` and `deltagram` and the directories `deltagram/` and
-`mailhost/` of `state/<domain>/`, `CLUSTER_PARTS=yes` on the new host, then the A
+`mailhost/` of `state/<domain>/`, `ENABLE_CLUSTER_PARTS=yes` on the new host, then the A
 record of `mail.<domain>` and the reverse name. **Never on two hosts at once.**
 This was not run on separate machines.
 
@@ -199,7 +199,7 @@ behind a proxy that hides it, nor with rootless Podman.
 
 ## Web mail
 
-`WEBMAIL_ENABLED=yes` adds Roundcube on `127.0.0.1:5450`. Your TLS proxy makes it
+`WITH_WEBMAIL=yes` adds Roundcube on `127.0.0.1:5450`. Your TLS proxy makes it
 `https://webmail.<domain>/`:
 
 ```nginx

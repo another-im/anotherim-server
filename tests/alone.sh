@@ -40,7 +40,7 @@ state=$root/state/$DOMAIN
 nextcloud=()
 [ -z "${NEXTCLOUD_SIGNIN_IMAGE:-}" ] || nextcloud=(WITH_NEXTCLOUD=1 NEXTCLOUD_SIGNIN_IMAGE="$NEXTCLOUD_SIGNIN_IMAGE" TLS_CA_BUNDLE="$state/ca.pem")
 matrix=()
-[ -z "${MATRIGRAM_IMAGE:-}" ] || matrix=(WITH_MATRIGRAM=1 MATRIGRAM_IMAGE="$MATRIGRAM_IMAGE")
+[ -z "${MATRIGRAM_IMAGE:-}" ] || matrix=(WITH_MATRIX=1 MATRIGRAM_IMAGE="$MATRIGRAM_IMAGE")
 cd "$root"
 
 mk() { make --no-print-directory -s "$@" DOMAIN=$DOMAIN; }
@@ -78,7 +78,7 @@ esac
 
 # the mail side is two components more, delta. and email.<domain>, of one gateway
 mail=() want=3
-[ -z "${DELTAGRAM_IMAGE:-}" ] || { mail=(WITH_DELTAGRAM=1 MAIL_ADMIN=ann MAIL_FOR_EVERYBODY=1 DELTAGRAM_IMAGE="$DELTAGRAM_IMAGE" MAILHOST_IMAGE="${MAILHOST_IMAGE:?}") want=5; }
+[ -z "${DELTAGRAM_IMAGE:-}" ] || { mail=(WITH_MAIL=1 MAIL_ADMIN=ann ENABLE_MAIL_FOR_STRANGERS=1 DELTAGRAM_IMAGE="$DELTAGRAM_IMAGE" MAILHOST_IMAGE="${MAILHOST_IMAGE:?}") want=5; }
 [ -z "${SIP_IMAGE:-}" ] || want=$((want + 1))
 [ -z "${MATRIGRAM_IMAGE:-}" ] || want=$((want + 1))
 if [ -n "${FPUSH_IMAGE:-}" ]; then  # with a key of nobody's: it connects to the server, and pushes nothing here
@@ -89,12 +89,12 @@ if [ -n "${FPUSH_IMAGE:-}" ]; then  # with a key of nobody's: it connects to the
     settings+=(PUSH_SERVICE=fpush PUSH_FPUSH_KEYS="$fk" FPUSH_IMAGE="$FPUSH_IMAGE")
 fi
 [ -z "${S3UPLOADS_IMAGE:-}" ] || settings+=(UPLOAD_STORE=s3 S3UPLOADS_IMAGE="$S3UPLOADS_IMAGE")
-mk env IP=$IP "${settings[@]}" IMAGE="${IMAGE:?}" APUSHD_IMAGE="${APUSHD_IMAGE:?}" ROOMS=mux MUX_IMAGE="$MUX_IMAGE" \
-    WITH_TACKYGRAM=1 TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" WITH_NTFY=1 ${mail[@]+"${mail[@]}"} ${matrix[@]+"${matrix[@]}"} ${SIP_IMAGE:+WITH_SIP=1 SIP_IMAGE="$SIP_IMAGE"} 2>&1 | sed 's/^/      /'
+mk env IP=$IP "${settings[@]}" IMAGE="${IMAGE:?}" APUSHD_IMAGE="${APUSHD_IMAGE:?}" WITH_MUX=yes MUX_IMAGE="$MUX_IMAGE" \
+    WITH_TELEGRAM=1 TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" WITH_NTFY=1 ${mail[@]+"${mail[@]}"} ${matrix[@]+"${matrix[@]}"} ${SIP_IMAGE:+WITH_SIP=1 SIP_IMAGE="$SIP_IMAGE"} 2>&1 | sed 's/^/      /'
 [ -z "${fk:-}" ] || rm -r "$fk"
 if [ -n "${SSO_IMAGE:-}" ]; then      # one sign-on's connector, its provider away: that is not looked at here
     f=$(mktemp); echo unused > "$f"
-    mk env IP=$IP AUTHENTICATION=oidc OIDC_ISSUER=https://away.invalid OIDC_CLIENT_ID=x OIDC_CLIENT_SECRET_FILE="$f" SSO_IMAGE="$SSO_IMAGE" >/dev/null 2>&1; rm -f "$f"; want=$((want + 1))
+    mk env IP=$IP WITH_SSO=yes SSO_PROVIDER=oidc OIDC_ISSUER=https://away.invalid OIDC_CLIENT_ID=x OIDC_CLIENT_SECRET_FILE="$f" SSO_IMAGE="$SSO_IMAGE" >/dev/null 2>&1; rm -f "$f"; want=$((want + 1))
     # (nobody invites then)
     [ $SERVER != prosody ] || account() { compose exec -T prosody prosodyctl shell user create "ann@$DOMAIN" secret-ann >/dev/null; }
 fi

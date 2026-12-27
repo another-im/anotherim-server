@@ -5,8 +5,8 @@
 # Delta Chat user reaches a domain without port 25.
 # docs/components.md describes the keys, docs/deltagram.md the part.
 title=the mail side (deltagram: Delta Chat, mail, mailboxes)
-switch=WITH_DELTAGRAM
-yesno=WEBMAIL_ENABLED MAIL_FOR_EVERYBODY
+switch=WITH_MAIL
+yesno=WITH_WEBMAIL ENABLE_MAIL_FOR_STRANGERS
 order=20
 between=xmpp mail
 serves=imap
@@ -17,7 +17,7 @@ needs=component privilege
 image=DELTAGRAM_IMAGE
 image_default=deltagram:0.1-rc4
 image_more=MAILHOST_IMAGE deltagram-mail:0.1-rc4
-image_more=WEBMAIL_IMAGE deltagram-webmail:0.1-rc4 WEBMAIL_ENABLED
+image_more=WEBMAIL_IMAGE deltagram-webmail:0.1-rc4 WITH_WEBMAIL
 # make up looks before it starts anything: a gateway of the line before 0.1,
 # which was its own mail server, and one that cannot ask for the mailboxes
 image_has=/usr/local/bin/postimeesd DELTAGRAM_LMTP it is of the line before 0.1, which has no mail server beside it
@@ -41,11 +41,11 @@ port=993/tcp mailboxes, IMAP over TLS
 port=995/tcp mailboxes, POP3 over TLS
 # compose.env's lines make show prints with it
 show=MAIL_ADMIN gets the mail for postmaster@ and abuse@
-show=WEBMAIL_ENABLED web mail
+show=WITH_WEBMAIL web mail
 # the service that asks the server about everybody's passwords from its one
 # address, and bounds the guessing itself: the server's own limit on failed
 # logins leaves it alone
 signs_in=mailhost
-# make dns prints its records (dns.sh here) when WITH_DELTAGRAM=yes is given to it
+# make dns prints its records (dns.sh here) when WITH_MAIL=yes is given to it
 zone=given
 domains_note=one mail domain and one DKIM key

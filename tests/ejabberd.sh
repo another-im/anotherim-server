@@ -6,12 +6,12 @@
 #
 #   tests/ejabberd.sh [SETTING...]     the settings are make env's:
 #   tests/ejabberd.sh                               the default of make env
-#   tests/ejabberd.sh ROOMS=mux                     the group rooms (MUX) in place of the server's own
-#   tests/ejabberd.sh ROOMS=mux WITH_TACKYGRAM=1         every part that has an image, at once
-#   tests/ejabberd.sh FEDERATION=off PUSH_ENABLED=0  ...
+#   tests/ejabberd.sh WITH_MUX=yes                     the group rooms (MUX) in place of the server's own
+#   tests/ejabberd.sh WITH_MUX=yes WITH_TELEGRAM=1         every part that has an image, at once
+#   tests/ejabberd.sh ENABLE_FEDERATION=no WITH_PUSH=0  ...
 #
 # IMAGE, APUSHD_IMAGE, MUX_IMAGE and TACKYGRAM_IMAGE are the images to run;
-# WITH_TACKYGRAM=1 is given a made-up TELEGRAM_API_ID and TELEGRAM_API_HASH here (the gateway
+# WITH_TELEGRAM=1 is given a made-up TELEGRAM_API_ID and TELEGRAM_API_HASH here (the gateway
 # connects to the server and to no Telegram). DOMAIN (ejabberd.test) and
 # COMPOSE_PROJECT_NAME place the run, so that two stand beside each other;
 # RIG_TMP (a directory, e.g. /dev/shm) takes the deployment's stores.
@@ -23,7 +23,7 @@
 # way between two people online, its carbon on a second device and the
 # archive read there; a message to someone offline delivered and archived;
 # a stanza-id live and the same in the archive; an upload put and read
-# back; a room made by joining it (with ROOMS=mux one by MUX's request too),
+# back; a room made by joining it (with WITH_MUX=yes one by MUX's request too),
 # spoken in, its archive read by another, a message moderated (the
 # server's own rooms); a call offered. Push, to a registration
 # of our app's kind at apushd: a message, a room's message to a member who
@@ -31,7 +31,7 @@
 # the archive, the room and the upload still there, and a push for the
 # first message after it. With MUX on: connected under its name, a room
 # made by a user, spoken in by two, read back; granted no privilege; a
-# guest in it. With WITH_TACKYGRAM on: connected, granted the roster, answers a
+# guest in it. With WITH_TELEGRAM on: connected, granted the roster, answers a
 # user, and its listener closed to MUX's secret. Last, the server's log:
 # every line at error or above is shown, and counted as a failure unless
 # LOG_KNOWN (an extended regular expression) names it.
@@ -79,19 +79,19 @@ wipe
 
 # --- make env
 more=()
-! set_ WITH_TACKYGRAM=1 || more+=(TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x)
-case " ${settings[*]:-} " in *" ROOMS=mux "*) settings+=(GUESTS_ENABLED=1) ;; esac    # (a guest speaks in a room below)
+! set_ WITH_TELEGRAM=1 || more+=(TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x)
+case " ${settings[*]:-} " in *" WITH_MUX=yes "*) settings+=(ENABLE_GUESTS=1) ;; esac    # (a guest speaks in a room below)
 out=$(mk env IP=$IP REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1 REGISTRATION_INTERVAL=infinity IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" \
     MUX_IMAGE="$MUX_IMAGE" TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE" ${settings[@]+"${settings[@]}"} ${more[@]+"${more[@]}"} 2>&1) || { show; echo "make env failed"; exit 1; }
 show
 mk certs-selfsigned >/dev/null
-mux=; ! grep -qx ROOMS=mux "$state/compose.env" || mux=1
+mux=; ! grep -qx WITH_MUX=1 "$state/compose.env" || mux=1
 tg=; ! grep -q 'compose/tackygram.yaml' "$state/compose.env" || tg=1
 dg=; ! grep -q 'compose/deltagram.yaml' "$state/compose.env" || dg=1
 muxname=conference.$DOMAIN
 out=$(mk show)
 check "make show names the deployment's choices (${settings[*]:-the default})" \
-    eval 'matches "ejabberd" && { [ -z "$mux" ] || matches "ROOMS  *mux"; } && { [ -z "$tg" ] || matches "WITH_TACKYGRAM=yes"; }'
+    eval 'matches "ejabberd" && { [ -z "$mux" ] || matches "WITH_MUX=yes"; } && { [ -z "$tg" ] || matches "WITH_TELEGRAM=yes"; }'
 # the demo module beside the deployment's own: it logs the envelope
 python3 - "$state/apushd/settings.json" <<'PY'
 import json, sys

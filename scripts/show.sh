@@ -31,25 +31,25 @@ if [ -z "$DOMAIN" ]; then
         if r=$(get "$f" planned); then row "$(get "$f" switch)" "$(get "$f" title): not available yet"; continue; fi
         if r=$(withdrawn "$c"); then row "$(get "$f" switch)" "$r"; continue; fi
         ! r=$(get "$f" awaits) || { row "$(get "$f" switch)" "$(get "$f" title): not available yet: $r"; continue; }
-        row "$(get "$f" switch)" "$(get "$f" title)$(b=$(get "$f" between) && echo ", between $(echo $b | sed 's/ / and /')")$(v=$(get "$f" values) && echo ", not 1 but a word: $(echo $v | sed 's/ /, /g')"); with $(fits "$c")$(
+        row "$(get "$f" switch)" "$(get "$f" title)$(b=$(get "$f" between) && echo ", between $(echo $b | sed 's/ / and /')"); with $(fits "$c")$(
             n=$(get "$f" needs) && echo "; needs of the server: $(for w in $n; do need_words $w; done | list)")"
     done
     echo
     echo "UPLOAD_STORE  where the files people send lie: local, the server's disk (default), or s3, a store; one way (docs/uploads.md)"
     echo
-    echo "PUSH_SERVICE  the push service, push.<domain>, one of these; PUSH_ENABLED=no: none here, and a client's own elsewhere still works"
+    echo "PUSH_SERVICE  the push service, push.<domain>, one of these; WITH_PUSH=no: none here, and a client's own elsewhere still works"
     row apushd "ours (default)"
     row fpush "Monal's, for an app of your own"
     echo
     echo "DOMAINS     a,b,c in place of DOMAIN: several domains on one server, the first is the main one; with $(for s in $(servers); do [ "$(get "$here/$s/server" domains || echo one)" != many ] || echo "$s"; done | paste -sd, - | sed 's/,/, /g')"
-    echo "ROOMS       muc (default): the server's own rooms as conference.<domain>; or the part that is the rooms instead:"
+    echo "the rooms   the server's own as conference.<domain>, or with the switch of such a part its rooms instead:"
     for c in $(components); do
         cget "$c" rooms_as >/dev/null || continue
-        row "$c" "$(cget "$c" title) as conference.<domain>; with $(for s in $(servers); do ! has_word "$c" $(get "$here/$s/server" rooms || :) || echo "$s"; done | paste -sd, - | sed 's/,/, /g; s/, \([^,]*\)$/ or \1/'). $(cget "$c" rooms_note || :)"
+        row "$(cget "$c" switch)" "$(cget "$c" title) as conference.<domain>; with $(for s in $(servers); do ! has_word "$c" $(get "$here/$s/server" rooms || :) || echo "$s"; done | paste -sd, - | sed 's/,/, /g; s/, \([^,]*\)$/ or \1/'). $(cget "$c" rooms_note || :)"
     done
-    echo "FEDERATION  yes (default), no, or the domains it is with; what a server can do of it is above"
+    echo "ENABLE_FEDERATION  yes (default) or no; FEDERATION_DOMAINS: the domains it is with alone. What a server can do of it is above"
     echo "TLS_CERTS   files (default: your certificate in state/<domain>/certs) or acme (Let's Encrypt)"
-    echo "CLUSTER_ENABLED  yes: one of several servers that are one (default no)"
+    echo "ENABLE_CLUSTER  yes: one of several servers that are one (default no)"
     echo "SQL_HOST    your PostgreSQL; not given: the bundled one"
     echo
     echo "make show DOMAIN=<domain>: what a deployment is. Every setting: docs/settings.md and scripts/env.sh."
@@ -61,14 +61,14 @@ no=$(not_offered); [ -z "$no" ] || die "$no"
 SERVER=$(saved compose.env SERVER || echo ejabberd)
 [ -f "$here/$SERVER/server" ] || die "$state is a deployment with SERVER=$SERVER, which this tree does not have"
 for c in $(components); do
-    if was_on "$c"; then _x=$(way_kept "$c"); eval "$(cget "$c" switch)=\$_x"; else eval "$(cget "$c" switch)="; fi
+    if was_on "$c"; then eval "$(cget "$c" switch)=1"; else eval "$(cget "$c" switch)="; fi
 done
-unset PUSH_ENABLED PUSH_SERVICE APUSHD FPUSH; push_setting
+unset WITH_PUSH PUSH_SERVICE APUSHD FPUSH; push_setting
 unset UPLOAD_STORE S3UPLOADS; uploads_setting
-rooms=$(saved compose.env ROOMS || echo muc)
+rooms=$(rooms_kept)
 more=$(others)
 rooms_domains=$(saved compose.env ROOMS_DOMAINS || :)
-fed=$(saved compose.env FEDERATION || echo on)
+if [ "$(saved compose.env ENABLE_FEDERATION || :)" = 0 ]; then fed=off; else fed=$(saved compose.env FEDERATION_DOMAINS || echo on); fi
 echo "$DOMAIN (state/$DOMAIN)"
 # what is fixed and what is free (the file `choices`, and the descriptions' fixed= lines)
 fixed_server=$SERVER
@@ -89,9 +89,9 @@ for c in $(components); do
     row "" "$p is $(cget "$c" serves_note || cget "$c" title)"
 done
 case $fed in
-    on) row FEDERATION "yes: with every XMPP server$(saved compose.env FEDERATION >/dev/null || echo " (the default; nothing else was chosen)")" ;;
-    off) row FEDERATION "no: with no other XMPP server" ;;
-    *) row FEDERATION "with $(echo $fed | sed 's/ /, /g') alone: both ways, their subdomains too, and this deployment's own names" ;;
+    on) row ENABLE_FEDERATION "yes: with every XMPP server (the default)" ;;
+    off) row ENABLE_FEDERATION "no: with no other XMPP server$(d=$(saved compose.env FEDERATION_DOMAINS) && echo "; turned on, with $(echo $d | sed 's/ /, /g') alone")" ;;
+    *) row FEDERATION_DOMAINS "with $(echo $fed | sed 's/ /, /g') alone: both ways, their subdomains too, and this deployment's own names" ;;
 esac
 for c in $(components); do
     is_on "$c" && cget "$c" federation >/dev/null || continue
@@ -105,35 +105,35 @@ if reg=$(saved settings.env REGISTRATION); then
     esac
 fi
 case $(saved settings.env CAPTCHA_ENABLED || echo 1) in
-    0) row CAPTCHA_ENABLED "no: nobody is asked, in a room neither" ;;
-    image) row CAPTCHA_ENABLED "image: the text of a picture, for registrations by captcha and rooms that ask" ;;
-    *) row CAPTCHA_ENABLED "pow: a proof of work (CAPTCHA_DIFFICULTY=$(saved settings.env CAPTCHA_DIFFICULTY || echo 6)), for registrations by captcha and rooms that ask" ;;
+    0) row ENABLE_CAPTCHA "no: nobody is asked, in a room neither" ;;
+    image) row CAPTCHA_TYPE "image: the text of a picture, for registrations by captcha and rooms that ask" ;;
+    *) row CAPTCHA_TYPE "pow: a proof of work (CAPTCHA_DIFFICULTY=$(saved settings.env CAPTCHA_DIFFICULTY || echo 6)), for registrations by captcha and rooms that ask" ;;
 esac
 # (no line: 202612.2's own, until the next make env)
 size() { case $1 in unlimited) echo unlimited ;; *) awk -v b="$1" 'BEGIN { split("K M G T", u); n = 0; while (b >= 1024 && b % 1024 == 0 && n < 4) { b /= 1024; n++ } print b (n ? u[n] : "") }' ;; esac; }
 row QUOTA_FILES "$(size "$(saved settings.env UPLOAD_QUOTA || echo 1073741824)") an account; QUOTA_MESSAGES: $(size "$(saved settings.env MESSAGE_QUOTA || echo 134217728)")"
-if [ "$rooms" = muc ]; then row ROOMS "muc: the server's own rooms, $(rooms_main "$DOMAIN")"
-else row ROOMS "$rooms: $(cget "$rooms" title) as $(rooms_main "$DOMAIN"); the server's own rooms are not loaded"
+if [ "$rooms" = muc ]; then row rooms "the server's own, $(rooms_main "$DOMAIN")"
+else row rooms "$(cget "$rooms" switch)=yes: $(cget "$rooms" title) as $(rooms_main "$DOMAIN"); the server's own rooms are not loaded"
     for d in $more; do
         if has_rooms "$d"; then row "" "and one of its own as $(rooms_main "$d")"; else row "" "$d has no rooms of its own"; fi
     done
 fi
 for d in $DOMAIN $more; do a=$(echo $(rooms_further "$d")); [ -z "$a" ] || row "" "$a too, for the rooms that are there; new ones are made at $(rooms_main "$d")"; done
 [ "$rooms" = muc ] || case $(saved settings.env GUESTS_ENABLED || echo 1) in
-    1) row "" "people without an account may enter the rooms that let them (GUESTS_ENABLED=yes)" ;;
-    *) row "" "no guests: nobody enters without an account (GUESTS_ENABLED=no)" ;;
+    1) row "" "people without an account may enter the rooms that let them (ENABLE_GUESTS=yes)" ;;
+    *) row "" "no guests: nobody enters without an account (ENABLE_GUESTS=no)" ;;
 esac
 on= off=
 for c in $(components); do
     cget "$c" planned >/dev/null && continue
     ! withdrawn "$c" >/dev/null || is_on "$c" || continue
-    ! cget "$c" said >/dev/null && ! cget "$c" values >/dev/null || continue
+    ! cget "$c" said >/dev/null || continue
     if is_on "$c"; then on="$on $(said "$c")"; else off="$off $(cget "$c" switch)"; fi
 done
 row parts "${on:- none on}${off:+; off:$off}"
 for c in $(components); do
     is_on "$c" || continue
-    cget "$c" said >/dev/null || cget "$c" values >/dev/null || row "" "$(cget "$c" switch): $(cget "$c" title)"
+    cget "$c" said >/dev/null || row "" "$(cget "$c" switch): $(cget "$c" title)"
     # its settings worth a look (show=NAME WHAT, from compose.env)
     getall "$here/components/$c/component" show | while read -r n what; do
         v=$(saved compose.env "$n") || v=0
@@ -143,17 +143,12 @@ for c in $(components); do
     if grep -q "^${c}_show()" "$here/components/$c/env.sh" 2>/dev/null; then . "$here/components/$c/env.sh"; row "" "$("${c}_show")"; fi
 done
 row UPLOAD_STORE "$(is_on s3uploads && echo "s3: new files go to the bucket $(saved s3/upload.env S3_BUCKET) at $(saved s3/upload.env S3_ENDPOINT); make uploads-status says what is where" || echo "local: on the server's disk")"
-# (a part that is on in more than one way is a choice of its own)
-for c in $(components); do
-    _x=$(cget "$c" values) || continue
-    if is_on "$c"; then _x=$(said "$c"); row "$(cget "$c" switch)" "${_x#*=}: $(cget "$c" title)"; else row "$(cget "$c" switch)" "${_x%% *}: without $(cget "$c" title)"; fi
-done
-if [ "$push" = none ]; then row PUSH_ENABLED "no: $(push_words)"; else row PUSH_SERVICE "$push: push.$DOMAIN is $(push_words)"; fi
+if [ "$push" = none ]; then row WITH_PUSH "no: $(push_words)"; else row PUSH_SERVICE "$push: push.$DOMAIN is $(push_words)"; fi
 if [ -f "$state/postgres.env" ]; then row database "the bundled PostgreSQL"
 else row database "your PostgreSQL at $(saved settings.env SQL_HOST || echo '?')"; fi
 row TLS_CERTS "$(saved compose.env TLS_CERTS || echo files)"
-mode=$(saved compose.env CLUSTER_ENABLED || echo 0)
-row CLUSTER_ENABLED "$(in_words CLUSTER_ENABLED "$mode")$([ "$mode" != 1 ] || echo ": node $(saved compose.env CLUSTER_NODE)$(s=$(saved compose.env CLUSTER_SEED) && [ -n "$s" ] && echo ", joins $s")$([ "$(saved compose.env CLUSTER_PARTS)" = 0 ] && echo "; MUX and the gateways run on another host (CLUSTER_PARTS=no)" || echo "; MUX and the gateways, those that are on, run here")")"
+mode=$(saved compose.env ENABLE_CLUSTER || echo 0)
+row ENABLE_CLUSTER "$(in_words ENABLE_CLUSTER "$mode")$([ "$mode" != 1 ] || echo ": node $(saved compose.env CLUSTER_NODE)$(s=$(saved compose.env CLUSTER_SEED) && [ -n "$s" ] && echo ", joins $s")$([ "$(saved compose.env ENABLE_CLUSTER_PARTS)" = 0 ] && echo "; MUX and the gateways run on another host (ENABLE_CLUSTER_PARTS=no)" || echo "; MUX and the gateways, those that are on, run here")")"
 row names "$(cert_names) (the certificate's)"
 row files "$(saved compose.env COMPOSE_FILE | sed 's/:/ /g')"
 row images "$(sed -n 's/^[A-Z_]*IMAGE=//p' "$state/compose.env" | paste -sd' ' -) (make update fetches them anew)"

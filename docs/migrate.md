@@ -5,8 +5,8 @@ keep their addresses and passwords, and find their contacts, history, rooms and
 files. It is done **once, by `make setup`**.
 
 **The new server is one ejabberd.** With `SERVER=prosody` or `SERVER=openfire` an import is
-refused. So it is into a cluster (`CLUSTER_ENABLED=yes`), with MUX as the rooms (`ROOMS=mux`), with one
-sign-on (`AUTHENTICATION`) and with a PostgreSQL of your own (`SQL_HOST`).
+refused. So it is into a cluster (`ENABLE_CLUSTER=yes`), with MUX as the rooms (`WITH_MUX=yes`), with one
+sign-on (`WITH_SSO=yes`) and with a PostgreSQL of your own (`SQL_HOST`).
 
 What is marked † no test has shown yet.
 

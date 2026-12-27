@@ -11,7 +11,7 @@
 # asks for nothing; apushd is connected; and ejabberd renews by itself:
 # step-ca's certificates here last a week and a minute, so a minute later
 # ejabberd serves a new one, with no command and no restart. Then
-# ROOMS=mux from nothing: conference.<domain> is MUX's name then, which
+# WITH_MUX=yes from nothing: conference.<domain> is MUX's name then, which
 # ejabberd serves once MUX has connected, and make up asks until it has it.
 # With DELTAGRAM_IMAGE and MAILHOST_IMAGE given, last, the mail side: the mail
 # server presents ejabberd's certificate on 993.
@@ -105,23 +105,23 @@ done
 echo "      served: ${s2:-nothing valid}"
 check "ejabberd renews by itself and serves the new one" [ -n "$s2" -a "$s2" != "$s" ]
 
-# from nothing with ROOMS=mux: MUX is not connected yet when ejabberd is asked, and has no certificate to start with
+# from nothing with WITH_MUX=yes: MUX is not connected yet when ejabberd is asked, and has no certificate to start with
 compose down -v >/dev/null 2>&1
 rm -f "$state/compose.env" "$state/settings.env"
-make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 TLS_CERTS=acme REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1 ROOMS=mux MUX_IMAGE="$MUX_IMAGE" \
+make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 TLS_CERTS=acme REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1 WITH_MUX=yes MUX_IMAGE="$MUX_IMAGE" \
     IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" TLS_ACME_URL=https://localhost:9000/acme/acme/directory >/dev/null 2>&1
 COMPOSE_FILE=$COMPOSE_FILE:compose/mux.yaml:compose/mux-acme.yaml:$(tests/noports.sh "$state")
 out=$(make --no-print-directory up DOMAIN=$DOMAIN 2>&1) || { echo "      make up ended with an error"; tail -5 <<<"$out"; }
 grep '^make up' <<<"$out" | sed 's/^/      /' || true
-check "a new deployment with ROOMS=mux: make up asks for conference.$DOMAIN" \
+check "a new deployment with WITH_MUX=yes: make up asks for conference.$DOMAIN" \
     matches "^make up: asking Let's Encrypt for $DOMAIN and conference.$DOMAIN" "$out"
 check "ejabberd holds one for it" matches "^conference.$DOMAIN[[:space:]]" "$(compose exec -T ejabberd ejabberdctl list_certificates 2>/dev/null || true)"
 s=$(served || true)
 check "and serves it for both names" [ -n "$s" ]
 
-# WITH_DELTAGRAM=1: ejabberd's certificate, from its volume to the mail server
+# WITH_MAIL=1: ejabberd's certificate, from its volume to the mail server
 if [ -n "${DELTAGRAM_IMAGE:-}" ] && [ -n "${MAILHOST_IMAGE:-}" ]; then
-    make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" WITH_DELTAGRAM=1 MAIL_ADMIN=ann MAIL_FOR_EVERYBODY=1 \
+    make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" WITH_MAIL=1 MAIL_ADMIN=ann ENABLE_MAIL_FOR_STRANGERS=1 \
         DELTAGRAM_IMAGE="$DELTAGRAM_IMAGE" MAILHOST_IMAGE="$MAILHOST_IMAGE" >/dev/null 2>&1
     export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):tests/compose.test.yaml:$(tests/noports.sh "$state")
     make --no-print-directory up DOMAIN=$DOMAIN >/dev/null 2>&1 || true
@@ -131,7 +131,7 @@ import socket, ssl
 ctx = ssl.create_default_context(cafile='/root.crt')
 ctx.wrap_socket(socket.create_connection(('127.0.0.1', 993)), server_hostname='$DOMAIN').close()" 2>/dev/null
     }
-    check "with WITH_DELTAGRAM=1 the mail server presents it on 993, with nobody touching anything" wait_for 120 mailcert
+    check "with WITH_MAIL=1 the mail server presents it on 993, with nobody touching anything" wait_for 120 mailcert
 fi
 if [ "$fail" != 0 ]; then
     compose logs --tail 40 ejabberd step-ca 2>&1 | tail -60

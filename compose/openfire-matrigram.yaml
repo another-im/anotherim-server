@@ -1,4 +1,4 @@
-# The Matrix gateway (WITH_MATRIGRAM=yes) with SERVER=openfire:
+# The Matrix gateway (WITH_MATRIX=yes) with SERVER=openfire:
 # compose/matrigram.yaml's services, reaching Openfire.
 services:
   matrigram:

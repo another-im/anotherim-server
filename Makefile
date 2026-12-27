@@ -19,7 +19,7 @@
 #   make publish                       push it to the registry (apushd's image is apushd's repository's)
 #   make test                          the image's build, stopping at the test stage (eunit)
 #   make test-cluster                  live: three nodes of a cluster on one host (tests/cluster.sh)
-#   make test-cluster-hosts            live: three hosts of a cluster made by make env CLUSTER_ENABLED=yes (tests/cluster-hosts.sh)
+#   make test-cluster-hosts            live: three hosts of a cluster made by make env ENABLE_CLUSTER=yes (tests/cluster-hosts.sh)
 #   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-probe | test-push-ways | test-push-mux | test-offline | test-ping | test-client-access | test-db-away | test-stop | test-tombstones | test-admin-name | test-admin-api | test-account-quota | test-archive-partition
 #                                      live tests of the image (tests/)
 #   make test-load [CLIENTS=2000 RATE=100 DURATION=60 INTERVAL=10]
@@ -31,9 +31,9 @@
 #   make test-uploads-s3 [SERVER=]     live: UPLOAD_STORE=s3 (tests/uploads-s3.sh)
 #   make test-push-fpush [SERVER=...] [WAY=instead|foreign]
 #                                      live: Monal's fpush in apushd's place, and as another server's push service (tests/push-fpush.sh)
-#   make test-ejabberd [SETTINGS="ROOMS=mux ..."]  live: a deployment made by make env on ejabberd, with those settings (tests/ejabberd.sh)
+#   make test-ejabberd [SETTINGS="WITH_MUX=yes ..."]  live: a deployment made by make env on ejabberd, with those settings (tests/ejabberd.sh)
 #   make test-prosody                  live: a deployment made by make env SERVER=prosody (tests/prosody.sh)
-#   make test-prosody-mux [ROOMS=muc]  live: MUX as the rooms of a Prosody deployment; muc: pushes in its own (tests/prosody-mux.sh)
+#   make test-prosody-mux [ROOMS=muc]  live: MUX as the rooms of a Prosody deployment; muc (the test's own word): pushes in its own (tests/prosody-mux.sh)
 #   make test-prosody-combos [PUSH=both|cloud_notify|none] [OURS=...]  live: Prosody by combination of push modules and ours (tests/prosody-combos.sh)
 #   make test-openfire                 live: a deployment made by make env SERVER=openfire (tests/openfire.sh)
 #   make test-fail2ban [WAIT=0]        live: the limit on failed logins, from a private address and from another (tests/fail2ban.sh)
@@ -47,21 +47,21 @@
 #   make modules [SERVER=] [OUT=dir]   our modules of that server as files, for a server of your own (scripts/modules.sh)
 #   make test-megolm                   live: Megolm MUX channels with libtacky's device (tests/megolm.sh)
 #   make env DOMAIN=chat.example IP=203.0.113.7 [TLS_CERTS=acme] [PUSH_FCM_KEY=firebase-key.json]
-#            [WITH_TACKYGRAM=yes [TELEGRAM_API_ID=... TELEGRAM_API_HASH=...]]
-#            [WITH_DELTAGRAM=yes MAIL_ADMIN=ann [MAIL_SIZE=50M] [WEBMAIL_ENABLED=yes]]
-#            [PUSH_ENABLED=no] [PUSH_SERVICE=fpush PUSH_FPUSH_KEYS=...]
+#            [WITH_TELEGRAM=yes [TELEGRAM_API_ID=... TELEGRAM_API_HASH=...]]
+#            [WITH_MAIL=yes MAIL_ADMIN=ann [MAIL_SIZE=50M] [WITH_WEBMAIL=yes]]
+#            [WITH_PUSH=no] [PUSH_SERVICE=fpush PUSH_FPUSH_KEYS=...]
 #            [UPLOAD_STORE=s3 [S3_ENDPOINT=https://... UPLOAD_S3_BUCKET=... UPLOAD_S3_KEY_FILE=... [S3_REGION=...]]] [TLS_CA_BUNDLE=ca.pem]
 #            [WITH_SIP=yes SIP_TRUNK=host[:port] SIP_USER=... SIP_PASSWORD_FILE=... [SIP_TRANSPORT=tls|tcp|udp]]
-#            [SQL_HOST=db.example SQL_PASSWORD=... [SQL_PORT=5432] [SQL_DATABASE=ejabberd] [SQL_USER=ejabberd] [SQL_SSL=yes]]
+#            [SQL_HOST=db.example SQL_PASSWORD=... [SQL_PORT=5432] [SQL_DATABASE=ejabberd] [SQL_USER=ejabberd] [ENABLE_SQL_TLS=yes]]
 #            [SERVER=openfire] [ENV_VARS="HEAP=1g"] [REGISTRATION=closed|open] [REGISTRATION_VIA="invite captcha lan"]
-#            [FEDERATION=no|"friend.example other.example"] [ROOMS=mux] [DOMAINS=chat.example,b.example, in place of DOMAIN]
-#            [SQL_POOL=10] [CLUSTER_ENABLED=yes CLUSTER_NODE=10.0.0.2 [CLUSTER_SEED=10.0.0.1] UPLOAD_DIR=/srv/uploads [CLUSTER_PORT=4370]]
+#            [ENABLE_FEDERATION=no] [FEDERATION_DOMAINS="friend.example other.example"] [WITH_MUX=yes] [DOMAINS=chat.example,b.example, in place of DOMAIN]
+#            [SQL_POOL=10] [ENABLE_CLUSTER=yes CLUSTER_NODE=10.0.0.2 [CLUSTER_SEED=10.0.0.1] UPLOAD_DIR=/srv/uploads [CLUSTER_PORT=4370]]
 #                                      state/<domain>/, by scripts/env.sh, which lists every setting
-#   make dns DOMAIN=chat.example IP=203.0.113.7 [IP6=2001:db8::7] [WITH_DELTAGRAM=yes] [NODES="ip1 ip2 ..."]
+#   make dns DOMAIN=chat.example IP=203.0.113.7 [IP6=2001:db8::7] [WITH_MAIL=yes] [NODES="ip1 ip2 ..."]
 #                                      state/<domain>/dns.zone: the records the domain needs
 #                                      (with NODES a cluster's: an A record and SRV target per node)
-#                                      (with WITH_DELTAGRAM=yes the mail records too: MX, SPF, DKIM, DMARC)
-#   make test-deltagram                make env WITH_DELTAGRAM=yes with a stand-in for the images, compose config,
+#                                      (with WITH_MAIL=yes the mail records too: MX, SPF, DKIM, DMARC)
+#   make test-deltagram                make env WITH_MAIL=yes with a stand-in for the images, compose config,
 #                                      an old gateway's queue (tests/deltagram.sh)
 #   make test-mail [SERVER=prosody]    live: the mail side beside a second mail server (tests/mail.sh)
 #   make show [DOMAIN=chat.example]    what there is to choose; with DOMAIN, what that deployment is
@@ -74,19 +74,21 @@
 #   make test-registration [SERVER=prosody|openfire]  live: who may register, by every way and from every side; guests (tests/registration.sh)
 #   make test-heir [SERVER=prosody|openfire]  live: a deleted account's name given to somebody else (tests/heir.sh)
 #   make test-follow [SERVER=prosody|openfire]  live: following a room (tests/follow.sh)
-#   make test-federation [SERVER=prosody]  live: FEDERATION on, a list, off, beside two other servers (tests/federation.sh)
+#   make test-federation [SERVER=prosody]  live: federation on, a list, off, beside two other servers (tests/federation.sh)
 #   make test-web [SERVER=] BROWSER_IMAGE=  live: the web client in a real browser, with no way out to the
 #                                      internet (tests/web.sh)
 #   make test-domains [LIVE=1]         DOMAINS: what make env writes and refuses (tests/domains.sh)
-#   make test-rooms [SERVER=prosody] [LIVE=1]  ROOMS=mux: what make env writes and refuses (tests/rooms.sh)
+#   make test-rooms [SERVER=prosody] [LIVE=1]  WITH_MUX=yes: what make env writes and refuses (tests/rooms.sh)
 #   make nextcloud-image, nextcloud-publish  the sign-in program beside Nextcloud (WITH_NEXTCLOUD=yes): components/nextcloud/signin
 #   make test-nextcloud                live: Nextcloud beside the server, signed in with XMPP accounts, its quotas (tests/nextcloud.sh)
 #   make test-nextcloud-web            live: the same without the internet, behind the page's nginx, in a real browser (tests/nextcloud-web.sh)
 #   make test-component                a part added as a directory and nothing else (tests/component.sh; no image needed)
+#   make test-debian [TESTS=...]       the dry tests on a bare Debian: dash, mawk, and what the README asks for (tests/debian.sh)
+#   make test-old-names                every old name of a setting, at every goal that takes settings (tests/old-names.sh)
 #   make test-offered                  the servers of this release, the others refused and left alone (tests/offered.sh)
 #   make test-compat                   state directories made by master's make env, taken on by this one's:
 #                                      the same files, modes and bytes (tests/compat.sh; no image needed)
-#   make test-mux                     make env ROOMS=mux, make dns and compose config with compose/mux.yaml;
+#   make test-mux                     make env WITH_MUX=yes, make dns and compose config with compose/mux.yaml;
 #                                      with MUX_IMAGE present, the overlay up for real (tests/mux.sh)
 #   make certs-selfsigned DOMAIN=...   state/<domain>/certs/server.pem, for trying things out
 #   make pg-schema DOMAIN=...          ejabberd/sql/ (ejabberd/sql/init.sh) into the PostgreSQL: the
@@ -97,9 +99,9 @@
 #   make leave DOMAIN=...              this host's node leaves its cluster (docs/cluster.md)
 #   make forget DOMAIN=... CLUSTER_NODE=...    on another host: a node that is gone for good is taken out of the cluster
 #
-# Every setting of make env (IP, TLS_CERTS, WITH_TACKYGRAM, MUX, ...) is described in
+# Every setting of make env (IP, TLS_CERTS, WITH_TELEGRAM, MUX, ...) is described in
 # scripts/env.sh and docs/settings.md; make env keeps every setting not
-# given (a part is turned off with WITH_TACKYGRAM=no). The names of
+# given (a part is turned off with WITH_TELEGRAM=no). The names of
 # 202612.1 and .2 are understood until 2027.02 (scripts/old-names).
 .PHONY: image publish test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-dead test-probe test-push-ways test-push-mux test-ping test-offline test-client-access test-db-away test-stop test-admin-api test-account-quota test-cluster test-cluster-hosts test-cluster-frozen test-megolm setup env dns certs-selfsigned pg-schema up down logs status leave forget test-archive-partition test-load image-name
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
@@ -142,11 +144,11 @@ TURN_IMAGE ?= ghcr.io/processone/eturnal@sha256:88258657ba5e82bd52e58ad3735899ee
 RUSTFS_IMAGE ?= docker.io/rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
 # apt in the build's RUN steps sees no half-million descriptor table
 BUILD_ARGS = --ulimit nofile=1024:4096
-# The mail side (WITH_DELTAGRAM=yes): the Delta Chat gateway and the mail server
-WITH_DELTAGRAM ?=
-# The Matrix gateway, matrigram (WITH_MATRIGRAM=yes): no released image yet, so
+# The mail side (WITH_MAIL=yes): the Delta Chat gateway and the mail server
+WITH_MAIL ?=
+# The Matrix gateway, matrigram (WITH_MATRIX=yes): no released image yet, so
 # make env takes it only with MATRIGRAM_IMAGE given (components/matrigram/component)
-WITH_MATRIGRAM ?=
+WITH_MATRIX ?=
 MATRIGRAM_IMAGE ?=
 # The telephone (WITH_SIP=yes): FreeSWITCH, made here (make sip-image). The tag is
 # its release line, as components/sip/component's image_default
@@ -154,7 +156,7 @@ WITH_SIP ?=
 SIP_IMAGE ?= $(REGISTRY)/anotherim-server-sip:0.1
 need_domain = $(if $(DOMAIN),,$(error DOMAIN=<the XMPP domain> is required))$(if $(word 2,$(DOMAIN)),$(error DOMAIN is a domain in small letters (letters, digits, dots and dashes), not '$(DOMAIN)'))
 # the servers this release offers (the file scripts/offered)
-need_server = $(if $(filter $(server),$(or $(SERVERS),$(shell awk '!/^\#/ && $$2 == "here" { print $$1 }' scripts/offered))),,$(error SERVER=$(server) is not in this release$(shell awk -v s=$(server) '$$1 == s { print ": it comes with", $$2 }' offered)))
+need_server = $(if $(filter $(server),$(or $(SERVERS),$(shell awk '!/^\#/ && $$2 == "here" { print $$1 }' scripts/offered))),,$(error SERVER=$(server) is not in this release$(shell awk -v s=$(server) '$$1 == s { print ": it comes with", $$2 }' scripts/offered)))
 need_ip     = $(if $(IP),,$(error IP=<the server's public IPv4 address> is required))
 need_env    = $(if $(wildcard $(STATE)/compose.env),@DOMAIN=$(DOMAIN) scripts/gone.sh,$(error no $(STATE)/compose.env: make env DOMAIN=$(DOMAIN) IP=... first))
 compose     = $(COMPOSE) --env-file $(STATE)/compose.env
@@ -167,7 +169,7 @@ image:
 	$(need_server)
 	args=$$(scripts/upstream.sh args $(server)) && $(ENGINE) build $(BUILD_ARGS) $$args $(foreach a,PATCHES PLUGIN,$(if $($a),--build-arg $a=$($a))) -t $(IMAGE) -f $(server)/Dockerfile .
 
-# One sign-on's connector (AUTHENTICATION=keycloak or oidc at make env), its tests run in the build
+# One sign-on's connector (WITH_SSO=yes at make env), its tests run in the build
 SSO_IMAGE ?= $(REGISTRY)/sso:0.1
 .PHONY: image-sso
 image-sso:
@@ -298,7 +300,7 @@ test-fail2ban:
 	ENGINE=$(ENGINE) IMAGE=$(IMAGE) WAIT=$(WAIT) tests/fail2ban.sh
 
 # A deployment on ejabberd as make env writes it, with the settings of
-# SETTINGS (make env's own: SETTINGS="ROOMS=mux WITH_TACKYGRAM=yes", ...;
+# SETTINGS (make env's own: SETTINGS="WITH_MUX=yes WITH_TELEGRAM=yes", ...;
 # none: the default), used as a person uses it (tests/ejabberd.sh). DOMAIN
 # and COMPOSE_PROJECT_NAME in the environment place the run.
 .PHONY: test-ejabberd
@@ -327,7 +329,7 @@ test-push-ways: image
 	ENGINE=$(ENGINE) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/push-ways.sh
 
 # Who, away from a group room (MUX), is rung by its messages and mentions,
-# an encrypted channel's too (tests/push-mux.sh; ROOMS=mux). ~5 min.
+# an encrypted channel's too (tests/push-mux.sh; WITH_MUX=yes). ~5 min.
 test-push-mux: image
 	ENGINE=$(ENGINE) IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) tests/push-mux.sh
 
@@ -336,7 +338,7 @@ test-push-mux: image
 test-push-dead: image
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/push-dead.sh
 
-# Guests: anonymous logins on the domain with ROOMS=mux, what a guest may do,
+# Guests: anonymous logins on the domain with WITH_MUX=yes, what a guest may do,
 # everything of it gone when it leaves; the accounts' logins and
 # registration as before; with MUX_IMAGE a channel of the group rooms. ~1 min.
 test-guests: image
@@ -382,7 +384,7 @@ test-cluster: image
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" APUSHD_IMAGE=$(APUSHD_IMAGE) POSTGRES_IMAGE=$(POSTGRES_IMAGE) tests/cluster.sh $(IMAGE)
 
 # Two hosts of a cluster on one machine, each made as an operator makes one
-# (make env CLUSTER_ENABLED=yes, make pg-schema for the operator's PostgreSQL,
+# (make env ENABLE_CLUSTER=yes, make pg-schema for the operator's PostgreSQL,
 # make up, status, dns, leave) in a copy of the repository of its own
 # (tests/cluster-hosts.sh). ~3 min.
 test-cluster-hosts: image
@@ -444,7 +446,12 @@ test-deltagram:
 # (and, for Prosody, the commit it came with) made them, taken on by this
 # tree's, compared file by file (tests/compat.sh). No image, no container. ~1 min.
 # the servers a release offers, and that a deployment on another is left as it is (tests/offered.sh)
-.PHONY: test-offered
+# (and every old name of a setting does what the new one does, at every goal: tests/old-names.sh)
+.PHONY: test-offered test-old-names test-debian
+test-debian:
+	ENGINE=$(ENGINE) tests/debian.sh $(TESTS)
+test-old-names:
+	tests/old-names.sh
 test-offered:
 	tests/offered.sh
 
@@ -452,7 +459,7 @@ test-offered:
 test-compat:
 	tests/compat.sh
 
-# The group rooms' deployment without its image: make env ROOMS=mux, make dns,
+# The group rooms' deployment without its image: make env WITH_MUX=yes, make dns,
 # certs-selfsigned and compose config with compose/mux.yaml (tests/mux.sh).
 test-mux:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) tests/mux.sh
@@ -488,7 +495,7 @@ test-sso:
 test-sso-cluster:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" APUSHD_IMAGE=$(APUSHD_IMAGE) SSO_IMAGE=$(SSO_IMAGE) tests/sso-cluster.sh $(IMAGE)
 
-# Megolm channels with real clients (tests/megolm.sh): ROOMS=mux and libtacky's device in MUX channels in Megolm mode
+# Megolm channels with real clients (tests/megolm.sh): WITH_MUX=yes and libtacky's device in MUX channels in Megolm mode
 # (a text channel, a voice channel's chat); the server names no claim
 # service, so the one-time keys are asked of the devices themselves, and one
 # that is off is reached with its fallback key. IMAGE (the server's, default
@@ -540,8 +547,8 @@ test-migrate-breaks:
 GIVEN_EMPTY = $(strip $(foreach v,$(sort $(shell awk -F= '/^yesno=|^switch=/ { print $$2 }' scripts/choices components/*/component; awk '/^[A-Z]/ { print $$1 }' scripts/old-names)),$(if $(findstring command,$(origin $v)),$(if $(strip $($v)),,$v))))
 define choices_given
 GIVEN_EMPTY='$(GIVEN_EMPTY)' SERVER=$(SERVER) TURN_IMAGE=$(TURN_IMAGE) RUSTFS_IMAGE=$(RUSTFS_IMAGE) \
-	    DOMAIN=$(DOMAIN) IP=$(IP) TLS_CERTS=$(TLS_CERTS) WITH_TACKYGRAM='$(WITH_TACKYGRAM)' WITH_DELTAGRAM='$(WITH_DELTAGRAM)' \
-	    MUX='$(MUX)' WITH_MATRIGRAM='$(WITH_MATRIGRAM)' WITH_SIP='$(WITH_SIP)' SIP_IMAGE=$(if $(filter command line environment,$(origin SIP_IMAGE)),$(SIP_IMAGE)) ENGINE=$(ENGINE) REGISTRY=$(REGISTRY) \
+	    DOMAIN=$(DOMAIN) IP=$(IP) TLS_CERTS=$(TLS_CERTS) WITH_TELEGRAM='$(WITH_TELEGRAM)' WITH_MAIL='$(WITH_MAIL)' \
+	    WITH_MUX='$(WITH_MUX)' WITH_MATRIX='$(WITH_MATRIX)' WITH_SIP='$(WITH_SIP)' SIP_IMAGE=$(if $(filter command line environment,$(origin SIP_IMAGE)),$(SIP_IMAGE)) ENGINE=$(ENGINE) REGISTRY=$(REGISTRY) \
 	    IMAGE=$(if $(filter command line environment,$(origin IMAGE)),$(IMAGE)) IMAGE_DEFAULT=$(IMAGE) \
 	    APUSHD_IMAGE=$(if $(filter command line environment,$(origin APUSHD_IMAGE)),$(APUSHD_IMAGE)) APUSHD_IMAGE_DEFAULT=$(APUSHD_IMAGE) \
 	    TACKYGRAM_IMAGE=$(if $(filter command line environment,$(origin TACKYGRAM_IMAGE)),$(TACKYGRAM_IMAGE)) \
@@ -575,7 +582,7 @@ check:
 	$(need_domain)
 	@[ ! -f $(STATE)/compose.env ] || DOMAIN=$(DOMAIN) scripts/gone.sh
 	@DOMAIN=$(DOMAIN) IP=$(IP) IP6=$(IP6) NODES='$(NODES)' UPLOAD_URL='$(UPLOAD_URL)' ENGINE=$(ENGINE) GIVEN_EMPTY='$(GIVEN_EMPTY)' scripts/dns.sh check; rc=$$?; \
-	if grep -qx CLUSTER_ENABLED=1 $(STATE)/compose.env 2>/dev/null; then \
+	if grep -qx ENABLE_CLUSTER=1 $(STATE)/compose.env 2>/dev/null; then \
 	    echo "--- the cluster, as this host's node sees it"; \
 	    $(compose) exec -T ejabberd ejabberdctl list_cluster_detailed | scripts/cluster.sh || rc=1; \
 	    $(compose) exec -T ejabberd ejabberdctl status >/dev/null || { $(compose) exec -T ejabberd ejabberdctl status | sed -n '3,$$s/^/WRONG  /p'; rc=1; }; \
@@ -586,7 +593,7 @@ check:
 test-check:
 	tests/check.sh
 
-# FEDERATION=yes, a list and off beside two other servers under a test CA
+# Federation with all, a list and nobody beside two other servers under a test CA
 # (tests/federation.sh); SERVER=prosody for a deployment on Prosody. IMAGE is
 # the deployment's; the tree's configuration is mounted over the image's.
 .PHONY: test-federation
@@ -605,7 +612,7 @@ test-message-bounds:
 test-captcha:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) tests/captcha.sh $(server)
 
-# The same by a picture, CAPTCHA_ENABLED=image (tests/captcha-image.sh). OLD_IMAGE: a server's without it. ~9 min.
+# The same by a picture, CAPTCHA_TYPE=image (tests/captcha-image.sh). OLD_IMAGE: a server's without it. ~9 min.
 test-captcha-image:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) OLD_IMAGE=$(OLD_IMAGE) tests/captcha-image.sh $(server)
 
@@ -633,9 +640,9 @@ test-registration:
 test-domains:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" LIVE=$(LIVE) $(if $(LIVE),IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE)) tests/domains.sh
 
-# ROOMS=muc or mux: what make env writes and refuses, the zone, make show
+# WITH_MUX no or yes: what make env writes and refuses, the zone, make show
 # (tests/rooms.sh; dry, no image). LIVE=1 with IMAGE, APUSHD_IMAGE and
-# MUX_IMAGE brings the deployment up with ROOMS=mux. SERVER=prosody for Prosody.
+# MUX_IMAGE brings the deployment up with WITH_MUX=yes. SERVER=prosody for Prosody.
 .PHONY: test-rooms
 test-rooms:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" LIVE=$(LIVE) $(if $(LIVE),IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE)) tests/rooms.sh $(server)
@@ -719,7 +726,7 @@ pg-schema:
 	fi
 
 # First, scripts/up.sh: an image that does not know a setting the deployment relies
-# on (FEDERATION=no on an older image) is not started. The containers of a
+# on (ENABLE_FEDERATION=no on an older image) is not started. The containers of a
 # part that make env turned off are taken away (--remove-orphans: compose
 # alone would leave them running, and on podman they keep the server's
 # container from being made anew), which the line before says; a volume is
@@ -799,7 +806,7 @@ status:
 	$(compose) ps
 	@rc=0; $(compose) exec -T $(server) $(server)ctl status || rc=$$?; \
 	$(if $(filter-out ejabberd,$(server)),,$(compose) exec -T ejabberd ejabberdctl list_cluster || rc=1;) \
-	if grep -qx CLUSTER_ENABLED=1 $(STATE)/compose.env 2>/dev/null; then \
+	if grep -qx ENABLE_CLUSTER=1 $(STATE)/compose.env 2>/dev/null; then \
 	    echo "--- the cluster, as this host's node sees it"; \
 	    $(compose) exec -T ejabberd ejabberdctl list_cluster_detailed | scripts/cluster.sh || rc=1; \
 	    scripts/once.sh $(STATE) $(compose) exec -T ejabberd || rc=1; \
@@ -828,13 +835,14 @@ forget:
 	$(need_domain)
 	$(need_env)
 	$(if $(filter-out ejabberd,$(server)),$(error SERVER=$(server) has no cluster))
-	$(eval CLUSTER_NODE := $(or $(CLUSTER_NODE),$(NODE)))$(if $(CLUSTER_NODE),,$(error CLUSTER_NODE=... is the lost node's private address))
+	$(if $(CLUSTER_NODE),,$(error CLUSTER_NODE=... is the lost node's private address$(if $(NODE), (NODE is its old name))))
+	$(if $(findstring command,$(origin NODE)),$(error NODE is the old name of CLUSTER_NODE$(comma) and both are given: leave NODE out))
 	@! grep -qxF 'CLUSTER_NODE=$(CLUSTER_NODE)' $(STATE)/compose.env || { echo "make forget: $(CLUSTER_NODE) is this host's own node: make leave"; exit 1; }
 	@run=$$($(compose) exec -T ejabberd ejabberdctl list_cluster) || { echo "make forget: this host's node does not answer"; exit 1; }; \
 	! printf '%s\n' "$$run" | tr -d "'\r" | grep -qxF 'ejabberd@$(CLUSTER_NODE)' || { echo "make forget: ejabberd@$(CLUSTER_NODE) runs: make leave on its own host"; exit 1; }
 	$(compose) exec -T ejabberd ejabberdctl leave_cluster 'ejabberd@$(CLUSTER_NODE)'
 
-# The web client (WEB_ENABLED=yes) in a real browser, two people, on networks without a
+# The web client (WITH_WEB=yes) in a real browser, two people, on networks without a
 # way out: BROWSER_IMAGE, an image with node and chromium (tests/web.sh). ~4 min.
 .PHONY: test-web
 test-web:

@@ -8,9 +8,9 @@ the main server carries messages between it and another network.
 
 | transport | part | what people get |
 |---|---|---|
-| Telegram | [tackygram](https://dev.another.im/another-im/tackygram), `WITH_TACKYGRAM=yes` | their Telegram chats in their XMPP app |
-| Delta Chat and mail | [deltagram](https://dev.another.im/another-im/deltagram), `WITH_DELTAGRAM=yes` | Delta Chat users as contacts; a mailbox at their own address |
-| Matrix | [matrigram](https://dev.another.im/another-im/matrigram), `WITH_MATRIGRAM=yes` | people on Matrix servers as contacts |
+| Telegram | [tackygram](https://dev.another.im/another-im/tackygram), `WITH_TELEGRAM=yes` | their Telegram chats in their XMPP app |
+| Delta Chat and mail | [deltagram](https://dev.another.im/another-im/deltagram), `WITH_MAIL=yes` | Delta Chat users as contacts; a mailbox at their own address |
+| Matrix | [matrigram](https://dev.another.im/another-im/matrigram), `WITH_MATRIX=yes` | people on Matrix servers as contacts |
 
 Which of them can be had now: [not-yet.md](not-yet.md).
 

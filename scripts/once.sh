@@ -1,6 +1,6 @@
 #!/bin/sh
 # Copyright (c) 2026 Another Foundation MTÜ. SPDX-License-Identifier: MPL-2.0
-# make status's and make check's second look at a cluster (CLUSTER_ENABLED=yes;
+# make status's and make check's second look at a cluster (ENABLE_CLUSTER=yes;
 # the first is cluster.sh): does a part that may run on one host alone, MUX or
 # a gateway, run on two? A host that was dead and comes back starts its old
 # one again. ejabberd takes both and shares what comes between them, and
@@ -25,6 +25,6 @@ case $said in
     *) echo "       whether a part runs on two hosts cannot be seen from here: this host's node does not say"; exit 0 ;;
 esac
 printf '%s\n' "$said" | sed 's/^{ok, "//; s/"}$//' | tr ';' '\n' | while read -r name nodes; do
-    [ -z "$name" ] || echo "WRONG  $name is connected twice, at the nodes $nodes: MUX or this gateway runs on two hosts, and each gets a share of what comes. On the host that is not to have it: make env ... CLUSTER_PARTS=no, make up (docs/cluster.md)"
+    [ -z "$name" ] || echo "WRONG  $name is connected twice, at the nodes $nodes: MUX or this gateway runs on two hosts, and each gets a share of what comes. On the host that is not to have it: make env ... ENABLE_CLUSTER_PARTS=no, make up (docs/cluster.md)"
 done
 exit 1

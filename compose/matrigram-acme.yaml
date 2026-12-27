@@ -1,4 +1,4 @@
-# With WITH_MATRIGRAM=yes and TLS_CERTS=acme: the database volume, where ejabberd keeps
+# With WITH_MATRIX=yes and TLS_CERTS=acme: the database volume, where ejabberd keeps
 # its ACME certificate, read-only for scripts/tls-sync.sh (compose/matrigram.yaml's
 # matrigram-tls), as compose/tackygram-acme.yaml does for the Telegram
 # gateway.

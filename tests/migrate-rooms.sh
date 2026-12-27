@@ -65,10 +65,10 @@ for s in prosody openfire; do
         check "make ${c%%/*}... with SERVER=$s: one sentence, and nothing written" eval '[ $rc != 0 ] && [ "$(grep -c "into ejabberd alone, not into $s" <<<"$out")" = 1 ] && [ "$(grep -vc "^make: \*\*\*" <<<"$out")" = 1 ] && [ -z "$(ls state | grep new.example)" ]'
     done
 done
-for c in setup env; do
-    out=$(make --no-print-directory -s $c IMPORT=$W/pr AUTHENTICATION=oidc DOMAIN=new.example IP=192.0.2.1 ADMIN_PASSWORD=long-secret-word ENGINE="$ENGINE" 2>&1) && rc=0 || rc=$?
-    check "make $c IMPORT=... with one sign-on: refused, and nothing written" eval '[ $rc != 0 ] && grep -q "with AUTHENTICATION=oidc they sign on elsewhere" <<<"$out" && [ -z "$(ls state | grep new.example)" ]'
-done
+for c in setup env "setup IMPORT_DRY_RUN=yes"; do for w in "WITH_SSO=yes SSO_PROVIDER=oidc" AUTHENTICATION=oidc AUTHENTICATION=keycloak; do
+    out=$(make --no-print-directory -s $c IMPORT=$W/pr $w DOMAIN=new.example IP=192.0.2.1 ADMIN_PASSWORD=long-secret-word ENGINE="$ENGINE" 2>&1) && rc=0 || rc=$?
+    check "make $c IMPORT=... with one sign-on ($w): refused, and nothing written" eval '[ $rc != 0 ] && grep -q "with WITH_SSO=yes they sign on elsewhere" <<<"$out" && [ -z "$(ls state | grep new.example)" ]'
+done; done
 echo "--- the image's entry point"
 cp ejabberd/ejabberd.yml "$W/"
 sed "s|/tmp/|@T@/|g; s|/opt/ejabberd/conf/ejabberd.yml|$W/ejabberd.yml|; s|@T@/|$W/tmp/|g" ejabberd/entrypoint.sh > "$W/entry.sh"

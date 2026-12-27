@@ -1,8 +1,8 @@
 # Copyright (c) 2026 Another Foundation MTÜ. SPDX-License-Identifier: MPL-2.0
 # One sign-on's part of make dns and make check, read by scripts/dns.sh.
 sso_zone() {
-    [ "$AUTHENTICATION" = keycloak ] || return 0
-    echo "; id.$DOMAIN: our own Keycloak (AUTHENTICATION=keycloak), your TLS proxy to 127.0.0.1:KEYCLOAK_PORT, 5448 by default (docs/sso.md)"
+    [ "${SSO_PROVIDER:-$(saved compose.env SSO_PROVIDER || echo keycloak)}" = keycloak ] || return 0
+    echo "; id.$DOMAIN: our own Keycloak (SSO_PROVIDER=keycloak), your TLS proxy to 127.0.0.1:KEYCLOAK_PORT, 5448 by default (docs/sso.md)"
     a id
 }
 sso_check_dns() {
@@ -17,7 +17,7 @@ sso_check_dns() {
         *"\"issuer\":\"$_iss\""*) say ok "the provider" "$_iss answers, and that is its name"
             case $_d in *offline_access*) ;; *) [ "$_iss" = https://accounts.google.com ] || say -- "the provider" "does not say that it knows offline_access, without which nobody can sign in here: look whether it is allowed for the client" ;; esac ;;
         *'"issuer"'*) say WRONG "the provider" "it calls itself $(echo "$_d" | sed -n 's/.*"issuer":"\([^"]*\)".*/\1/p'), and OIDC_ISSUER is $_iss: they must be the same to the letter" ;;
-        *) say WRONG "the provider" "nothing at $_iss/.well-known/openid-configuration$([ "$(saved compose.env AUTHENTICATION)" != keycloak ] || echo "; needed: your TLS proxy to 127.0.0.1:$(saved compose.env KEYCLOAK_PORT) (docs/sso.md)")" ;;
+        *) say WRONG "the provider" "nothing at $_iss/.well-known/openid-configuration$([ "$(saved compose.env SSO_PROVIDER)" != keycloak ] || echo "; needed: your TLS proxy to 127.0.0.1:$(saved compose.env KEYCLOAK_PORT) (docs/sso.md)")" ;;
     esac
     if [ -z "${ENGINE:-}" ] || ! _s=$("$here/components/sso/ctl.sh" "$DOMAIN" status 2>/dev/null) || [ -z "$_s" ]; then
         say -- "the connector" "it does not run here, so it cannot be asked"; return

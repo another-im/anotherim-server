@@ -415,7 +415,7 @@ if [ "$way" = instead ]; then
     step fpush-again "$words" off
     all_one fpush-again "and back on fpush a message" off
 else
-    up PUSH_ENABLED=0
+    up WITH_PUSH=0
     check "PUSH_SERVICE empty: no apushd" eval '[ -z "$(compose ps -aq apushd 2>/dev/null)" ]'
     step push-off "$words" off hib
     all_one push-off "with no push service here a message, to the client's own service," off hib

@@ -1,6 +1,6 @@
 # The Matrix gateway
 
-**It is not in this release.** `make env` answers `WITH_MATRIGRAM=yes` with "not
+**It is not in this release.** `make env` answers `WITH_MATRIX=yes` with "not
 available yet", unless you name an image of your own (`MATRIGRAM_IMAGE=`). This page
 is for who tries that; the gateway is to come with the next release.
 
@@ -29,7 +29,7 @@ unencrypted. What else is missing: matrigram's `docs/release-0.1.md`.
 
 1. A domain that has a Matrix server already cannot use it: a domain has one.
 2. ```sh
-   make env DOMAIN=<domain> IP=<address> WITH_MATRIGRAM=yes
+   make env DOMAIN=<domain> IP=<address> WITH_MATRIX=yes
    make up  DOMAIN=<domain>
    ```
 3. Open TCP 8448. Other Matrix servers look for `<domain>:8448` by themselves, and
@@ -43,7 +43,7 @@ unencrypted. What else is missing: matrigram's `docs/release-0.1.md`.
    domain is a stranger to every Matrix server, for good. It also holds the text
    of the messages, unencrypted, as the server's own database does.
 
-`make logs` says `the XMPP server is there`. `make env ... WITH_MATRIGRAM=no` and
+`make logs` says `the XMPP server is there`. `make env ... WITH_MATRIX=no` and
 `make up` turn it off; the volume stays.
 
 **Every account can be found from Matrix** by who guesses its address. With
@@ -70,10 +70,10 @@ whoever has them. The gateway keeps no file.
 
 ## The rest
 
-- It talks to every Matrix server; `FEDERATION=no` or a list is refused beside
-  it unless `MATRIX_FEDERATION=yes` says that this is meant.
+- It talks to every Matrix server; `ENABLE_FEDERATION=no` or a list is refused beside
+  it unless `ENABLE_MATRIX_FEDERATION=yes` says that this is meant.
 - With `DOMAINS` it serves the first one; the others have none.
-- **In a [cluster](cluster.md)** one gateway runs for all nodes, on the host with `CLUSTER_PARTS=yes`; when its node dies it
+- **In a [cluster](cluster.md)** one gateway runs for all nodes, on the host with `ENABLE_CLUSTER_PARTS=yes`; when its node dies it
   connects to another. `<domain>` is every node there, so that host has the name `matrix.<domain>` in DNS, and SRV records
   send Matrix servers to it, `_matrix-fed._tcp` and for older ones `_matrix._tcp`: `make dns` on that host prints them.
   Matrix servers check the certificate for `<domain>`; your users' apps, which fetch files there, for `matrix.<domain>`: it

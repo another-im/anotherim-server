@@ -33,9 +33,9 @@ mkdir -p "$work/up"
 printf '%s\n' rigkey rigsecretrigsecret > "$work/key"
 s3set=(UPLOAD_STORE=s3 S3_ENDPOINT=http://store:9000 UPLOAD_S3_BUCKET=chat UPLOAD_S3_KEY_FILE="$work/key" S3UPLOADS_IMAGE="$S3UPLOADS_IMAGE")
 D=dry-$DOMAIN
-out=$(make -C "$root" --no-print-directory -s env DOMAIN=$D IP=$IP CLUSTER_ENABLED=1 CLUSTER_NODE=10.0.0.2 CLUSTER_SEED=10.0.0.1 SQL_HOST=10.0.0.1 SQL_PASSWORD=abc UPLOAD_DIR="$work/up" IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" UPLOAD_STORE=s3 2>&1 || true)
-check "CLUSTER_ENABLED=1 without a store outside is refused" grep -q "S3_ENDPOINT names one" <<<"$out"
-make -C "$root" --no-print-directory -s env DOMAIN=$D IP=$IP CLUSTER_ENABLED=1 CLUSTER_NODE=10.0.0.2 CLUSTER_SEED=10.0.0.1 SQL_HOST=10.0.0.1 SQL_PASSWORD=abc UPLOAD_DIR="$work/up" IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" "${s3set[@]}" >/dev/null 2>&1
+out=$(make -C "$root" --no-print-directory -s env DOMAIN=$D IP=$IP ENABLE_CLUSTER=1 CLUSTER_NODE=10.0.0.2 CLUSTER_SEED=10.0.0.1 SQL_HOST=10.0.0.1 SQL_PASSWORD=abc UPLOAD_DIR="$work/up" IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" UPLOAD_STORE=s3 2>&1 || true)
+check "ENABLE_CLUSTER=1 without a store outside is refused" grep -q "S3_ENDPOINT names one" <<<"$out"
+make -C "$root" --no-print-directory -s env DOMAIN=$D IP=$IP ENABLE_CLUSTER=1 CLUSTER_NODE=10.0.0.2 CLUSTER_SEED=10.0.0.1 SQL_HOST=10.0.0.1 SQL_PASSWORD=abc UPLOAD_DIR="$work/up" IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" "${s3set[@]}" >/dev/null 2>&1
 out=$(cd "$root" && COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "state/$D/compose.env") COMPOSE_PROJECT_NAME=dry $COMPOSE --env-file "state/$D/compose.env" config 2>/dev/null || true)
 check "with one, the program is beside every node, over UPLOAD_DIR, and no RustFS" eval 'grep -q "^  s3uploads:" <<<"$out" && [ "$(grep -c "source: $work/up$" <<<"$out")" = 2 ] && ! grep -q "^  rustfs:" <<<"$out"'
 local_() { out=$(make -C "$root" --no-print-directory -s env DOMAIN=$D IP=$IP UPLOAD_STORE=local 2>&1) && rc=0 || rc=$?; show; }

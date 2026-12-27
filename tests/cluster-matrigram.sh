@@ -34,9 +34,9 @@ leaf server $DOMAIN "*.$DOMAIN"; leaf synapse synapse.test
 # the gateway shows Matrix servers the certificate of <domain>, though they come to matrix.<domain>
 leaf gateway $DOMAIN
 echo "nameserver 127.0.0.1" > "$MG_CA/resolv.conf"
-rig_env WITH_MATRIGRAM=1 MATRIGRAM_IMAGE="$MATRIGRAM_IMAGE"
+rig_env WITH_MATRIX=1 MATRIGRAM_IMAGE="$MATRIGRAM_IMAGE"
 cat "$MG_CA/server.crt" "$MG_CA/ca.crt" "$MG_CA/server.key" > "$state/certs/server.pem"
-# what make env CLUSTER_ENABLED=1 writes (tests/component.sh), with this rig's names in place of private addresses
+# what make env ENABLE_CLUSTER=1 writes (tests/component.sh), with this rig's names in place of private addresses
 cat > "$MG_CA/matrigram.json" <<J
 {"domain": "$DOMAIN", "secret": "$(own MATRIX_COMPONENT)", "xmpp": ["ejabberd1:5352", "ejabberd2:5352", "ejabberd3:5352"],
  "matrix": {"store": "/var/lib/matrigram/store", "listen": "0.0.0.0:8448", "certificate": "/tls/gateway.crt", "certificate_key": "/tls/gateway.key",

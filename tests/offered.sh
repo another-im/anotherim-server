@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The servers a release offers (the file offered; here a list of the test's
+# The servers a release offers (the file scripts/offered; here a list of the test's
 # own, on which two are not there yet): what make says of the others, and that a deployment on one of them is left as it is, byte for
 # byte. And what a new deployment has when nothing is chosen. No container
 # (tests/compat/engine stands for the engine). ~20 s.
@@ -15,7 +15,7 @@ cleanup() { cd "$tmp" && cd .. && rm -rf -- "$(basename "$tmp")"; }
 on_exit cleanup
 mkdir "$tmp/new" "$tmp/old"
 tar -C "$root" --exclude=./state --exclude=./.git --exclude=./dist -cf - . | tar -xf - -C "$tmp/new"
-printf '%s\n' "ejabberd here" "prosody 2031.05-2" "openfire 2031.05-3" > "$tmp/new/offered"
+printf '%s\n' "ejabberd here" "prosody 2031.05-2" "openfire 2031.05-3" > "$tmp/new/scripts/offered"
 git -C "$root" archive "${OLD:-3dfc3f50813d}" | tar -xf - -C "$tmp/old"      # 202612.2
 cat > "$tmp/compose" <<'SH'
 #!/bin/sh
@@ -27,7 +27,7 @@ mk() { local t=$1; shift; make -C "$tmp/$t" --no-print-directory -s "$@" ENGINE=
 whole() { (cd "$1" && find . -printf '%P %m %T@ %s\n' | sort; find . -type f -print0 | sort -z | xargs -0 cat) | sha256sum; }
 
 lists() {   # what a list offers, for the words
-    here_s=$(awk '!/^#/ && $2 == "here" { print $1 }' "$tmp/new/offered")
+    here_s=$(awk '!/^#/ && $2 == "here" { print $1 }' "$tmp/new/scripts/offered")
     offers=$(paste -sd, - <<<"$here_s" | sed 's/,/, /g; s/, \([^,]*\)$/ or \1/')
     titles=${offers/ or / and }
 }
@@ -62,12 +62,12 @@ while read -r s r; do
     echo "      $out"
     check "and nothing of it was touched: every file, mode, time and byte as before, no engine asked" \
         eval '[ "$(whole "$tmp/new/state/$d")" = "$before" ] && [ ! -e "$tmp/ran" ]'
-done < <(awk '!/^#/ && NF == 2 && $2 != "here"' "$tmp/new/offered")
+done < <(awk '!/^#/ && NF == 2 && $2 != "here"' "$tmp/new/scripts/offered")
 check "two servers were refused" [ $n = 2 ]
 check "this release's own list: each server of the tree, and no other" \
     [ "$(awk '!/^#/ && NF { print $1 }' "$root/scripts/offered" | sort | xargs)" = "$(cd "$root" && ls -d */server | sed 's,/server,,' | sort | xargs)" ]
 # from here on this release's own list
-cp "$root/scripts/offered" "$tmp/new/offered"; lists
+cp "$root/scripts/offered" "$tmp/new/scripts/offered"; lists
 out=$(mk new show)
 for s in $here_s; do check "make show offers $s" grep -qE "^  $s +[A-Za-z]+, speaks" <<<"$out"; done
 for s in $(awk '!/^#/ && NF == 2 && $2 != "here" { print $1 }' "$root/scripts/offered"); do
@@ -93,17 +93,17 @@ for s in $here_s; do
     d=web-$s.example.org f=$tmp/new/state/web-$s.example.org/compose.env
     out=$(mk new env DOMAIN=$d IP=192.0.2.8 SERVER=$s)
     check "$s, new: the web client is on, said with its switch and what it waits for" \
-        eval 'grep -q "^COMPOSE_FILE=.*:compose/web.yaml" "$f" && grep -q "a new deployment has the web client; WEB_ENABLED=no leaves it out" <<<"$out" &&
-              grep -q "https://web.$d/ is there once you have set it up: .*docs/web.md, both to 127.0.0.1:5446" <<<"$out" && grep -q "WEB_ENABLED=yes" <<<"$(mk new show DOMAIN=$d)"'
-    mk new env DOMAIN=$d IP=192.0.2.8 WEB_ENABLED=no >/dev/null; out=$(mk new env DOMAIN=$d IP=192.0.2.8)
+        eval 'grep -q "^COMPOSE_FILE=.*:compose/web.yaml" "$f" && grep -q "a new deployment has the web client; WITH_WEB=no leaves it out" <<<"$out" &&
+              grep -q "https://web.$d/ is there once you have set it up: .*docs/web.md, both to 127.0.0.1:5446" <<<"$out" && grep -q "WITH_WEB=yes" <<<"$(mk new show DOMAIN=$d)"'
+    mk new env DOMAIN=$d IP=192.0.2.8 WITH_WEB=no >/dev/null; out=$(mk new env DOMAIN=$d IP=192.0.2.8)
     check "  turned off it stays off" eval '! grep -qE "compose.web|^WEB" "$f" && ! grep -q "web client" <<<"$out"'
-    mk new env DOMAIN=no$d IP=192.0.2.8 SERVER=$s WEB_ENABLED=no >/dev/null; mk new env DOMAIN=no$d IP=192.0.2.8 >/dev/null
+    mk new env DOMAIN=no$d IP=192.0.2.8 SERVER=$s WITH_WEB=no >/dev/null; mk new env DOMAIN=no$d IP=192.0.2.8 >/dev/null
     check "  left out from the first on, too" eval '! grep -q compose.web "$tmp/new/state/no$d/compose.env"'
     mk old env DOMAIN=old$d IP=192.0.2.8 SERVER=$s >/dev/null; cp -a "$tmp/old/state/old$d" "$tmp/new/state/"
     out=$(mk new env DOMAIN=old$d IP=192.0.2.8)
     check "  one from 202612.2 without it gets none" eval '! grep -q compose.web "$tmp/new/state/old$d/compose.env" && [ ! -e "$tmp/new/state/old$d/web" ] && ! grep -q "web client" <<<"$out"'
 done
 check "make dns before there is a deployment lists web.<domain>, and without it when it is left out" \
-    eval 'grep -qE "^web +IN A" <<<"$(mk new dns DOMAIN=zone.example.org IP=192.0.2.8)" && ! grep -qE "^web +IN A" <<<"$(mk new dns DOMAIN=zone.example.org IP=192.0.2.8 WEB_ENABLED=no)"'
+    eval 'grep -qE "^web +IN A" <<<"$(mk new dns DOMAIN=zone.example.org IP=192.0.2.8)" && ! grep -qE "^web +IN A" <<<"$(mk new dns DOMAIN=zone.example.org IP=192.0.2.8 WITH_WEB=no)"'
 [ "$fail" = 0 ] && echo "all checks pass" || echo "some checks FAILED"
 exit $fail

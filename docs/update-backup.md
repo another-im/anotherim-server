@@ -283,7 +283,9 @@ dev.another.im`. The parts' images are built in their own repositories.
 
 ## Releases and tags
 
-- A release is a tag `YYYY.MM-N`, as 2026.12-3. Its image has that tag
+- A release is a tag `YYYY.MM-N`, as 2026.12-5. Its image has that tag
   and `:latest` while it is the newest. Never use `:latest` for a deployment.
-- The releases before 2026.12-3 (202612.1 and 202612.2, 20261225.0 and 20261225.1,
-  0.1.x) have no tag and no image any more, only their commits.
+- The images of the releases before 2026.12-5 are gone from the registry. 2026.12-3 and
+  2026.12-4 have their tags, for the source; those before them (202612.1 and 202612.2,
+  20261225.0 and 20261225.1, 0.1.x) have only their commits. **An image you may want to go back to
+  you keep yourself**: `$E image save -o server.tar <image>`.

@@ -2,8 +2,9 @@
 
 A release is a tag `YYYY.MM-N`, N from 1 to 99. N counts on from 202612.1 and 202612.2, so the first tag of this form is
 2026.12-3. Those two are older, though a sort by name puts them after it. Its image is
-`dev.another.im/another-im/anotherim-server:<that tag>`; `:latest` is the newest one's. The tags and images of all
-releases before 2026.12-3 are gone, their commits are here. They were: the
+`dev.another.im/another-im/anotherim-server:<that tag>`; `:latest` is the newest one's. The images of the
+releases before 2026.12-5 are gone; the tags 2026.12-3 and 2026.12-4 are there for the source. Those before them have no tag
+any more, their commits are here. They were: 202612.1 and 202612.2, the
 date tags 20261225.0 and 20261225.1, older than 202612.1 though their number is larger; 0.1.0 and 0.1.1, and before those the date
 tags v2026.10.26 and v2026.11.07.
 
@@ -11,10 +12,12 @@ tags v2026.10.26 and v2026.11.07.
 newer release refuses it and leaves it as it is. A 0.1.x one that does nothing goes on working with the image it has.
 One of v2026.10.26 or v2026.11.07 does **not** go to 202612.1, which would start with no accounts: [ask first](docs/update-backup.md#coming-from-before-2026121).
 
-## 2026.12-5 (not released yet)
+## 2026.12-5 — 2026-12-27
 
 ### What you must do or decide
 
+- **Many settings have new names: `WITH_...` turns a component on, `ENABLE_...` an option, the rest say how something behaves.**
+  Give your deployment its settings anew with them ([the table](docs/settings.md#old-names))
 - **The way back to an earlier release needs your copy of `state/<domain>/` from before the update** (docs/update-backup.md):
   the compose files have moved, and an older tree does not find them. Its `make env` stops and says so; nothing is stopped or lost
 - the scripts are in `scripts/` now: **`scripts/quota.sh`, `scripts/invite.sh`, `scripts/free-name.sh`**. Change what you wrote down
@@ -29,7 +32,7 @@ One of v2026.10.26 or v2026.11.07 does **not** go to 202612.1, which would start
 
 ### New
 
-- `CAPTCHA_ENABLED=image`: a picture of six characters in place of the proof of work, for registrations and for rooms whose
+- `CAPTCHA_TYPE=image`: a picture of six characters in place of the proof of work, for registrations and for rooms whose
   owner wants a CAPTCHA, on ejabberd, Prosody and Openfire. Clients that know no proof of work, as Conversations, can register
   so. It stops few robots: the proof of work stays the default, and an invitation is better than both
   ([docs/accounts.md](docs/accounts.md#the-captcha))
@@ -59,6 +62,8 @@ One of v2026.10.26 or v2026.11.07 does **not** go to 202612.1, which would start
   settings until the next good one. The images are fetched first now, and nothing is written when one is not to be had
 - ejabberd, Openfire: an account made anew with the name of one deleted less than a minute before could have its files refused by
   Nextcloud as full, for up to an hour
+- mail: at the very first start of a deployment, and seldom, the mail server could not reach the gateway: it refused every mail and
+  every sign-in to send, while its health check was content. Restarting it helped
 - ejabberd: when its start crashed the container ran on without it, and was not started again
 - ejabberd in a cluster: what a node keeps of messages for others is bounded by its size too, 128 MiB
 - ejabberd: signing in is quicker, most of all after a start: each connection to PostgreSQL waited 40 ms for every kind of
@@ -72,7 +77,7 @@ One of v2026.10.26 or v2026.11.07 does **not** go to 202612.1, which would start
 
 ## 2026.12-4 — 2026-12-26
 
-ejabberd's image is new. Prosody's and Openfire's are the same as in 2026.12-3, which stays, with its tag and images.
+ejabberd's image is new. Prosody's and Openfire's are the same as in 2026.12-3.
 
 ### Security
 

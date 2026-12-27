@@ -55,7 +55,7 @@ cleanup() {
 }
 on_exit cleanup
 wipe
-make --no-print-directory -s env SERVER=openfire DOMAIN=$DOMAIN IP=$IP IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" WITH_TACKYGRAM=1 TACKYGRAM_IMAGE=unused \
+make --no-print-directory -s env SERVER=openfire DOMAIN=$DOMAIN IP=$IP IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" WITH_TELEGRAM=1 TACKYGRAM_IMAGE=unused \
     TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x REGISTRATION_VIA=invite,captcha REGISTRATION_INTERVAL=infinity CAPTCHA_DIFFICULTY=1 >/dev/null 2>&1
 python3 - "$state/apushd/settings.json" <<'PY'
 import json, sys

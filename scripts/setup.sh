@@ -32,6 +32,8 @@ say() { echo "make setup: $*"; }
 password=${ADMIN_PASSWORD:-} given=${ADMIN_PASSWORD:+1}
 unset ADMIN_PASSWORD MAKEFLAGS MFLAGS MAKEOVERRIDES     # (make hands its command line on in them)
 export PODMAN_COMPOSE_WARNING_LOGS=false
+_who="make setup"
+old_names
 switches_given
 case $DOMAIN in *[!a-z0-9.-]*|.*|*.|*..*|-*) die "DOMAIN is a domain in small letters (letters, digits, dots and dashes), not '$DOMAIN'" ;; esac
 state=$here/state/$DOMAIN mark=$here/state/$DOMAIN/setup
@@ -183,6 +185,6 @@ if [ -f "$state/imported" ]; then
     echo "  - the import: the old servers stay stopped; their dumps hold every message and password hash, delete them when you are sure (docs/migrate.md)"
     [ "$(saved compose.env UPLOAD_STORE || :)" != s3 ] || echo "  - the files that came are on the disk: make uploads-to-s3 DOMAIN=$DOMAIN moves them into the store (docs/uploads.md)"
 fi
-case $(saved compose.env AUTHENTICATION || :) in ''|local) ;; *)
-    echo "  - people sign on elsewhere, the administrator here, with the password of this server. Nobody there should have the name $admin (docs/sso.md)" ;;
-esac
+if saved compose.env SSO_PROVIDER >/dev/null; then
+    echo "  - people sign on elsewhere, the administrator here, with the password of this server. Nobody there should have the name $admin (docs/sso.md)"
+fi

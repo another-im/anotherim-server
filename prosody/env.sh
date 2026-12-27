@@ -6,9 +6,9 @@
 #                  the registration's (scripts/env.sh, registration_lines),
 #                  UPLOAD_URL, ACME_URL, ACME_NAMES (the certificate's, with
 #                  TLS_CERTS=acme), the PostgreSQL's SQL_*, PUBLIC_IP,
-#                  GUESTS_ENABLED, GUESTS_DIFFICULTY, MUX, TACKYGRAM, DELTAGRAM,
+#                  ENABLE_GUESTS, GUESTS_DIFFICULTY, MUX, TACKYGRAM, DELTAGRAM,
 #                  UPLOAD_QUOTA and MESSAGE_QUOTA (bytes, or unlimited),
-#                  UPLOAD_DELETE when it is 0, FEDERATION when it is not on, MATRIGRAM=1 when the
+#                  ENABLE_UPLOAD_DELETE when it is 0, FEDERATION when it is not on, MATRIGRAM=1 when the
 #                  Matrix gateway is (and then MATRIX_SECRET in
 #                  prosody.env), SIP=1 and SIP_SECRET likewise, RESERVED_NAMES with
 #                  state/<domain>/reserved-names
@@ -19,7 +19,7 @@
 no() { die "SERVER=prosody has no $1: $2 (docs/servers.md); SERVER=ejabberd does"; }
 
 prosody_check() {
-    [ "${CLUSTER_ENABLED:-0}" = 0 ] || no "CLUSTER_ENABLED=$CLUSTER_ENABLED" "Prosody is one process on one host"
+    [ "${ENABLE_CLUSTER:-0}" = 0 ] || no "ENABLE_CLUSTER=$ENABLE_CLUSTER" "Prosody is one process on one host"
     for v in CLUSTER_NODE CLUSTER_SEED CLUSTER_PORT UPLOAD_DIR; do
         eval "[ -z \"\${$v:-}\" ]" || no "$v" "it is a cluster's setting"
     done
@@ -35,7 +35,7 @@ prosody_settings() {
         "XMPP_DOMAIN=$DOMAIN" "UPLOAD_URL=$upload_url" "ACME_URL=$acme_url" "ACME_NAMES=$names" \
         "SQL_HOST=$sql_host" "SQL_PORT=$sql_port" "SQL_DATABASE=$sql_db" "SQL_USER=$sql_user" "SQL_SSL=$sql_ssl" \
         "PUBLIC_IP=$IP" \
-        "MUX=${MUX:-0}" "TACKYGRAM=${WITH_TACKYGRAM:-0}" "DELTAGRAM=${WITH_DELTAGRAM:-0}" > "$state/settings.env.tmp"
+        "MUX=${WITH_MUX:-0}" "TACKYGRAM=${WITH_TELEGRAM:-0}" "DELTAGRAM=${WITH_MAIL:-0}" > "$state/settings.env.tmp"
     { registration_lines; guests_lines; } >> "$state/settings.env.tmp"
     quota_lines >> "$state/settings.env.tmp"
     [ "$upload_delete" = 1 ] || echo "UPLOAD_DELETE=0" >> "$state/settings.env.tmp"

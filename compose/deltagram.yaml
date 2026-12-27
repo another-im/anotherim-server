@@ -1,5 +1,5 @@
 # The mail side, deltagram 0.1 (https://dev.another.im/another-im/deltagram),
-# with WITH_DELTAGRAM=yes at make env (docs/deltagram.md): the gateway and the
+# with WITH_MAIL=yes at make env (docs/deltagram.md): the gateway and the
 # domain's mail server.
 #
 # The mail server is open to the world, so it is not on the deployment's
@@ -56,7 +56,9 @@ services:
     # what Postfix and Dovecot need to become the users they run as, no more
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, NET_BIND_SERVICE, SETGID, SETUID, SYS_CHROOT]
-    entrypoint: ["/bin/bash", "-c", "trap 'exit 0' TERM; until [ -s /etc/mailhost/tls/fullchain.pem ]; do sleep 1; done; exec /usr/local/bin/entrypoint"]
+    # First the directory of the sockets: an engine that mounts the volume into the gateway while it is still empty gives
+    # it the group of the gateway's image, and the mail server could not open them. So a file goes in, then the rights
+    entrypoint: ["/bin/bash", "-c", "trap 'exit 0' TERM; echo > /run/deltagram/.first; install -d -m 2755 -o 65534 -g postfix /run/deltagram; until [ -s /etc/mailhost/tls/fullchain.pem ]; do sleep 1; done; exec /usr/local/bin/entrypoint"]
     env_file:
       # MAIL_DOMAIN, MAIL_HOSTNAME, MAIL_ADMIN, XMPP_SERVER, XMPP_TLS_NAME;
       # MAIL_QUOTA, MAIL_SIZE, MAIL_OUT_TLS, MAIL_BLOCKLISTS and WEBMAIL_ADDRESS when given,

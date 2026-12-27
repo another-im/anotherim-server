@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The group rooms (MUX) as the rooms of a deployment with SERVER=prosody (ROOMS=mux), as a person
+# The group rooms (MUX) as the rooms of a deployment with SERVER=prosody (WITH_MUX=yes), as a person
 # with a stock client meets them; MUX's own suites test MUX, this tests the
 # deployment around it.
 #
@@ -58,7 +58,7 @@ on_exit cleanup
 [ ! -f "$state/combo.yaml" ] || compose down -v >/dev/null 2>&1 || true
 wipe
 
-mk env SERVER=prosody IP=$IP REGISTRATION_INTERVAL=infinity GUESTS_DIFFICULTY=1 ROOMS=$ROOMS $([ "$ROOMS" != mux ] || echo GUESTS_ENABLED=1) \
+mk env SERVER=prosody IP=$IP REGISTRATION_INTERVAL=infinity GUESTS_DIFFICULTY=1 $([ "$ROOMS" != mux ] || echo WITH_MUX=yes ENABLE_GUESTS=1) \
     IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" MUX_IMAGE="$MUX_IMAGE" 2>&1 | sed 's/^/      /'
 mk certs-selfsigned >/dev/null
 cfg=$state/combo.cfg.lua

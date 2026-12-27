@@ -16,7 +16,7 @@ parts=; [ -z "${MUX_IMAGE:-}" ] || parts=mux
 [ -z "${DELTAGRAM_IMAGE:-}" ] || parts=${parts:+$parts,}mail
 [ -z "$parts" ] || export COMPOSE_PROFILES=$parts COMPOSE_FILE=$COMPOSE_FILE:$here/compose.cluster-parts.yaml
 net=${COMPOSE_PROJECT_NAME}_default
-mux=conference.$DOMAIN    # with MUX_IMAGE: ROOMS=mux
+mux=conference.$DOMAIN    # with MUX_IMAGE: WITH_MUX=yes
 work=$(mktemp -d)
 bg_pids=()
 compose() { $COMPOSE "$@"; }
@@ -72,9 +72,9 @@ room_on() {
 }
 # rig_env SETTING...: make env, the certificate, apushd's demo module (it logs each push)
 rig_env() {
-    make_env IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" ${MUX_IMAGE:+ROOMS=mux GUESTS_ENABLED=1 MUX_IMAGE="$MUX_IMAGE"} \
-        ${TACKYGRAM_IMAGE:+WITH_TACKYGRAM=1 TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE"} \
-        ${DELTAGRAM_IMAGE:+WITH_DELTAGRAM=1 MAIL_ADMIN=ann MAIL_FOR_EVERYBODY=1 DELTAGRAM_IMAGE="$DELTAGRAM_IMAGE" MAILHOST_IMAGE="${MAILHOST_IMAGE:?}"} "$@" 2>"$work/env.log" ||
+    make_env IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" ${MUX_IMAGE:+WITH_MUX=yes ENABLE_GUESTS=1 MUX_IMAGE="$MUX_IMAGE"} \
+        ${TACKYGRAM_IMAGE:+WITH_TELEGRAM=1 TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x TACKYGRAM_IMAGE="$TACKYGRAM_IMAGE"} \
+        ${DELTAGRAM_IMAGE:+WITH_MAIL=1 MAIL_ADMIN=ann ENABLE_MAIL_FOR_STRANGERS=1 DELTAGRAM_IMAGE="$DELTAGRAM_IMAGE" MAILHOST_IMAGE="${MAILHOST_IMAGE:?}"} "$@" 2>"$work/env.log" ||
         { cat "$work/env.log"; exit 1; }
     certs
     if [ -n "${DELTAGRAM_IMAGE:-}" ]; then     # one certificate for both: the mail server trusts it as its own authority

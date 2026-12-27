@@ -1,6 +1,6 @@
 # The web client
 
-With `WEB_ENABLED=yes` people use another.im in a browser at `https://web.<domain>`:
+With `WITH_WEB=yes` people use another.im in a browser at `https://web.<domain>`:
 they type their address and password and are in. Nothing is installed. It is
 [anotherim-js](https://dev.another.im/another-im/anotherim-js) as static files
 in a container of its own, the same with ejabberd, Prosody and Openfire. It
@@ -11,11 +11,11 @@ browser.
 
 A new deployment has it, and it waits for you: steps 2 to 4. Until then its container
 runs on the host's loopback, nothing else suffers, and `make check` says "not set up
-yet". `WEB_ENABLED=no` leaves it out.
+yet". `WITH_WEB=no` leaves it out.
 
 1. A deployment from before 2026.12-3 has it only when it was turned on:
    ```sh
-   make env DOMAIN=<domain> IP=<address> WEB_ENABLED=yes
+   make env DOMAIN=<domain> IP=<address> WITH_WEB=yes
    make up  DOMAIN=<domain>                # the server runs on, nobody is disconnected
    ```
 2. Point `web.<domain>` at the host. `make dns` prints the record.
@@ -59,7 +59,7 @@ yet". `WEB_ENABLED=no` leaves it out.
 6. `make check DOMAIN=<domain>` asks both addresses and says what is missing.
    `--` at the second one is no fault.
 
-`make env ... WEB_ENABLED=no` and `make up` turn it off, at any time.
+`make env ... WITH_WEB=no` and `make up` turn it off, at any time.
 
 ## Which server the page proposes
 
@@ -106,6 +106,6 @@ an authority of your own.
 
 | setting of `make env` | what it does | default |
 |---|---|---|
-| `WEB_ENABLED` | `yes`: the web client | `yes` on a new deployment |
+| `WITH_WEB` | `yes`: the web client | `yes` on a new deployment |
 | `WEB_PORT` | its port on the host's loopback, for your proxy | 5446 |
 | `WEB_IMAGE` | another image | `anotherim-js-web:1.5.0-beta1` |

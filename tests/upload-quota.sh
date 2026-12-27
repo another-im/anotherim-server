@@ -14,7 +14,7 @@
 # is not cut and counts whole; a gateway's file has no limit and is in the
 # list by its address; a file deleted by its uploader from another client,
 # by nobody else, and its room free at once, and not at all with
-# UPLOAD_DELETE=0; the server down and up: limits and count as before;
+# ENABLE_UPLOAD_DELETE=0; the server down and up: limits and count as before;
 # files by age, counted, then deleted with the word for it; a limit on
 # messages that would delete is refused without its word, and the archive
 # trimmed to it with it; no account, no such limit: refused; a removed
@@ -244,9 +244,9 @@ fi
 
 # --- down and up
 out=$(mk down 2>&1) || { show; check "make down" false; }
-out=$(mk env IP=$IP UPLOAD_DELETE=perhaps 2>&1 || true)
-check "UPLOAD_DELETE is yes or no" matches "^make env: UPLOAD_DELETE is yes or no"
-mk env IP=$IP UPLOAD_DELETE=0 >/dev/null 2>&1; mk env IP=$IP >/dev/null 2>&1
+out=$(mk env IP=$IP ENABLE_UPLOAD_DELETE=perhaps 2>&1 || true)
+check "ENABLE_UPLOAD_DELETE is yes or no" matches "^make env: ENABLE_UPLOAD_DELETE is yes or no"
+mk env IP=$IP ENABLE_UPLOAD_DELETE=0 >/dev/null 2>&1; mk env IP=$IP >/dev/null 2>&1
 out=$(mk up 2>&1) || show
 check "the deployment down and up: the server answers" wait_for 240 ready
 quota get ann
@@ -256,7 +256,7 @@ check "... and it holds" has "1: $(full "7 MiB")"
 
 account gina
 out=$(client delfile localhost 5223 gina@$DOMAIN secret-gina bob@$DOMAIN secret-bob $service http://localhost:5445 $((3 * M)) 2>&1 || true); show
-check "with UPLOAD_DELETE=0 deleting is not announced, and her own file stays" eval \
+check "with ENABLE_UPLOAD_DELETE=0 deleting is not announced, and her own file stays" eval \
     'has "announced: no" "put: 201" "get after: there" && matches "^by its uploader: error "'
 
 # --- files by age
