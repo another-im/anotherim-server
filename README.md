@@ -7,7 +7,8 @@ Dino, Gajim and [another.im](https://dev.another.im/another-im/anotherim-js).
 Release 2026.12-4; this branch is the next one, 2026.12-5, not released yet.
 
 The servers and parts are other people's work and keep their authors' licences: ejabberd
-GPL-2.0 or later, Prosody MIT, Openfire Apache-2.0, and so on. What we wrote ourselves is
+GPL-2.0 or later, Prosody MIT, Openfire Apache-2.0, and so on.  
+What we wrote ourselves is
 under the MPL 2.0, Copyright (c) 2026 Another Foundation MTÜ. [Licences](#licences)
 
 ## What you get
