@@ -94,7 +94,7 @@ z=$(mk dns DOMAIN=$D IP=$IP IP6=$IP6)
 check "make dns: ntfy's A and AAAA, and where the proxy leads" \
     eval 'grep -qE "^ntfy +IN A +$IP\$" <<<"$z" && grep -qE "^ntfy +IN AAAA +$IP6\$" <<<"$z" && grep -q "ntfy.$D: .*your TLS proxy" <<<"$z"'
 check "  no SRV record, and not among the certificate's names" \
-    eval '! grep -q "SRV.*ntfy" <<<"$z" && ! grep -q "^ntfy\|ntfy\." <<<"$(cd "$t" && DOMAIN=$D ./dns.sh certnames)"'
+    eval '! grep -q "SRV.*ntfy" <<<"$z" && ! grep -q "^ntfy\|ntfy\." <<<"$(cd "$t" && DOMAIN=$D scripts/dns.sh certnames)"'
 check "make dns WITH_NTFY=0 leaves it out" eval '! grep -q "^ntfy" <<<"$(mk dns DOMAIN=$D IP=$IP WITH_NTFY=0)"'
 
 # make check: DNS and the ports answer nothing, ntfy's address as $tmp/ntfy says
@@ -110,7 +110,7 @@ case \$(cat "$tmp/ntfy") in
 esac
 EOS
 chmod +x "$tmp/dead" "$tmp/fetch"
-chk() { echo "$1" > "$tmp/ntfy"; env DNSQ="$tmp/dead" PROBE="$tmp/dead" FETCH="$tmp/fetch" DOMAIN=$D IP=$IP ENGINE= "$t/dns.sh" check 2>&1 || :; }
+chk() { echo "$1" > "$tmp/ntfy"; env DNSQ="$tmp/dead" PROBE="$tmp/dead" FETCH="$tmp/fetch" DOMAIN=$D IP=$IP ENGINE= "$t/scripts/dns.sh" check 2>&1 || :; }
 check "make check: ntfy answers, and is closed" eval 'out=$(chk closed); [ "$(grep -c "^ok     https://ntfy.$D/" <<<"$out")" = 2 ]'
 check "  nothing answers: WRONG, with the proxy's address" grep -q "^WRONG  https://ntfy.$D/ .*127.0.0.1:6447" <<<"$(chk none)"
 check "  one that lets everybody read: WRONG" grep -q "^WRONG  https://ntfy.$D/ (access)" <<<"$(chk open)"

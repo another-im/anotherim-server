@@ -43,7 +43,7 @@ menv() { mk env IP=192.0.2.80 SERVER=$SERVER IMAGE="$IMAGE" REGISTRATION_VIA=inv
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
 dc() { compose "$@"; }      # (docs/ntfy.md's word)
 wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || as_root rm -rf "$state"; }
-phones() { "$ENGINE" rm -f -t 0 "$P-ws" "$P-json" "$P-watch" >/dev/null 2>&1 || true; }
+phones() { "$ENGINE" rm -fv -t 0 "$P-ws" "$P-json" "$P-watch" >/dev/null 2>&1 || true; }
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: COMPOSE_FILE=$COMPOSE_FILE $COMPOSE --env-file $state/compose.env down -v; $ENGINE rm -f $P-ws $P-json $P-watch"; return; fi
     phones
@@ -148,7 +148,7 @@ req() {
 }
 node() { "$ENGINE" run --rm --network none -v "$here/push-ntfy.mjs:/p.mjs:ro,z" -v "$rig:/rig:z" "$NODE_IMAGE" node /p.mjs "$@"; }
 listen() {      # listen NAME ws|json USER:PASSWORD: the phone NAME hangs on ntfy, as P-NAME
-    "$ENGINE" rm -f -t 0 "$P-$1" >/dev/null 2>&1 || true
+    "$ENGINE" rm -fv -t 0 "$P-$1" >/dev/null 2>&1 || true
     "$ENGINE" run -d --name "$P-$1" --log-driver "$RIG_LOG" --network "${P}_$net" -v "$here/push-ntfy.mjs:/p.mjs:ro,z" -v "$rig:/rig:ro,z" \
         -e NODE_EXTRA_CA_CERTS=/rig/ca.pem "$NODE_IMAGE" node /p.mjs listen "/rig/${4:-phone}" "https://$host" "$2" "$3" >/dev/null
 }
@@ -230,7 +230,7 @@ check "500 pushes at once to one phone: the rest is refused 429 ($out)" grep -q 
 # --- make check, asked from beside the proxy
 printf '#!/bin/sh\nexec "%s" run --rm --network "%s" -v "%s:/rig:ro,z" --entrypoint curl "%s" -s -i -m 8 --http1.1 --cacert /rig/ca.pem "https://$1$2" 2>/dev/null\n' \
     "$ENGINE" "${P}_$net" "$rig" "$NGINX_IMAGE" > "$rig/fetch"; printf '#!/bin/sh\nexit 2\n' > "$rig/dead"; chmod +x "$rig/fetch" "$rig/dead"
-out=$(DNSQ="$rig/dead" PROBE="$rig/dead" FETCH="$rig/fetch" DOMAIN=$DOMAIN IP=192.0.2.80 ENGINE= ./dns.sh check 2>&1 || true)
+out=$(DNSQ="$rig/dead" PROBE="$rig/dead" FETCH="$rig/fetch" DOMAIN=$DOMAIN IP=192.0.2.80 ENGINE= scripts/dns.sh check 2>&1 || true)
 check "make check: ntfy answers, and a stranger can read nothing" [ "$(grep -c "^ok     https://$host/" <<<"$out")" = 2 ]
 
 # --- nobody outside
@@ -238,7 +238,7 @@ out=$("$ENGINE" logs "$P-watch" 2>&1)
 [ -z "$(grep '^OUT' <<<"$out")" ] || grep '^OUT' <<<"$out" | sort | uniq -c | sed 's/^/      /'
 check "ntfy asked nobody for anything up to its restart ($(grep -c '^seen' <<<"$out") times 50 packets, none begun by it)" \
     eval 'grep -q "^seen" <<<"$out" && ! grep -q "^OUT" <<<"$out"'
-"$ENGINE" rm -f -t 0 "$P-watch" "$P-json" >/dev/null 2>&1 || true
+"$ENGINE" rm -fv -t 0 "$P-watch" "$P-json" >/dev/null 2>&1 || true
 
 # --- off, and on again
 was=$(id $SERVER)

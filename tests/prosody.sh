@@ -59,7 +59,7 @@ cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: COMPOSE_FILE=$COMPOSE_FILE $COMPOSE --env-file $state/compose.env down -v"; return; fi
     [ ! -f "$state/compose.env" ] || compose down -v >/dev/null 2>&1 || true
     "$ENGINE" volume rm -f "$STEP_VOLUME" >/dev/null 2>&1 || true
-    "$ENGINE" rm -f "$COMPOSE_PROJECT_NAME-counter" >/dev/null 2>&1 || true
+    "$ENGINE" rm -fv "$COMPOSE_PROJECT_NAME-counter" >/dev/null 2>&1 || true
     wipe
 }
 on_exit cleanup
@@ -349,7 +349,7 @@ check "a password set by the administrator ends every session: one that was in, 
 check "(it is set)" eval 'grep -q "^sasl2 SCRAM-SHA-256: accepted" <<<"$(c mechs dora@$DOMAIN third-dora SCRAM-SHA-256)"'
 c send bob@$DOMAIN secret-bob dora@$DOMAIN "and now" >/dev/null; sleep 10
 check "and rings nobody any more (${before:-none}, then $(rung))" [ "$(rung)" = "$before" ]
-"$ENGINE" rm -f "$counter" >/dev/null 2>&1 || true
+"$ENGINE" rm -fv "$counter" >/dev/null 2>&1 || true
 # logins with the old password that had begun before the change, over TLS and over the WebSocket.
 # An <authenticate/> without a mechanism is an error in mod_sasl2 itself, which Prosody logs
 LOG_EXPECTED+=("mod_sasl2/mod_sasl2.lua:226: assertion failed")

@@ -37,12 +37,12 @@ out=$(env ENGINE=false DOMAIN='' DOMAINS='' IMPORT="$W/ej $W/pr" migrate/migrate
 check "without a deployment's name a domain of two sources counts once" [ "$(grep -o "=shared.example" <<<"$out" | wc -l)" = 1 ]
 echo "--- make env"
 # (the engine gives files to the push service's group, with podman unshare; no container)
-e() { out=$(env SERVER=ejabberd ENGINE="$ENGINE" DOMAIN=red.example IP=192.0.2.1 IMAGE_DEFAULT=x/s:1 APUSHD_IMAGE_DEFAULT=x/a:1 TURN_IMAGE=x/t:1 POSTGRES_IMAGE=x/p:1 REGISTRY=r.example/x "$@" ./env.sh 2>&1); }
+e() { out=$(env SERVER=ejabberd ENGINE="$ENGINE" DOMAIN=red.example IP=192.0.2.1 IMAGE_DEFAULT=x/s:1 APUSHD_IMAGE_DEFAULT=x/a:1 TURN_IMAGE=x/t:1 POSTGRES_IMAGE=x/p:1 REGISTRY=r.example/x "$@" scripts/env.sh 2>&1); }
 e DOMAINS=red.example,blue.example ROOMS_AT=muc.red.example ROOMS_ALSO="chat.red.example rooms.other.net=blue.example" || { echo "$out"; fail=1; }
 export DOMAIN=red.example IP=192.0.2.1
-out=$(./dns.sh certnames)
+out=$(scripts/dns.sh certnames)
 check "the certificate has each, and no conference. where another is the main one" has "red.example muc.red.example chat.red.example blue.example conference.blue.example rooms.other.net"
-out=$(./dns.sh zone | tr -s ' ')
+out=$(scripts/dns.sh zone | tr -s ' ')
 check "so has the zone" has "muc IN A 192.0.2.1" "_xmpp-server._tcp.chat IN SRV 0 5 5269 red.example." "rooms.other.net. IN A 192.0.2.1" "; rooms.other.net is in another zone: its records go there"
 check "without conference.red.example" [ "$(grep -c "^conference IN A" <<<"$out")" = 1 ]
 unset DOMAIN IP

@@ -7,6 +7,6 @@ services:
     command: ["-data", "/var/lib/tackygram", "-host", "openfire", "-port", "5347", "-upload", "httpfileupload.${DOMAIN:?}"]
   tackygram-tls:
     volumes: !override
-      - ./tls-sync.sh:/tls-sync.sh:ro,z
+      - ./scripts/tls-sync.sh:/tls-sync.sh:ro,z
       - ${CERTS_FROM:?}:/certs:ro,z
       - tackygram-tls:/tls

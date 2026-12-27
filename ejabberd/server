@@ -6,7 +6,7 @@ has=component privilege anonymous cluster
 # FEDERATION: with every server, with none, or with a list of domains
 # (ejabberd.yml: s2s_access; tests/federation.sh)
 federation=on off list
-# how the image shows that it knows the setting (up.sh): this file has this word
+# how the image shows that it knows the setting (scripts/up.sh): this file has this word
 knows=FEDERATION /opt/ejabberd/conf/ejabberd.yml S2S_ACCESS
 # ROOMS: its own rooms (muc), or the group rooms in their place (the entry point leaves mod_muc out)
 rooms=muc mux
@@ -29,7 +29,7 @@ knows=- /opt/ejabberd/conf/ejabberd.yml REGISTRATION_WAYS
 knows=CAPTCHA_ENABLED=image /opt/ejabberd/conf/ejabberd.yml captcha_image
 # the mail side of WITH_DELTAGRAM=yes (compose.env has MAIL_ADMIN with it alone)
 knows=MAIL_ADMIN /opt/ejabberd/conf/ejabberd.yml global_routes: false, hosts: DELTA_COMPONENT
-# its own fixed choice (the file `choices` says how these lines read): the
+# its own fixed choice (the file `scripts/choices` says how these lines read): the
 # directory a cluster's nodes share for the uploads
 fixed=UPLOAD_DIR compose.env value - the uploads that are there would be left behind in the other directory | there is no procedure for it yet: copy the directory, on every node the same path
 # and the addresses its rooms are at, where that is not conference.<domain> alone (ADDRESS=DOMAIN)

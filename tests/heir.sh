@@ -86,7 +86,7 @@ case $SERVER in
 esac
 demo="pushModule=demo apushEncryptionPublicKey=$(head -c 32 /dev/urandom | base64)"     # (as an app registers; Openfire takes no other)
 left=()    # (a gateway before 0.7-rc3 cannot end a link)
-free() { ENGINE=$ENGINE COMPOSE="$COMPOSE" ./free-name.sh $DOMAIN "$1" --yes "${left[@]}" 2>&1; }
+free() { ENGINE=$ENGINE COMPOSE="$COMPOSE" scripts/free-name.sh $DOMAIN "$1" --yes "${left[@]}" 2>&1; }
 in_net() { "$ENGINE" run --rm -i --cpus 0.5 --network "container:$(compose ps -q $SERVER)" -v "$here:/t:ro,z" -v "$here/xmpp-client.py:/c.py:ro,z" "$PYTHON_IMAGE" python3 "$@" 2>&1 || true; }
 h() { local w=$1; shift; in_net /t/heir/client.py "$w" localhost $DOMAIN "$@"; }
 c() { local w=$1; shift; in_net /c.py "$w" localhost 5223 "$@"; }
@@ -128,7 +128,7 @@ done
 tok=$(c token zoe@$DOMAIN old-zoe phone | sed -n 's/^token //p')
 in_net /t/uploads-s3.py put $service zoe@$DOMAIN old-zoe localhost:5223 http://localhost:5445 zoe.bin:200000:a/b > "$state/sent" || true
 [ $SERVER = ejabberd ] || in_net /t/uploads-s3.py put $service yan@$DOMAIN old-yan localhost:5223 http://localhost:5445 yan.bin:70000:a/b > "$state/sent-yan" || true
-quota() { ENGINE=$ENGINE COMPOSE="$COMPOSE" ./quota.sh $DOMAIN "$@" 2>&1 || true; }
+quota() { ENGINE=$ENGINE COMPOSE="$COMPOSE" scripts/quota.sh $DOMAIN "$@" 2>&1 || true; }
 all_of() { quota files "$1" | grep -o '"older_than_days":0,"files":[0-9]*,"bytes":[0-9]*' || true; }
 check "her file is there" eval 'grep -q " 200 " <<<"$(in_net /t/uploads-s3.py get http://localhost:5445 < "$state/sent")"'
 wait_for 40 eval '[ "$(rung old-zoe)" -ge 1 ] && [ "$(rung old-yan)" -ge 1 ]' || true; sleep 5
@@ -194,7 +194,7 @@ check "nor the old device's token" eval '[ -n "$tok" ] && grep -q "^token login:
 out=$(in_net /t/uploads-s3.py get http://localhost:5445 < "$state/sent")
 if [ $SERVER = ejabberd ]; then check "the old one's file is gone ($(head -1 <<<"$out" | cut -c1-90))" eval '[ -s "$state/sent" ] && ! grep -q " 200 " <<<"$out"'
 else check "the old one's file is there still, for those who have its link" grep -q " 200 " <<<"$out"; fi
-out=$(ENGINE=$ENGINE COMPOSE="$COMPOSE" ./quota.sh $DOMAIN get zoe 2>&1 || true)
+out=$(ENGINE=$ENGINE COMPOSE="$COMPOSE" scripts/quota.sh $DOMAIN get zoe 2>&1 || true)
 [ $SERVER = openfire ] || check "and is not the new one's: she has used nothing ($(cut -c1-160 <<<"$out"))" grep -q '"files":{[^}]*"used":0' <<<"$out"
 out=$(quota files zoe 1 --delete); check "nor can the new one's name reach it ($(all_of zoe))" eval '[ "$(all_of zoe)" = "\"older_than_days\":0,\"files\":0,\"bytes\":0" ] && grep -q "\"files\":0,\"bytes\":0,\"deleted\":true" <<<"$out"'
 [ $SERVER = ejabberd ] || check "it is nobody's ($(all_of --nobody))" [ "$(all_of --nobody)" = '"older_than_days":0,"files":1,"bytes":200000' ]

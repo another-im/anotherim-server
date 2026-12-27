@@ -75,7 +75,7 @@ cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then
         echo "kept: COMPOSE_FILE=$COMPOSE_FILE $COMPOSE --env-file $state/compose.env down -v"
     else
-        for c in healthy sm csi idle nosm split; do "$ENGINE" rm -f "pushdead-$$-$c" >/dev/null 2>&1 || true; done
+        for c in healthy sm csi idle nosm split; do "$ENGINE" rm -fv "pushdead-$$-$c" >/dev/null 2>&1 || true; done
         compose down -v >/dev/null 2>&1 || true
     fi
     rm -rf "$work"

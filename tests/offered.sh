@@ -65,12 +65,12 @@ while read -r s r; do
 done < <(awk '!/^#/ && NF == 2 && $2 != "here"' "$tmp/new/offered")
 check "two servers were refused" [ $n = 2 ]
 check "this release's own list: each server of the tree, and no other" \
-    [ "$(awk '!/^#/ && NF { print $1 }' "$root/offered" | sort | xargs)" = "$(cd "$root" && ls -d */server | sed 's,/server,,' | sort | xargs)" ]
+    [ "$(awk '!/^#/ && NF { print $1 }' "$root/scripts/offered" | sort | xargs)" = "$(cd "$root" && ls -d */server | sed 's,/server,,' | sort | xargs)" ]
 # from here on this release's own list
-cp "$root/offered" "$tmp/new/offered"; lists
+cp "$root/scripts/offered" "$tmp/new/offered"; lists
 out=$(mk new show)
 for s in $here_s; do check "make show offers $s" grep -qE "^  $s +[A-Za-z]+, speaks" <<<"$out"; done
-for s in $(awk '!/^#/ && NF == 2 && $2 != "here" { print $1 }' "$root/offered"); do
+for s in $(awk '!/^#/ && NF == 2 && $2 != "here" { print $1 }' "$root/scripts/offered"); do
     check "and says when $s comes, not what it can" eval 'grep -qE "^  $s +comes with" <<<"$out" && ! grep -E "with .*$s" <<<"$(grep -v "comes with" <<<"$out")" >/dev/null'
 done
 check "a server nobody has is no server" grep -q "SERVER is $offers, not 'other'" <<<"$(mk new env DOMAIN=x.example.org IP=192.0.2.8 SERVER=other || true)"

@@ -1,9 +1,9 @@
-# env.sh's part for SERVER=prosody, read by it (its variables and functions
-# are env.sh's): what this server cannot do is refused before anything is
+# scripts/env.sh's part for SERVER=prosody, read by it (its variables and functions
+# are scripts/env.sh's): what this server cannot do is refused before anything is
 # written, and settings.env, prosody.env and turn.env are Prosody's own.
 #
 #   settings.env   what is no secret (rewritten): XMPP_DOMAIN,
-#                  the registration's (env.sh, registration_lines),
+#                  the registration's (scripts/env.sh, registration_lines),
 #                  UPLOAD_URL, ACME_URL, ACME_NAMES (the certificate's, with
 #                  TLS_CERTS=acme), the PostgreSQL's SQL_*, PUBLIC_IP,
 #                  GUESTS_ENABLED, GUESTS_DIFFICULTY, MUX, TACKYGRAM, DELTAGRAM,

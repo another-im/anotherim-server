@@ -59,7 +59,7 @@ cleanup() {
     for p in "${bg_pids[@]}"; do kill "$p" 2>/dev/null || true; done
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: $work ($lane-a, $lane-b, $pg, $PRIVATE_NET)"; return; fi
     for h in c b a; do [ -f "$work/$h/state/$DOMAIN/compose.env" ] && hc $h down -v >/dev/null 2>&1 || true; done
-    "$ENGINE" ps -aq --filter "network=$PRIVATE_NET" | xargs -r "$ENGINE" rm -f >/dev/null 2>&1 || true
+    "$ENGINE" ps -aq --filter "network=$PRIVATE_NET" | xargs -r "$ENGINE" rm -fv >/dev/null 2>&1 || true
     "$ENGINE" network rm "$PRIVATE_NET" >/dev/null 2>&1 || true
     as_root rm -rf "$work" 2>/dev/null || rm -rf "$work"
 }

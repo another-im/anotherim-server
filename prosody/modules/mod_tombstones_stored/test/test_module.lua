@@ -90,7 +90,7 @@ eq("it is listed", shell("list", HOST) .. ": " .. (printed[1] or ""):match "^%S+
 
 local asked = {};
 prosody.events.add_handler("deleted-name-free", function (event) asked[#asked + 1] = event.username .. "@" .. event.host; event.failed = event.username == "stuck" and "the disk is full" or nil; event.done[#event.done + 1] = "its files stay" end);
-eq("with MUX on it is not freed by this alone", shell("free", "zoe@home.test"), "refused: Not freed: MUX may keep what was the old one's. On the host, with the deployment's domain: ./free-name.sh <domain> zoe@home.test");
+eq("with MUX on it is not freed by this alone", shell("free", "zoe@home.test"), "refused: Not freed: MUX may keep what was the old one's. On the host, with the deployment's domain: scripts/free-name.sh <domain> zoe@home.test");
 eq("and nothing is touched", (make "zoe" ~= "made" and "shut" or "free") .. " " .. #asked, "shut 0");
 eq("freed, once that is said to be done", shell("free", "zoe@home.test", "parts-done"), "zoe@home.test can be registered again. Of the old account: its files stay");
 eq("nothing of the old one's contact list is left in the memory", table.concat(host.roster_cache.cleared, ", "), "zoe@home.test nil");

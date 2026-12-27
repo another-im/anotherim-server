@@ -66,7 +66,7 @@ files_off() { # as files, with the part off
 }
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
 ctl() { COMPOSE="$COMPOSE" ENGINE="$ENGINE" components/nextcloud/ctl.sh "$DOMAIN" "$@" 2>&1; }
-quota() { COMPOSE="$COMPOSE" ENGINE="$ENGINE" ./quota.sh "$DOMAIN" "$@" 2>&1; }
+quota() { COMPOSE="$COMPOSE" ENGINE="$ENGINE" scripts/quota.sh "$DOMAIN" "$@" 2>&1; }
 line() { grep -qxF "$2" "$state/$1"; }
 matches() { grep -qE -- "$1" <<<"$out"; }
 wipe() {
@@ -410,8 +410,8 @@ freed_name() {
     # the one command for all of it (docs/accounts.md)
     register ivo "ivo's own"; dav ivo "ivo's own" PUT his.txt -T "$tmp/1k"; check "ivo has a file" is 201
     local ivos; ivos=$(id_of ivo his.txt); unregister ivo
-    out=$(COMPOSE=$COMPOSE ENGINE=$ENGINE ./free-name.sh "$DOMAIN" ivo --yes 2>&1) || out="$out (exit $?)"; sed 's/^/      /' <<<"$out"
-    check "./free-name.sh ivo: his files go" eval 'matches "ivo@$DOMAIN is deleted, files and all" && ! matches "exit [1-9]" && ! in_store "$ivos"'
+    out=$(COMPOSE=$COMPOSE ENGINE=$ENGINE scripts/free-name.sh "$DOMAIN" ivo --yes 2>&1) || out="$out (exit $?)"; sed 's/^/      /' <<<"$out"
+    check "scripts/free-name.sh ivo: his files go" eval 'matches "ivo@$DOMAIN is deleted, files and all" && ! matches "exit [1-9]" && ! in_store "$ivos"'
     register ivo "new ivo's"; dav ivo "new ivo's" PROPFIND ''; check "  and the next ivo is in at once, with nothing of his" eval 'is 207 && ! grep -q his.txt "$tmp/body"'
     # six first sign-ins at once make one mark: every later one is let in
     register nina "nina's own"; rm -f "$tmp"/nina.*

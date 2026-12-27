@@ -88,6 +88,6 @@ check "what is taken beside the servers, in the Makefile and by the parts' own D
         [ ${#s} = 40 ] || s=sha256:${s:0:12}
         grep -qF -- "\`$s\`" "$page" || echo "$s of $f"
     done)"
-check "each Dockerfile gets what it asks for" "$(for s in ejabberd prosody openfire; do ./upstream.sh args $s 2>&1 >/dev/null; [ -n "$(./upstream.sh args $s 2>/dev/null)" ] || echo "$s: nothing"; done)"
+check "each Dockerfile gets what it asks for" "$(for s in ejabberd prosody openfire; do scripts/upstream.sh args $s 2>&1 >/dev/null; [ -n "$(scripts/upstream.sh args $s 2>/dev/null)" ] || echo "$s: nothing"; done)"
 [ $fail = 0 ] && echo "all checks pass" || echo "some checks FAILED"
 exit $fail

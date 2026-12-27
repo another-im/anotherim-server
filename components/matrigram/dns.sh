@@ -1,4 +1,4 @@
-# The Matrix gateway's part of make dns, read by dns.sh. On one host it needs
+# The Matrix gateway's part of make dns, read by scripts/dns.sh. On one host it needs
 # nothing: Matrix servers look for <domain>:8448 by themselves. In a cluster
 # <domain> is every node and the gateway is on one, which this names; the
 # people's ids stay @user:<domain>.

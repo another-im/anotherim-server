@@ -1,9 +1,9 @@
-# env.sh's part for SERVER=openfire, read by it (its variables and functions
-# are env.sh's): what this server cannot do is refused before anything is
+# scripts/env.sh's part for SERVER=openfire, read by it (its variables and functions
+# are scripts/env.sh's): what this server cannot do is refused before anything is
 # written, and settings.env, openfire.env and turn.env are Openfire's own.
 #
 #   settings.env   what is no secret (rewritten): XMPP_DOMAIN, TURN_IP,
-#                  who may register (env.sh's registration_lines),
+#                  who may register (scripts/env.sh's registration_lines),
 #                  GUESTS_ENABLED, GUESTS_DIFFICULTY, UPLOAD_URL (its path is
 #                  /httpfileupload/ unless your proxy maps another to it),
 #                  ACME_URL, ACME_NAMES (the certificate's, with TLS_CERTS=acme),

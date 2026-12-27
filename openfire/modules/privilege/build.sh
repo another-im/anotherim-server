@@ -12,7 +12,7 @@ version=${VERSION:-0.1.0} date=${DATE:-$(git -C "$here" log -1 --format=%cs)}
 mkdir -p "$out"
 podman run --rm --cpus "${CPUS:-2}" --memory "${MEMORY:-3g}" \
     -v "$here:/src:ro,z" -v "$M2:/m2:z" -v "$out:/out:z" \
-    "$("$here/../../../upstream.sh" image openfire maven)" \
+    "$("$here/../../../scripts/upstream.sh" image openfire maven)" \
     sh -eu -c 'cp -r /src /build; cd /build; rm -rf target
         mvn -B -q --no-transfer-progress -Dmaven.repo.local=/m2 -Drevision="$1" -Dplugin.date="$2" package || { cat target/surefire-reports/*.txt 2>/dev/null | head -150; exit 1; }
         cp target/privilege-openfire-plugin-assembly.jar /out/privilege.jar' build "$version" "$date"

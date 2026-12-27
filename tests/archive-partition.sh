@@ -55,7 +55,7 @@ cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $PG $PG2 $base-*"; else
         # the servers first: the postgres containers hold their network namespaces
         for c in $("$ENGINE" ps -a --format '{{.Names}}' | grep -E "^$base-") $PG $PG2; do
-            "$ENGINE" rm -f -v "$c" >/dev/null 2>&1 || true
+            "$ENGINE" rm -fv -v "$c" >/dev/null 2>&1 || true
         done
     fi
     rm -rf "$tmp"
@@ -335,7 +335,7 @@ client mamfill localhost 5223 "admin@$DOMAIN" secret-admin "$u@$DOMAIN" 1 300
 check "a new message to $u archived" \
     wait_for 10 sh -c "[ \"\$($ENGINE exec $PG psql -U ejabberd -qAt -c \"SELECT count(*) FROM archive WHERE $where\")\" = $((n + 1)) ]"
 quota "$u" ejabberd
-"$ENGINE" rm -f -v "$NAME" >/dev/null
+"$ENGINE" rm -fv -v "$NAME" >/dev/null
 
 echo "== a fresh database: archive-partitioned.sql by the postgres init"
 pg "$PG2" -v "$root/ejabberd/sql:/docker-entrypoint-initdb.d:ro,z"
@@ -360,7 +360,7 @@ quota bob ejabberd
 server_up
 check "after a restart: no schema error" no_schema_error
 check "the archive still partitioned, 5 indexes" fresh
-"$ENGINE" rm -f -v "$NAME" >/dev/null
+"$ENGINE" rm -fv -v "$NAME" >/dev/null
 
 echo "== a plain archive ejabberd made first, migrated with ejabberd running"
 sql -C "$PG2" -d postgres -c "CREATE DATABASE plain"

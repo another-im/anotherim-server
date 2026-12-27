@@ -69,7 +69,7 @@ mk() { make -C "$root" --no-print-directory -s "$@" ENGINE="$here/compat/engine"
 # make check, with nothing to ask but the stand-ins
 chk() {
     local rc=0
-    out=$(env PATH="$tmp/bin" DNSQ="$tmp/dnsq" PROBE="$tmp/probe" FETCH="$tmp/fetch" REGFORM="$tmp/regform" SMTP="$tmp/smtp" OUTWARD="$tmp/outward" DOMAIN=$1 ENGINE= "${@:2}" "$root/dns.sh" check 2>&1) || rc=$?
+    out=$(env PATH="$tmp/bin" DNSQ="$tmp/dnsq" PROBE="$tmp/probe" FETCH="$tmp/fetch" REGFORM="$tmp/regform" SMTP="$tmp/smtp" OUTWARD="$tmp/outward" DOMAIN=$1 ENGINE= "${@:2}" "$root/scripts/dns.sh" check 2>&1) || rc=$?
     echo "$out" | sed 's/^/      /'
     return $rc
 }
@@ -233,7 +233,7 @@ rc=0; chk $D >/dev/null || rc=$?
 check "a resolver that does not answer: the records not checkable, none WRONG, exit 0" \
     eval '[ $rc = 0 ] && [ "$(count WRONG)" = 0 ] && grep -q "^--     A $D  *no answer from DNS" <<<"$out"'
 good
-rc=0; out=$(env PATH="$tmp/bin" PROBE="$tmp/probe" FETCH="$tmp/fetch" REGFORM="$tmp/regform" SMTP="$tmp/smtp" OUTWARD="$tmp/outward" DOMAIN=$D ENGINE= "$root/dns.sh" check 2>&1) || rc=$?
+rc=0; out=$(env PATH="$tmp/bin" PROBE="$tmp/probe" FETCH="$tmp/fetch" REGFORM="$tmp/regform" SMTP="$tmp/smtp" OUTWARD="$tmp/outward" DOMAIN=$D ENGINE= "$root/scripts/dns.sh" check 2>&1) || rc=$?
 check "no dig, drill or host and no engine: said so, the records not checkable, the ports still checked" \
     eval '[ $rc = 0 ] && grep -q "DNS cannot be asked here" <<<"$out" && grep -q "^ok     5222/tcp" <<<"$out"'
 

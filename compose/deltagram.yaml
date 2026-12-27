@@ -38,7 +38,7 @@
 # state/<domain>/deltagram, apart.
 #
 # The certificate is the server's, for the domain: mailhost-tls copies it
-# as the other parts' copiers do (tls-sync.sh), as fullchain.pem and
+# as the other parts' copiers do (scripts/tls-sync.sh), as fullchain.pem and
 # privkey.pem; the mail server looks for a new one every hour. Until there is
 # one (TLS_CERTS=acme, the first minutes) it waits.
 services:
@@ -69,7 +69,7 @@ services:
       - mailhost-tls:/etc/mailhost/tls:ro
       # the smarthost's password, when there is one
       - ./state/${DOMAIN:?}/mailhost/secret:/etc/mailhost/secret:ro,Z
-      # the mailboxes with a size of their own (quota.sh)
+      # the mailboxes with a size of their own (scripts/quota.sh)
       - ./state/${DOMAIN:?}/mailhost/quota:/etc/mailhost/quota:ro,Z
     healthcheck:
       test: ["CMD", "/usr/local/bin/health"]
@@ -104,7 +104,7 @@ services:
     # (the engine holds itself to 256 MiB, DELTAGRAM_MEMORY)
     mem_limit: 768m
     restart: unless-stopped
-  # the server's certificate for the mail host (tls-sync.sh, as
+  # the server's certificate for the mail host (scripts/tls-sync.sh, as
   # compose/tackygram.yaml's tackygram-tls), under the names it reads
   mailhost-tls:
     image: ${IMAGE:?}
@@ -121,7 +121,7 @@ services:
       TLS_KEY_NAME: privkey.pem
     entrypoint: ["/bin/sh", "/tls-sync.sh"]
     volumes:
-      - ./tls-sync.sh:/tls-sync.sh:ro,z
+      - ./scripts/tls-sync.sh:/tls-sync.sh:ro,z
       - ./state/${DOMAIN:?}/certs:/certs:ro,z
       - mailhost-tls:/tls
     restart: unless-stopped

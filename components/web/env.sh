@@ -1,4 +1,4 @@
-# The web client's part of make env (WEB_ENABLED=yes), read by env.sh.
+# The web client's part of make env (WEB_ENABLED=yes), read by scripts/env.sh.
 #
 #   compose.env   WEB_PORT, its port on the host's loopback (5446), kept
 #   state/<domain>/web/host-meta, host-meta.json   where the server's

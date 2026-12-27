@@ -12,7 +12,7 @@
 #   openfirectl tombstones                 the deleted accounts' names, which nobody may register again
 #   openfirectl free USER [yes]            such a name may be registered again, once what the account left is cleared;
 #                                          yes: also with rights in rooms, groups or the administration that stay.
-#                                          With MUX, Telegram or mail ./free-name.sh on the host does it, and says parts-done
+#                                          With MUX, Telegram or mail scripts/free-name.sh on the host does it, and says parts-done
 #   openfirectl quota USER                 what the server keeps for the account, in bytes, and its limit
 #   openfirectl quota-cleanup [USER]       the oldest archived messages of accounts past it go now, not within the hour
 #   openfirectl quota-get USER             an account's limits and what it uses, as JSON: files, and messages
@@ -82,7 +82,7 @@ free)
     for w; do case $w in yes) yes=yes ;; parts-done) parts=1 ;; *) usage ;; esac; done
     # (MUX and the gateways keep things by the address, and do not all hear of a deletion)
     [ -n "$parts" ] || [ "${MUX:-0}${TACKYGRAM:-0}${DELTAGRAM:-0}" = 000 ] || {
-        echo "Error: $u is not free: MUX, the Telegram gateway or mail may keep what was the old one's. On the host: ./free-name.sh $XMPP_DOMAIN $u" >&2; exit 1; }
+        echo "Error: $u is not free: MUX, the Telegram gateway or mail may keep what was the old one's. On the host: scripts/free-name.sh $XMPP_DOMAIN $u" >&2; exit 1; }
     export JDBC_URL="jdbc:postgresql://$SQL_HOST:$SQL_PORT/$SQL_DATABASE?sslmode=$([ "${SQL_SSL:-}" = 1 ] && echo require || echo prefer)"
     exec /opt/java/openjdk/bin/java -Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Dlog4j2.level=OFF -DopenfireHome=/opt/openfire \
         -cp "/opt/openfire/plugins/anotherim/lib/*:/opt/openfire/lib/*" im.another.openfire.server.tombstones.FreeCommand "$XMPP_DOMAIN" "$u" $yes ;;

@@ -16,7 +16,7 @@ die() { echo "${0##*/}: $*" >&2; exit 1; }
 [ "${0##*/}" != env.sh ] || die() { echo "make env: $*" >&2; exit 1; }
 
 # --- the settings' old names, understood until 2027.02 (the file old-names)
-_olds=$(grep '^[A-Z]' "$here/old-names")
+_olds=$(grep '^[A-Z]' "$here/scripts/old-names")
 new_names() {   # stdin, a compose.env in old names, in the new ones
     sed "$(echo "$_olds" | while read -r _o _n _map; do
         case $_map in *%*) continue ;; +) echo "s/^$_o=/$_n=+/"; continue ;; esac
@@ -125,7 +125,7 @@ started() {
     [ -n "${ENGINE:-}" ] && [ -n "$("$ENGINE" ps -q --filter "label=com.docker.compose.project.environment_file=$state/compose.env" 2>/dev/null)" ]
 }
 fixed_lines() { # every fixed= line: the frame's, the server's, the parts'
-    getall "$here/choices" fixed
+    getall "$here/scripts/choices" fixed
     [ -z "${fixed_server:-${SERVER:-}}" ] || getall "$here/${fixed_server:-$SERVER}/server" fixed
     for _c in $(components); do getall "$here/components/$_c/component" fixed; done
 }
@@ -211,10 +211,10 @@ getall() {  # getall FILE KEY: every value of KEY, a line each
 sget() { get "$here/$SERVER/server" "$1"; }                 # the server's
 cget() { get "$here/components/$1/component" "$2"; }        # a part's
 servers() { # the servers this release offers (the file `offered`; SERVERS in the environment instead)
-    if [ -n "${SERVERS:-}" ]; then printf '%s\n' $SERVERS; else awk '!/^#/ && $2 == "here" { print $1 }' "$here/offered"; fi
+    if [ -n "${SERVERS:-}" ]; then printf '%s\n' $SERVERS; else awk '!/^#/ && $2 == "here" { print $1 }' "$here/scripts/offered"; fi
 }
 comes_with() {  # comes_with SERVER: the release a server that is not offered comes with; fails for any other
-    ! has_word "$1" $(servers) && awk -v s="$1" '!/^#/ && $1 == s { r = $2 } END { if (r == "" || r == "here") exit 1; print r }' "$here/offered"
+    ! has_word "$1" $(servers) && awk -v s="$1" '!/^#/ && $1 == s { r = $2 } END { if (r == "" || r == "here") exit 1; print r }' "$here/scripts/offered"
 }
 # not_offered: what is wrong with a deployment that runs on a server this
 # release does not offer, nothing for any other. It is left as it is: make
@@ -273,7 +273,7 @@ said() {
 # yes_no_names: the settings that are one or the other: yesno= in the file `choices` and in the parts' descriptions, and
 # the parts' switches, but for those with words of their own (values=) or set by another setting (said=)
 yes_no_names() {
-    getall "$here/choices" yesno
+    getall "$here/scripts/choices" yesno
     for _c in $(components); do
         getall "$here/components/$_c/component" yesno
         cget "$_c" said >/dev/null || cget "$_c" values >/dev/null || cget "$_c" switch
@@ -430,7 +430,7 @@ protocols() {   # in $(...): the protocols the deployment speaks: the server's, 
 # that is not there, and settings.env (make env writes both anew anyway).
 # What the part kept (secrets.env, the database) is never touched.
 gone_parts() {
-    getall "$here/choices" gone | while read -r _sw _file _text; do
+    getall "$here/scripts/choices" gone | while read -r _sw _file _text; do
         case :$(saved compose.env COMPOSE_FILE || :): in
             *":$_file:"*) ;;
             *) saved settings.env "$_sw" >/dev/null || eval "[ \"\${$_sw:-0}\" != 0 ]" || continue ;;

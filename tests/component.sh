@@ -91,7 +91,7 @@ check "its summary line" grep -q "make env: the Example gateway: bridge.$D" <<<"
 out=$(mk dns DOMAIN=$D IP=192.0.2.8)
 check "make dns: its A record and the servers' SRV" \
     eval 'grep -qE "^bridge +IN A +192.0.2.8$" <<<"$out" && grep -qE "^_xmpp-server._tcp.bridge +IN SRV +0 5 5269 $D\.$" <<<"$out"'
-check "the certificate's names have it" grep -q "bridge.$D" <<<"$(DOMAIN=$D "$t/dns.sh" certnames)"
+check "the certificate's names have it" grep -q "bridge.$D" <<<"$(DOMAIN=$D "$t/scripts/dns.sh" certnames)"
 check "make show DOMAIN=: it is on" grep -q 'BRIDGE=yes' <<<"$(mk show DOMAIN=$D)"
 mk env DOMAIN=$D IP=192.0.2.8 >/dev/null
 check "a second make env keeps it, its secret and its setting" \
@@ -191,7 +191,7 @@ o=dgr.$D; out=$(mk env DOMAIN=$o IP=192.0.2.8 WITH_DELTAGRAM=1 MAIL_ADMIN=ann 2>
 check "  none given: 1 GiB, said in a line, the chats without a limit, and so at the next make env" \
     eval 'line "$t/state/$o/mailhost/env" MAIL_QUOTA=1073741824 && [ "$(grep -c "a mailbox holds 1 GiB" <<<"$out")" = 1 ] && grep -q "MESSAGE_QUOTA=unlimited" "$t/state/$o/settings.env"'
 sizes=$t/state/$o/mailhost/quota/sizes
-qs() { printf '#!/bin/sh\necho %s\n' "'$1'" > "$tmp/qcompose"; chmod +x "$tmp/qcompose"; COMPOSE="$tmp/qcompose" "$t/quota.sh" $o "${@:2}" >/dev/null 2>&1; }
+qs() { printf '#!/bin/sh\necho %s\n' "'$1'" > "$tmp/qcompose"; chmod +x "$tmp/qcompose"; COMPOSE="$tmp/qcompose" "$t/scripts/quota.sh" $o "${@:2}" >/dev/null 2>&1; }
 j() { echo "{\"account\":\"$1@$o\",\"files\":{\"limit\":null,\"own\":false,\"used\":0},\"messages\":{\"limit\":$2,\"own\":$3,\"used\":5}}"; }
 qs "$(j ann 5368709120 true)" set ann messages 5G; qs "$(j bob null true)" set bob messages unlimited; qs "$(j ann2 1048576 true)" set ann2 messages 1M
 check "  quota.sh for one person: her mailbox's size, unlimited too" \
@@ -217,7 +217,7 @@ case $* in
 esac
 EOF
 chmod +x "$tmp/fcompose"
-fn() { : > "$tmp/fcompose.log"; echo $o > "$tmp/fcompose.d"; out=$(COMPOSE="$tmp/fcompose" "$t/free-name.sh" $o "$@" 2>&1 </dev/null) && rc=0 || rc=$?; did=$(grep -vE 'list|tombstones$|users|quota.files' "$tmp/fcompose.log" || true); }
+fn() { : > "$tmp/fcompose.log"; echo $o > "$tmp/fcompose.d"; out=$(COMPOSE="$tmp/fcompose" "$t/scripts/free-name.sh" $o "$@" 2>&1 </dev/null) && rc=0 || rc=$?; did=$(grep -vE 'list|tombstones$|users|quota.files' "$tmp/fcompose.log" || true); }
 for s in ejabberd prosody openfire; do
     o=fn-$s.$D; mk env DOMAIN=$o IP=192.0.2.8 SERVER=$s ROOMS=mux WITH_TACKYGRAM=1 TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x >/dev/null
     case $s in ejabberd) f="ejabberd ejabberdctl remove_tombstone_parts_done ann $o" ;; prosody) f="prosody prosodyctl shell tombstones free ann@$o parts-done" ;; openfire) f="openfire openfirectl free ann parts-done" ;; esac
@@ -230,7 +230,7 @@ for s in ejabberd prosody openfire; do
         check "  no answer to who has an account is no \"nobody\": nothing is done" eval '[ $rc = 1 ] && [ -z "$did" ] && grep -q "does not say who has an account" <<<"$out"'; }
     : > "$tmp/fcompose.log"; rm -f "$tmp/fasked"
     (for _ in $(seq 100); do ! grep -q "The name again" "$tmp/fasked" 2>/dev/null || break; sleep 0.1; done; touch "$tmp/fcompose.taken"; echo ann) |
-        COMPOSE="$tmp/fcompose" "$t/free-name.sh" $o ann > "$tmp/fasked" 2>&1 && rc=0 || rc=$?
+        COMPOSE="$tmp/fcompose" "$t/scripts/free-name.sh" $o ann > "$tmp/fasked" 2>&1 && rc=0 || rc=$?
     rm "$tmp/fcompose.taken"; did=$(grep -vE 'list|tombstones$|users|quota.files' "$tmp/fcompose.log" || true)
     check "  somebody gets the name while the question stands: nothing is done" eval '[ $rc = 1 ] && [ -z "$did" ] && grep -q "The name again.*ann@$o has an account" "$tmp/fasked"'
     fn zed --yes; check "  one that was nobody's: neither" eval '[ $rc = 1 ] && [ -z "$did" ] && grep -q "no deleted account had the name" <<<"$out"'
@@ -289,7 +289,7 @@ dgc() { mk env DOMAIN=dgc$1.$D IP=192.0.2.$1 CLUSTER_ENABLED=1 CLUSTER_NODE=10.0
 out=$(dgc 1 CLUSTER_NODES="10.0.0.1 10.0.0.2 10.0.0.3" WITH_DELTAGRAM=1 MAIL_ADMIN=ann WEBMAIL_ENABLED=1); s=$t/state/dgc1.$D
 check "a cluster: its own compose file, and mail.<domain> as the mail server's name, in the certificate's names too" \
     eval 'grep -q "^COMPOSE_FILE=.*:compose/deltagram.yaml:compose/deltagram-cluster.yaml:compose/webmail.yaml:state/dgc1.$D/compose.nodes.yaml" "$s/compose.env" && line "$s/compose.env" MAIL_NAME=mail.dgc1.$D && line "$s/mailhost/env" MAIL_HOSTNAME=mail.dgc1.$D &&
-          line "$s/mailhost/env" MAIL_DOMAIN=dgc1.$D && line "$s/deltagram/env" MAIL_HOST=mail.dgc1.$D && grep -qw mail.dgc1.$D <<<"$(DOMAIN=dgc1.$D "$t/dns.sh" certnames)" && grep -q "mail.dgc1.$D needs a certificate" <<<"$out"'
+          line "$s/mailhost/env" MAIL_DOMAIN=dgc1.$D && line "$s/deltagram/env" MAIL_HOST=mail.dgc1.$D && grep -qw mail.dgc1.$D <<<"$(DOMAIN=dgc1.$D "$t/scripts/dns.sh" certnames)" && grep -q "mail.dgc1.$D needs a certificate" <<<"$out"'
 check "  the gateway knows every node; the mail server asks this host's by its name and the others by their addresses" \
     eval 'line "$s/mailhost/env" XMPP_SERVER=ejabberd:5222,nodes:5222 && [ "$(sed -n "/^  deltagram:/,/^  [a-z]/p" "$s/compose.nodes.yaml" | grep -c nodes:10)" = 3 ] && [ "$(sed -n "/^  mailhost:/,\$p" "$s/compose.nodes.yaml" | grep -o "nodes:10[0-9.]*" | paste -sd" ")" = "nodes:10.0.0.2 nodes:10.0.0.3" ]'
 dgc 1 CLUSTER_NODES=10.0.0.1 >/dev/null
@@ -301,8 +301,8 @@ check "  the zone: one address for mail., the MX and the mail programs' records 
           grep -qE "^_imaps._tcp +IN SRV +0 1 993 mail.dgc1.$D.$" <<<"$zone" && grep -q "PTR.*back at mail.dgc1.$D\." <<<"$zone"'
 out=$(dgc 2 CLUSTER_SEED=10.0.0.1 SQL_HOST=10.0.0.1 SQL_PASSWORD=x WITH_DELTAGRAM=1 MAIL_ADMIN=ann)
 check "  on another host of it no mail runs, no key is made and none of it is announced, and the certificate names it all the same" \
-    eval '! grep -q "is now the mail server" <<<"$out" && [ ! -e "$t/state/dgc2.$D/deltagram/key" ] && ! grep -q "^COMPOSE_FILE=.*deltagram" "$t/state/dgc2.$D/compose.env" && grep -qw mail.dgc2.$D <<<"$(DOMAIN=dgc2.$D "$t/dns.sh" certnames)"'
-check "  a single server has no such name" eval '! grep -q "mail\.dg-ejabberd" <<<"$(DOMAIN=dg-ejabberd.$D "$t/dns.sh" certnames)" && line "$dg/compose.env" MAIL_NAME=dg-ejabberd.$D'
+    eval '! grep -q "is now the mail server" <<<"$out" && [ ! -e "$t/state/dgc2.$D/deltagram/key" ] && ! grep -q "^COMPOSE_FILE=.*deltagram" "$t/state/dgc2.$D/compose.env" && grep -qw mail.dgc2.$D <<<"$(DOMAIN=dgc2.$D "$t/scripts/dns.sh" certnames)"'
+check "  a single server has no such name" eval '! grep -q "mail\.dg-ejabberd" <<<"$(DOMAIN=dg-ejabberd.$D "$t/scripts/dns.sh" certnames)" && line "$dg/compose.env" MAIL_NAME=dg-ejabberd.$D'
 echo "admin root" > "$dg/reserved-names"
 check "an own list of reserved names without those that speak for the domain is refused" grep -q "reserved-names lacks administrator" <<<"$(mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 2>&1 || true)"
 echo "admin administrator webmaster hostmaster postmaster abuse" > "$dg/reserved-names"
@@ -396,7 +396,7 @@ assert c[\"xmpp\"]==[\"10.0.0.1:5352\",\"10.0.0.2:5352\"] and c[\"matrix\"][\"pu
 check "  make dns there names that host for Matrix servers; on one host it has nothing of Matrix" \
     eval 'grep -qE "^_matrix-fed._tcp +IN SRV +0 5 8448 matrix.mc.$D.\$" <<<"$(mk dns DOMAIN=mc.$D IP=192.0.2.8 NODES="192.0.2.8 192.0.2.9")" && ! grep -q "_matrix" <<<"$(mk dns DOMAIN=mg-ejabberd.$D IP=192.0.2.8 WITH_MATRIGRAM=1)"'
 check "  and the certificate names it there, not on one host" \
-    eval 'grep -w "matrix.mc.$D" <<<"$(DOMAIN=mc.$D "$t/dns.sh" certnames)" >/dev/null && ! grep "matrix\." <<<"$(DOMAIN=mg-ejabberd.$D "$t/dns.sh" certnames)" >/dev/null'
+    eval 'grep -w "matrix.mc.$D" <<<"$(DOMAIN=mc.$D "$t/scripts/dns.sh" certnames)" >/dev/null && ! grep "matrix\." <<<"$(DOMAIN=mg-ejabberd.$D "$t/scripts/dns.sh" certnames)" >/dev/null'
 mgf() { mk env DOMAIN=mg-ejabberd.$D IP=192.0.2.8 FEDERATION=off "$@" || true; }
 for w in yes 1 ON; do
     check "  MATRIX_FEDERATION=$w says it is meant: taken, and kept as on" \
@@ -482,7 +482,7 @@ done
 check "that path is the one ejabberd, Prosody and Openfire have it at" \
     eval 'grep -q "^      /websocket: ejabberd_http_ws" "$root/ejabberd/ejabberd.yml" && grep -q "websocket = \"/websocket\"" "$root/prosody/prosody.cfg.lua" && grep -q "WebSocket /ws/" "$root/openfire/openfire.properties"'
 check "make dns gives web.<domain> an address, and the certificate need not name it" \
-    eval 'grep -q "^web  *IN A  *192.0.2.8" <<<"$(mk dns DOMAIN=web-ejabberd.$D IP=192.0.2.8)" && ! grep -q "web\.web-" <<<"$(cd "$t" && DOMAIN=web-ejabberd.$D IP=192.0.2.8 ./dns.sh certnames)"'
+    eval 'grep -q "^web  *IN A  *192.0.2.8" <<<"$(mk dns DOMAIN=web-ejabberd.$D IP=192.0.2.8)" && ! grep -q "web\.web-" <<<"$(cd "$t" && DOMAIN=web-ejabberd.$D IP=192.0.2.8 scripts/dns.sh certnames)"'
 out=$(mk env DOMAIN=web-ejabberd.$D IP=192.0.2.8 WEB_PORT=5445 || true)
 check "WEB_PORT on the uploads' port is refused" grep -q "WEB_PORT=5445 is the uploads' port" <<<"$out"
 mk env DOMAIN=web-ejabberd.$D IP=192.0.2.8 WEB_PORT=6446 >/dev/null; mk env DOMAIN=web-ejabberd.$D IP=192.0.2.8 >/dev/null
@@ -693,7 +693,7 @@ rc=0; out=$(ASKED=$tmp/s3engine LOOK= mk env DOMAIN=upq.$D IP=192.0.2.8 UPLOAD_S
 check "UPLOAD_STORE=s3, the files there cannot be looked at, and a file x in the tree: taken, and it says how they are moved" \
     eval '[ $rc = 0 ] && grep -q "the files there are now stay on the disk; make uploads-to-s3" <<<"$out"'
 rm "$t/x"
-start() { (cd "$t" && DOMAIN=$1 ENGINE="$tmp/s3engine" ./up.sh 2>&1); }
+start() { (cd "$t" && DOMAIN=$1 ENGINE="$tmp/s3engine" scripts/up.sh 2>&1); }
 for u in "up.ejabberd.$D" "upc.$D"; do      # one server, and a node of a cluster
     way() { local ASKED=$tmp/s3engine; if [ $u = "upc.$D" ]; then upc "$@"; else mk env DOMAIN=$u IP=192.0.2.8 "$@"; fi; }
     ups=$t/state/$u
@@ -763,7 +763,7 @@ out=$(asenv PUSH_SERVICE=apushd)
 check "PUSH_SERVICE=apushd: it is there again with the same keys, and fpush's are kept" \
     eval 'grep -q "push: our own apushd, for this server.s accounts" <<<"$out" && ! grep -q "no-apushd\|fpush" "$as/compose.env" && ! grep -q "APUSHD=" "$as/settings.env" && (cd "$as/apushd" && sha256sum --quiet -c "$tmp/apushd.sums") && [ -s "$as/fpush/app.p12" ]'
 check "push.<domain> has no record and no name in the certificate, with it or without" \
-    eval '! mk dns DOMAIN=as.$D IP=192.0.2.8 | grep "^push \|_tcp.push " >/dev/null && ! (cd "$t" && DOMAIN=as.$D ./dns.sh certnames) | grep push >/dev/null'
+    eval '! mk dns DOMAIN=as.$D IP=192.0.2.8 | grep "^push \|_tcp.push " >/dev/null && ! (cd "$t" && DOMAIN=as.$D scripts/dns.sh certnames) | grep push >/dev/null'
 # a deployment of 202612.1 whose apushd served other servers too: said, and stopped until it is told to go on
 sed -i '/^PUSH_SERVICE=/d' "$as/compose.env"; printf 'PUSH_SERVICE=apushd-public\nPUBLIC_PUSH_DENY=spam.example.net\n' >> "$as/compose.env"
 echo a-key > "$as/apushd/register-1.key"
@@ -1028,9 +1028,9 @@ ejabberd 26.12 is running in that node${T}0${T}373${T}356${T}none
 ejabberd@ejabberd2${T}false${T}[]${T}-1${T}-1${T}-1${T}unknown
 'ejabberd@10.0.0.3'${T}false${T}[]${T}-1${T}-1${T}-1${T}unknown"
 check "a cluster whose node sees every node it knows running: ok, exit 0" \
-    eval 'out=$(printf "%s\n" "$whole" | "$root/cluster.sh") && [ "$(grep -c "^ok " <<<"$out")" = 2 ] && grep -q "10.0.0.2 runs" <<<"$out"'
+    eval 'out=$(printf "%s\n" "$whole" | "$root/scripts/cluster.sh") && [ "$(grep -c "^ok " <<<"$out")" = 2 ] && grep -q "10.0.0.2 runs" <<<"$out"'
 check "a known node that does not run: a WRONG line for each, naming it and both readings, exit 1" \
-    eval 'rc=0; out=$(printf "%s\n" "$parted" | "$root/cluster.sh") || rc=$?; [ $rc = 1 ] && [ "$(grep -c "^WRONG " <<<"$out")" = 2 ] &&
+    eval 'rc=0; out=$(printf "%s\n" "$parted" | "$root/scripts/cluster.sh") || rc=$?; [ $rc = 1 ] && [ "$(grep -c "^WRONG " <<<"$out")" = 2 ] &&
           grep -q "the node ejabberd@10.0.0.3 is known .* it is stopped, or the hosts lost each other" <<<"$out"'
 mk env DOMAIN=cs.$D IP=192.0.2.8 CLUSTER_ENABLED=1 CLUSTER_NODE=10.0.0.1 SQL_HOST=10.0.0.9 UPLOAD_DIR="$tmp" >/dev/null
 printf '#!/bin/sh\ncase "$*" in *list_cluster_detailed*) cat "%s/parted" ;; *) echo "compose $*" ;; esac\n' "$tmp" > "$tmp/compose-stub"; chmod +x "$tmp/compose-stub"
@@ -1042,12 +1042,12 @@ check "make check too, and also when DNS is WRONG before it" \
     eval 'rc=0; out=$(DNSQ="$tmp/no-records" PROBE=false FETCH=true mk check DOMAIN=cs.$D IP=192.0.2.8 COMPOSE="$tmp/compose-stub") || rc=$?
           [ $rc != 0 ] && grep -q "^WRONG  A cs" <<<"$out" && [ "$(grep -c "^WRONG  the node" <<<"$out")" = 2 ]'
 check "a node that does not answer (an empty list) is WRONG, not ok" \
-    eval 'rc=0; out=$("$root/cluster.sh" </dev/null) || rc=$?; [ $rc = 1 ] && grep -q "^WRONG  this host.s node" <<<"$out"'
+    eval 'rc=0; out=$("$root/scripts/cluster.sh" </dev/null) || rc=$?; [ $rc = 1 ] && grep -q "^WRONG  this host.s node" <<<"$out"'
 # a part that runs once and is there twice (once.sh). The node here answers what it is asked: of the names in the question
 # those of $1 are held by two nodes
 two() {
     printf '#!/bin/sh\nq=$(cat); a=; for n in %s; do case $q in *"<<\\"$n\\">>"*) a="$a$n ejabberd@a ejabberd@b;" ;; esac; done\n[ -n "$a" ] && echo "{ok, \\"$a\\"}" || echo "{ok, []}"\n' "$1" > "$tmp/node"
-    chmod +x "$tmp/node"; rc=0; out=$("$root/once.sh" "$t/state/cs.$D" "$tmp/node") || rc=$?
+    chmod +x "$tmp/node"; rc=0; out=$("$root/scripts/once.sh" "$t/state/cs.$D" "$tmp/node") || rc=$?
 }
 check "a gateway that runs on two hosts is WRONG, by its name and with what to do; exit 1" \
     eval 'two "telegram.cs.$D mux.cs.$D"; [ $rc = 1 ] && [ "$(grep -c "^WRONG .*connected twice, at the nodes ejabberd@a ejabberd@b.*CLUSTER_PARTS=no" <<<"$out")" = 2 ]'
@@ -1055,7 +1055,7 @@ check "a whole cluster is ok: apushd, push.<domain>, is beside every node, and n
     eval 'two "push.cs.$D"; [ $rc = 0 ] && grep -q "^ok " <<<"$out" && grep -q "^EJABBERD_MACRO_PUSH_COMPONENT=" "$t/state/cs.$D/secrets.env"'
 printf '#!/bin/sh\ncat >/dev/null; exit 1\n' > "$tmp/node"
 check "a node that does not answer: said, and no error of its own" \
-    eval 'out=$("$root/once.sh" "$t/state/cs.$D" "$tmp/node") && grep -q "cannot be seen" <<<"$out"'
+    eval 'out=$("$root/scripts/once.sh" "$t/state/cs.$D" "$tmp/node") && grep -q "cannot be seen" <<<"$out"'
 # failed logins are limited (ejabberd.yml: mod_fail2ban), never for the loopback and the private ranges
 check "ejabberd.yml limits failed logins: 20 an address, ten minutes, but for the access rule never_banned (the macro FAIL2BAN_EXEMPT)" \
     eval 'sed -n "/^  mod_fail2ban:/,/^  mod_host_meta:/p" "$root/ejabberd/ejabberd.yml" | tr -s " \n" " " | grep "mod_fail2ban: access: FAIL2BAN_EXEMPT c2s_max_auth_failures: 20 c2s_auth_ban_lifetime: 600 " >/dev/null && line "$root/ejabberd/ejabberd.yml" "  FAIL2BAN_EXEMPT: never_banned"'
@@ -1106,7 +1106,7 @@ for had in friend.example.org no yes; do      # with a list, closed and open: no
     bad=; for v in '' ' ' ','; do yn FEDERATION="$v"; [ "$(grep "^FEDERATION=" "$yn" || true)" = "$was" ] || bad="$bad '$v'"; done
     check "FEDERATION= given empty is not given: with $had it stays so$bad" [ -z "$bad" ]
 done
-names=$(here=$t state=$t/state/yn.$D; . "$t/frame.sh"; yes_no_names | xargs)
+names=$(here=$t state=$t/state/yn.$D; . "$t/scripts/frame.sh"; yes_no_names | xargs)
 bad=; for n in $names; do
     yn $n=perhaps; grep -q "$n is yes" <<<"$out" || bad="$bad $n"
     yn $n=Off; ! grep -q "$n is yes" <<<"$out" || bad="$bad $n=Off"
@@ -1118,7 +1118,7 @@ yn WITH_WEB=yes; check "WITH_WEB is WEB_ENABLED now" eval 'grep -q "compose/web.
 yn WEB=1; yn WEB_ENABLED=no; check "  and no turns it off" eval '! grep -q "compose/web.yaml" "$yn"'
 # an invitation: the server's link for an app, and with the web client the same behind the # of a web address
 printf '#!/bin/sh\nprintf "%%s\\t\\n" "$LINK"\n' > "$tmp/said"; chmod +x "$tmp/said"      # (ejabberdctl's tab behind it)
-inv() { LINK=$1 COMPOSE="$tmp/said" "$t/invite.sh" yn.$D; }
+inv() { LINK=$1 COMPOSE="$tmp/said" "$t/scripts/invite.sh" yn.$D; }
 app='xmpp:yn.example.org?register;preauth=a-B_9' person='xmpp:ann@yn.example.org?register;preauth=a-B_9;ibr=y'
 check "an invitation is one line, an app's link, without the web client" [ "$(inv "$app")" = "$app" ]
 mk env DOMAIN=yn.$D IP=192.0.2.8 WEB_ENABLED=yes >/dev/null
@@ -1202,7 +1202,7 @@ check "  a further domain's MUX no longer takes its service from a file that is 
 sum=$(cksum < "$t/state/im-prosody.$D/compose.env"); mk down DOMAIN=im-prosody.$D COMPOSE="echo compose-would-run" >/dev/null || true
 check "  once" [ "$(cksum < "$t/state/im-prosody.$D/compose.env")" = "$sum" ]
 check "  the line that stops an older tree is there, and this one does not take it for the server's name" \
-    eval 'grep -q "^EJABBERD_MACRO_SERVER=(nothing is written: " "$t/state/im-prosody.$D/compose.env" && [ "$(DOMAIN=im-prosody.$D sh -c "here=\$1 state=\$1/state/\$DOMAIN; . \$here/frame.sh; saved compose.env SERVER" x "$t")" = prosody ]'
+    eval 'grep -q "^EJABBERD_MACRO_SERVER=(nothing is written: " "$t/state/im-prosody.$D/compose.env" && [ "$(DOMAIN=im-prosody.$D sh -c "here=\$1 state=\$1/state/\$DOMAIN; . \$here/scripts/frame.sh; saved compose.env SERVER" x "$t")" = prosody ]'
 rm "$t/state/im-prosody.$D/compose.rooms.yaml"; cp -a "$tmp/new.env" "$t/state/im-prosody.$D/compose.env"
 check "every compose file in compose/ is named by a server's or a part's description, and what those name is there" eval '
     named=$(sed -n "s/^\(compose\|without\|server_\)[a-z_0-9]*=//p" "$root"/components/*/component "$root"/*/server | cat - <(grep -oh "echo compose/[a-z-]*.yaml" "$root"/components/*/env.sh | cut -c6-) | tr : "\n" | sort -u)
@@ -1319,10 +1319,10 @@ mkdir -p "$t/net"
 printf 'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\neth0\t00000000\t0100590A\t0003\t0\t0\t0\t00000000\t0\t0\t0\neth0\t0000590A\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n' > "$t/net/route"
 printf 'fd000089000000000000000000000000 40 00000000000000000000000000000000 00 00000000000000000000000000000000 00000100 00000001 00000000 00000001     eth0\n00000000000000000000000000000000 00 00000000000000000000000000000000 00 fd000089000000000000000000000001 00000400 00000001 00000000 00000003     eth0\n00000000000000000000000000000001 80 00000000000000000000000000000000 00 00000000000000000000000000000000 00000000 00000002 00000000 80200001       lo\n' > "$t/net/ipv6_route"
 check "own-networks.sh reads the container's networks from the kernel's routes" \
-    [ "$(PROC=$t/net "$root/own-networks.sh")" = "10.89.0.0/24 fd00:0089:0000:0000:0000:0000:0000:0000/64" ]
-check "and what it cannot read is every address" [ "$(PROC=$t/none "$root/own-networks.sh")" = "0.0.0.0/0 ::/0" ]
+    [ "$(PROC=$t/net "$root/scripts/own-networks.sh")" = "10.89.0.0/24 fd00:0089:0000:0000:0000:0000:0000:0000/64" ]
+check "and what it cannot read is every address" [ "$(PROC=$t/none "$root/scripts/own-networks.sh")" = "0.0.0.0/0 ::/0" ]
 mkdir -p "$t/empty"; echo Iface > "$t/empty/route"; : > "$t/empty/ipv6_route"
-check "nothing found too" [ "$(PROC=$t/empty "$root/own-networks.sh")" = "0.0.0.0/0 ::/0" ]
+check "nothing found too" [ "$(PROC=$t/empty "$root/scripts/own-networks.sh")" = "0.0.0.0/0 ::/0" ]
 # the entry points where the script prints nothing, and where it fails
 mkdir -p "$t/bin"
 for how in "exit 0" "echo 10.0.0.0/8; exit 1"; do
@@ -1365,7 +1365,7 @@ page = open(sys.argv[1] + "/prosody/modules/mod_captcha_pow/page.lib.lua").read(
 sys.exit("".join(ast.literal_eval(l[1:].strip()) for l in lines) != page.split("[==[\n")[1].split("]==]")[0])
 PY
 check "env.sh, dns.sh, check.sh, show.sh, frame.sh and the Makefile are the repository's, unchanged" \
-    eval 'for f in env.sh dns.sh check.sh show.sh frame.sh Makefile; do cmp -s "$root/$f" "$t/$f" || exit 1; done'
+    eval 'for f in scripts/{env,dns,check,show,frame}.sh Makefile; do cmp -s "$root/$f" "$t/$f" || exit 1; done'
 
 [ $fail = 0 ] && echo "all checks pass" || echo "some checks FAILED"
 exit $fail

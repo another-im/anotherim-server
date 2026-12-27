@@ -56,14 +56,14 @@ With Openfire the address ends in `/httpfileupload/` here too.
 | the files are in | the volume `uploads` | the volume `prosody` | the volume `openfire` |
 | or, with `UPLOAD_STORE=s3` | [an S3 store](#in-an-s3-store) | the same | the same |
 
-- **One account**: `make env QUOTA_FILES=...` for everybody, `quota.sh` for one
+- **One account**: `make env QUOTA_FILES=...` for everybody, `scripts/quota.sh` for one
   account ([accounts.md](accounts.md), "The quotas"). A file that does not fit
   is refused before it is sent: "Your storage for files on this server is full
   (1 GiB)". Conversations and Gajim have that text to show; Dino 0.5 only marks
   the file as failed.
 - **Nothing removes old files by itself.** A full account sends files again when
   you give it more room or delete its old files:
-  `./quota.sh <domain> files ann 365 --delete`.
+  `scripts/quota.sh <domain> files ann 365 --delete`.
 - **People delete their own files** with a client that can: the server takes a
   request with the file's URL from whoever uploaded it, on any of their devices,
   and from nobody else. The room is free at once. `make env UPLOAD_DELETE=no`
@@ -77,7 +77,7 @@ With Openfire the address ends in `/httpfileupload/` here too.
   whose upload was asked for and never came counts for ten minutes at most
   (five on Openfire). A slow upload is not cut.
 - **On Openfire, files sent before this quota came count for nobody.** Openfire
-  did not write down whose they were. `quota.sh <domain> list` shows them
+  did not write down whose they were. `scripts/quota.sh <domain> list` shows them
   together, under the address `null`.
 - **Files the gateways bring have no limit.** A gateway sends them under its own
   address and cannot say for whom. `list` shows what each one's take: watch the
@@ -121,7 +121,7 @@ at port 5443.
 - A file arrives on the disk as before and is copied to the store at once. An hour
   later it is made **hollow** on the disk: name, size and time stay, the content is
   in the store alone. Files under 64 KiB are copied and stay whole.
-- Limits, quotas, `quota.sh`, deleting and links work as before: the server still
+- Limits, quotas, `scripts/quota.sh`, deleting and links work as before: the server still
   does all that itself.
 - A deleted file's link is dead at once. Its content leaves the store a day later.
 - With the store away people go on sending, and get the files that are still on the

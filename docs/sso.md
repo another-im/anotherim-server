@@ -228,7 +228,7 @@ with everything in it.
 
 ## How much each may keep
 
-`./quota.sh <domain> set ann files 5G` works for these accounts as for any
+`scripts/quota.sh <domain> set ann files 5G` works for these accounts as for any
 ([accounts.md](accounts.md#the-quotas)). Or the provider says it, for a person or
 a group, and then it holds for chat, and for the files and the mail that go by
 the same limits:
@@ -242,15 +242,15 @@ the same limits:
 - Of several values, a person's own and those of all their groups, **the largest
   holds**. For less take the person out of the group.
 - It comes with the sign-in, and to people who are there within five minutes.
-- `quota.sh` then refuses to set another and says where the number comes from.
+- `scripts/quota.sh` then refuses to set another and says where the number comes from.
   Without the claim nothing is touched; one that goes away leaves the last limit,
-  which is `quota.sh`'s again.
+  which is `scripts/quota.sh`'s again.
 - **A lower limit of messages deletes nothing at once.** When the account keeps
   more, the old limit stays, and `make check` and the connector's log say so, with
-  the line that sets it all the same: `./quota.sh <domain> set ann messages 64M --yes`.
+  the line that sets it all the same: `scripts/quota.sh <domain> set ann messages 64M --yes`.
   It is tried again every hour, and set without another word once the account keeps
   less. **A limit that is set trims from then on:** each hour the oldest messages
-  past it go, as with `quota.sh`.
+  past it go, as with `scripts/quota.sh`.
 - A word that is no size is ignored, and named there too.
 - With ejabberd. Prosody and Openfire do not take it from the provider yet.
 
@@ -301,7 +301,7 @@ from before one sign-on whose owner never came to the page.
 - With one sign-on nobody registers, invites or changes a password in a program:
   that would be a way round the company. `REGISTRATION` is `closed` and
   `INVITES_ENABLED` 0 of themselves; `make env` refuses anything else beside it, and
-  `./invite.sh` makes no links. Accounts you make by hand
+  `scripts/invite.sh` makes no links. Accounts you make by hand
   ([accounts.md](accounts.md)) work on, and so do the rooms' guests.
 - **`state/<domain>/sso/key` is everybody's password.** Whoever has it and the
   volume `sso` can work them all out. The same goes for every backup. If either

@@ -1,4 +1,4 @@
-# The mail side's part of make dns, read by dns.sh: the domain's mail. The
+# The mail side's part of make dns, read by scripts/dns.sh: the domain's mail. The
 # MX (this host, whose A/AAAA are above), SPF, the DKIM key make env made
 # (its record as dkim-keygen printed it, a whole line or the TXT value
 # alone), DMARC, the names mail programs look up, and the PTR to ask the

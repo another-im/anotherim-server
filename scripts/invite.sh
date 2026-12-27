@@ -2,21 +2,21 @@
 # An invitation: a link with which one person makes an account in an app that opens it (docs/accounts.md), the same
 # command whichever server the deployment has. Run on the host, against a deployment that is up:
 #
-#   ./invite.sh DOMAIN                  prints the link, one line and nothing else;
+#   scripts/invite.sh DOMAIN                  prints the link, one line and nothing else;
 #                                       with the web client on a second line, the same for a browser
-#   ./invite.sh DOMAIN b.example.org    an account on another of the deployment's domains
+#   scripts/invite.sh DOMAIN b.example.org    an account on another of the deployment's domains
 #
 # It asks the server's own command in its container (ejabberdctl, prosodyctl shell, openfirectl). Where that fails, what
 # it said is on stderr, and 1.
 set -eu
 export PODMAN_COMPOSE_WARNING_LOGS=false
-here=$(cd "$(dirname "$0")" && pwd)
-. "$here/frame.sh"
+here=$(cd "$(dirname "$0")/.." && pwd)
+. "$here/scripts/frame.sh"
 case $# in 1|2) ;; *) sed -n '5,7s/^#   //p' "$0" >&2; exit 2 ;; esac
 DOMAIN=$1 host=${2:-$1}
 state=$here/state/$DOMAIN
 [ -f "$state/compose.env" ] || die "there is no deployment $DOMAIN in $here/state"
-DOMAIN=$DOMAIN "$here/gone.sh"
+DOMAIN=$DOMAIN "$here/scripts/gone.sh"
 SERVER=$(saved compose.env SERVER || echo ejabberd)
 ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
 [ "$host" = "$DOMAIN" ] || has_word "$host" $(others) || die "$host is not a domain of this deployment"

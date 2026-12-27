@@ -92,7 +92,7 @@ Prosody's `f850bfc94952` and `cc039a003e74`, Openfire's `fb2ff27fa459` and
 |---|---|
 | `test-login`, `test-fail2ban [WAIT=0]`, `test-admin-name`, `test-admin-api` | logins, the limit on failed ones, reserved names, the admin API |
 | `test-guests`, `test-tombstones`, `test-client-access`, `test-account-quota` | our modules |
-| `test-upload-quota [SERVER=] [SLOW=1]` | the quota of files, an account's own limits by `quota.sh`; `SLOW=1`: also an upload of eleven minutes |
+| `test-upload-quota [SERVER=] [SLOW=1]` | the quota of files, an account's own limits by `scripts/quota.sh`; `SLOW=1`: also an upload of eleven minutes |
 | `test-upload-quota-cluster` | that quota on two nodes |
 | `test-db-away [SERVER=]` | PostgreSQL away for a while: what a login is told then, that nobody is shut out for it, and that Prosody runs on |
 | `test-stop` | ejabberd stopped under load: in its time, and nothing it had taken is lost, nor what waits for phones that are away |

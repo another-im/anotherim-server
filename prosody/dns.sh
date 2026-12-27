@@ -1,5 +1,5 @@
 # make check's DNS query for a machine without dig, drill or host, read by
-# check.sh: Prosody's own resolver library (lua-unbound and util.dns) in the
+# scripts/check.sh: Prosody's own resolver library (lua-unbound and util.dns) in the
 # server's image, in a container that lives for one query (ENGINE, the
 # deployment's IMAGE).
 #

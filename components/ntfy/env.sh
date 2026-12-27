@@ -1,4 +1,4 @@
-# The UnifiedPush server's part of make env (WITH_NTFY=yes), read by env.sh. Its
+# The UnifiedPush server's part of make env (WITH_NTFY=yes), read by scripts/env.sh. Its
 # settings are compose.env's:
 #
 #   NTFY_PORT       its port on the host's loopback, for the TLS proxy (5451)

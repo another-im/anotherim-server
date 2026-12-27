@@ -1,5 +1,5 @@
 # Copyright (c) 2026 Another Foundation MTÜ. SPDX-License-Identifier: MPL-2.0
-# One sign-on's part of make dns and make check, read by dns.sh.
+# One sign-on's part of make dns and make check, read by scripts/dns.sh.
 sso_zone() {
     [ "$AUTHENTICATION" = keycloak ] || return 0
     echo "; id.$DOMAIN: our own Keycloak (AUTHENTICATION=keycloak), your TLS proxy to 127.0.0.1:KEYCLOAK_PORT, 5448 by default (docs/sso.md)"

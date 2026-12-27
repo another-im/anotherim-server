@@ -1,10 +1,10 @@
-# UPLOAD_STORE=s3's part of make env, read by env.sh. The store, the bucket and the
+# UPLOAD_STORE=s3's part of make env, read by scripts/env.sh. The store, the bucket and the
 # key are components/rustfs/env.sh's (state/<domain>/s3/upload.env).
 #
 #   compose.env    UPLOAD_STORE=s3
 #   state/<domain>/s3uploads/env     rewritten: the program's settings
 #   state/<domain>/s3uploads/image   the program's image, for the look below when it is off
-#   state/<domain>/s3uploads/up      make up has been run with it (up.sh, the hook s3uploads_up)
+#   state/<domain>/s3uploads/up      make up has been run with it (scripts/up.sh, the hook s3uploads_up)
 #
 # What the uploads' directory itself says is in .s3uploads/ there, which the
 # program makes: whose files they are, and that some may be hollow. In a cluster the
@@ -51,7 +51,7 @@ s3uploads_off() {
 }
 s3uploads_shared="the uploads' directory that the nodes share is in use with UPLOAD_STORE=s3, and this host has UPLOAD_STORE=local: people would not get their files here. Give make env UPLOAD_STORE=s3 and the store's settings on this host too (docs/cluster.md)"
 
-# make up, before anything is started (up.sh): a last look, since files go to the store until the program is stopped
+# make up, before anything is started (scripts/up.sh): a last look, since files go to the store until the program is stopped
 s3uploads_up() {
     if was_on s3uploads; then mkdir -p "$state/s3uploads"; : > "$state/s3uploads/up"; return; fi
     if [ -f "$state/s3uploads/up" ]; then

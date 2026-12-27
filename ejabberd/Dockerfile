@@ -5,7 +5,7 @@
 # compiled against that release with its own erl, which is the only pairing
 # BEAM files are safe in. The modules are ejabberd/modules/*; where each patch
 # stands upstream: its header and docs/upstream.md. What is taken from where:
-# ejabberd/upstream.txt, which the Makefile (--build-arg) and upstream.sh read.
+# ejabberd/upstream.txt, which the Makefile (--build-arg) and scripts/upstream.sh read.
 #
 # The release is upstream's own (`make rel`: rebar3, the prod profile, its
 # Erlang/OTP 28 runtime included), configured as ProcessOne's package is
@@ -55,7 +55,7 @@ RUN set -eux; \
         libexpat1-dev libyaml-dev libssl-dev zlib1g-dev libsqlite3-dev \
         libpam0g-dev; \
     rm -rf /var/lib/apt/lists/*
-COPY upstream.sh ejabberd/upstream.txt /build/upstream/
+COPY scripts/upstream.sh ejabberd/upstream.txt /build/upstream/
 COPY ejabberd/patches/ejabberd /build/patches
 COPY ejabberd/patches/xmpp /build/patches-xmpp
 # the source at the tag, ejabberd's patches applied, configured, its
@@ -164,7 +164,7 @@ COPY --from=build /build/out/ /opt/ejabberd-${EJABBERD_VERSION}/lib/ejabberd-${E
 # environment's macros (ejabberd.yml's header).
 COPY --chown=ejabberd:ejabberd ejabberd/ejabberd.yml /opt/ejabberd/conf/ejabberd.yml
 COPY ejabberd/entrypoint.sh /usr/local/bin/ejabberd-entrypoint
-COPY --chmod=0755 own-networks.sh /usr/local/bin/
+COPY --chmod=0755 scripts/own-networks.sh /usr/local/bin/
 RUN set -eux; \
     # the release's resolver configuration, which ejabberdctl names in the
     # configuration directory (ProcessOne's package has it there)

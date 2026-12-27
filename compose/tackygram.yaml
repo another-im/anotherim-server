@@ -5,7 +5,7 @@
 # XEP-0356 privileges it needs (mod_privilege in ejabberd/ejabberd.yml).
 #
 # The gateway's master key is state/<domain>/tackygram/key, made once by
-# make env (env.sh) and owned by the container's user; the users'
+# make env (scripts/env.sh) and owned by the container's user; the users'
 # Telegram sessions are in the volume `tackygram`, sealed under that key,
 # so a copy of the volume alone opens nothing. Lose the key and every user
 # links their account again.
@@ -20,7 +20,7 @@
 # uploads for Telegram chats itself, over HTTPS on its own port,
 # TELEGRAM_HTTPS_PORT (5444); its links are
 # https://<domain>:<port>/tg/... (TACKYGRAM_PROXY_URL in its env). Its
-# certificate is the server's: tackygram-tls (tls-sync.sh) copies it, with
+# certificate is the server's: tackygram-tls (scripts/tls-sync.sh) copies it, with
 # its key, from where ejabberd keeps it (the database volume's acme/live with
 # TLS_CERTS=acme, state/<domain>/certs otherwise) into the volume tackygram-tls,
 # owned by the gateway's uid 65534 and readable by it alone, hourly and when
@@ -72,7 +72,7 @@ services:
       DOMAIN: ${DOMAIN:?}
     entrypoint: ["/bin/sh", "/tls-sync.sh"]
     volumes:
-      - ./tls-sync.sh:/tls-sync.sh:ro,z
+      - ./scripts/tls-sync.sh:/tls-sync.sh:ro,z
       - ./state/${DOMAIN:?}/certs:/certs:ro,z
       - tackygram-tls:/tls
     restart: unless-stopped

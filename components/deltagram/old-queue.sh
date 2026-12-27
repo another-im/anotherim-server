@@ -1,4 +1,4 @@
-# The queue of a gateway of the line before 0.1 (0.0.6), read by env.sh
+# The queue of a gateway of the line before 0.1 (0.0.6), read by scripts/env.sh
 # and up.sh here. That gateway sent mail itself, out of a queue of its own,
 # which 0.1 does not know how to send and does not start over. So the new
 # engine is asked, on the old one's store and with no network, whether

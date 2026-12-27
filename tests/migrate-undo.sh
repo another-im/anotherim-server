@@ -28,7 +28,7 @@ esac
 S
 chmod +x "$W/engine"
 s=state/red.example
-env SERVER=ejabberd ENGINE="$ENGINE" DOMAIN=red.example IP=192.0.2.1 IMAGE_DEFAULT=x/s:1 APUSHD_IMAGE_DEFAULT=x/a:1 TURN_IMAGE=x/t:1 POSTGRES_IMAGE=x/p:1 REGISTRY=r.example/x ./env.sh > "$W/out" 2>&1 || { cat "$W/out"; exit 1; }
+env SERVER=ejabberd ENGINE="$ENGINE" DOMAIN=red.example IP=192.0.2.1 IMAGE_DEFAULT=x/s:1 APUSHD_IMAGE_DEFAULT=x/a:1 TURN_IMAGE=x/t:1 POSTGRES_IMAGE=x/p:1 REGISTRY=r.example/x scripts/env.sh > "$W/out" 2>&1 || { cat "$W/out"; exit 1; }
 project=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' $s/compose.env)
 cp -a $s "$W/kept"
 others=$'container c9 another\nvolume v9 another\nnetwork n9 another'

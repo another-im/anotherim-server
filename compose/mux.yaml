@@ -30,7 +30,7 @@
 # certificate, TLS 5349; the box's general TURN server (eturnal, for 1:1
 # calls) stays off (-turn off): ejabberd's TURN serves this server's calls.
 # The certificate for TURN over TLS is the server's own, copied by mux-tls
-# (tls-sync.sh, as the Telegram gateway's tackygram-tls does) into the
+# (scripts/tls-sync.sh, as the Telegram gateway's tackygram-tls does) into the
 # volume mux-tls as cert.pem and key.pem, owned by the component's user,
 # refreshed hourly; the component reads the files at start and reloads
 # them when they change. It refuses to start while they are not there yet
@@ -96,7 +96,7 @@ services:
       DOMAIN: ${DOMAIN:?}
     entrypoint: ["/bin/sh", "/tls-sync.sh"]
     volumes:
-      - ./tls-sync.sh:/tls-sync.sh:ro,z
+      - ./scripts/tls-sync.sh:/tls-sync.sh:ro,z
       - ./state/${DOMAIN:?}/certs:/certs:ro,z
       - mux-tls:/tls
     restart: unless-stopped

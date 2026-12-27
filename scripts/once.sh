@@ -6,7 +6,7 @@
 # one again. ejabberd takes both and shares what comes between them, and
 # tells neither.
 #
-#   once.sh STATE COMMAND...    COMMAND runs what follows it in a node's container
+#   scripts/once.sh STATE COMMAND...    COMMAND runs what follows it in a node's container
 #
 # Exit status 1, with a line for each, when a name has two.
 set -eu

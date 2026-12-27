@@ -33,7 +33,7 @@ RUN test -z "$(gofmt -l .)" && go vet . && go test . && go build -trimpath -ldfl
 FROM ${MAVEN_IMAGE} AS build
 ARG PATCHES=1
 WORKDIR /src
-COPY upstream.sh openfire/upstream.txt /upstream/
+COPY scripts/upstream.sh openfire/upstream.txt /upstream/
 RUN /upstream/upstream.sh fetch /upstream/upstream.txt openfire /src
 COPY openfire/patches/openfire /patches
 # the patches' own tests, and those of the classes they change, run here
@@ -53,7 +53,7 @@ RUN set -eu; \
 
 FROM ${MAVEN_IMAGE} AS plugins
 ARG PATCHES=1
-COPY upstream.sh openfire/upstream.txt /upstream/
+COPY scripts/upstream.sh openfire/upstream.txt /upstream/
 # (a jar whose source is there too has patches: built below, and taken as released with PATCHES=0 alone)
 RUN set -eu; mkdir /plugins; \
     for jar in $(sed -n 's/^\([^ ]*\.jar\) .*/\1/p' /upstream/upstream.txt); do \
@@ -65,7 +65,7 @@ RUN set -eu; mkdir /plugins; \
 # tests (openfire/patches/<name>/)
 FROM ${MAVEN_IMAGE} AS patched-plugins
 ARG PATCHES=1
-COPY upstream.sh openfire/upstream.txt /upstream/
+COPY scripts/upstream.sh openfire/upstream.txt /upstream/
 COPY openfire/patches /patches
 RUN set -eu; mkdir /plugins; [ "$PATCHES" = 1 ] || exit 0; \
     for name in $(ls /patches | grep -vx openfire); do \
@@ -109,7 +109,7 @@ COPY --from=ours /setup /opt/setup
 COPY --from=captcha /captcha-image /usr/local/bin/
 COPY openfire/openfire.properties /opt/setup/
 COPY openfire/log4j2.xml /opt/openfire/lib/log4j2.xml
-COPY --chmod=0755 own-networks.sh openfire/entrypoint.sh prosody/acme.sh /usr/local/bin/
+COPY --chmod=0755 scripts/own-networks.sh openfire/entrypoint.sh prosody/acme.sh /usr/local/bin/
 COPY --chmod=0755 openfire/openfirectl /usr/local/bin/
 # what Openfire writes in its own tree: its two configuration files, the
 # keystore, the unpacked plugins; made anew by every start (entrypoint.sh).

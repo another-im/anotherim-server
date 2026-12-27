@@ -1,4 +1,4 @@
-# The group rooms' part of make env (ROOMS=mux), read by env.sh.
+# The group rooms' part of make env (ROOMS=mux), read by scripts/env.sh.
 #
 #   state/<domain>/mux/   0700
 #     env   0600, rewritten: conference.<domain>, the server's domain, the port of

@@ -88,7 +88,7 @@ check "a zone for each other domain: its host, rooms and SRV records" \
     eval 'z=$state/dns.$B.zone; grep -q "^\$ORIGIN $B\.$" $z && grep -qE "^conference +IN A" $z && grep -qE "^_xmpp-client._tcp +IN SRV +0 5 5222 $B\.$" $z && [ -f "$state/dns.three.domains.test.zone" ]'
 check "with no upload, push or part's name of its own" eval '! grep -qE "^(upload|push|sfu) " "$state/dns.$B.zone"'
 check "the certificate's names are all of them" \
-    [ "$(DOMAIN=$D "$root/dns.sh" certnames)" = "$D conference.$D $B conference.$B three.domains.test conference.three.domains.test" ]
+    [ "$(DOMAIN=$D "$root/scripts/dns.sh" certnames)" = "$D conference.$D $B conference.$B three.domains.test conference.three.domains.test" ]
 check "make show names the domains" grep -q "domains  *$D, and beside it $B, three.domains.test" <<<"$(mk show DOMAIN=$D)"
 menv WEB_ENABLED=1 >/dev/null
 check "the web client proposes each of them, the first domain first, at the one address" \
@@ -136,7 +136,7 @@ check "and the first one's creation policy: the accounts of the domain without r
 check "make env says who has rooms, who has none and where its accounts make theirs" \
     eval 'grep -q "one of its own is conference.$B" <<<"$out" && grep -q "$T has no rooms of its own: its accounts make theirs on conference.$D" <<<"$out" && grep -q "no voice and no guests there" <<<"$out"'
 check "the certificate's names: rooms for the two, none for the third" \
-    [ "$(DOMAIN=$D "$root/dns.sh" certnames)" = "$D conference.$D $B conference.$B $T" ]
+    [ "$(DOMAIN=$D "$root/scripts/dns.sh" certnames)" = "$D conference.$D $B conference.$B $T" ]
 mk dns DOMAIN=$D IP=$IP >/dev/null
 check "the zones: conference for the second, none for the third" \
     eval 'grep -qE "^conference +IN A" "$state/dns.$B.zone" && ! grep -q conference "$state/dns.$T.zone" && grep -qE "^_xmpp-client" "$state/dns.$T.zone"'
@@ -176,7 +176,7 @@ if [ "$live" = 1 ]; then
     wipe
     menv DOMAINS=$D,$B REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1 REGISTRATION_INTERVAL=infinity | sed 's/^/      /' | cut -c1-200
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3 -subj "/CN=$D" \
-        -addext "subjectAltName=$(DOMAIN=$D "$root/dns.sh" certnames | sed 's/^/DNS:/; s/ /,DNS:/g')" \
+        -addext "subjectAltName=$(DOMAIN=$D "$root/scripts/dns.sh" certnames | sed 's/^/DNS:/; s/ /,DNS:/g')" \
         -keyout "$state/certs/k" -out "$state/certs/c" 2>/dev/null
     cat "$state/certs/c" "$state/certs/k" > "$state/certs/server.pem"; rm "$state/certs/c" "$state/certs/k"; chmod 0644 "$state/certs/server.pem"
     compose up -d >/dev/null 2>&1
@@ -243,7 +243,7 @@ s.close()' "ann@$D" secret-ann 2>&1 || true)
         wipe
         menv DOMAINS=$D,$B ROOMS=mux REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1 | sed 's/^/      /' | grep rooms | cut -c1-220
         openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3 -subj "/CN=$D" \
-            -addext "subjectAltName=$(DOMAIN=$D "$root/dns.sh" certnames | sed 's/^/DNS:/; s/ /,DNS:/g')" \
+            -addext "subjectAltName=$(DOMAIN=$D "$root/scripts/dns.sh" certnames | sed 's/^/DNS:/; s/ /,DNS:/g')" \
             -keyout "$state/certs/k" -out "$state/certs/c" 2>/dev/null
         cat "$state/certs/c" "$state/certs/k" > "$state/certs/server.pem"; rm "$state/certs/c" "$state/certs/k"; chmod 0644 "$state/certs/server.pem"
         compose up -d >/dev/null 2>&1

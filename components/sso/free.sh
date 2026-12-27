@@ -1,4 +1,4 @@
-# free-name.sh: the person at the provider who had the account has it no more; the page would give them the next owner's
+# scripts/free-name.sh: the person at the provider who had the account has it no more; the page would give them the next owner's
 sso_ties() { echo "the tie to the person at the provider (shut them there first, else their next visit makes the account anew)"; }
 sso_free() {    # sso_free ADDRESS
     [ "${1#*@}" = "$DOMAIN" ] || { echo "nobody of ${1#*@} is there"; return 0; }

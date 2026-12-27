@@ -24,7 +24,7 @@ A switch is `yes` or `no`; `1`, `on` and `+`, `0`, `off`, `-` and nothing at all
 the same words, but it can be a list as well: `FEDERATION=` with nothing in it changes nothing.
 A list has commas or spaces (`ENV_VARS` spaces alone). Many settings had other names up to 202612.2
 (`CERTS`, `MODE`, `TACKYGRAM`). `make env` still takes an old name and says the
-new one, until 2027.02; the file `old-names` has them all.
+new one, until 2027.02; the file `scripts/old-names` has them all.
 
 ## The deployment
 

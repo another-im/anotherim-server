@@ -62,10 +62,10 @@ server {
 | `NEXTCLOUD_MEMORY` | the most Nextcloud itself may take | `1g` |
 
 They are put back at every start, so change them here and not on the web page.
-One person's own number is set by `quota.sh`, once for chats and Nextcloud.
+One person's own number is set by `scripts/quota.sh`, once for chats and Nextcloud.
 
 ```sh
-./quota.sh <domain> set ann files 5G                # at once, here and in chats
+scripts/quota.sh <domain> set ann files 5G                # at once, here and in chats
 components/nextcloud/ctl.sh <domain> usage          # who stores how much
 components/nextcloud/ctl.sh <domain> usage ann      # ann's files, and what she has on the XMPP server
 components/nextcloud/ctl.sh <domain> off ann        # shut her out; her files stay
@@ -298,7 +298,7 @@ By our tests, on one machine, with Podman, on 25 and 26 December 2026:
 | seen working | on |
 |---|---|
 | signing in, wrong passwords and their bounds, the chat server away, quotas, links, shutting an account | ejabberd, Prosody, Openfire |
-| a deleted account's name given to somebody else: no file for them, by any way in; `delete`, also broken off in the middle and run again; `same`; `./free-name.sh` | the same |
+| a deleted account's name given to somebody else: no file for them, by any way in; `delete`, also broken off in the middle and run again; `same`; `scripts/free-name.sh` | the same |
 | with one sign-on (our own Keycloak): the button, signing in with the page's password, sessions ending when somebody leaves or makes a new password, no files of who had the account before | the same |
 | one limit for these files and those sent in chats | the same, and three nodes of an ejabberd cluster |
 | backup and restore by this page's lines, a damaged `config.php`, removing it; the store away for a while; a newer version of our app | ejabberd, Prosody, Openfire |

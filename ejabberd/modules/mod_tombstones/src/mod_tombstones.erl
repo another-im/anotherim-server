@@ -323,7 +323,7 @@ remove_tombstone(User, Host) ->
 		  [] -> remove_tombstone_parts_done(User, LServer);
 		  Parts ->
 		      cmd_error(parts, "Not freed: ~ts may keep what was the old one's. On the host, with the deployment's domain: "
-				"./free-name.sh <domain> ~ts@~ts", [lists:join(<<", ">>, Parts), User, LServer])
+				"scripts/free-name.sh <domain> ~ts@~ts", [lists:join(<<", ">>, Parts), User, LServer])
 	      end
       end).
 

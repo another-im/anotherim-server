@@ -1,4 +1,4 @@
-# fpush's part of make env (PUSH_SERVICE=fpush), read by env.sh.
+# fpush's part of make env (PUSH_SERVICE=fpush), read by scripts/env.sh.
 #
 #   state/<domain>/fpush/   each file 0640, its group fpush's (65534)
 #     modules.json   fpush's own "pushModules" block, the operator's

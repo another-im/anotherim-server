@@ -164,7 +164,7 @@ if "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1; then
     sfu=anotherim-test-muxbind-$$
     lk() {  # lk NAME ARGS...: the image's box, voice alone, 7880 published
         local name=$1; shift
-        "$ENGINE" rm -f "$name" >/dev/null 2>&1 || true
+        "$ENGINE" rm -fv "$name" >/dev/null 2>&1 || true
         "$ENGINE" run -d --name "$name" -p 127.0.0.1::7880 -e COMPONENT_SECRET=rig-secret-$$ \
             -e MUX_DOMAIN=conference.$DOMAIN "$MUX_IMAGE" -data /var/lib/mux -port 9 -public-ip "$IP" \
             -voice builtin -turn off -voice-turn-udp 0 "$@" >/dev/null
@@ -183,7 +183,7 @@ if "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1; then
     for _ in $(seq 20); do "$ENGINE" logs "$sfu-lo" 2>&1 | grep "signalling 127.0.0.1:7880" >/dev/null && break; sleep 0.5; done
     check "live: without it (LiveKit on the container's loopback) the published port reaches nothing" \
         eval '! curl -fs -m 5 "http://$plain/" >/dev/null'
-    "$ENGINE" rm -f -t 1 "$sfu" "$sfu-lo" >/dev/null 2>&1 || true
+    "$ENGINE" rm -fv -t 1 "$sfu" "$sfu-lo" >/dev/null 2>&1 || true
 else
     echo "skip  live: the component's bind, no image $MUX_IMAGE"
 fi

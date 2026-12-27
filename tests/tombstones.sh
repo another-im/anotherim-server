@@ -27,8 +27,8 @@ used="This username was used before and cannot be registered again"
 
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-pg"; else
-        "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
-        "$ENGINE" rm -f "$NAME-pg" >/dev/null 2>&1 || true
+        "$ENGINE" rm -fv "$NAME" >/dev/null 2>&1 || true
+        "$ENGINE" rm -fv "$NAME-pg" >/dev/null 2>&1 || true
     fi
 }
 on_exit cleanup

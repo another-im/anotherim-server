@@ -2,18 +2,18 @@
 # The name of a deleted account, free for somebody else (docs/accounts.md, "Deleted accounts"): one command whichever server
 # and whatever parts the deployment has. Run on the host, against a deployment that is up:
 #
-#   ./free-name.sh DOMAIN ann                     asks once, ends what each part ties to ann, then frees the name
-#   ./free-name.sh DOMAIN ann --yes               without asking
-#   ./free-name.sh DOMAIN ann --with-rights       Openfire: also when she had rights in rooms, groups or the administration
-#   ./free-name.sh DOMAIN ann --leave PART        not that part (tackygram, mux, ...): WHOEVER GETS THE NAME HAS WHAT IT KEEPS OF HER
+#   scripts/free-name.sh DOMAIN ann                     asks once, ends what each part ties to ann, then frees the name
+#   scripts/free-name.sh DOMAIN ann --yes               without asking
+#   scripts/free-name.sh DOMAIN ann --with-rights       Openfire: also when she had rights in rooms, groups or the administration
+#   scripts/free-name.sh DOMAIN ann --leave PART        not that part (tackygram, mux, ...): WHOEVER GETS THE NAME HAS WHAT IT KEEPS OF HER
 #
 # A name alone is of DOMAIN; with more domains write ann@b.example. The server's name comes last: when a part refuses, or
 # does not run, the name stays shut, and the command can be given again. What a part does is in
 # components/<part>/free.sh: <part>_ties, a line that says what goes, and <part>_free ADDRESS.
 set -eu
 export PODMAN_COMPOSE_WARNING_LOGS=false
-here=$(cd "$(dirname "$0")" && pwd)
-. "$here/frame.sh"
+here=$(cd "$(dirname "$0")/.." && pwd)
+. "$here/scripts/frame.sh"
 usage() { sed -n '5,8s/^#   //p' "$0" >&2; exit 2; }
 [ $# -ge 2 ] || usage
 DOMAIN=$1 who=$2 yes= rights= leave=
@@ -29,7 +29,7 @@ while [ $# -gt 0 ]; do
 done
 state=$here/state/$DOMAIN
 [ -f "$state/compose.env" ] || die "there is no deployment $DOMAIN in $here/state"
-DOMAIN=$DOMAIN "$here/gone.sh"
+DOMAIN=$DOMAIN "$here/scripts/gone.sh"
 SERVER=$(saved compose.env SERVER || echo ejabberd)
 ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
 compose() { (cd "$here" && ${COMPOSE:-$ENGINE compose} --env-file "$state/compose.env" "$@" </dev/null); }
@@ -74,8 +74,8 @@ for c in $(components); do
     fi
 done
 # (its files are the server's to say; one without that command, or without files, has nothing to say)
-n=$(ENGINE=$ENGINE "$here/quota.sh" "$DOMAIN" files "$user@$host" 2>/dev/null </dev/null | sed -n 's/.*{"older_than_days":0,"files":\([0-9]*\).*/\1/p') || n=
-case $n in ''|0) files= ;; *) files="$n files that $user@$host sent stay, for others have links to them, and are nobody's then. To delete them, first: ./quota.sh $DOMAIN files $user@$host 0 --delete" ;; esac
+n=$(ENGINE=$ENGINE "$here/scripts/quota.sh" "$DOMAIN" files "$user@$host" 2>/dev/null </dev/null | sed -n 's/.*{"older_than_days":0,"files":\([0-9]*\).*/\1/p') || n=
+case $n in ''|0) files= ;; *) files="$n files that $user@$host sent stay, for others have links to them, and are nobody's then. To delete them, first: scripts/quota.sh $DOMAIN files $user@$host 0 --delete" ;; esac
 if [ -z "$yes" ]; then
     echo "$user@$host may be registered again, by whoever comes first. Before that, for good:"
     for c in $parts; do echo "  - $("${c}_ties")"; done

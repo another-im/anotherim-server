@@ -37,14 +37,14 @@
 #   make test-prosody-combos [PUSH=both|cloud_notify|none] [OURS=...]  live: Prosody by combination of push modules and ours (tests/prosody-combos.sh)
 #   make test-openfire                 live: a deployment made by make env SERVER=openfire (tests/openfire.sh)
 #   make test-fail2ban [WAIT=0]        live: the limit on failed logins, from a private address and from another (tests/fail2ban.sh)
-#   make test-upload-quota [SERVER=] [SLOW=1]  live: the quota of files and an account's own limits by quota.sh (tests/upload-quota.sh)
+#   make test-upload-quota [SERVER=] [SLOW=1]  live: the quota of files and an account's own limits by scripts/quota.sh (tests/upload-quota.sh)
 #   make test-upload-quota-cluster     live: the same quota on two nodes of a cluster (tests/upload-quota-cluster.sh)
 #   make test-switch [SERVER=]         live: the parts turned on and off on a deployment with data in it (tests/switch.sh)
 #   make test-alone [SERVER=]          live: each container killed, all restarted in any order: all is back by itself (tests/alone.sh)
 #   make test-sip [SERVER=]            live: telephone calls both ways, with sound, between libtacky's client and an operator's Asterisk (tests/sip.sh)
 #   make test-sip-cluster              live: the same beside three nodes, the one the gateway is at killed in a call (tests/sip-cluster.sh)
 #   make test-update [SERVER=] OLD_IMAGE=  live: a running deployment takes a newer image by make env and make up (tests/update.sh)
-#   make modules [SERVER=] [OUT=dir]   our modules of that server as files, for a server of your own (modules.sh)
+#   make modules [SERVER=] [OUT=dir]   our modules of that server as files, for a server of your own (scripts/modules.sh)
 #   make test-megolm                   live: Megolm MUX channels with libtacky's device (tests/megolm.sh)
 #   make env DOMAIN=chat.example IP=203.0.113.7 [TLS_CERTS=acme] [PUSH_FCM_KEY=firebase-key.json]
 #            [WITH_TACKYGRAM=yes [TELEGRAM_API_ID=... TELEGRAM_API_HASH=...]]
@@ -56,7 +56,7 @@
 #            [SERVER=openfire] [ENV_VARS="HEAP=1g"] [REGISTRATION=closed|open] [REGISTRATION_VIA="invite captcha lan"]
 #            [FEDERATION=no|"friend.example other.example"] [ROOMS=mux] [DOMAINS=chat.example,b.example, in place of DOMAIN]
 #            [SQL_POOL=10] [CLUSTER_ENABLED=yes CLUSTER_NODE=10.0.0.2 [CLUSTER_SEED=10.0.0.1] UPLOAD_DIR=/srv/uploads [CLUSTER_PORT=4370]]
-#                                      state/<domain>/, by env.sh, which lists every setting
+#                                      state/<domain>/, by scripts/env.sh, which lists every setting
 #   make dns DOMAIN=chat.example IP=203.0.113.7 [IP6=2001:db8::7] [WITH_DELTAGRAM=yes] [NODES="ip1 ip2 ..."]
 #                                      state/<domain>/dns.zone: the records the domain needs
 #                                      (with NODES a cluster's: an A record and SRV target per node)
@@ -67,7 +67,7 @@
 #   make show [DOMAIN=chat.example]    what there is to choose; with DOMAIN, what that deployment is
 #   make check DOMAIN=chat.example [IP=... IP6=... NODES="..."]
 #                                      the records, ports and certificate the deployment needs against what is
-#                                      there: ok, WRONG or not checkable a line each (check.sh)
+#                                      there: ok, WRONG or not checkable a line each (scripts/check.sh)
 #   make test-check                    make check against a stand-in resolver (tests/check.sh; no image needed)
 #   make test-captcha [SERVER=prosody|openfire]  live: the proof of work before a registration and a room, its web page (tests/captcha.sh)
 #   make test-captcha-image [SERVER=prosody|openfire]  live: the same by a picture of characters (tests/captcha-image.sh)
@@ -98,9 +98,9 @@
 #   make forget DOMAIN=... CLUSTER_NODE=...    on another host: a node that is gone for good is taken out of the cluster
 #
 # Every setting of make env (IP, TLS_CERTS, WITH_TACKYGRAM, MUX, ...) is described in
-# env.sh and docs/settings.md; make env keeps every setting not
+# scripts/env.sh and docs/settings.md; make env keeps every setting not
 # given (a part is turned off with WITH_TACKYGRAM=no). The names of
-# 202612.1 and .2 are understood until 2027.02 (old-names).
+# 202612.1 and .2 are understood until 2027.02 (scripts/old-names).
 .PHONY: image publish test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-dead test-probe test-push-ways test-push-mux test-ping test-offline test-client-access test-db-away test-stop test-admin-api test-account-quota test-cluster test-cluster-hosts test-cluster-frozen test-megolm setup env dns certs-selfsigned pg-schema up down logs status leave forget test-archive-partition test-load image-name
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
@@ -153,10 +153,10 @@ MATRIGRAM_IMAGE ?=
 WITH_SIP ?=
 SIP_IMAGE ?= $(REGISTRY)/anotherim-server-sip:0.1
 need_domain = $(if $(DOMAIN),,$(error DOMAIN=<the XMPP domain> is required))$(if $(word 2,$(DOMAIN)),$(error DOMAIN is a domain in small letters (letters, digits, dots and dashes), not '$(DOMAIN)'))
-# the servers this release offers (the file offered)
-need_server = $(if $(filter $(server),$(or $(SERVERS),$(shell awk '!/^\#/ && $$2 == "here" { print $$1 }' offered))),,$(error SERVER=$(server) is not in this release$(shell awk -v s=$(server) '$$1 == s { print ": it comes with", $$2 }' offered)))
+# the servers this release offers (the file scripts/offered)
+need_server = $(if $(filter $(server),$(or $(SERVERS),$(shell awk '!/^\#/ && $$2 == "here" { print $$1 }' scripts/offered))),,$(error SERVER=$(server) is not in this release$(shell awk -v s=$(server) '$$1 == s { print ": it comes with", $$2 }' offered)))
 need_ip     = $(if $(IP),,$(error IP=<the server's public IPv4 address> is required))
-need_env    = $(if $(wildcard $(STATE)/compose.env),@DOMAIN=$(DOMAIN) ./gone.sh,$(error no $(STATE)/compose.env: make env DOMAIN=$(DOMAIN) IP=... first))
+need_env    = $(if $(wildcard $(STATE)/compose.env),@DOMAIN=$(DOMAIN) scripts/gone.sh,$(error no $(STATE)/compose.env: make env DOMAIN=$(DOMAIN) IP=... first))
 compose     = $(COMPOSE) --env-file $(STATE)/compose.env
 
 # the server's image as this tree names it
@@ -165,7 +165,7 @@ image-name:
 
 image:
 	$(need_server)
-	args=$$(./upstream.sh args $(server)) && $(ENGINE) build $(BUILD_ARGS) $$args $(foreach a,PATCHES PLUGIN,$(if $($a),--build-arg $a=$($a))) -t $(IMAGE) -f $(server)/Dockerfile .
+	args=$$(scripts/upstream.sh args $(server)) && $(ENGINE) build $(BUILD_ARGS) $$args $(foreach a,PATCHES PLUGIN,$(if $($a),--build-arg $a=$($a))) -t $(IMAGE) -f $(server)/Dockerfile .
 
 # One sign-on's connector (AUTHENTICATION=keycloak or oidc at make env), its tests run in the build
 SSO_IMAGE ?= $(REGISTRY)/sso:0.1
@@ -192,19 +192,19 @@ publish:
 	$(ENGINE) push $(REGISTRY)/$(IMAGE_NAME):$(VERSION)
 
 test:
-	args=$$(./upstream.sh args ejabberd) && $(ENGINE) build $(BUILD_ARGS) $$args --target build -f ejabberd/Dockerfile .
+	args=$$(scripts/upstream.sh args ejabberd) && $(ENGINE) build $(BUILD_ARGS) $$args --target build -f ejabberd/Dockerfile .
 
-# Our modules as files, for a server somebody keeps without us (modules.sh).
+# Our modules as files, for a server somebody keeps without us (scripts/modules.sh).
 .PHONY: modules
 modules:
 	$(need_server)
-	./modules.sh $(server) $(ENGINE) $(IMAGE) $(or $(OUT),dist/$(server))
+	scripts/modules.sh $(server) $(ENGINE) $(IMAGE) $(or $(OUT),dist/$(server))
 
 # A login with a FAST token, and the password change it may not make.
 test-login: image
 	ENGINE=$(ENGINE) tests/login.sh $(IMAGE)
 
-# tls-sync.sh, the Telegram gateway's copy of the server's certificate, on
+# scripts/tls-sync.sh, the Telegram gateway's copy of the server's certificate, on
 # the layouts a server keeps it in (one file, certbot's, several, ACME's).
 test-tls-sync: image
 	ENGINE=$(ENGINE) tests/tls-sync.sh $(IMAGE)
@@ -534,10 +534,10 @@ test-migrate-breaks:
 	ENGINE=$(ENGINE) $(if $(STEPS),STEPS=$(STEPS)) tests/migrate-breaks.sh $(IMAGE)
 
 # Everything a deployment is, in state/<domain>/; secrets and keys are made
-# once and kept (env.sh). Settings given on make's command line reach it.
+# once and kept (scripts/env.sh). Settings given on make's command line reach it.
 # The settings given empty on this command line (WITH_NTFY=): those that are yes or no are no then. make alone can tell
-# them from ones that stand empty in the caller's environment, which are not given (frame.sh, switches_given)
-GIVEN_EMPTY = $(strip $(foreach v,$(sort $(shell awk -F= '/^yesno=|^switch=/ { print $$2 }' choices components/*/component; awk '/^[A-Z]/ { print $$1 }' old-names)),$(if $(findstring command,$(origin $v)),$(if $(strip $($v)),,$v))))
+# them from ones that stand empty in the caller's environment, which are not given (scripts/frame.sh, switches_given)
+GIVEN_EMPTY = $(strip $(foreach v,$(sort $(shell awk -F= '/^yesno=|^switch=/ { print $$2 }' scripts/choices components/*/component; awk '/^[A-Z]/ { print $$1 }' scripts/old-names)),$(if $(findstring command,$(origin $v)),$(if $(strip $($v)),,$v))))
 define choices_given
 GIVEN_EMPTY='$(GIVEN_EMPTY)' SERVER=$(SERVER) TURN_IMAGE=$(TURN_IMAGE) RUSTFS_IMAGE=$(RUSTFS_IMAGE) \
 	    DOMAIN=$(DOMAIN) IP=$(IP) TLS_CERTS=$(TLS_CERTS) WITH_TACKYGRAM='$(WITH_TACKYGRAM)' WITH_DELTAGRAM='$(WITH_DELTAGRAM)' \
@@ -551,35 +551,35 @@ endef
 env:
 	$(need_domain)
 	$(need_ip)
-	$(choices_given) ./env.sh
+	$(choices_given) scripts/env.sh
 
 # A new deployment, from its choices to the running server and its
-# administrator, once (setup.sh says how).
+# administrator, once (scripts/setup.sh says how).
 setup:
 	$(need_domain)
 	$(need_ip)
-	@$(choices_given) IP6=$(IP6) COMPOSE="$(COMPOSE)" ./setup.sh
+	@$(choices_given) IP6=$(IP6) COMPOSE="$(COMPOSE)" scripts/setup.sh
 
-# The zone the server needs, to paste into the domain's (dns.sh, which
+# The zone the server needs, to paste into the domain's (scripts/dns.sh, which
 # says what is in it; a part adds its names by its description).
 dns:
 	$(need_domain)
 	$(need_ip)
-	@DOMAIN=$(DOMAIN) IP=$(IP) IP6=$(IP6) NODES='$(NODES)' UPLOAD_URL='$(UPLOAD_URL)' SERVER=$(SERVER) GIVEN_EMPTY='$(GIVEN_EMPTY)' ./dns.sh zone
+	@DOMAIN=$(DOMAIN) IP=$(IP) IP6=$(IP6) NODES='$(NODES)' UPLOAD_URL='$(UPLOAD_URL)' SERVER=$(SERVER) GIVEN_EMPTY='$(GIVEN_EMPTY)' scripts/dns.sh zone
 
 # What the deployment needs of DNS, its ports and its certificate, against
-# what is there (check.sh, which says what is asked and of whom): ok, WRONG
+# what is there (scripts/check.sh, which says what is asked and of whom): ok, WRONG
 # or not checkable, a line each; fails when a line is WRONG.
 .PHONY: check test-check
 check:
 	$(need_domain)
-	@[ ! -f $(STATE)/compose.env ] || DOMAIN=$(DOMAIN) ./gone.sh
-	@DOMAIN=$(DOMAIN) IP=$(IP) IP6=$(IP6) NODES='$(NODES)' UPLOAD_URL='$(UPLOAD_URL)' ENGINE=$(ENGINE) GIVEN_EMPTY='$(GIVEN_EMPTY)' ./dns.sh check; rc=$$?; \
+	@[ ! -f $(STATE)/compose.env ] || DOMAIN=$(DOMAIN) scripts/gone.sh
+	@DOMAIN=$(DOMAIN) IP=$(IP) IP6=$(IP6) NODES='$(NODES)' UPLOAD_URL='$(UPLOAD_URL)' ENGINE=$(ENGINE) GIVEN_EMPTY='$(GIVEN_EMPTY)' scripts/dns.sh check; rc=$$?; \
 	if grep -qx CLUSTER_ENABLED=1 $(STATE)/compose.env 2>/dev/null; then \
 	    echo "--- the cluster, as this host's node sees it"; \
-	    $(compose) exec -T ejabberd ejabberdctl list_cluster_detailed | ./cluster.sh || rc=1; \
+	    $(compose) exec -T ejabberd ejabberdctl list_cluster_detailed | scripts/cluster.sh || rc=1; \
 	    $(compose) exec -T ejabberd ejabberdctl status >/dev/null || { $(compose) exec -T ejabberd ejabberdctl status | sed -n '3,$$s/^/WRONG  /p'; rc=1; }; \
-	    ./once.sh $(STATE) $(compose) exec -T ejabberd || rc=1; \
+	    scripts/once.sh $(STATE) $(compose) exec -T ejabberd || rc=1; \
 	fi; exit $$rc
 
 # make check against a stand-in resolver and stand-in ports (tests/check.sh). No image, no network.
@@ -669,21 +669,21 @@ test-nextcloud-uploads:
 test-nextcloud-cluster:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" APUSHD_IMAGE=$(APUSHD_IMAGE) NEXTCLOUD_SIGNIN_IMAGE=$(NEXTCLOUD_SIGNIN_IMAGE) tests/nextcloud-cluster.sh $(IMAGE)
 
-# What there is to choose; with DOMAIN, what that deployment is (show.sh).
+# What there is to choose; with DOMAIN, what that deployment is (scripts/show.sh).
 .PHONY: show
 show:
-	@DOMAIN=$(DOMAIN) ENGINE=$(ENGINE) REGISTRY=$(REGISTRY) IMAGE_DEFAULT=$(IMAGE) APUSHD_IMAGE_DEFAULT=$(APUSHD_IMAGE) ./show.sh
+	@DOMAIN=$(DOMAIN) ENGINE=$(ENGINE) REGISTRY=$(REGISTRY) IMAGE_DEFAULT=$(IMAGE) APUSHD_IMAGE_DEFAULT=$(APUSHD_IMAGE) scripts/show.sh
 
 certs-selfsigned:
 	$(need_domain)
-	@[ ! -f $(STATE)/compose.env ] || DOMAIN=$(DOMAIN) ./gone.sh
+	@[ ! -f $(STATE)/compose.env ] || DOMAIN=$(DOMAIN) scripts/gone.sh
 	mkdir -p $(STATE)/certs
 	chmod 0700 $(STATE)
 	printf '%s\n' '[req]' 'distinguished_name=dn' '[dn]' \
 	    '[ca]' 'basicConstraints=critical,CA:TRUE,pathlen:0' 'keyUsage=critical,keyCertSign,cRLSign' 'subjectKeyIdentifier=hash' \
 	    '[leaf]' 'basicConstraints=critical,CA:FALSE' 'keyUsage=critical,digitalSignature' 'extendedKeyUsage=serverAuth' \
 	    'subjectKeyIdentifier=hash' 'authorityKeyIdentifier=keyid' \
-	    "subjectAltName=$$(DOMAIN=$(DOMAIN) ./dns.sh certnames all | sed 's/^/DNS:/; s/ /,DNS:/g')" > $(STATE)/certs/ext.tmp
+	    "subjectAltName=$$(DOMAIN=$(DOMAIN) scripts/dns.sh certnames all | sed 's/^/DNS:/; s/ /,DNS:/g')" > $(STATE)/certs/ext.tmp
 	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 -config $(STATE)/certs/ext.tmp -extensions ca \
 	    -subj "/O=$(DOMAIN)/CN=make certs-selfsigned" -keyout $(STATE)/certs/cakey.tmp -out $(STATE)/ca.pem 2>/dev/null
 	openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -config $(STATE)/certs/ext.tmp \
@@ -718,7 +718,7 @@ pg-schema:
 	            PGSSLMODE=$$([ "$$EJABBERD_MACRO_SQL_SSL" = true ] && echo require || echo prefer); exec /anotherim-sql/init.sh'; \
 	fi
 
-# First, up.sh: an image that does not know a setting the deployment relies
+# First, scripts/up.sh: an image that does not know a setting the deployment relies
 # on (FEDERATION=no on an older image) is not started. The containers of a
 # part that make env turned off are taken away (--remove-orphans: compose
 # alone would leave them running, and on podman they keep the server's
@@ -736,13 +736,13 @@ pg-schema:
 # engine is asked, not compose, which asks for a :latest that is here too). Then,
 # with TLS_CERTS=acme, once ejabberd has started: the certificate for the domain
 # and conference.<domain>, asked for when ejabberd holds none for one of
-# them (a fresh database volume: ask-cert.sh); it is kept there
+# them (a fresh database volume: scripts/ask-cert.sh); it is kept there
 # and ejabberd renews it. With SERVER=prosody the service acme asks by
 # itself, and Prosody (Openfire) starts once it has one.
 up:
 	$(need_domain)
 	$(need_env)
-	@DOMAIN=$(DOMAIN) ENGINE=$(ENGINE) REGISTRY=$(REGISTRY) ./up.sh
+	@DOMAIN=$(DOMAIN) ENGINE=$(ENGINE) REGISTRY=$(REGISTRY) scripts/up.sh
 	@rm -f $(STATE)/unstarted
 	@have=$$($(compose) config --services 2>/dev/null); [ -n "$$have" ] || exit 0; \
 	left=$$($(compose) ps -a --format '{{.Service}} {{.ID}}' 2>/dev/null | while read -r s i; do \
@@ -766,7 +766,7 @@ up:
 	@if grep -qx TLS_CERTS=acme $(STATE)/compose.env && [ $(server) != ejabberd ]; then \
 	    echo "make up: the service acme asks for the certificate, and $(server) starts once it is there (make logs)"; \
 	elif grep -qx TLS_CERTS=acme $(STATE)/compose.env; then \
-	    COMPOSE='$(compose)' ./ask-cert.sh $$(DOMAIN=$(DOMAIN) ./dns.sh certnames); \
+	    COMPOSE='$(compose)' scripts/ask-cert.sh $$(DOMAIN=$(DOMAIN) scripts/dns.sh certnames); \
 	fi
 
 # The deployment's images fetched anew from their registries, then make up:
@@ -801,8 +801,8 @@ status:
 	$(if $(filter-out ejabberd,$(server)),,$(compose) exec -T ejabberd ejabberdctl list_cluster || rc=1;) \
 	if grep -qx CLUSTER_ENABLED=1 $(STATE)/compose.env 2>/dev/null; then \
 	    echo "--- the cluster, as this host's node sees it"; \
-	    $(compose) exec -T ejabberd ejabberdctl list_cluster_detailed | ./cluster.sh || rc=1; \
-	    ./once.sh $(STATE) $(compose) exec -T ejabberd || rc=1; \
+	    $(compose) exec -T ejabberd ejabberdctl list_cluster_detailed | scripts/cluster.sh || rc=1; \
+	    scripts/once.sh $(STATE) $(compose) exec -T ejabberd || rc=1; \
 	fi; exit $$rc
 
 # This host's node leaves its cluster: stopped first (a node leaving by

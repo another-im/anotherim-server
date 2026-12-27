@@ -1,4 +1,4 @@
-# free-name.sh: rights in rooms, follows and invitation links go, in each domain's MUX; messages and rooms stay
+# scripts/free-name.sh: rights in rooms, follows and invitation links go, in each domain's MUX; messages and rooms stay
 mux_ties() { echo "the rights in group rooms, the rooms followed and the invitation links"; }
 mux_free() {    # mux_free ADDRESS
     mux_all=$(compose config --services) || { echo "$mux_all"; return 1; }

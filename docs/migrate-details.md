@@ -106,7 +106,7 @@ Without a quota, as a new deployment is, everybody keeps everything. With
 `QUOTA_MESSAGES=128M` given to `make setup` the server deletes the oldest history past
 it every hour, and who arrives with more would lose it within the hour. So the import takes
 the limit on messages from these accounts. A limit you set later holds for everybody.
-`./quota.sh <domain> list` shows them, `./quota.sh <domain> reset ann messages --yes`
+`scripts/quota.sh <domain> list` shows them, `scripts/quota.sh <domain> reset ann messages --yes`
 gives one the limit back, and the oldest messages go.
 
 A push registration ends 30 days after the app last renewed it. The import renews

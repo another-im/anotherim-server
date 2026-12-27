@@ -26,7 +26,7 @@ on() { local n=$1; shift; "$ENGINE" exec "$(box "$n")" ejabberdctl "$@"; }   # e
 rig_cleanup() {
     for p in "${bg_pids[@]}"; do kill "$p" 2>/dev/null || true; done
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME COMPOSE_FILE=$COMPOSE_FILE $COMPOSE down -v"; return; fi
-    "$ENGINE" ps -aq --filter "network=$net" | xargs -r "$ENGINE" rm -f >/dev/null 2>&1 || true
+    "$ENGINE" ps -aq --filter "network=$net" | xargs -r "$ENGINE" rm -fv >/dev/null 2>&1 || true
     compose down -v >/dev/null 2>&1 || true
     rm -rf "$work" "$state" 2>/dev/null || as_root rm -rf "$work" "$state"
 }
@@ -47,15 +47,15 @@ kill_node() { "$ENGINE" kill -s KILL "$(box "$1")" >/dev/null; }
 # start_node N: node N and its apushd (which lives in its namespace) again
 start_node() {
     # (its apushd first: the engine removes no container whose namespace another lives in)
-    "$ENGINE" rm -f "$COMPOSE_PROJECT_NAME-apushd$1-1" >/dev/null 2>&1 || true
+    "$ENGINE" rm -fv "$COMPOSE_PROJECT_NAME-apushd$1-1" >/dev/null 2>&1 || true
     compose up -d --no-deps "ejabberd$1" >"$work/up.log" 2>&1 || { echo "ejabberd$1 did not come up"; tail -5 "$work/up.log"; exit 1; }
     started "$1" || { echo "ejabberd$1 did not start"; compose logs --tail 30 "ejabberd$1"; exit 1; }
     compose up -d --no-deps --force-recreate "apushd$1" >/dev/null 2>&1 || true
 }
 # new_node N: node N's containers and its database volume gone, and made anew
 new_node() {
-    "$ENGINE" rm -f "$COMPOSE_PROJECT_NAME-apushd$1-1" >/dev/null 2>&1 || true
-    "$ENGINE" rm -f "$(box "$1")" >/dev/null
+    "$ENGINE" rm -fv "$COMPOSE_PROJECT_NAME-apushd$1-1" >/dev/null 2>&1 || true
+    "$ENGINE" rm -fv "$(box "$1")" >/dev/null
     local d; d=$(printenv "STORE_DB$1" || true)
     if [ -n "$d" ]; then empty_dir "$d"; else "$ENGINE" volume rm "${COMPOSE_PROJECT_NAME}_db$1" >/dev/null; fi
     start_node "$1"

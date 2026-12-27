@@ -68,7 +68,7 @@ front=http://s3uploads:5445 direct=http://localhost:5445 tls=https://$DOMAIN@loc
 send() { files put-browser $service "ann@$DOMAIN" secret-ann localhost:5223 "$@"; }
 get() { out=$(files get "$@"); show; }
 right() { [ "$(grep -c ' 200 right$' <<<"$out")" = "$1" ] && [ "$(wc -l <<<"$out")" = "$1" ]; }
-quota() { out=$("$root/quota.sh" $DOMAIN get ann 2>&1) || true; show; }
+quota() { out=$("$root/scripts/quota.sh" $DOMAIN get ann 2>&1) || true; show; }
 used() { matches "\"used\":$1}"; }
 status() { out=$(mk uploads-status 2>&1) && rc=0 || rc=$?; }
 says() { status; matches "$1"; }

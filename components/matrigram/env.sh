@@ -1,4 +1,4 @@
-# The Matrix gateway's part of make env (WITH_MATRIGRAM=yes), read by env.sh.
+# The Matrix gateway's part of make env (WITH_MATRIGRAM=yes), read by scripts/env.sh.
 #
 #   state/<domain>/matrigram/   0700
 #     config.json   0400 owned by the container's user, rewritten: the

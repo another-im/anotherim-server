@@ -3,24 +3,24 @@
 # state/<domain>/ is (docs/settings.md). It reads the
 # descriptions and compose.env; it writes and starts nothing.
 set -eu
-here=$(cd "$(dirname "$0")" && pwd)
+here=$(cd "$(dirname "$0")/.." && pwd)
 DOMAIN=${DOMAIN:-}
 state=$here/state/$DOMAIN
-. "$here/frame.sh"
+. "$here/scripts/frame.sh"
 list() { paste -sd, - | sed 's/,/, /g'; }
 row() { printf '  %-15s %s\n' "$1" "$2"; }
 
 if [ -z "$DOMAIN" ]; then
     echo "make env DOMAIN=<domain> IP=<address> and, as you choose (each kept from then on):"
     echo
-    echo "fixed once the deployment has started: $(fixed_lines | cut -d' ' -f1 | list). Changing one of them would leave data behind; make env refuses it and names the procedure. Everything else stays free: $(get "$here/choices" free)."
+    echo "fixed once the deployment has started: $(fixed_lines | cut -d' ' -f1 | list). Changing one of them would leave data behind; make env refuses it and names the procedure. Everything else stays free: $(get "$here/scripts/choices" free)."
     echo
     echo "SERVER      the deployment's server (default ejabberd)"
     for s in $(servers); do
         f=$here/$s/server
         row "$s" "$(get "$f" title), speaks $(get "$f" protocol); federation: $(get "$f" federation | sed 's/ /, /g; s/list/a list of domains/')$(n=$(get "$f" note) && echo "; $n")"
     done
-    awk '!/^#/ && NF == 2 && $2 != "here" { print $1, $2 }' "$here/offered" | while read -r s r; do ! comes_with "$s" >/dev/null || row "$s" "comes with $r"; done
+    awk '!/^#/ && NF == 2 && $2 != "here" { print $1, $2 }' "$here/scripts/offered" | while read -r s r; do ! comes_with "$s" >/dev/null || row "$s" "comes with $r"; done
     echo
     echo "SERVER_MODE  what the one main server speaks: xmpp (default); matrix and mail are not there yet"
     echo
@@ -52,7 +52,7 @@ if [ -z "$DOMAIN" ]; then
     echo "CLUSTER_ENABLED  yes: one of several servers that are one (default no)"
     echo "SQL_HOST    your PostgreSQL; not given: the bundled one"
     echo
-    echo "make show DOMAIN=<domain>: what a deployment is. Every setting: docs/settings.md and env.sh."
+    echo "make show DOMAIN=<domain>: what a deployment is. Every setting: docs/settings.md and scripts/env.sh."
     exit 0
 fi
 
@@ -77,7 +77,7 @@ if started; then
         [ "$f" != - ] && v=$(fixed_was "$n" "$f" "$d") && [ -n "$v" ] || { [ "$n" != DOMAIN ] || echo "DOMAIN=$DOMAIN"; continue; }
         echo "$n=$v"; done | list)"
     row "" "changing one of them would leave data behind: make env refuses it and names the procedure (CONVERTED=yes once the data is moved)"
-    row free "$(get "$here/choices" free)"
+    row free "$(get "$here/scripts/choices" free)"
 else
     row fixed "nothing: not started yet: every choice may still be changed. From the first make up on: $(fixed_lines | cut -d' ' -f1 | list)"
 fi

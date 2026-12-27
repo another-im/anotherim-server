@@ -59,9 +59,9 @@ cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-pg $NAME-tg, volume $NAME-tls"; else
         # The gateway's stand-in first, in a call of its own: it shares the server's
         # network, and podman refuses to remove a container another depends on.
-        "$ENGINE" rm -f "$NAME-tg" >/dev/null 2>&1 || true
-        "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
-        "$ENGINE" rm -f "$NAME-pg" >/dev/null 2>&1 || true
+        "$ENGINE" rm -fv "$NAME-tg" >/dev/null 2>&1 || true
+        "$ENGINE" rm -fv "$NAME" >/dev/null 2>&1 || true
+        "$ENGINE" rm -fv "$NAME-pg" >/dev/null 2>&1 || true
         "$ENGINE" volume rm -f "$NAME-tls" >/dev/null 2>&1 || true
         rm -rf "$acme"
     fi
@@ -253,7 +253,7 @@ check "and its plain loopback listener off, in a network namespace it shares" [ 
 tlssync() {     # as compose/tackygram.yaml runs it
     "$ENGINE" run --rm --user 0 --network none --read-only --tmpfs /tmp --cap-drop ALL --cap-add CHOWN \
         --cap-add DAC_READ_SEARCH -e DOMAIN=$DOMAIN -e TLS_SETTLE=1 --entrypoint /bin/sh \
-        -v "$root/tls-sync.sh:/tls-sync.sh:ro,z" -v "$acme:/database:ro,z" -v "$state/certs:/certs:ro,z" \
+        -v "$root/scripts/tls-sync.sh:/tls-sync.sh:ro,z" -v "$acme:/database:ro,z" -v "$state/certs:/certs:ro,z" \
         -v "$NAME-tls:/tls" "$IMAGE" /tls-sync.sh once 2>&1
 }
 out=$(tlssync); echo "$out" | sed 's/^/      /'
@@ -281,7 +281,7 @@ sleep 2
 out=$("$ENGINE" run --rm --network "container:$NAME" -v "$acme/c:/ca.pem:ro,Z" -v "$here/tg-https.py:/t.py:ro,Z" \
     "$PYTHON_IMAGE" python3 /t.py client "$(tgenv TACKYGRAM_PROXY_URL)health" /ca.pem 2>&1 || true)
 echo "$out" | sed 's/^/      /'
-"$ENGINE" rm -f "$NAME-tg" >/dev/null 2>&1 || true
+"$ENGINE" rm -fv "$NAME-tg" >/dev/null 2>&1 || true
 check "the gateway, as 65534 with that copy, answers /tg/health over TLS on 5444 for $DOMAIN" has "health: ok"
 hooks_whole "$ENGINE" exec "$NAME"
 

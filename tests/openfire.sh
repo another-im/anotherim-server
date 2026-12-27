@@ -43,7 +43,7 @@ MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc3}
 TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:latest}
 DELTAGRAM_IMAGE=${DELTAGRAM_IMAGE:-dev.another.im/another-im/deltagram:0.1-rc4} MAILHOST_IMAGE=${MAILHOST_IMAGE:-dev.another.im/another-im/deltagram-mail:0.1-rc4}
 # a JDK: the one the image is built with
-JAVA_IMAGE=${JAVA_IMAGE:-$("$root/upstream.sh" image openfire maven)}
+JAVA_IMAGE=${JAVA_IMAGE:-$("$root/scripts/upstream.sh" image openfire maven)}
 # a device's key pair, for the pushes
 PRIV=0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20
 PUB=B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw=

@@ -1,5 +1,5 @@
 # make check's DNS query for a machine without dig, drill or host, read by
-# check.sh: the DNS client of the Java in the server's own image, in a
+# scripts/check.sh: the DNS client of the Java in the server's own image, in a
 # container that lives for one query (ENGINE, the deployment's IMAGE), run
 # from source (openfire/Dns.java).
 #

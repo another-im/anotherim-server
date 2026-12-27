@@ -118,7 +118,7 @@ connected() { compose logs --no-color deltagram 2>/dev/null | grep -c "connected
 
 on=(WITH_DELTAGRAM=1 WEBMAIL_ENABLED=1 WEBMAIL_NET=10.253.${RIG_NET##*.} MAIL_ADMIN=ann MAIL_FOR_EVERYBODY=1)
 mk env IP=$IP "${settings[@]}" "${images[@]}" "${on[@]}" >/dev/null 2>&1
-cert server $(DOMAIN=$DOMAIN ./dns.sh certnames)
+cert server $(DOMAIN=$DOMAIN scripts/dns.sh certnames)
 cat "$P/server.pem" "$P/ca.pem" "$P/server.key" > "$state/certs/server.pem"; chmod 0644 "$state/certs/server.pem"
 # (the rig's CA is not a public one: a line added by hand)
 echo "XMPP_CA=/etc/rig-ca.pem" >> "$state/mailhost/env"
@@ -159,7 +159,7 @@ is "between two mailboxes of ours" 1 "mail('$A', 'secret-ann', '$B', 'letter-own
 is "mail for postmaster@ goes to MAIL_ADMIN" 1 "mail('carl@peer.test', 'secret-carl', 'postmaster@$DOMAIN', 'letter-pm', 'to the postmaster') == 'sent' and until(lambda: len(box('$A', 'secret-ann', 'letter-pm')))"
 limit() { compose exec -T mailhost adapter usage "$1@$DOMAIN" 2>/dev/null | sed -n 's/.*"limit": \([0-9]*\).*/\1/p'; }
 check "nobody named a size: a mailbox holds 1 GiB" eval '[ "$(limit bob)" = 1073741824 ]'
-q() { COMPOSE="$COMPOSE" ENGINE="$ENGINE" ./quota.sh "$DOMAIN" "$@"; }
+q() { COMPOSE="$COMPOSE" ENGINE="$ENGINE" scripts/quota.sh "$DOMAIN" "$@"; }
 out=$(q set bob messages 5G 2>&1) || true
 check "quota.sh for one person: his mailbox follows, while it runs, and ann's stays" wait_for 20 eval '[ "$(limit bob)" = 5368709120 ] && [ "$(limit ann)" = 1073741824 ]'
 q set bob messages unlimited >/dev/null 2>&1 || true
@@ -279,14 +279,14 @@ check "and for no name but the two domains' own: no block list, nobody else" [ -
 
 echo "--- make check asks who has the names that speak for the domain"
 [ $SERVER != ejabberd ] || compose exec -T ejabberd ejabberdctl register admin "$DOMAIN" secret-admin >/dev/null
-out=$(DOMAIN=$DOMAIN IP=$RIG_MAIL.11 ENGINE="$ENGINE" DNSQ=false PROBE=false ./dns.sh check 2>&1 || true)
+out=$(DOMAIN=$DOMAIN IP=$RIG_MAIL.11 ENGINE="$ENGINE" DNSQ=false PROBE=false scripts/dns.sh check 2>&1 || true)
 if [ $SERVER = prosody ]; then check "none is there" grep -q "^ok .*admin@, webmaster@ and the like" <<<"$out"
 else check "admin is there, and is named" grep -q "^-- .*accounts: admin " <<<"$out"; fi
 grep 'admin' <<<"$out" | cut -c1-200 | sed 's/^/      /' || true
 
 echo "--- a renewed certificate"
 was=$(openssl x509 -in "$P/server.pem" -noout -serial)
-DAYS=60 cert server $(DOMAIN=$DOMAIN ./dns.sh certnames)
+DAYS=60 cert server $(DOMAIN=$DOMAIN scripts/dns.sh certnames)
 cat "$P/server.pem" "$P/ca.pem" "$P/server.key" > "$state/certs/server.pem.new"; mv "$state/certs/server.pem.new" "$state/certs/server.pem"; chmod 0644 "$state/certs/server.pem"
 new=$(openssl x509 -in "$P/server.pem" -noout -serial)
 hascert() { [ "$("$ENGINE" exec "$(compose ps -q mailhost)" cat /etc/mailhost/tls/fullchain.pem 2>/dev/null | openssl x509 -noout -serial 2>/dev/null)" = "$new" ]; }

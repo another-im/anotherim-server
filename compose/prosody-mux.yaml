@@ -7,6 +7,6 @@ services:
     depends_on: !override [prosody, mux-tls]
   mux-tls:
     volumes: !override
-      - ./tls-sync.sh:/tls-sync.sh:ro,z
+      - ./scripts/tls-sync.sh:/tls-sync.sh:ro,z
       - ${CERTS_FROM:?}:/certs:ro,z
       - mux-tls:/tls

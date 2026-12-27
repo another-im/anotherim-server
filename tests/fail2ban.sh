@@ -42,8 +42,8 @@ priv=$NAME-private pub=$NAME-public
 
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME, $NAME-pg, networks $priv, $pub"; return; fi
-    "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
-    "$ENGINE" rm -f "$NAME-pg" >/dev/null 2>&1 || true     # (second: the server is in its network)
+    "$ENGINE" rm -fv "$NAME" >/dev/null 2>&1 || true
+    "$ENGINE" rm -fv "$NAME-pg" >/dev/null 2>&1 || true     # (second: the server is in its network)
     "$ENGINE" network rm "$priv" "$pub" >/dev/null 2>&1 || true
 }
 on_exit cleanup
@@ -127,7 +127,7 @@ else
 fi
 
 # --- with what make env gives a cluster's node: nobody is counted
-"$ENGINE" rm -f "$NAME" >/dev/null
+"$ENGINE" rm -fv "$NAME" >/dev/null
 "$ENGINE" run -d --log-driver "$RIG_LOG" --name "$NAME" --network "container:$NAME-pg" \
     --env-file "$state/settings.env" --env-file "$state/secrets.env" -e EJABBERD_MACRO_SQL_HOST=127.0.0.1 -e EJABBERD_MACRO_FAIL2BAN_EXEMPT=all \
     -v "$state/certs:/opt/ejabberd/conf/certs:ro,z" ${mount[@]+"${mount[@]}"} ${RUN_OPTS:-} "$IMAGE" >/dev/null

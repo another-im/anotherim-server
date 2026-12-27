@@ -12,7 +12,7 @@ export IMAGE=${1:-${IMAGE:-localhost/anotherim-server:latest}} ENGINE
 NAME=${NAME:-migrate-hostile-$$}
 PG_IMAGE=$(sed -n 's/^POSTGRES_IMAGE ?= //p' "$root/Makefile")
 W=$(mktemp -d "$root/.migrate-hostile-XXXXXX")
-on_exit '"$ENGINE" rm -f -t 0 -v "$NAME" >/dev/null 2>&1; "$ENGINE" unshare rm -rf -- "$W" 2>/dev/null || rm -rf -- "$W"'
+on_exit '"$ENGINE" rm -fv -t 0 -v "$NAME" >/dev/null 2>&1; "$ENGINE" unshare rm -rf -- "$W" 2>/dev/null || rm -rf -- "$W"'
 cd "$W"
 said() { local was=$fail; fail=0; check "$@"; [ "$fail" = 0 ] || tail -n 6 out | cut -c1-300 | sed 's/^/      /'; [ "$was" = 0 ] || fail=1; }
 "$ENGINE" run -d --name "$NAME" --network none --cpus 1 --memory 1g --tmpfs /var/lib/postgresql/data -e POSTGRES_USER=ejabberd -e POSTGRES_PASSWORD=rig -e POSTGRES_DB=ejabberd "$PG_IMAGE" >/dev/null

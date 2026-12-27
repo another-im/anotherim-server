@@ -1,4 +1,4 @@
-# free-name.sh: the mailbox is moved aside, and the gateway's key, contacts and files with it (docs/deltagram.md); not deleted.
+# scripts/free-name.sh: the mailbox is moved aside, and the gateway's key, contacts and files with it (docs/deltagram.md); not deleted.
 # Done only when the gateway has followed: it reads what is aside once a minute and at its start, and until then it would
 # serve the next owner with the old one's things. So with the gateway down the name stays shut.
 deltagram_ties() { echo "the mailbox, the mail key and the mail contacts: put aside, not deleted"; }

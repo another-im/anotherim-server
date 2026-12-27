@@ -334,7 +334,7 @@ In the repository's folder. This fetches the untouched source, checks its sum,
 applies our patches to a copy and shows the difference. Nothing is built.
 
 ```sh
-./upstream.sh see ejabberd ejabberd /tmp/see      # makes /tmp/see/theirs and /tmp/see/ours
+scripts/upstream.sh see ejabberd ejabberd /tmp/see      # makes /tmp/see/theirs and /tmp/see/ours
 diff -ru /tmp/see/theirs /tmp/see/ours | less
 ```
 

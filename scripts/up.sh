@@ -26,9 +26,9 @@
 # The Makefile runs this with DOMAIN and ENGINE.
 set -eu
 : "${DOMAIN:?}" "${ENGINE:?}"
-here=$(cd "$(dirname "$0")" && pwd)
+here=$(cd "$(dirname "$0")/.." && pwd)
 state=$here/state/$DOMAIN
-. "$here/frame.sh"
+. "$here/scripts/frame.sh"
 die() { echo "make up: $*" >&2; exit 1; }
 no=$(not_offered); [ -z "$no" ] || die "$no. Nothing was stopped"
 SERVER=$(saved compose.env SERVER || echo ejabberd)

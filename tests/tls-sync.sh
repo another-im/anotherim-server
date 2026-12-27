@@ -25,7 +25,7 @@ NAME=anotherim-server-tls-sync-test-$$
 tmp=$(mktemp -d)
 
 cleanup() {
-    "$ENGINE" rm -f "$NAME-bg" >/dev/null 2>&1 || true
+    "$ENGINE" rm -fv "$NAME-bg" >/dev/null 2>&1 || true
     "$ENGINE" volume rm -f "$NAME" >/dev/null 2>&1 || true
     # the stand-ins' files belong to subordinate uids under rootless podman
     as_root rm -rf "$tmp" 2>/dev/null || rm -rf "$tmp"
@@ -67,7 +67,7 @@ sync() {    # sync CASE: tls-sync.sh once into a fresh volume; its stderr
     as_root chown -R 9000:9000 "$1/database" 2>/dev/null || true
     "$ENGINE" run --rm --user 0 --network none --read-only --tmpfs /tmp --cap-drop ALL \
         --cap-add CHOWN --cap-add DAC_READ_SEARCH -e DOMAIN=$DOMAIN -e TLS_SETTLE="${TLS_SETTLE:-1}" \
-        --entrypoint /bin/sh -v "$root/tls-sync.sh:/tls-sync.sh:ro,z" -v "$1/database:/database:ro,z" \
+        --entrypoint /bin/sh -v "$root/scripts/tls-sync.sh:/tls-sync.sh:ro,z" -v "$1/database:/database:ro,z" \
         -v "$1/certs:/certs:ro,z" -v "$NAME:/tls" "$IMAGE" /tls-sync.sh once 2>&1 || echo "tls-sync failed: $?"
 }
 installed() {   # the fingerprint of the copy's leaf; "chain N" its count; "key ok" when the key is the leaf's
@@ -135,7 +135,7 @@ out=$(installed)
 check "ACME's certificate in the copy" has "$fp_longest" "key ok"
 out=$(sync "$c" 2>&1; "$ENGINE" run --rm --user 0 --network none --read-only --tmpfs /tmp --cap-drop ALL \
     --cap-add CHOWN --cap-add DAC_READ_SEARCH -e DOMAIN=$DOMAIN -e TLS_SETTLE=0 --entrypoint /bin/sh \
-    -v "$root/tls-sync.sh:/tls-sync.sh:ro,z" -v "$c/database:/database:ro,z" -v "$c/certs:/certs:ro,z" \
+    -v "$root/scripts/tls-sync.sh:/tls-sync.sh:ro,z" -v "$c/database:/database:ro,z" -v "$c/certs:/certs:ro,z" \
     -v "$NAME:/tls" "$IMAGE" /tls-sync.sh once 2>&1)
 check "and nothing again while it is the same" \
     [ "$out" = "tls-sync: the gateway's certificate from /database/acme/live/0123456789abcdef0123456789abcdef01234567" ]

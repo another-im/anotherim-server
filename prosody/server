@@ -8,7 +8,7 @@ has=component privilege anonymous
 # mod_s2s_whitelist, compares whole names (no subdomains) and acts only on
 # the hosts it is loaded on.
 federation=on off
-# how the image shows that it knows the setting (up.sh): this file has this word
+# how the image shows that it knows the setting (scripts/up.sh): this file has this word
 knows=FEDERATION /etc/prosody/prosody.cfg.lua ENV_FEDERATION
 # ROOMS: its own rooms (muc), or the group rooms in their place (a component where its muc was)
 rooms=muc mux

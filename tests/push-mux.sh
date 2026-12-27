@@ -46,7 +46,7 @@ work=${WORK:-$(mktemp -d)}; mkdir -p "$work"; chmod 755 "$work"
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: $NAME, $NAME-pg, $NAME-apushd, $NAME-mux; $work"; return; fi
     local c     # one by one: a namespace's holder goes last
-    for c in "$NAME-app" "$NAME-fleet" "$NAME-mux" "$NAME-apushd" "$NAME" "$NAME-pg"; do "$ENGINE" rm -f "$c" >/dev/null 2>&1 || true; done
+    for c in "$NAME-app" "$NAME-fleet" "$NAME-mux" "$NAME-apushd" "$NAME" "$NAME-pg"; do "$ENGINE" rm -fv "$c" >/dev/null 2>&1 || true; done
     rm -rf "$state"
     [ -n "${WORK:-}" ] || rm -rf "$work"
 }

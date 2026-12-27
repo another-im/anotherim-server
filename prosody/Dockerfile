@@ -27,7 +27,7 @@ RUN test -z "$(gofmt -l .)" && go vet . && go test . && go build -trimpath -ldfl
 
 FROM ${DEBIAN_IMAGE} AS modules
 RUN apt-get update -q && apt-get install -y -q --no-install-recommends ca-certificates curl patch
-COPY upstream.sh prosody/upstream.txt /upstream/
+COPY scripts/upstream.sh prosody/upstream.txt /upstream/
 COPY prosody/patches/prosody-modules /patches
 RUN set -eu; \
     /upstream/upstream.sh fetch /upstream/upstream.txt prosody-modules /modules; \
@@ -66,7 +66,7 @@ COPY prosody/modules/mod_account_quota/*.lua /usr/local/lib/prosody/modules/mod_
 COPY prosody/modules/mod_message_bounds/mod_message_bounds.lua /usr/local/lib/prosody/modules/mod_message_bounds/
 COPY prosody/prosody.cfg.lua /etc/prosody/prosody.cfg.lua
 COPY --from=captcha /captcha-image /usr/local/bin/
-COPY --chmod=0755 own-networks.sh prosody/entrypoint.sh prosody/acme.sh prosody/prosodyctl /usr/local/bin/
+COPY --chmod=0755 scripts/own-networks.sh prosody/entrypoint.sh prosody/acme.sh prosody/prosodyctl /usr/local/bin/
 # mod_apush's, mod_guests', the proof of work's (mod_captcha_pow/test), mod_muc_sub's, mod_muc_account_gone's, mod_tombstones_stored's, mod_offline_archived's, mod_account_quota's, mod_message_bounds' mod_push_fence's, mod_password_fence's and mod_sql_away's own tests and patched mod_privilege's, on the libraries of this very image
 COPY prosody/modules/mod_apush /tmp/mod_apush
 COPY prosody/modules/mod_guests /tmp/mod_guests

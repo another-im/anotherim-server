@@ -17,8 +17,12 @@ One of v2026.10.26 or v2026.11.07 does **not** go to 202612.1, which would start
 
 - **The way back to an earlier release needs your copy of `state/<domain>/` from before the update** (docs/update-backup.md):
   the compose files have moved, and an older tree does not find them. Its `make env` stops and says so; nothing is stopped or lost
+- the scripts are in `scripts/` now: **`scripts/quota.sh`, `scripts/invite.sh`, `scripts/free-name.sh`**. Change what you wrote down
+  yourself with the old path: a cron line or timer, a script of your own, and a compose file of yours that mounts `./tls-sync.sh`
+  (`./scripts/tls-sync.sh`). `make` commands and `components/.../ctl.sh` are as before. After the checkout go on to `make up` at
+  once: the containers that copy the certificate for a part have the file at its old place until then, and do not start again without it
 - compose's files are in `compose/` now, without the prefix: `compose.mux.yaml` is `compose/mux.yaml`. Your deployment's own list,
-  in `compose.env`, is written anew by the first `make` command, `quota.sh`, `invite.sh` and the like. `docker compose
+  in `compose.env`, is written anew by the first `make` command, `scripts/quota.sh`, `scripts/invite.sh` and the like. `docker compose
   --env-file ... up` by hand before that ends with an error, and nothing is stopped. Where you name our files yourself, change it: a `COMPOSE_FILE` of your
   own or `-f` (first `compose.yaml`, then `compose/ejabberd.yaml`, `compose/prosody.yaml` or `compose/openfire.yaml`), and in a
   `compose.local.yaml` an `extends` with a file of ours, which does not work any more: write the service out

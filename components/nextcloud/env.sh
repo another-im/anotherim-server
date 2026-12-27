@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Another Foundation MTÜ
 # SPDX-License-Identifier: MPL-2.0
-# Nextcloud's part of make env (WITH_NEXTCLOUD=yes), read by env.sh. The bucket of its
+# Nextcloud's part of make env (WITH_NEXTCLOUD=yes), read by scripts/env.sh. The bucket of its
 # files and the key are the store's (components/rustfs/env.sh, s3/nextcloud.env).
 #
 #   state/<domain>/nextcloud/   0700
@@ -32,7 +32,7 @@ nextcloud_size() {  # nextcloud_size WHAT VALUE
 }
 nextcloud_check() {
     for nc_v in NEXTCLOUD_QUOTA NEXTCLOUD_QUOTAS; do
-        eval "[ -z \"\${$nc_v:-}\" ]" || die "$nc_v is no setting: QUOTA_FILES is everybody's, and ./quota.sh DOMAIN set NAME files SIZE one person's"
+        eval "[ -z \"\${$nc_v:-}\" ]" || die "$nc_v is no setting: QUOTA_FILES is everybody's, and scripts/quota.sh DOMAIN set NAME files SIZE one person's"
     done
     nc_total=$(pick nextcloud/env NEXTCLOUD_TOTAL 20G)
     nc_free=$(pick nextcloud/env NEXTCLOUD_KEEP_FREE 2G)
@@ -67,7 +67,7 @@ nextcloud_compose() {
     echo "NEXTCLOUD_DB_IMAGE=$POSTGRES_IMAGE"
 }
 nextcloud_write() {
-    case $upload_quota in       # QUOTA_FILES, by env.sh
+    case $upload_quota in       # QUOTA_FILES, by scripts/env.sh
         unlimited) nc_quota=none nc_each="no limit" ;;
         *) nc_quota=$upload_quota nc_each=$((upload_quota >> 20))M ;;
     esac

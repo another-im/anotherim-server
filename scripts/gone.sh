@@ -6,9 +6,9 @@
 # stopped after an update of the tree: compose ends at a file it cannot find.
 set -eu
 : "${DOMAIN:?}"
-here=$(cd "$(dirname "$0")" && pwd)
+here=$(cd "$(dirname "$0")/.." && pwd)
 state=$here/state/$DOMAIN
-. "$here/frame.sh"
+. "$here/scripts/frame.sh"
 no=$(not_offered); [ -z "$no" ] || { echo "make: $no. Nothing was changed" >&2; exit 1; }
 _who=make
 gone_parts write

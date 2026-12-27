@@ -45,7 +45,7 @@ for name, mark in ("whole", b"x" * 48), ("hollow", b"\0hollow, in S3\0\1" + b"m"
     os.makedirs("/u/a/" + name); f = open("/u/a/" + name + "/f", "wb"); f.write(b"x" * 4096 + mark); f.truncate(100000); f.close()
 os.mkdir("/u/.s3uploads"); open("/u/.s3uploads/state", "w").write("{\"ID\": \"x\"}"); open("/u/.s3uploads/older", "w")
 os.system("chown -R 9000:9000 /u; chmod 700 /u/.s3uploads")'
-start_() { out=$(cd "$root" && DOMAIN=$D ENGINE=$ENGINE COMPOSE_PROJECT_NAME=dry ./up.sh 2>&1) && rc=0 || rc=$?; show; }
+start_() { out=$(cd "$root" && DOMAIN=$D ENGINE=$ENGINE COMPOSE_PROJECT_NAME=dry scripts/up.sh 2>&1) && rc=0 || rc=$?; show; }
 start_; check "make up's look, with s3: it goes on" [ $rc = 0 ]
 before=$(cat "$root/state/$D/compose.env"); local_
 check "UPLOAD_STORE=local with one hollow file in UPLOAD_DIR: refused, and nothing written" eval '[ $rc != 0 ] && grep -q "the content of 1 files is in the S3 store alone" <<<"$out" && [ "$before" = "$(cat "$root/state/$D/compose.env")" ]'
@@ -131,7 +131,7 @@ get 3 < "$work/many"; check "and has deleted nothing" right 40
 n=$(objects); sleep 10
 out=$("$ENGINE" exec "$COMPOSE_PROJECT_NAME-lost" /s3uploads status 2>&1 || true); show
 check "a node whose directory is not mounted says so, and deletes nothing" eval 'grep -q "^WRONG: .*does not know" <<<"$out" && [ "$(objects)" -ge "$n" ]'
-"$ENGINE" rm -f "$COMPOSE_PROJECT_NAME-lost" >/dev/null
+"$ENGINE" rm -fv "$COMPOSE_PROJECT_NAME-lost" >/dev/null
 
 out=$(s3 2 to-s3 100 2>&1 || true); show
 check "to-s3 on any node moves those from before" grep -q "^done: 2 files" <<<"$out"

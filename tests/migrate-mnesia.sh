@@ -20,7 +20,7 @@ MIGRATE=${MIGRATE:-$root/migrate}
 NAME=${NAME:-migrate-mnesia-$$}
 PG_IMAGE=$(sed -n 's/^POSTGRES_IMAGE ?= //p' "$root/Makefile")
 W=$(mktemp -d "$root/.migrate-mnesia-XXXXXX")
-on_exit '"$ENGINE" rm -f -t 0 -v "$NAME" "$NAME-old" >/dev/null 2>&1; rm -rf "$W"'
+on_exit '"$ENGINE" rm -fv -t 0 -v "$NAME" "$NAME-old" >/dev/null 2>&1; rm -rf "$W"'
 D=red.example
 "$ENGINE" run -d --name "$NAME" --network none --shm-size 256m --tmpfs /var/lib/postgresql/data -e POSTGRES_USER=ejabberd -e POSTGRES_PASSWORD=rig -e POSTGRES_DB=ejabberd "$PG_IMAGE" >/dev/null
 q() { "$ENGINE" exec -i "$NAME" psql -qAtX -U ejabberd -v ON_ERROR_STOP=1 "$@"; }
@@ -44,7 +44,7 @@ old() { "$ENGINE" exec -i "$NAME-old" "$@"; }
 call() { old sh -c 'exec "$(ls /opt/ejabberd-*/erts-*/bin/erl_call | head -1)" -sname ejabberd@localhost -c "$(cat $HOME/.erlang.cookie)" -e'; }
 # source VERSION ARCHIVE END: fills an old server, dumps it while it runs and once more when it has ended; its counts in $W/had
 source_() {
-    "$ENGINE" rm -f -t 0 -v "$NAME-old" >/dev/null 2>&1 || true; rm -rf "$W/dump"
+    "$ENGINE" rm -fv -t 0 -v "$NAME-old" >/dev/null 2>&1 || true; rm -rf "$W/dump"
     "$ENGINE" run -d --name "$NAME-old" --network none --cpus 2 -v "$W/ejabberd.yml:/opt/ejabberd/conf/ejabberd.yml:ro,z" -v "$W/certs:/certs:ro,z" "ghcr.io/processone/ejabberd:$1" >/dev/null
     wait_for 60 old sh -c '[ -s "$HOME/.erlang.cookie" ]'; wait_for 60 eval 'old ejabberdctl status >/dev/null 2>&1'
     old sh -c 'cat > /tmp/fill_many.erl' < "$here/migrate/fill_many.erl"

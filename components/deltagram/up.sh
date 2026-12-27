@@ -1,4 +1,4 @@
-# The mail side's look at make up, read by up.sh before any container is
+# The mail side's look at make up, read by scripts/up.sh before any container is
 # touched. A deployment of 0.0.6 that make env has taken over to 0.1
 # (state/<domain>/deltagram/old-queue): make env found that gateway's queue
 # empty, or was told to drop it, and the old one has run since; so it is

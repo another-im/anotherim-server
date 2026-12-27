@@ -80,7 +80,7 @@ bg_pids=()
 
 cleanup() {
     for p in "${bg_pids[@]}"; do kill "$p" 2>/dev/null || true; done
-    "$ENGINE" ps -aq --filter "network=$net" | xargs -r "$ENGINE" rm -f >/dev/null 2>&1 || true
+    "$ENGINE" ps -aq --filter "network=$net" | xargs -r "$ENGINE" rm -fv >/dev/null 2>&1 || true
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME COMPOSE_FILE=$COMPOSE_FILE $COMPOSE down -v"
     else compose down -v >/dev/null 2>&1 || true; fi
 }

@@ -32,9 +32,9 @@ state=$root/state/$DOMAIN
 
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-pg"; else
-        "$ENGINE" rm -f "$NAME-push" >/dev/null 2>&1 || true
-        "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
-        "$ENGINE" rm -f "$NAME-pg" >/dev/null 2>&1 || true
+        "$ENGINE" rm -fv "$NAME-push" >/dev/null 2>&1 || true
+        "$ENGINE" rm -fv "$NAME" >/dev/null 2>&1 || true
+        "$ENGINE" rm -fv "$NAME-pg" >/dev/null 2>&1 || true
     fi
 }
 on_exit cleanup
@@ -107,6 +107,6 @@ ctl change_password dora "$DOMAIN" third-dora >/dev/null
 wait "$classic" || true
 check "a password set by the administrator ends every session, one that was signed in ($((SECONDS - t)) s)" \
     eval '[ $((SECONDS - t)) -lt 30 ] && grep -qx "bind: result" "$state/classic" && ! grep -qx done "$state/classic"'
-"$ENGINE" rm -f "$NAME-push" >/dev/null 2>&1 || true
+"$ENGINE" rm -fv "$NAME-push" >/dev/null 2>&1 || true
 hooks_whole "$ENGINE" exec "$NAME"
 exit "$fail"

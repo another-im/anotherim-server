@@ -131,7 +131,7 @@ command("free", "Let the name of a deleted account be registered again", "jid", 
 	if not since and not over then return nil, err and tostring(err) or "No deleted account had the name " .. address end
 	if user_exists(username, host) then return nil, ("%s has an account: nothing was done"):format(address) end
 	if parts and word ~= "parts-done" then
-		return nil, ("Not freed: %s may keep what was the old one's. On the host, with the deployment's domain: ./free-name.sh <domain> %s"):format(parts, address);
+		return nil, ("Not freed: %s may keep what was the old one's. On the host, with the deployment's domain: scripts/free-name.sh <domain> %s"):format(parts, address);
 	end
 	local done, why = free(username);
 	if not done then return nil, why end

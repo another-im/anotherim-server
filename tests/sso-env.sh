@@ -68,7 +68,7 @@ for s in ejabberd prosody openfire; do
         check "$s: $w beside it is refused, nothing written" eval 'grep -q "${w%%=*}.* does not go with AUTHENTICATION=keycloak: people get their accounts at https://sso.$d" <<<"$out" && [ "$(cksum "$st/settings.env" "$st/compose.env")" = "$was" ]'
     done
     check "$s: REGISTRATION=closed beside it is what there is" menv $d REGISTRATION=closed INVITES_ENABLED=0 >/dev/null
-    out=$("$root/invite.sh" $d 2>&1 || true)
+    out=$("$root/scripts/invite.sh" $d 2>&1 || true)
     check "$s: invite.sh says where people get their accounts" grep -q "get their accounts at https://sso.$d" <<<"$out"
     out=$(menv $d AUTHENTICATION=local)
     check "$s: off: registration stays closed, and how to have invitations again is said" eval 'reg closed 0 && grep -q "REGISTRATION=restricted INVITES_ENABLED=yes" <<<"$out"'
@@ -144,7 +144,7 @@ check "our own Keycloak says them, another provider when it is told" eval 'line 
 d=ejabberd.$D
 printf '%s\n' '#!/bin/sh' 'case "$*" in' '*"ctl limits ann"*) echo "{\"files\":\"5G\"}" ;;' '*"ctl limits"*) echo "{}" ;;' \
     '*ejabberdctl*) echo "$*" >> "'"$tmp"'/ran"; echo "{\"account\":\"x\"}" ;;' esac > "$tmp/compose"; chmod +x "$tmp/compose"
-quota() { : > "$tmp/ran"; COMPOSE="$tmp/compose" "$root/quota.sh" $d "$@" 2>&1; }
+quota() { : > "$tmp/ran"; COMPOSE="$tmp/compose" "$root/scripts/quota.sh" $d "$@" 2>&1; }
 for w in "set ann files 7G" "set ann uploads 7G" "reset ann files" "reset ann"; do
     out=$(quota $w || true); check "quota.sh $w: the provider's, said and not done" eval 'grep -q "ann.s limit of files is the provider.s (5G)" <<<"$out" && [ ! -s "$tmp/ran" ]'
 done

@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Another Foundation MTÜ. SPDX-License-Identifier: MPL-2.0
 # One sign-on's part of make env (AUTHENTICATION=keycloak or oidc; AUTHENTICATION=local turns it off),
-# read by env.sh.
+# read by scripts/env.sh.
 #
 #   state/<domain>/sso/   0700
 #     env             0600, rewritten: what the connector reads. The settings
@@ -50,7 +50,7 @@ sso_file() {    # sso_file NAME KEPT: the file NAME= gives is there and has one 
 sso_check() {
     sso_away=
     if [ "$(pick compose.env CLUSTER_ENABLED 0)" = 1 ]; then
-        # whether it runs on another host, as env.sh finds it further down for every part
+        # whether it runs on another host, as scripts/env.sh finds it further down for every part
         _n=$(keep compose.env CLUSTER_NODE '')
         _p=$(printenv CLUSTER_PARTS || { [ "$(saved compose.env CLUSTER_NODE)" = "$_n" ] && saved compose.env CLUSTER_PARTS; } || { [ -z "$(keep compose.env CLUSTER_SEED '')" ] && echo 1 || echo 0; })
         if [ "$_p" = 0 ]; then

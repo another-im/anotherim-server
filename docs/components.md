@@ -2,8 +2,8 @@
 
 For developers. A deployment is a server and the parts beside it. Each is a
 directory with a description, which is data, and optional hooks, which are
-shell functions. `env.sh`, `dns.sh`, `check.sh` and `show.sh` read them
-through `frame.sh` and name none of them: adding a part or a server means
+shell functions. `scripts/env.sh`, `scripts/dns.sh`, `scripts/check.sh` and `scripts/show.sh` read them
+through `scripts/frame.sh` and name none of them: adding a part or a server means
 adding files, not editing those scripts or the Makefile.
 
     components/<name>/component    the description (required)
@@ -55,9 +55,9 @@ the descriptions say; run it after adding one.
 | `cluster_name` | the part's name under the domain in a cluster, where it runs on one host; the certificate must have it | `mail` |
 | `name` | `LABEL federated NOTE` or `LABEL host NOTE`, once per name: `LABEL.<domain>` gets A and AAAA in `make dns`; `federated` also the servers' SRV record, and the certificate must name it | `sfu host the voice signalling ...` |
 | `port` | `PORT/udp NOTE` or `PORT/tcp NOTE`, once per published port or range; instead of a number, the name of a `compose.env` variable that holds it. Two parts on one port are refused; `make check` tries the TCP ones | `3479/udp the group rooms' TURN` |
-| `rooms_as`, `rooms_note` | the part can be the rooms' service in place of the server's own (`ROOMS=<name>`): the label it then goes by (`conference`), and a line `make env` says when it is chosen. It is never beside the server's own: its switch follows `ROOMS`, and given by hand it is refused (`rooms_alone` in frame.sh) | `conference` |
+| `rooms_as`, `rooms_note` | the part can be the rooms' service in place of the server's own (`ROOMS=<name>`): the label it then goes by (`conference`), and a line `make env` says when it is chosen. It is never beside the server's own: its switch follows `ROOMS`, and given by hand it is refused (`rooms_alone` in scripts/frame.sh) | `conference` |
 | `rooms_many` | it can be the rooms of several domains, an instance each (its hooks make them); without it `ROOMS=<name>` beside several `DOMAINS` is refused | `1` |
-| `said` | how the operator asks for it, when that is not `SWITCH=1`: its switch is then an inner one, set by the setting named (`push_setting` in frame.sh) | `PUSH_SERVICE=fpush`, `UPLOAD_STORE=s3` |
+| `said` | how the operator asks for it, when that is not `SWITCH=1`: its switch is then an inner one, set by the setting named (`push_setting` in scripts/frame.sh) | `PUSH_SERVICE=fpush`, `UPLOAD_STORE=s3` |
 | `new` | `1`: on in a new deployment unless its switch is `no`. A deployment that is there keeps what it has | `1` (web) |
 | `later` | `1`: it waits for something the operator sets up, and nothing else suffers until then. `make check` says `--`, not WRONG, of its missing names; `make setup` does not stop for them and names it at the end by its `<name>_show` | `1` (web) |
 | `default`, `without` | `default=1`: on unless its switch is `no`; its service is in the servers' own compose files, and `without` is the one compose file that leaves it out | `1`, `compose/no-apushd.yaml` (apushd) |
@@ -81,7 +81,7 @@ both computed from the descriptions:
 
 ### Its hooks: `components/<name>/env.sh`
 
-Shell functions, each optional, run by `env.sh` for a part that is on
+Shell functions, each optional, run by `scripts/env.sh` for a part that is on
 (`<name>_secrets` for every part). They see the frame's variables
 (`DOMAIN`, `IP`, `state`, `SERVER`, `TLS_CERTS`, `ENGINE`, `IMAGE`, `public`,
 `federation`, `secret_<NAME>`) and its functions (`die`, `keep`, `pick`,
@@ -101,11 +101,11 @@ variables; there is no `local` in POSIX sh.
 | `<name>_write` | last | write `state/<domain>/<name>/`, make keys once, print one summary line to stderr |
 
 `components/<name>/quota.sh` may define `<name>_quota ADDRESS JSON`, run by
-`quota.sh` with the server's answer after a limit was set or taken back, for a
+`scripts/quota.sh` with the server's answer after a limit was set or taken back, for a
 part whose own store the limit holds for.
 
 `components/<name>/free.sh` defines `<name>_ties` (a line: what goes) and `<name>_free ADDRESS`, run by
-`free-name.sh` before the name of a deleted account is free: a part that keeps anything by a person's
+`scripts/free-name.sh` before the name of a deleted account is free: a part that keeps anything by a person's
 address needs it. It fails when something is left, and does nothing when there was nothing.
 
 `components/<name>/up.sh` may define `<name>_up`, run by `make up`, when the part is on and runs on this host, before any
@@ -168,7 +168,7 @@ list a planned part among the features.
 
 A choice that decides where data lies or who an address is, is fixed once
 the deployment has started (docs/settings.md). The frame's own
-are in the file `choices` at the root; a part or a server names its own in
+are in the file `scripts/choices`; a part or a server names its own in
 its description, one line each:
 
 ```
@@ -202,7 +202,7 @@ data is its own and stays), its image, its ports.
 | `federation` | what it can do of `FEDERATION`: words of `on off list` | `on off` |
 | `rooms`, `rooms_why` | what can serve its rooms: `muc` (its own) and the parts it can have in their place; the reason when a part is not among them | `muc mux` |
 | `compose`, `compose_postgres`, `compose_acme`, `compose_cluster`, `compose_cluster_postgres` | its compose files: always, with the bundled PostgreSQL, with `TLS_CERTS=acme`, with `CLUSTER_ENABLED=yes` | `compose.yaml:compose/prosody.yaml` |
-| `knows` | `SETTING FILE WORD`: the image knows `SETTING` when its `FILE` has `WORD`. `make up` asks the image for every such setting the deployment has in `compose.env` or `settings.env` and does not start one that lacks it (`up.sh`) | `FEDERATION /etc/prosody/prosody.cfg.lua ENV_FEDERATION` |
+| `knows` | `SETTING FILE WORD`: the image knows `SETTING` when its `FILE` has `WORD`. `make up` asks the image for every such setting the deployment has in `compose.env` or `settings.env` and does not start one that lacks it (`scripts/up.sh`) | `FEDERATION /etc/prosody/prosody.cfg.lua ENV_FEDERATION` |
 | `domains`, `domains_why` | `many` when it can have more domains beside the first (`DOMAINS`), else `one` and the reason | `one` |
 | `upload_path` | the path of its uploads under `https://upload.<domain>/` | `files` |
 | `component_port` | if it has one port for every component | |

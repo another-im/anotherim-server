@@ -15,7 +15,7 @@
 # volume up.
 #
 # Its certificate is the server's, for <domain>: matrigram-tls copies it as
-# tackygram-tls does for the Telegram gateway (tls-sync.sh), into the
+# tackygram-tls does for the Telegram gateway (scripts/tls-sync.sh), into the
 # volume matrigram-tls, owned by the gateway's uid 65534.
 services:
   matrigram:
@@ -48,7 +48,7 @@ services:
     entrypoint: ["/bin/sh", "/tls-sync.sh"]
     restart: unless-stopped
     volumes:
-      - ./tls-sync.sh:/tls-sync.sh:ro,z
+      - ./scripts/tls-sync.sh:/tls-sync.sh:ro,z
       - ./state/${DOMAIN:?}/certs:/certs:ro,z
       - matrigram-tls:/tls
 

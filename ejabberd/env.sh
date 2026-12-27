@@ -1,9 +1,9 @@
-# env.sh's part for SERVER=ejabberd, read by it (its variables and functions
-# are env.sh's).
+# scripts/env.sh's part for SERVER=ejabberd, read by it (its variables and functions
+# are scripts/env.sh's).
 #
 #   settings.env   ejabberd's macros (rewritten), EJABBERD_MACRO_<NAME> each:
 #                  XMPP_DOMAIN, TURN_IP, UPLOAD_URL, ACME_URL; who may
-#                  register (env.sh's registration_lines, without the prefix); the
+#                  register (scripts/env.sh's registration_lines, without the prefix); the
 #                  PostgreSQL's (SQL_HOST, SQL_PORT 5432, SQL_DATABASE and
 #                  SQL_USER ejabberd, SQL_POOL 10, SQL_SSL); AUTH_METHOD,
 #                  which takes anonymous logins too with GUESTS_ENABLED=yes;
@@ -26,7 +26,7 @@
 ejabberd_check() {
     # read up to 202612.1: without a word its accounts would get the limit, and lose their oldest messages
     [ ! -s "$state/quota-exempt.yml" ] ||
-        die "$state/quota-exempt.yml is not read any more. For each account in it: ./quota.sh $DOMAIN set <name> messages unlimited (docs/accounts.md, \"The quotas\"), while the deployment runs; then delete the file and run make env again. Nothing was written"
+        die "$state/quota-exempt.yml is not read any more. For each account in it: scripts/quota.sh $DOMAIN set <name> messages unlimited (docs/accounts.md, \"The quotas\"), while the deployment runs; then delete the file and run make env again. Nothing was written"
     legacy_scram=${LEGACY_SCRAM:-$(saved settings.env LEGACY_SCRAM || echo 0)}
     case $legacy_scram in 0|1) ;; *) die "LEGACY_SCRAM is yes or no, not '$legacy_scram'" ;; esac
     # the deployment's own reserved names: admin@<domain> is the
@@ -79,7 +79,7 @@ ejabberd_settings() {
     [ "${admin_name:-admin}" = admin ] || echo "EJABBERD_MACRO_ADMIN_NAME=$admin_name" >> "$state/settings.env.tmp"
     # the rooms on a part: the image's entry point then leaves mod_muc out
     [ "$rooms" = muc ] || echo "ROOMS=$rooms" >> "$state/settings.env.tmp"
-    # which keep things by an address: a deleted account's name is freed by free-name.sh then (mod_tombstones)
+    # which keep things by an address: a deleted account's name is freed by scripts/free-name.sh then (mod_tombstones)
     by_address=$(for c in mux tackygram deltagram; do ! is_on $c || echo $c; done | paste -sd, -)
     [ -z "$by_address" ] || echo "EJABBERD_MACRO_BY_ADDRESS=[$by_address]" >> "$state/settings.env.tmp"
     # uploads at a stock ejabberd's own path, for the links of one that was moved here: ejabberd serves /upload/ too.

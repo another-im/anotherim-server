@@ -5,10 +5,10 @@
 # when it is not there); Prosody's are the folders of this tree. No package,
 # and nobody tests them on another server than ours.
 #
-# Usage: modules.sh SERVER ENGINE IMAGE OUT
+# Usage: scripts/modules.sh SERVER ENGINE IMAGE OUT
 set -eu
 server=$1 engine=$2 image=$3 out=$4
-here=$(cd "$(dirname "$0")" && pwd)
+here=$(cd "$(dirname "$0")/.." && pwd)
 [ ! -e "$out" ] || [ -z "$(ls -A "$out")" ] || { echo "make modules: $out is not empty" >&2; exit 1; }
 mkdir -p "$out"
 from_image() {  # from_image PATH...: files of the image into OUT
@@ -18,7 +18,7 @@ from_image() {  # from_image PATH...: files of the image into OUT
 }
 case $server in
 ejabberd)
-    v=$("$here/upstream.sh" version ejabberd ejabberd)
+    v=$("$here/scripts/upstream.sh" version ejabberd ejabberd)
     list=$(ls "$here"/ejabberd/modules/*/src/*.erl | sed 's|.*/||; s/\.erl$//')
     from_image $(for m in $list; do echo "/opt/ejabberd-$v/lib/ejabberd-$v/ebin/$m.beam"; done)
     made="ejabberd $v on Erlang/OTP 28"
@@ -38,7 +38,7 @@ mod_captcha_pow: keep its folder beside them"
 openfire)
     from_image /opt/openfire/plugins/anotherim.jar /opt/openfire/plugins/privilege.jar
     cp "$here/openfire/modules/privilege/LICENSE" "$out/LICENSE.privilege"
-    made="Openfire's main branch at $("$here/upstream.sh" version openfire openfire), on PostgreSQL"
+    made="Openfire's main branch at $("$here/scripts/upstream.sh" version openfire openfire), on PostgreSQL"
     where="in Openfire's plugins/. Not beside the plugin pushnotification"
     options="openfire/modules/anotherim/README.md, openfire/modules/privilege/README.md" ;;
 *) echo "make modules: SERVER is ejabberd, prosody or openfire" >&2; exit 1 ;;

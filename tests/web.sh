@@ -136,7 +136,7 @@ check "two people in the web client: in, a message each way, a picture, and nobo
 case $old in
 1) echo "      no sign-up by an invitation's link: a web client before 1.5.0 has none" ;;
 *)
-    two=$(ENGINE=$ENGINE COMPOSE=$COMPOSE ./invite.sh $DOMAIN) || true
+    two=$(ENGINE=$ENGINE COMPOSE=$COMPOSE scripts/invite.sh $DOMAIN) || true
     unquote() { python3 -c 'import sys, urllib.parse; print(urllib.parse.unquote(sys.stdin.read().strip()))'; }
     check "invite.sh prints two lines, for an app and for a browser" \
         eval '[ "$(wc -l <<<"$two")" = 2 ] && [ "$(sed -n 2p <<<"$two" | unquote)" = "https://web.$DOMAIN/i/#$(sed -n 1p <<<"$two")" ]'

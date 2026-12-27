@@ -15,7 +15,7 @@ STEPS=${STEPS:-8}
 NAME=${NAME:-migrate-breaks-$$}
 PG_IMAGE=$(sed -n 's/^POSTGRES_IMAGE ?= //p' "$root/Makefile")
 W=$(mktemp -d "$root/.migrate-breaks-XXXXXX")
-on_exit '"$ENGINE" rm -f -t 0 -v "$NAME" >/dev/null 2>&1; rm -rf "$W"'
+on_exit '"$ENGINE" rm -fv -t 0 -v "$NAME" >/dev/null 2>&1; rm -rf "$W"'
 cd "$W"
 "$ENGINE" run -d --name "$NAME" --network none --cpus 1 --memory 1g -e POSTGRES_USER=ejabberd -e POSTGRES_PASSWORD=rig -e POSTGRES_DB=ejabberd "$PG_IMAGE" >/dev/null
 q() { "$ENGINE" exec -i "$NAME" psql -qAtX -U ejabberd -v ON_ERROR_STOP=1 "$@"; }

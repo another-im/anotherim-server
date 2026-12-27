@@ -1,10 +1,10 @@
 #!/bin/sh
 # make dns and make check (docs/certificates-dns-ports.md).
 #
-#   dns.sh zone    state/<domain>/dns.zone: the records the domain needs, to
+#   scripts/dns.sh zone    state/<domain>/dns.zone: the records the domain needs, to
 #                  paste into the domain's zone, and printed
-#   dns.sh certnames [all]   the names the certificate is for
-#   dns.sh check   those records against what resolves, the ports and the
+#   scripts/dns.sh certnames [all]   the names the certificate is for
+#   scripts/dns.sh check   those records against what resolves, the ports and the
 #                  certificate (check.sh)
 #
 # The Makefile runs it with DOMAIN, IP, IP6, NODES, UPLOAD_URL, SERVER,
@@ -20,9 +20,9 @@
 # its records to make dns only when its switch is given.
 set -eu
 : "${DOMAIN:?}"
-here=$(cd "$(dirname "$0")" && pwd)
+here=$(cd "$(dirname "$0")/.." && pwd)
 state=$here/state/$DOMAIN
-. "$here/frame.sh"
+. "$here/scripts/frame.sh"
 _who=make
 old_names
 switches_given
@@ -139,6 +139,6 @@ certnames)  # the certificate's names: the deployment's, or with `all` every nam
     cert_names ;;
 check)
     parts 1
-    . "$here/check.sh" ;;
+    . "$here/scripts/check.sh" ;;
 *) die "zone or check" ;;
 esac

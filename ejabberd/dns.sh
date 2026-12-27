@@ -1,5 +1,5 @@
 # make check's DNS query for a machine without dig, drill or host, read by
-# check.sh: the Erlang resolver of the server's own image, in a container
+# scripts/check.sh: the Erlang resolver of the server's own image, in a container
 # that lives for one query (ENGINE, the deployment's IMAGE).
 #
 #   ejabberd_query TYPE NAME [NAMESERVER]

@@ -30,7 +30,7 @@ volume=${project}_deltagram
 ctx=$(mktemp -d)
 wipe() { for s in "$root"/state/{e,p,o}."$D" "$root/state/$D"; do [ ! -d "$s" ] || rm -rf -- "$s" 2>/dev/null || "$ENGINE" unshare rm -rf -- "$s"; done; }
 cleanup() {
-    [ -z "${old:-}${server:-}" ] || "$ENGINE" rm -f ${old:-} ${server:-} >/dev/null 2>&1 || true
+    [ -z "${old:-}${server:-}" ] || "$ENGINE" rm -fv ${old:-} ${server:-} >/dev/null 2>&1 || true
     "$ENGINE" volume rm -f "$volume" >/dev/null 2>&1 || true
     "$ENGINE" rmi -f "$STAND" "$OLD" >/dev/null 2>&1 || true
     wipe; rm -rf -- "$ctx"
@@ -138,7 +138,7 @@ made $D
 mkdir -p "$s/deltagram"; echo key > "$s/deltagram/key"; echo pem > "$s/deltagram/dkim.pem"; echo 'v=DKIM1; p=x' > "$s/deltagram/dkim.txt"
 printf '%s\n' "DELTAGRAM_DOMAIN=delta.$D" "MAIL_DOMAIN=$D" COMPONENT_SECRET=dx LEGACY_MX= SMARTHOST= > "$s/deltagram/env"
 sed -i 's|^COMPOSE_FILE=.*|&:compose/deltagram.yaml|' "$s/compose.env"; echo "DELTAGRAM_IMAGE=$OLD" >> "$s/compose.env"
-up() { DOMAIN=$D ENGINE="$ENGINE" "$@" "$root/up.sh" 2>&1; }
+up() { DOMAIN=$D ENGINE="$ENGINE" "$@" "$root/scripts/up.sh" 2>&1; }
 sum() { (cd "$s" && find . -type f ! -name '*.tmp' | sort | xargs cksum) | cksum; }
 queue() { "$ENGINE" exec "$old" sh -c "$1 /var/lib/deltagram/queue"; }
 runs() { [ "$("$ENGINE" inspect -f '{{.State.Running}}' "$old")" = true ]; }
@@ -161,7 +161,7 @@ server=$("$ENGINE" run -d --init --label com.docker.compose.project=$project --l
 rc=0; out=$(up env) || rc=$?; tail -1 <<<"$out" | sed 's/^/      /'
 check "mails came since, and the deployment runs: make up changes nothing, the old gateway goes on" \
     eval '[ $rc != 0 ] && grep -q "3 mails of 2 accounts still wait" <<<"$out" && runs && [ "$(queue cat)" = 3 ]'
-"$ENGINE" rm -f "$server" "$old" >/dev/null; old=
+"$ENGINE" rm -fv "$server" "$old" >/dev/null; old=
 rc=0; out=$(up env) || rc=$?; tail -1 <<<"$out" | sed 's/^/      /'
 check "the same after make down (a backup's end): everything else comes up, the new gateway alone waits, nothing is dropped" \
     eval '[ $rc = 0 ] && grep -q "WARNING: 3 mails of 2 accounts still wait .* The server and everything else starts now" <<<"$out" && [ -s "$s/deltagram/old-queue" ]'
@@ -170,7 +170,7 @@ old=$("$ENGINE" run -d --init --entrypoint sleep --label com.docker.compose.proj
 rc=0; out=$(up env) || rc=$?
 check "and at the next make up, with the server and the waiting new gateway there: not refused, and no word of an old gateway that goes on" \
     eval '[ $rc = 0 ] && grep -q "WARNING: 3 mails" <<<"$out" && ! grep -q "goes on sending" <<<"$out"'
-"$ENGINE" rm -f "$server" "$old" >/dev/null; old= server=
+"$ENGINE" rm -fv "$server" "$old" >/dev/null; old= server=
 rc=0; out=$(up env DROP_OLD_QUEUE=1) || rc=$?
 check "DROP_OLD_QUEUE=1: they are dropped, with the engine's log of each, and make up goes on" \
     eval '[ $rc = 0 ] && grep -q "old queue dropped" <<<"$out" && [ ! -e "$s/deltagram/old-queue" ]'

@@ -45,8 +45,8 @@ case $NODES in
     1)  NET=$NAME; pg=$NAME-pg
         cleanup() {
             if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $pg $NAME-driver, network $NET, volume $pg"; else
-                "$ENGINE" rm -f "$NAME-driver" "$NAME" >/dev/null 2>&1 || true
-                "$ENGINE" rm -f "$pg" >/dev/null 2>&1 || true
+                "$ENGINE" rm -fv "$NAME-driver" "$NAME" >/dev/null 2>&1 || true
+                "$ENGINE" rm -fv "$pg" >/dev/null 2>&1 || true
                 "$ENGINE" volume rm -f "$pg" >/dev/null 2>&1 || true
                 "$ENGINE" network rm -f "$NET" >/dev/null 2>&1 || true
             fi
@@ -58,7 +58,7 @@ case $NODES in
         compose() { $COMPOSE "$@"; }
         cleanup() {
             if [ "${KEEP:-0}" = 1 ]; then echo "kept: container $NAME-driver; COMPOSE_PROJECT_NAME=$NAME COMPOSE_FILE=$COMPOSE_FILE $COMPOSE down -v"; else
-                "$ENGINE" rm -f "$NAME-driver" >/dev/null 2>&1 || true
+                "$ENGINE" rm -fv "$NAME-driver" >/dev/null 2>&1 || true
                 compose down -v >/dev/null 2>&1 || true
             fi
         }

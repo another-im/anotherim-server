@@ -2,18 +2,18 @@
 # An account's limits, read and changed while the server runs (docs/accounts.md): the same words and the same JSON
 # whichever server the deployment has. Run on the host, against a deployment that is up:
 #
-#   ./quota.sh DOMAIN get ann                     her limits and what she uses
-#   ./quota.sh DOMAIN set ann files 5G            files sent in chats: 500M, 5G, unlimited; 0: none
-#   ./quota.sh DOMAIN set ann messages 256M       the archive and personal data, 1M or more
-#   ./quota.sh DOMAIN set ann messages 64M --yes  ... also when that DELETES her oldest messages
-#   ./quota.sh DOMAIN reset ann files             the default again (messages: --yes as above)
-#   ./quota.sh DOMAIN reset ann                   ... for both
-#   ./quota.sh DOMAIN list                        accounts with limits of their own, and the gateways' files
-#   ./quota.sh DOMAIN files ann                   her uploaded files by age
-#   ./quota.sh DOMAIN files ann 365               those older than 365 days, counted
-#   ./quota.sh DOMAIN files ann 365 --delete      ... and deleted
-#   ./quota.sh DOMAIN files ann 0 --delete        all of a DELETED account's, until its name is freed (not on ejabberd: gone)
-#   ./quota.sh DOMAIN files --nobody 365          those whose account's name was freed; --delete as above
+#   scripts/quota.sh DOMAIN get ann                     her limits and what she uses
+#   scripts/quota.sh DOMAIN set ann files 5G            files sent in chats: 500M, 5G, unlimited; 0: none
+#   scripts/quota.sh DOMAIN set ann messages 256M       the archive and personal data, 1M or more
+#   scripts/quota.sh DOMAIN set ann messages 64M --yes  ... also when that DELETES her oldest messages
+#   scripts/quota.sh DOMAIN reset ann files             the default again (messages: --yes as above)
+#   scripts/quota.sh DOMAIN reset ann                   ... for both
+#   scripts/quota.sh DOMAIN list                        accounts with limits of their own, and the gateways' files
+#   scripts/quota.sh DOMAIN files ann                   her uploaded files by age
+#   scripts/quota.sh DOMAIN files ann 365               those older than 365 days, counted
+#   scripts/quota.sh DOMAIN files ann 365 --delete      ... and deleted
+#   scripts/quota.sh DOMAIN files ann 0 --delete        all of a DELETED account's, until its name is freed (not on ejabberd: gone)
+#   scripts/quota.sh DOMAIN files --nobody 365          those whose account's name was freed; --delete as above
 #
 # A name alone is of DOMAIN; with more domains write ann@b.example, and `list b.example`. The answer is a line of JSON on
 # stdout and 0, or why not on stderr and 1. It asks the server's own command in its container (ejabberdctl, prosodyctl
@@ -21,15 +21,15 @@
 # in the JSON beside it, until 2027.02.
 set -eu
 export PODMAN_COMPOSE_WARNING_LOGS=false
-here=$(cd "$(dirname "$0")" && pwd)
-. "$here/frame.sh"
+here=$(cd "$(dirname "$0")/.." && pwd)
+. "$here/scripts/frame.sh"
 usage() { sed -n '5,16s/^#   //p' "$0" >&2; exit 2; }
 [ $# -ge 2 ] || usage
 DOMAIN=$1 cmd=$2
 shift 2
 state=$here/state/$DOMAIN
 [ -f "$state/compose.env" ] || die "there is no deployment $DOMAIN in $here/state"
-DOMAIN=$DOMAIN "$here/gone.sh"
+DOMAIN=$DOMAIN "$here/scripts/gone.sh"
 SERVER=$(saved compose.env SERVER || echo ejabberd)
 ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
 server() { (cd "$here" && ${COMPOSE:-$ENGINE compose} --env-file "$state/compose.env" exec -T "$SERVER" "$@"); }

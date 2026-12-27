@@ -132,7 +132,7 @@ each up to that size. They are not added up.
   sender's server tries again for some days, then the sender gets it back.
 - The person is told in the chat at 80 and at 95 per cent, and can delete old
   mail by the command Mailbox at `delta.<domain>` or in a mail program.
-- One person: `./quota.sh <domain> set ann messages 5G`, for the chats and the
+- One person: `scripts/quota.sh <domain> set ann messages 5G`, for the chats and the
   mailbox. (Set by the server's own command, the mailbox learns it at the next
   `make env`.)
 - For the chat messages **a lower number deletes the oldest ones**.
@@ -240,7 +240,7 @@ it.
 
 - One domain: the first.
 - Files that come in by mail or from Delta Chat count for nobody's `QUOTA_FILES`:
-  they are the gateway's. `./quota.sh <domain> list` says what they take on the disk.
+  they are the gateway's. `scripts/quota.sh <domain> list` says what they take on the disk.
 - What is said in a Delta Chat group comes into the chat with whoever said it; an
   answer goes to that person alone. This is so for clients without a key of
   their own.
@@ -265,7 +265,7 @@ logs. Say so in your privacy notice.
 After an account was gone for three days its mailbox is moved aside, never
 deleted, and with it what the gateway keeps: the key, contacts and files. (With
 `SERVER=prosody` only by hand, as below: that server does not say for sure who is gone.) The
-name stays closed meanwhile ([accounts.md](accounts.md#deleted-accounts)). `free-name.sh`
+name stays closed meanwhile ([accounts.md](accounts.md#deleted-accounts)). `scripts/free-name.sh`
 does it before it frees a name, and waits up to a minute until the gateway has followed: the new
 person then begins empty, and gets nothing of the old one's. By hand, in the directory of the deployment:
 

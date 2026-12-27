@@ -54,9 +54,9 @@ work=$(mktemp -d)
 
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-mux $NAME-pg, $work"; else
-        "$ENGINE" rm -f "$NAME-mux" >/dev/null 2>&1 || true
-        "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
-        "$ENGINE" rm -f "$NAME-pg" >/dev/null 2>&1 || true
+        "$ENGINE" rm -fv "$NAME-mux" >/dev/null 2>&1 || true
+        "$ENGINE" rm -fv "$NAME" >/dev/null 2>&1 || true
+        "$ENGINE" rm -fv "$NAME-pg" >/dev/null 2>&1 || true
         rm -rf "$work" "$state"
     fi
 }
@@ -67,7 +67,7 @@ menv() {    # menv SETTING...: make env for the test domain
 }
 start() {   # start: the server with the environment make env wrote, afresh
     [ -z "$("$ENGINE" ps -q --filter "name=^$NAME\$")" ] || hooks_whole "$ENGINE" exec "$NAME"
-    "$ENGINE" rm -f "$NAME-mux" "$NAME" >/dev/null 2>&1 || true
+    "$ENGINE" rm -fv "$NAME-mux" "$NAME" >/dev/null 2>&1 || true
     start_server
 }
 # the tables of PostgreSQL that hold a user's rows (ejabberd's, all made at start)
@@ -222,7 +222,7 @@ crashed=$(sed -n "s/^ready \([^@]*\)@$DOMAIN\$/\1/p" "$work/crash.out")
 before=$(rows "$crashed")
 # the group rooms' box goes first, as it would with the server's network
 # namespace (PostgreSQL's here): its voice server would take 3478 meanwhile
-"$ENGINE" rm -f "$NAME-mux" >/dev/null 2>&1 || true
+"$ENGINE" rm -fv "$NAME-mux" >/dev/null 2>&1 || true
 "$ENGINE" kill --signal KILL "$NAME" >/dev/null
 wait "$crash_pid" 2>/dev/null || true
 "$ENGINE" start "$NAME" >/dev/null

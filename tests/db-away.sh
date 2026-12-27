@@ -29,7 +29,7 @@ net=$NAME
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-pg, network $net"; return; fi
     "$ENGINE" unpause "$NAME-pg" >/dev/null 2>&1 || true
-    "$ENGINE" rm -f "$NAME" "$NAME-pg" >/dev/null 2>&1 || true
+    "$ENGINE" rm -fv "$NAME" "$NAME-pg" >/dev/null 2>&1 || true
     "$ENGINE" network rm "$net" >/dev/null 2>&1 || true
 }
 on_exit cleanup

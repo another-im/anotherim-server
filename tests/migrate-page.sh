@@ -29,7 +29,7 @@ compose() { (cd "$tree" && $COMPOSE --env-file "$state/compose.env" "$@"); }
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: $W, $NAME-one, $NAME-two"; return; fi
     [ ! -f "$state/compose.env" ] || compose down -v --remove-orphans >/dev/null 2>&1 || true
-    "$ENGINE" rm -f -t 0 -v "$NAME-one" "$NAME-two" >/dev/null 2>&1 || true
+    "$ENGINE" rm -fv -t 0 -v "$NAME-one" "$NAME-two" >/dev/null 2>&1 || true
     "$ENGINE" unshare rm -rf -- "$W" 2>/dev/null || rm -rf -- "$W"
 }
 on_exit cleanup

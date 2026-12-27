@@ -49,7 +49,7 @@ sql() { compose exec -T postgres psql -qAt -U openfire -d openfire -c "$1"; }
 wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || as_root rm -rf "$state"; }
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME state/$DOMAIN"; return; fi
-    "$ENGINE" rm -f of-push-test-stand >/dev/null 2>&1 || true
+    "$ENGINE" rm -fv of-push-test-stand >/dev/null 2>&1 || true
     [ ! -f "$state/compose.env" ] || compose down -v >/dev/null 2>&1 || true
     wipe
 }
@@ -82,7 +82,7 @@ pushed() {  # pushed WHAT COMMAND...: $got, the envelopes at apushd the command 
     [ "$got" != 0 ] || sed 's/^/        said: /' <<<"$said" | cut -c1-300; }
 offline() { sql "SELECT count(*) FROM ofOffline WHERE username='$1'"; }
 # the envelopes, opened with the device's key; JAVA_IMAGE as in tests/openfire.sh
-JAVA_IMAGE=${JAVA_IMAGE:-$("$root/upstream.sh" image openfire maven)}
+JAVA_IMAGE=${JAVA_IMAGE:-$("$root/scripts/upstream.sh" image openfire maven)}
 PRIV=0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20
 envelopes() { alog | sed -n 's/.*msg="demo push envelope".*apushEncrypted="\{0,1\}\([^ "]*\).*/\1/p'; }
 opened() { envelopes | tail -"$1" | "$ENGINE" run --rm -i --network none --cpus 1 -v "$here/openfire-open.java:/Open.java:ro,z" "$JAVA_IMAGE" java /Open.java $PRIV 2>&1 || true; }
@@ -294,7 +294,7 @@ assert (s["id"], s.get("name"), s.get("claimed", "")) == tuple(sys.argv[2:])' "$
     c classic gail@$DOMAIN new-gail 30 >/dev/null & classic=$!
     sleep 6; t=$SECONDS; octl password gail third-gail >/dev/null; wait $classic || true
     check "a password set by the administrator ends every session ($((SECONDS - t)) s)" [ $((SECONDS - t)) -lt 12 ]
-    "$ENGINE" rm -f of-push-test-stand >/dev/null 2>&1 || true
+    "$ENGINE" rm -fv of-push-test-stand >/dev/null 2>&1 || true
 fi
 # a hook that throws is logged and the server goes on: no row above sees it
 out=$(compose logs --no-log-prefix openfire 2>&1 | tests/openfire-faults.sh) || true

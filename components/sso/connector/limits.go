@@ -101,7 +101,7 @@ func (d *Desk) limits(ctx context.Context, p *Person, claims map[string]any) {
 				l.Set = word
 				d.Log.Info("the provider's limit is set", "account", p.Name, "what", what, "limit", word)
 			case errors.Is(err, errKeepsMore):
-				l.Why = word + " was not set: " + err.Error() + ". To have it: ./quota.sh " + d.Domain + " set " + p.Name + " " + what + " " + word + " --yes"
+				l.Why = word + " was not set: " + err.Error() + ". To have it: scripts/quota.sh " + d.Domain + " set " + p.Name + " " + what + " " + word + " --yes"
 			case errors.As(err, new(refused)):
 				l.Why = word + " was not set: " + err.Error()
 			default: // the server is away: at the next round

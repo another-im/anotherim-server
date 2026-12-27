@@ -62,7 +62,7 @@ it" and "list them" stay yours.
 | | ejabberd | Prosody | Openfire |
 |---|---|---|---|
 | people register in an app | with an invitation, unless you choose otherwise: [below](#who-may-register) | the same | the same |
-| an invitation from you | `./invite.sh <domain>`, on the host | the same (good for a week) | the same |
+| an invitation from you | `scripts/invite.sh <domain>`, on the host | the same (good for a week) | the same |
 | you make the account | `ejabberdctl register <name> <domain> <password>` | `prosodyctl adduser <name>@<domain>` | `openfirectl register <name>` |
 | a new password | `ejabberdctl change_password <name> <domain> <password>` | `prosodyctl passwd <name>@<domain>` | `openfirectl password <name>` |
 | remove it | `ejabberdctl unregister <name> <domain>` | `prosodyctl shell user delete <name>@<domain>` | `openfirectl unregister <name>` |
@@ -118,7 +118,7 @@ make up  DOMAIN=<domain>
 ```
 
 - **One account an address in ten minutes** (`REGISTRATION_INTERVAL`), by every way
-  but an administrator's invitation or yours (`invite.sh`): who uses one up does not
+  but an administrator's invitation or yours (`scripts/invite.sh`): who uses one up does not
   wait. The ten minutes begin anew with each account, also with that one. A try that
   fails does not count. Where the server does not see the clients' addresses (rootless
   Podman, a proxy), that is one account in ten minutes for everybody else:
@@ -176,7 +176,7 @@ with the choice, take those.
 On the host, with any of the three servers:
 
 ```sh
-./invite.sh chat.example.org
+scripts/invite.sh chat.example.org
 ```
 
 It prints a link such as `xmpp:chat.example.org?register;preauth=...`, and with the
@@ -198,7 +198,7 @@ password, which can be changed there, and is in. Dino 0.5 and Psi 2.1 do nothing
 with such a link: there people register by `captcha`
 (`REGISTRATION_VIA="invite captcha"`), or you make the account.
 
-With more domains: `./invite.sh chat.example.org b.example.org`, on ejabberd.
+With more domains: `scripts/invite.sh chat.example.org b.example.org`, on ejabberd.
 
 ## Logging in
 
@@ -292,7 +292,7 @@ To give a name to somebody else: delete the account, if it is there still, then 
 while the server runs:
 
 ```sh
-./free-name.sh chat.example.org ann                    # asks once
+scripts/free-name.sh chat.example.org ann                    # asks once
 ```
 
 It is the same on the three servers. It first ends what the parts that are on tie to the name, and
@@ -321,7 +321,7 @@ What else there is to know:
 
 - **On Openfire** what the account left is cleared some seconds after the deletion: personal
   data such as bookmarks, keys and avatar, block lists, messages that waited, contacts,
-  pushes; for accounts deleted before this release too, after its first start. `free-name.sh`
+  pushes; for accounts deleted before this release too, after its first start. `scripts/free-name.sh`
   waits for it, and refuses and names what is left if it does not come about. After a
   deletion by SQL it also names rights in rooms, groups and the administration, and wants
   `--with-rights`. What stays: messages the other person of a chat still has
@@ -355,24 +355,24 @@ Files somebody sent are in other people's chats. When the account is deleted:
 While the name is shut:
 
 ```sh
-./quota.sh chat.example.org files ann                    # how many, by age
-./quota.sh chat.example.org files ann 0 --delete         # all of them, for good; 365: those older
+scripts/quota.sh chat.example.org files ann                    # how many, by age
+scripts/quota.sh chat.example.org files ann 0 --delete         # all of them, for good; 365: those older
 ```
 
-**To erase what somebody sent, do this before you free the name**; `./free-name.sh` says how many
+**To erase what somebody sent, do this before you free the name**; `scripts/free-name.sh` says how many
 there are. Afterwards nobody can tell whose they were: whoever has the name later neither has them
 nor can delete them, and they are in no account's quota. You can delete those by age alone:
 
 ```sh
-./quota.sh chat.example.org files --nobody               # how many, by age
-./quota.sh chat.example.org files --nobody 365 --delete  # those older than 365 days
+scripts/quota.sh chat.example.org files --nobody               # how many, by age
+scripts/quota.sh chat.example.org files --nobody 365 --delete  # those older than 365 days
 ```
 
 **On Openfire nobody's files are also those of living people** in a deployment that began before 202612.1: until
 then Openfire did not write down whose a file is ([uploads.md](uploads.md)). `--nobody 365 --delete` deletes these too, when
 they are older than 365 days.
 
-It is the same for accounts deleted under an older release. `./quota.sh <domain> list` shows what
+It is the same for accounts deleted under an older release. `scripts/quota.sh <domain> list` shows what
 nobody's files take, under `null`.
 
 ## The quotas
@@ -390,15 +390,15 @@ An account can have limits of its own, before the server's, also where there are
 the server runs:
 
 ```sh
-./quota.sh chat.example.org get ann                  # her limits, and what she uses
-./quota.sh chat.example.org set ann files 5G         # 500M, 5G, unlimited; 0: she sends no files
-./quota.sh chat.example.org set ann messages 256M    # 1M or more, unlimited
-./quota.sh chat.example.org reset ann files          # the server's limit again
-./quota.sh chat.example.org reset ann                # ... for both
-./quota.sh chat.example.org list                     # who has limits of their own; what the gateways' files take
-./quota.sh chat.example.org files ann                # her files by age
-./quota.sh chat.example.org files ann 365            # those older than 365 days, counted
-./quota.sh chat.example.org files ann 365 --delete   # ... and deleted
+scripts/quota.sh chat.example.org get ann                  # her limits, and what she uses
+scripts/quota.sh chat.example.org set ann files 5G         # 500M, 5G, unlimited; 0: she sends no files
+scripts/quota.sh chat.example.org set ann messages 256M    # 1M or more, unlimited
+scripts/quota.sh chat.example.org reset ann files          # the server's limit again
+scripts/quota.sh chat.example.org reset ann                # ... for both
+scripts/quota.sh chat.example.org list                     # who has limits of their own; what the gateways' files take
+scripts/quota.sh chat.example.org files ann                # her files by age
+scripts/quota.sh chat.example.org files ann 365            # those older than 365 days, counted
+scripts/quota.sh chat.example.org files ann 365 --delete   # ... and deleted
 ```
 
 - **Lowering `messages` deletes history for good.** When a limit is under what
@@ -434,7 +434,7 @@ MiB)". Each side holds the limit by itself, from what the other last said it has
   limit, and Prosody does nothing else meanwhile: at most a thousandth of the time.
 
 With one sign-on the provider may say a person's limits
-([sso.md](sso.md#how-much-each-may-keep)); `quota.sh` then says so and changes nothing.
+([sso.md](sso.md#how-much-each-may-keep)); `scripts/quota.sh` then says so and changes nothing.
 
 **For a program**, a billing system for instance: each command answers one line
 of JSON and 0, or the reason on stderr and 1.
@@ -445,7 +445,7 @@ of JSON and 0, or the reason on stderr and 1.
 
 Sizes are bytes, a `limit` of `null` is unlimited, `own` says whether it is the
 account's own. `uploads` is what `files` was called in 202612.1 and .2: as a word
-and in the JSON it is there until 2027.02. `quota.sh` calls the server's own command, which you may call
+and in the JSON it is there until 2027.02. `scripts/quota.sh` calls the server's own command, which you may call
 yourself; no port is opened for it:
 
 | ejabberd | Prosody | Openfire |
@@ -457,7 +457,7 @@ yourself; no port is opened for it:
 | `account_quota_files ann <domain>`, `account_quota_files_delete ann <domain> 365 no` | `quota files ann@<domain> [365]` | `quota-files ann [365]` |
 | - | `quota nobodys_files <domain> [365]` | `quota-files --nobody [365]` |
 
-`yes` as the last word (on ejabberd in place of `no`) is quota.sh's `--yes` and
+`yes` as the last word (on ejabberd in place of `no`) is scripts/quota.sh's `--yes` and
 `--delete`. On ejabberd the admin API below has the same commands; each answers
 the JSON as a string.
 

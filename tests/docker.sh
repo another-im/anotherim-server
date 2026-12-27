@@ -71,7 +71,7 @@ USER
 }
 
 start() {
-    podman container exists "$NAME" && podman rm -f "$NAME" >/dev/null
+    podman container exists "$NAME" && podman rm -fv "$NAME" >/dev/null
     podman run -d --name "$NAME" --device /dev/kvm --cpus "$CPUS" --memory "$((MEMORY + 768))m" \
         -p "127.0.0.1:$PORT:2222" -v "$RIG:/rig" "$QEMU_IMAGE" \
         qemu-system-x86_64 -enable-kvm -cpu host -smp "$CPUS" -m "$MEMORY" -display none -serial file:/rig/console.log \
@@ -173,7 +173,7 @@ case ${1:-} in
     ssh) shift; vm "$@" ;;
     reboot) reboot ;;
     down) vm sudo systemctl poweroff 2>/dev/null || true; for _ in $(seq 60); do podman container inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null | grep -x true >/dev/null || break; sleep 1; done
-        podman rm -f "$NAME" >/dev/null ;;
-    remove) podman rm -f "$NAME" >/dev/null 2>&1 || true; rm -f "$RIG/disk.qcow2" "$RIG/seed.img" "$RIG/user-data" "$RIG/meta-data" ;;
+        podman rm -fv "$NAME" >/dev/null ;;
+    remove) podman rm -fv "$NAME" >/dev/null 2>&1 || true; rm -f "$RIG/disk.qcow2" "$RIG/seed.img" "$RIG/user-data" "$RIG/meta-data" ;;
     *) sed -n '2,30p' "$0"; exit 2 ;;
 esac

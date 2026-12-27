@@ -114,7 +114,7 @@ overlay() {     # nothing published on the host; the server's log in a file (the
     echo "$state/rig.yaml"
 }
 slots() { local u=$1; shift; out=$(client slots localhost 5223 "$u@$DOMAIN" "secret-$u" $service http://localhost:5445 "$@" 2>&1 || true); show; }
-quota() { out=$("$root/quota.sh" $DOMAIN "$@" 2>&1) && rc=0 || rc=$?; show; }
+quota() { out=$("$root/scripts/quota.sh" $DOMAIN "$@" 2>&1) && rc=0 || rc=$?; show; }
 files() { grep -q "\"files\":{\"limit\":$1,\"own\":$2,\"used\":$3}" <<<"$out"; }
 M=1048576
 full() { echo "error resource-constraint wait (Your storage for files on this server is full ($1))"; }

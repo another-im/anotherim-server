@@ -5,7 +5,7 @@
 # so: `ejabberdctl list_cluster` on either side lists what runs there and
 # ends with 0.
 #
-#   cluster.sh < the output of `ejabberdctl list_cluster_detailed`
+#   scripts/cluster.sh < the output of `ejabberdctl list_cluster_detailed`
 #
 # That list has a line for every node this one knows, running or not: the
 # node's name (in quotes when it is an address), then true or false, then

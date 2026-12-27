@@ -14,8 +14,8 @@ set -eu
 here=$(cd "$(dirname "$0")/../.." && pwd)
 DOMAIN=${1:?DOMAIN COMMAND ...} cmd=${2:-} user=${3:-}
 state=$here/state/$DOMAIN
-[ ! -f "$state/compose.env" ] || DOMAIN=$DOMAIN "$here/gone.sh"
-. "$here/frame.sh"
+[ ! -f "$state/compose.env" ] || DOMAIN=$DOMAIN "$here/scripts/gone.sh"
+. "$here/scripts/frame.sh"
 [ -f "$state/compose.env" ] && was_on nextcloud || die "$DOMAIN has no Nextcloud (make env ... WITH_NEXTCLOUD=yes)"
 ! has_word nextcloud $(saved compose.env PARTS_ELSEWHERE || :) || die "Nextcloud runs on another host of the cluster, the one with CLUSTER_PARTS=yes: run this there"
 . "$here/components/nextcloud/env.sh"
@@ -30,8 +30,8 @@ usage)
     occ anotherim:usage ${user:+"$user@$DOMAIN"}
     [ -n "$user" ] || exit 0
     echo
-    echo "her limits, and what she has here and in chats, in bytes (quota.sh, which sets them too):"
-    COMPOSE=${COMPOSE:-} ENGINE=$ENGINE "$here/quota.sh" "$DOMAIN" get "$user" ;;
+    echo "her limits, and what she has here and in chats, in bytes (scripts/quota.sh, which sets them too):"
+    COMPOSE=${COMPOSE:-} ENGINE=$ENGINE "$here/scripts/quota.sh" "$DOMAIN" get "$user" ;;
 off)
     occ user:disable "$user@$DOMAIN"
     # one sign-on's mark goes (app/anotherim/lib/Job/Leave.php): whom you shut out does not come back when the provider lets them in

@@ -52,7 +52,7 @@ run() { local name=$1; shift; "$ENGINE" run -d --name "$rig-$name" --hostname "$
 box() { local name=$1; shift; "$ENGINE" exec -i "$rig-$name" "$@"; }
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: $rig-*, $W"; return; fi
-    "$ENGINE" ps -aq --filter "name=^$rig-" | xargs -r "$ENGINE" rm -f -t 0 -v >/dev/null 2>&1 || true
+    "$ENGINE" ps -aq --filter "name=^$rig-" | xargs -r "$ENGINE" rm -fv -t 0 -v >/dev/null 2>&1 || true
     "$ENGINE" network rm "$net" >/dev/null 2>&1 || true
     rm -rf "$state" "$state.import"
     "$ENGINE" run --rm -v "$W:/w:z" --entrypoint sh "$PROSODY_IMAGE" -c 'rm -rf /w/*' >/dev/null 2>&1 || true

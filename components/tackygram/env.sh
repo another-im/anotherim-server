@@ -1,4 +1,4 @@
-# The Telegram gateway's part of make env (WITH_TACKYGRAM=yes), read by env.sh.
+# The Telegram gateway's part of make env (WITH_TACKYGRAM=yes), read by scripts/env.sh.
 #
 #   state/<domain>/tackygram/   0700
 #     env   0600, rewritten: the gateway's domain, its component secret,

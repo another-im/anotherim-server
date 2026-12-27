@@ -71,7 +71,7 @@ project_free() {
 # nothing before or behind it (a tab there and an app refuses the link);
 # the link's token is in $token.
 invite_line() {
-    local l; l=$(ENGINE=$ENGINE COMPOSE=${COMPOSE:-} "$root/invite.sh" "$1"; echo .) || return 1
+    local l; l=$(ENGINE=$ENGINE COMPOSE=${COMPOSE:-} "$root/scripts/invite.sh" "$1"; echo .) || return 1
     [[ $l =~ ^xmpp:([^[:space:]]+)\?register\;preauth=([A-Za-z0-9_-]+)$'\n'\.$ ]] && [ "${BASH_REMATCH[1]}" = "$1" ] || return 1
     token=${BASH_REMATCH[2]}
 }
@@ -200,7 +200,7 @@ POSTGRES_IMAGE=${POSTGRES_IMAGE:-$(sed -n 's/^POSTGRES_IMAGE ?= //p' "$root/Make
 # NAME can be killed and started again (guests.sh). A cleanup removes it
 # after NAME (and after every container in NAME's namespace).
 start_postgres() {
-    "$ENGINE" rm -f "$NAME-pg" >/dev/null 2>&1 || true
+    "$ENGINE" rm -fv "$NAME-pg" >/dev/null 2>&1 || true
     # (the parts here share this network, where the server's name is the loopback)
     "$ENGINE" run -d --name "$NAME-pg" --add-host "${SERVER:-ejabberd}:127.0.0.1" --env-file "$state/postgres.env" --cpus 2 --memory 1g \
         --tmpfs /var/lib/postgresql/data --shm-size 256m \

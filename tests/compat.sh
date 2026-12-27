@@ -70,7 +70,7 @@ copy() {    # copy FROM TO: TO is a copy of the directory FROM, whatever it was
 }
 
 # in_new_names: a compose.env on stdin in the settings' new names, as the frame reads an old one
-in_new_names() { (here=$root state=; . "$root/frame.sh"; new_names); }
+in_new_names() { (here=$root state=; . "$root/scripts/frame.sh"; new_names); }
 # explained FILE PATH: PATH, either tree's FILE, the differences that are meant
 # taken out, each with its reason beside it.
 explained() {

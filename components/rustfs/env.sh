@@ -1,6 +1,6 @@
 # The store of the parts that keep files (stores= in a description): RustFS
 # beside the server, or with S3_ENDPOINT an S3 elsewhere, and then no RustFS
-# runs. Read by env.sh, which calls the store_ functions whether RustFS is on
+# runs. Read by scripts/env.sh, which calls the store_ functions whether RustFS is on
 # or not.
 #
 #   compose.env          S3_ENDPOINT, S3_REGION: the store elsewhere, kept;

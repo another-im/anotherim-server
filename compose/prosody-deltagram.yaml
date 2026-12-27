@@ -10,6 +10,6 @@ services:
     command: ["-data", "/var/lib/deltagram", "-host", "prosody", "-port", "5351", "-engine-args", "-hostname ${DOMAIN:?}"]
   mailhost-tls:
     volumes: !override
-      - ./tls-sync.sh:/tls-sync.sh:ro,z
+      - ./scripts/tls-sync.sh:/tls-sync.sh:ro,z
       - ${CERTS_FROM:?}:/certs:ro,z
       - mailhost-tls:/tls

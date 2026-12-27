@@ -81,7 +81,7 @@ up() {      # up [SETTING...]: make env with them and make up, as an operator do
 }
 wipe() { rm -f "$state.log"; [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || as_root rm -rf "$state"; }
 down() {
-    "$ENGINE" rm -f -t 0 "$CLIENT" >/dev/null 2>&1 || true
+    "$ENGINE" rm -fv -t 0 "$CLIENT" >/dev/null 2>&1 || true
     [ ! -f "$RIG/server.yaml" ] || compose down -v -t 5 >/dev/null 2>&1 || true
 }
 cleanup() {

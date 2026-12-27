@@ -5,7 +5,7 @@
 # name it does not serve yet is left out of the first order, the domain has its certificate at once, and all of them are
 # asked for again until the part is there, for a minute (ASK_FOR, seconds).
 #
-#   ask-cert.sh NAME...     COMPOSE is the compose command with its --env-file
+#   scripts/ask-cert.sh NAME...     COMPOSE is the compose command with its --env-file
 set -eu
 ctl() { $COMPOSE exec -T ejabberd ejabberdctl "$@" </dev/null; }
 list() { echo "$*" | sed 's/ \([^ ]*\)$/ and \1/; s/ \([^ ]*\) and/, \1 and/'; }

@@ -43,7 +43,7 @@ menv() { mk env IP=192.0.2.80 SERVER=$SERVER IMAGE="$IMAGE" APUSHD_IMAGE="$APUSH
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
 wipe() { [ ! -d "$state" ] || rm -rf "$state" 2>/dev/null || "$ENGINE" unshare rm -rf "$state"; }
 cleanup() {
-    "$ENGINE" rm -f -t 1 "$COMPOSE_PROJECT_NAME-stranger" >/dev/null 2>&1 || true
+    "$ENGINE" rm -fv -t 1 "$COMPOSE_PROJECT_NAME-stranger" >/dev/null 2>&1 || true
     rm -rf "$tmp"
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: COMPOSE_FILE=$COMPOSE_FILE $COMPOSE --env-file $state/compose.env down -v"; return; fi
     [ ! -f "$state/rig.yaml" ] || compose down -v >/dev/null 2>&1 || true
@@ -154,7 +154,7 @@ stranger() { # stranger: 300 MB from somebody with no account, slowly; the most 
         sent=$("$ENGINE" logs "$COMPOSE_PROJECT_NAME-stranger" 2>/dev/null | tail -n 1); [ -z "$sent" ] || break; sleep 1
     done
     sent=$((${sent:-0} / 1000000))
-    "$ENGINE" rm -f -t 1 "$COMPOSE_PROJECT_NAME-stranger" >/dev/null 2>&1 || true
+    "$ENGINE" rm -fv -t 1 "$COMPOSE_PROJECT_NAME-stranger" >/dev/null 2>&1 || true
 }
 stranger; echo "      a stranger's 300 MB behind the page's nginx: $sent MB sent, at most $most MB of it stored"
 check "a stranger's upload is not stored" eval '[ $sent -ge 100 ] && [ $most -le 5 ]'

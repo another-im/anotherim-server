@@ -110,7 +110,7 @@ call_out "vanished: the next call out" $phone; both_ways "vanished: the next cal
 dev $phone hangup >/dev/null; over "vanished: the next call out"
 check "one gateway at one node" one
 echo "--- a second gateway"
-twice() { "$root/once.sh" "$state" "$ENGINE" exec -i "$(box "$a")"; }
+twice() { "$root/scripts/once.sh" "$state" "$ENGINE" exec -i "$(box "$a")"; }
 check "one gateway: once.sh says ok" eval 'twice | grep "^ok " >/dev/null'
 c=$(other "$g" "$(here_now)"); x appserver "ejabberd$c" 5353 "sip.$DOMAIN" "$(own SIP_COMPONENT)" 60 >"$work/second" 2>&1 & bg_pids+=($!)
 check "a second one connects at node $c: once.sh says WRONG, and which" wait_for 20 eval 'grep -q "^WRONG  sip.$DOMAIN is connected twice" <<<"$(twice)"'

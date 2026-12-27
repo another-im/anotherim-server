@@ -509,7 +509,7 @@ print(out.decode())
 PY
 )
 check "and make check would know the answer for a refusal" eval 'grep -E "type=.error.|<not-authorized" <<<"$raw" >/dev/null && ! grep -E "<password|var=.SHA-256" <<<"$raw" >/dev/null'
-check "invite.sh says where people get their accounts" eval '! out=$(./invite.sh $D 2>&1) && grep -q "https://sso.$D" <<<"$out"'
+check "invite.sh says where people get their accounts" eval '! out=$(scripts/invite.sh $D 2>&1) && grep -q "https://sso.$D" <<<"$out"'
 
 # make check's part, its questions asked from inside the rig (no DNS here: the rest of it is tests/check.sh's)
 cat > "$RIG/fetch" <<FETCH
@@ -553,12 +553,12 @@ pw=$new
 
 # --- how much ann may keep, by the provider's word (ejabberd)
 if [ $SERVER = ejabberd ]; then
-    limit() { ./quota.sh $D get "$1" 2>/dev/null | sed -n "s/.*\"$2\":{\"limit\":\([0-9a-z]*\).*/\1/p"; }     # limit NAME files|messages
+    limit() { scripts/quota.sh $D get "$1" 2>/dev/null | sed -n "s/.*\"$2\":{\"limit\":\([0-9a-z]*\).*/\1/p"; }     # limit NAME files|messages
     has_limit() { [ "$(limit "$1" "$2")" = "$3" ]; }
     before=$(limit ann files)
     kc update users/$(uid ann) -r main -s 'attributes.quota_files=["5G"]' >/dev/null 2>&1 || check "Keycloak takes the attribute" false
     check "Keycloak says 5G of files: ann has it without a sign-in (before: $before)" wait_for 40 has_limit ann files 5368709120
-    out=$(./quota.sh $D set ann files 7G 2>&1 || true); show "$out"
+    out=$(scripts/quota.sh $D set ann files 7G 2>&1 || true); show "$out"
     check "quota.sh says whose it is and changes nothing" eval 'grep -q "is the provider" <<<"$out" && has_limit ann files 5368709120'
     for g in small:1G big:10G; do kc create groups -r main -s name=${g%:*} -s "attributes.quota_files=[\"${g#*:}\"]" >/dev/null 2>&1
         gid=$(kc get groups -r main -q search=${g%:*} --fields id --format csv 2>/dev/null | tr -d '"\r')
@@ -603,9 +603,9 @@ PY
     kc update users/$(uid ann) -r main -s 'attributes.quota_messages=["1M"]' >/dev/null 2>&1
     check "a limit under what she keeps: not set, and make check says how" wait_for 40 eval 'grep -q "^WRONG  the provider.s limits.*ann, messages: 1M was not set.*quota.sh $D set ann messages 1M --yes" <<<"$(looks)"'
     check "nothing is deleted: the limit is what it was ($before)" has_limit ann messages "$before"
-    ./quota.sh $D set ann messages 1M --yes >/dev/null 2>&1; check "with the operator's yes it is" has_limit ann messages 1048576
+    scripts/quota.sh $D set ann messages 1M --yes >/dev/null 2>&1; check "with the operator's yes it is" has_limit ann messages 1048576
     kc update users/$(uid ann) -r main -s 'attributes.quota_messages=["a lot"]' >/dev/null 2>&1 && check "Keycloak refuses a word that is no size" false || check "Keycloak refuses a word that is no size" true
-    ./quota.sh $D set ann messages 256M >/dev/null 2>&1 || true
+    scripts/quota.sh $D set ann messages 256M >/dev/null 2>&1 || true
     kc update users/$(uid ann) -r main -s 'attributes.quota_messages=[]' -s 'attributes.quota_files=[]' >/dev/null 2>&1
 fi
 
@@ -729,7 +729,7 @@ PY
     gone() { grep -q '^imap: refused' <<<"$(mail ann@$D "$pw" 0)"; }
     check "a new sign-in to mail is refused within five minutes of the account's shutting" wait_for 320 gone; echo "      after $((SECONDS - shut)) s"
     ctl on ann; wait_for 60 opens ann "$pw" || true
-    "$ENGINE" rm -f -t 2 $P-mail $P-milter >/dev/null
+    "$ENGINE" rm -fv -t 2 $P-mail $P-milter >/dev/null
 fi
 
 # --- our own library (TACKY_SRC, a built checkout; DEVICE_IMAGE it runs in)

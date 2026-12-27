@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 #
 # The import of other servers into a deployment that is being made: ejabberd's
-# and Prosody's, one or several (docs/migrate.md). setup.sh runs it, with the
+# and Prosody's, one or several (docs/migrate.md). scripts/setup.sh runs it, with the
 # words given to make setup:
 #
 #   IMPORT="DIR..."         the sources: each a directory export-ejabberd.sh or export-prosody.sh made,
@@ -671,8 +671,8 @@ addresses() {
     done | dst
 }
 # ---- where the rooms are. The sources' keep their addresses
-# frame WORD...: a function of the frame's (frame.sh), for this deployment
-frame() { DOMAIN=$1 more=$2 here=$root ENGINE=$ENGINE state=${state:-/nowhere} sh -c '. "$here/frame.sh"; die() { echo "$*" >&2; exit 1; }; shift 2; "$@"' sh "$@"; }
+# frame WORD...: a function of the frame's (scripts/frame.sh), for this deployment
+frame() { DOMAIN=$1 more=$2 here=$root ENGINE=$ENGINE state=${state:-/nowhere} sh -c '. "$here/scripts/frame.sh"; die() { echo "$*" >&2; exit 1; }; shift 2; "$@"' sh "$@"; }
 # domains_here: the deployment's domains; without one, all of the sources'
 domains_here() {
     if [ -n "${DOMAIN:-}" ]; then

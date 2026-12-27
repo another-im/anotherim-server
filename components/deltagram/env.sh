@@ -1,4 +1,4 @@
-# The mail side's part of make env (WITH_DELTAGRAM=yes), read by env.sh: the
+# The mail side's part of make env (WITH_DELTAGRAM=yes), read by scripts/env.sh: the
 # gateway deltagram 0.1 and the mail server beside it.
 #
 #   state/<domain>/deltagram/   0700
@@ -242,12 +242,12 @@ deltagram_write() {
     mkdir -p "$dir" "$state/mailhost"
     mkdir -p "$state/mailhost/secret"
     chmod 0700 "$dir" "$state/mailhost" "$state/mailhost/secret"
-    # sizes of somebody's own: quota.sh writes them, and here they are taken from the server when it runs
+    # sizes of somebody's own: scripts/quota.sh writes them, and here they are taken from the server when it runs
     mkdir -p "$state/mailhost/quota"; chmod 0755 "$state/mailhost/quota"
     [ -e "$state/mailhost/quota/sizes" ] || : > "$state/mailhost/quota/sizes"
     . "$here/components/deltagram/quota.sh"
     dg_i=$("$ENGINE" ps -q --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME:-$(saved compose.env COMPOSE_PROJECT_NAME)}" --filter "label=com.docker.compose.service=$SERVER" 2>/dev/null | sed -n 1p) || dg_i=
-    [ -z "$dg_i" ] || ! dg_l=$("$here/quota.sh" "$DOMAIN" list 2>/dev/null </dev/null) || dg_sizes "$dg_l"
+    [ -z "$dg_i" ] || ! dg_l=$("$here/scripts/quota.sh" "$DOMAIN" list 2>/dev/null </dev/null) || dg_sizes "$dg_l"
     dg_secret=$state/mailhost/secret/smarthost-password
     if [ -z "$dg_smart_user" ]; then rm -f "$dg_secret"
     elif [ -n "$dg_smart_pass" ]; then
@@ -302,7 +302,7 @@ deltagram_write() {
     [ -z "$dg_smart" ] ||
         echo "make env: mail: every mail leaves by $dg_smart, which reads what is not encrypted. Its provider says what the SPF record of $DOMAIN must have for it, mostly an include: (docs/deltagram.md, \"Through another server\")" >&2
     [ "$quota_said" = 1 ] ||
-        echo "make env: mail: a mailbox holds 1 GiB, since strangers can fill it; full, it takes no more mail, the sender is told, and nothing is deleted. QUOTA_MESSAGES= sets another size for everybody (its chats too), ./quota.sh $DOMAIN set ann messages 5G for one person; unlimited is a size too" >&2
+        echo "make env: mail: a mailbox holds 1 GiB, since strangers can fill it; full, it takes no more mail, the sender is told, and nothing is deleted. QUOTA_MESSAGES= sets another size for everybody (its chats too), scripts/quota.sh $DOMAIN set ann messages 5G for one person; unlimited is a size too" >&2
     [ -z "$dg_lists" ] ||
         echo "make env: mail: $dg_lists is asked about the address of every server that brings mail, and so learns who writes to you. MAIL_BLOCKLISTS=none turns it off (docs/deltagram.md)" >&2
     # every client of a published port comes from one address there: the

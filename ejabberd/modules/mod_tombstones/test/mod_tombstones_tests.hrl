@@ -310,7 +310,7 @@ commands() ->
     %% parts beside the server (expire.example has the option): not by this alone
     ok = ?BACKEND:store(<<"ann">>, ?EXPIRE, erlang:system_time(second)),
     ?assertEqual({error, parts, 1, <<"Not freed: mux, tackygram may keep what was the old one's. On the host, with the deployment's domain: "
-				     "./free-name.sh <domain> ann@expire.example">>}, mod_tombstones:remove_tombstone(<<"ann">>, ?EXPIRE)),
+				     "scripts/free-name.sh <domain> ann@expire.example">>}, mod_tombstones:remove_tombstone(<<"ann">>, ?EXPIRE)),
     ?assertMatch([{<<"ann">>, _}], mod_tombstones:list_tombstones(?EXPIRE)),
     ?assertEqual({ok, <<"Tombstone of ann@expire.example removed">>}, mod_tombstones:remove_tombstone_parts_done(<<"ann">>, ?EXPIRE)),
     %% as ejabberdctl and the admin API run them

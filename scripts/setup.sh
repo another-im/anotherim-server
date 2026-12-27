@@ -25,8 +25,8 @@
 # runs env.sh; and COMPOSE. UP_WAIT: the seconds step 3 waits (600).
 set -eu
 : "${DOMAIN:?}" "${IP:?}" "${ENGINE:?}" "${COMPOSE:?}"
-here=$(cd "$(dirname "$0")" && pwd)
-. "$here/frame.sh"
+here=$(cd "$(dirname "$0")/.." && pwd)
+. "$here/scripts/frame.sh"
 die() { echo "make setup: $*" >&2; exit 1; }
 say() { echo "make setup: $*"; }
 password=${ADMIN_PASSWORD:-} given=${ADMIN_PASSWORD:+1}
@@ -78,7 +78,7 @@ if [ -n "$import" ] && [ ! -f "$state/imported" ]; then
     names=$(IMPORT=$import "$here/migrate/migrate.sh" names) || { [ -f "$state/compose.env" ] || { rm -f "$mark"; [ -z "$new" ] || rmdir "$state" 2>/dev/null || :; }; exit 1; }
     for n in ROOMS_AT ROOMS_ALSO; do export "$n=$(printf '%s\n' "$names" | sed -n "s/^$n=//p")"; done
 fi
-SETUP_ADMIN=$admin "$here/env.sh" || {
+SETUP_ADMIN=$admin "$here/scripts/env.sh" || {
     # (refused before there is anything: as if it had not been asked)
     [ -f "$state/compose.env" ] || { rm -f "$mark"; [ -z "$new" ] || rmdir "$state" 2>/dev/null || :; }
     exit 1
@@ -92,7 +92,7 @@ export SERVER
 
 # --- 2. the records and the certificate's files
 record='^WRONG +(A|AAAA|SRV|MX|TXT|PTR) ' looked=1
-if ! out=$(BEFORE=1 "$here/dns.sh" check 2>&1); then
+if ! out=$(BEFORE=1 "$here/scripts/dns.sh" check 2>&1); then
     printf '%s\n' "$out" | grep '^WRONG' >/dev/null || { printf '%s\n' "$out" >&2; exit 1; }
     [ "$dns" = 1 ] || { looked=; out=$(printf '%s\n' "$out" | grep -vE "$record"); }
 fi
@@ -100,7 +100,7 @@ if printf '%s\n' "$out" | grep '^WRONG' >/dev/null; then
     # (a record that is not there at all is among those printed below)
     printf '%s\n' "$out" | grep '^WRONG' | grep -vE '^WRONG +(A|AAAA|SRV|MX) .* is: nothing; needed: ' || :
     if printf '%s\n' "$out" | grep -E "$record" >/dev/null; then
-        echo; "$here/dns.sh" zone; echo
+        echo; "$here/scripts/dns.sh" zone; echo
         say "these are the DNS records $DOMAIN needs. Enter them at your DNS provider, wait until they resolve, $same. Without a DNS they can be seen in from here (a LAN, a trial): the same command with DNS_CHECK=no"
     fi
     ! printf '%s\n' "$out" | grep -E '^WRONG +certs/' >/dev/null ||
@@ -164,13 +164,13 @@ else
 fi
 
 # --- 5. what there is, and what is left
-IP=$IP "$here/dns.sh" check || :
+IP=$IP "$here/scripts/dns.sh" check || :
 marks "done"
 port=$(saved compose.env UPLOAD_PORT || echo 5445)
 echo
 say "done. What is left to you:"
 echo "  - what is WRONG above, if anything. Of itself the uploads' address is, until your TLS proxy passes it on to 127.0.0.1:$port (README.md)"
-echo "  - people: ./invite.sh $DOMAIN prints a link for one of them (docs/accounts.md has the other ways)"
+echo "  - people: scripts/invite.sh $DOMAIN prints a link for one of them (docs/accounts.md has the other ways)"
 for c in $(components); do      # what a part that is on waits for (docs/components.md, <name>_show)
     if was_on "$c" && cget "$c" later >/dev/null; then
         . "$here/components/$c/env.sh"; echo "  - $(cget "$c" title), if you want it ($(cget "$c" switch)=no at make env leaves it out): $("${c}_show")"
@@ -178,7 +178,7 @@ for c in $(components); do      # what a part that is on waits for (docs/compone
 done
 echo "  - a backup, state/$DOMAIN/ with it: docs/update-backup.md"
 [ "$(saved settings.env UPLOAD_QUOTA || :)" != unlimited ] ||
-    echo "  - an account may send as many files as it likes, and one person can fill the disk. QUOTA_FILES=1G QUOTA_MESSAGES=128M at make env sets limits, ./quota.sh one for a single account (docs/accounts.md)"
+    echo "  - an account may send as many files as it likes, and one person can fill the disk. QUOTA_FILES=1G QUOTA_MESSAGES=128M at make env sets limits, scripts/quota.sh one for a single account (docs/accounts.md)"
 if [ -f "$state/imported" ]; then
     echo "  - the import: the old servers stay stopped; their dumps hold every message and password hash, delete them when you are sure (docs/migrate.md)"
     [ "$(saved compose.env UPLOAD_STORE || :)" != s3 ] || echo "  - the files that came are on the disk: make uploads-to-s3 DOMAIN=$DOMAIN moves them into the store (docs/uploads.md)"

@@ -23,8 +23,8 @@ work=$(mktemp -d)
 cleanup() {
     rm -rf "${work:?}"
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-pg"; return; fi
-    "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
-    "$ENGINE" rm -f "$NAME-pg" >/dev/null 2>&1 || true
+    "$ENGINE" rm -fv "$NAME" >/dev/null 2>&1 || true
+    "$ENGINE" rm -fv "$NAME-pg" >/dev/null 2>&1 || true
 }
 on_exit cleanup
 grace=$(sed -n 's/^ *stop_grace_period: \([0-9]*\)s$/\1/p' "$root/compose/ejabberd.yaml")

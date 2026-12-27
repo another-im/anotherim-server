@@ -143,8 +143,8 @@
 #   <part>/          what a part that is on keeps (components/<part>/env.sh)
 set -eu
 : "${DOMAIN:?}" "${IP:?}" "${ENGINE:?}" "${POSTGRES_IMAGE:?}"
-here=$(cd "$(dirname "$0")" && pwd)
-. "$here/frame.sh"
+here=$(cd "$(dirname "$0")/.." && pwd)
+. "$here/scripts/frame.sh"
 # DOMAIN names the state directory and compose's project, IP goes into the
 # server's settings: both as they must be, before anything is made of them
 case $DOMAIN in *[!a-z0-9.-]*|.*|*.|*..*|-*) die "DOMAIN is a domain in small letters (letters, digits, dots and dashes), not '$DOMAIN'" ;; esac
@@ -677,7 +677,7 @@ for v in $env_vars; do
     case $n in ''|*[!A-Za-z0-9_]*) die "ENV_VARS is \"NAME=value ...\", each value without spaces, quotes and \$, not '$v'" ;; esac
     # ours: a name make env writes, or a container's file gives
     ! { [ "$n" != HEAP ] && { case $n in EJABBERD_*|OPENFIRE_*|ERLANG_COOKIE) true ;; *) false ;; esac ||
-        grep -qE "(^|[^A-Za-z0-9_]|EJABBERD_MACRO_)$n(=|:)" "$here/env.sh" "$here/$SERVER/env.sh" "$here/compose/$SERVER.yaml"; }; } ||
+        grep -qE "(^|[^A-Za-z0-9_]|EJABBERD_MACRO_)$n(=|:)" "$here/scripts/env.sh" "$here/$SERVER/env.sh" "$here/compose/$SERVER.yaml"; }; } ||
         die "ENV_VARS: $n is one of our own names: give it as a setting of make env (docs/settings.md)"
 done
 

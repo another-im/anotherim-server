@@ -1,4 +1,4 @@
-# free-name.sh: the link to Telegram, which the gateway ends by itself only when it runs while the account is deleted
+# scripts/free-name.sh: the link to Telegram, which the gateway ends by itself only when it runs while the account is deleted
 tackygram_ties() { echo "the link to Telegram, and what the gateway keeps for it"; }
 tackygram_free() {  # tackygram_free ADDRESS
     tg_said=$(compose exec -T tackygram tackygram forget -jid "$1" 2>&1) || {

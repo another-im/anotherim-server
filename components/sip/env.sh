@@ -1,5 +1,5 @@
 # Copyright (c) 2026 Another Foundation MTÜ. SPDX-License-Identifier: MPL-2.0
-# The telephone's part of make env (WITH_SIP=yes), read by env.sh. docs/sip.md.
+# The telephone's part of make env (WITH_SIP=yes), read by scripts/env.sh. docs/sip.md.
 #
 #   state/<domain>/sip/           0755
 #     env          0600, rewritten: the component's name and secret, the

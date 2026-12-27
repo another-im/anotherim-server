@@ -1,4 +1,4 @@
-# The mail side's part of quota.sh and make env: somebody's own limit on
+# The mail side's part of scripts/quota.sh and make env: somebody's own limit on
 # messages is their mailbox's size too. The mail server reads it from
 # state/<domain>/mailhost/quota/sizes, a line for each (Dovecot's passwd-file),
 # which it looks at anew when it changes; so it need not run here.

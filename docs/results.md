@@ -92,10 +92,10 @@ part of our lines that the unit tests in the image's build run.
 
 | | code | its unit tests | covered |
 |---|---|---|---|
-| modules for ejabberd, Erlang | 6,070 | 6,290 | 99.4 % |
-| modules for Prosody, Lua | 4,890 | 4,950 | not measured |
-| plugins for Openfire, Java | 12,810 | 9,080 | not measured |
-| the parts' own programs (sign-on, Nextcloud's, S3), Go and PHP; the telephone's module is [a repository of its own](https://dev.another.im/another-im/mod_jingle) | 7,190 | 4,440 | not measured |
-| the import from other servers, shell, Erlang, Lua and SQL | 3,430 | live tests | - |
-| the commands, compose files and images' build | 8,450 | live tests of all: 29,400 | - |
-| our changes in others' code, with their tests, lines of the patches | 12,600 | in them | - |
+| modules for ejabberd, Erlang | 6,110 | 7,660 | 99.4 % |
+| modules for Prosody, Lua | 5,090 | 5,190 | not measured |
+| plugins for Openfire, Java | 13,030 | 9,230 | not measured |
+| the parts' own programs (sign-on, Nextcloud's, S3, the CAPTCHA's picture), Go and PHP; the telephone's module is [a repository of its own](https://dev.another.im/another-im/mod_jingle) | 7,340 | 4,530 | not measured |
+| the import from other servers, shell, Erlang, Lua and SQL | 3,630 | live tests | - |
+| the commands, compose files and images' build | 8,330 | live tests of all: 30,200 | - |
+| our changes in others' code, with their tests, lines of the patches | 13,200 | in them | - |

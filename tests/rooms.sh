@@ -87,7 +87,7 @@ check "make env says what it is and what it is meant for" \
 zone=$(mk dns DOMAIN=$D IP=$IP)
 check "the zone: conference and sfu, no mux" \
     eval 'grep -qE "^conference +IN A" <<<"$zone" && grep -qE "^sfu +IN A" <<<"$zone" && ! grep -qE "^mux |_tcp\.mux " <<<"$zone"'
-check "the certificate's names: no mux.<domain>" [ "$(DOMAIN=$D "$root/dns.sh" certnames)" = "$D conference.$D" ]
+check "the certificate's names: no mux.<domain>" [ "$(DOMAIN=$D "$root/scripts/dns.sh" certnames)" = "$D conference.$D" ]
 check "make show says it" grep -q "ROOMS  *mux: the group rooms (MUX) as conference.$D" <<<"$(mk show DOMAIN=$D)"
 check "where rooms were left behind a client makes none by joining: ROOMS_BY_JOIN=0, MUX told 0, and make env says why" \
     eval 'line "$state/compose.env" ROOMS_BY_JOIN=0 && line "$state/mux/env" MUX_POLICY_CREATE_BY_PRESENCE=0 && grep -q "a room that was left behind looks unused to MUX" <<<"$out" && grep -q "ROOMS_BY_JOIN=yes turns it on" <<<"$out"'
@@ -111,7 +111,7 @@ sed -i "s|^COMPOSE_FILE=.*|&:$(sed -n "s/^compose_$SERVER=//p" components/mux/co
 echo MUX_IMAGE=registry.example.org/im/mux:0.3 >> "$state/compose.env"
 before=$(kept) twice="has rooms twice.*one or the other, and nothing moves a room.*ROOMS=muc given to make env keeps the server.s rooms.*Or stay on 202612.1"
 check "rooms twice (MUX=1 of 202612.1): make env stops, with the two choices" grep -q "$twice.*Nothing was written" <<<"$(menv || true)"
-check "make up too" grep -q "$twice.*Nothing was stopped" <<<"$(DOMAIN=$D ENGINE="$engine" ./up.sh 2>&1 || true)"
+check "make up too" grep -q "$twice.*Nothing was stopped" <<<"$(DOMAIN=$D ENGINE="$engine" scripts/up.sh 2>&1 || true)"
 check "and make show says it" grep -q "$twice" <<<"$(mk show DOMAIN=$D)"
 check "ROOMS=mux there needs CONVERTED=1" grep -q "ROOMS is fixed once" <<<"$(menv ROOMS=mux || true)"
 check "and nothing is changed by any of them" [ "$(kept)" = "$before" ]

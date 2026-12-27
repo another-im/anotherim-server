@@ -3,16 +3,16 @@
 # line each, and <server>/patches/<project>/ has our patches on it. The images'
 # builds and the Makefile use this, and so can you:
 #
-#   ./upstream.sh see SERVER PROJECT DIR   DIR/theirs: the source as it is there;
+#   scripts/upstream.sh see SERVER PROJECT DIR   DIR/theirs: the source as it is there;
 #                                          DIR/ours: with our patches (then diff -ru)
-#   ./upstream.sh image SERVER NAME        an image by its digest
-#   ./upstream.sh version SERVER NAME      a version
-#   ./upstream.sh args SERVER              the --build-arg's of its Dockerfile
+#   scripts/upstream.sh image SERVER NAME        an image by its digest
+#   scripts/upstream.sh version SERVER NAME      a version
+#   scripts/upstream.sh args SERVER              the --build-arg's of its Dockerfile
 #   upstream.sh get FILE NAME OUT          one file, its sum checked; FILE is an upstream.txt
 #   upstream.sh fetch FILE PROJECT DIR     a source, unpacked, or a project's single files
 #   upstream.sh patch PATCHES DIR          every patch, by its number, exact or not at all
 set -eu
-here=$(cd "$(dirname "$0")" && pwd)
+here=$(cd "$(dirname "$0")/.." && pwd)
 die() { echo "upstream.sh: $*" >&2; exit 1; }
 field() {   # field FILE NAME N: the Nth word of NAME's line (version 2, sha256 3, licence 4, from 5)
     awk -v name="$2" -v n="$3" '$1 == name { print $n; found = 1; exit } END { exit !found }' "$1" || die "$1 has no line $2"

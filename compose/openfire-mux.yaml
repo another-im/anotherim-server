@@ -15,6 +15,6 @@ services:
               "-anonymous-users", "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$$"]
   mux-tls:
     volumes: !override
-      - ./tls-sync.sh:/tls-sync.sh:ro,z
+      - ./scripts/tls-sync.sh:/tls-sync.sh:ro,z
       - ${CERTS_FROM:?}:/certs:ro,z
       - mux-tls:/tls
