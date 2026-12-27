@@ -1,0 +1,351 @@
+Subject: a login that the database could not judge ends in `temporary-auth-failure`, not in `not-authorized`
+Why: with PostgreSQL away for a moment every client was told that its right password, or its device's token, is wrong. It
+  asks the person for another then, or forgets the one it has
+Upstream: not offered yet; no ticket found
+Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
+
+SASL: do not answer a database failure as if the credentials are wrong
+
+When the credentials of a user could not be read from the database, the user
+was treated as one that does not exist: with SCRAM the client was given a fake
+salt, and its FAST token was treated as unknown. The client was told that it is
+'not-authorized'. Such an attempt now fails with 'temporary-auth-failure' (RFC
+6120, 6.5.10), and is not counted by the limits on failed attempts. Nothing
+changes for a user that does not exist: the client still can not tell.
+
+A UserNotFoundException did not provide the exception that caused it.
+
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/fast/FastTokenManager.java b/xmppserver/src/main/java/org/jivesoftware/openfire/fast/FastTokenManager.java
+index f153921..b691abe 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/fast/FastTokenManager.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/fast/FastTokenManager.java
+@@ -485,8 +485,8 @@ public class FastTokenManager {
+             }
+         } catch (final SQLException e) {
+             abortTransaction = true;
+-            Log.error("Failed to fetch HT2 FAST token for user '{}' mechanism '{}'", username, mechanism, e);
+-            return null;
++            // Not answered as if there is no such token: a client could forget the one that it has.
++            throw new IllegalStateException("Unable to read the FAST token of user '" + username + "' for mechanism '" + mechanism + "'", e);
+         } finally {
+             DbConnectionManager.closeResultSet(rs);
+             DbConnectionManager.closeTransactionConnection(pstmt, con, abortTransaction);
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/net/SASLAuthentication.java b/xmppserver/src/main/java/org/jivesoftware/openfire/net/SASLAuthentication.java
+index cc0baac..fdb0613 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/net/SASLAuthentication.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/net/SASLAuthentication.java
+@@ -60,6 +60,7 @@ import java.net.UnknownHostException;
+ import java.nio.charset.StandardCharsets;
+ import java.security.cert.Certificate;
+ import java.security.cert.X509Certificate;
++import java.sql.SQLException;
+ import java.util.*;
+ import java.util.Base64;
+ import java.util.regex.Pattern;
+@@ -801,6 +802,10 @@ public class SASLAuthentication {
+             Log.debug( "SASL negotiation failed for session: {}", session, ex );
+             final Failure failure = failureOf( ex );
+ 
++            if (failure == Failure.TEMPORARY_AUTH_FAILURE) {
++                // The password was not judged: the attempt is given back.
++                recordSuccessfulPasswordAttempt(session);
++            }
+             // The attempt was counted when it was admitted, so a failure only clears its reservation.
+             session.removeSessionData(SASL_LOGIN_ATTEMPT);
+             if (usingSASL2) {
+@@ -814,11 +819,12 @@ public class SASLAuthentication {
+         catch( Exception ex )
+         {
+             Log.warn( "An unexpected exception occurred during SASL negotiation. Affected session: {}", session, ex );
++            final Failure failure = failureOf( ex );
+             session.removeSessionData(SASL_LOGIN_ATTEMPT);
+             if (usingSASL2) {
+-                abortSasl2(session, Failure.NOT_AUTHORIZED);
++                abortSasl2(session, failure);
+             } else {
+-                SaslOutcome.authenticationFailed(session, Failure.NOT_AUTHORIZED, usingSASL2);
++                SaslOutcome.authenticationFailed(session, failure, usingSASL2);
+                 session.removeSessionData("SaslServer");
+             }
+             return Status.failed;
+@@ -831,7 +837,7 @@ public class SASLAuthentication {
+      * {@link #admitPasswordAttempt(LocalSession, String)}); or not-authorized if none does.
+      */
+     @Nonnull
+-    public static Failure failureOf(@Nonnull final SaslException ex)
++    public static Failure failureOf(@Nonnull final Exception ex)
+     {
+         // Bounded, so that a cycle in the causes cannot loop forever.
+         Throwable cause = ex;
+@@ -839,6 +845,10 @@ public class SASLAuthentication {
+             if (cause instanceof SaslFailureException failureException && failureException.getFailure() != null) {
+                 return failureException.getFailure();
+             }
++            if (cause instanceof SQLException) {
++                // The database could not be read: it is not known whether the credentials are right.
++                return Failure.TEMPORARY_AUTH_FAILURE;
++            }
+         }
+         return Failure.NOT_AUTHORIZED;
+     }
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/sasl/ScramSaslServer.java b/xmppserver/src/main/java/org/jivesoftware/openfire/sasl/ScramSaslServer.java
+index b0a6d9a..cb0796e 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/sasl/ScramSaslServer.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/sasl/ScramSaslServer.java
+@@ -22,6 +22,7 @@ import java.nio.charset.StandardCharsets;
+ import java.security.MessageDigest;
+ import java.security.NoSuchAlgorithmException;
+ import java.security.SecureRandom;
++import java.sql.SQLException;
+ import java.util.*;
+ import java.util.regex.Matcher;
+ import java.util.regex.Pattern;
+@@ -732,6 +733,7 @@ public abstract class ScramSaslServer implements SaslServer
+         }
+         catch (UserNotFoundException e)
+         {
++            failOnDatabaseError(e);
+             Log.debug("User '{}' not found. Returning fake salt.", username, e);
+             return generateFakeSalt(username);
+         }
+@@ -828,6 +830,21 @@ public abstract class ScramSaslServer implements SaslServer
+         }
+     }
+ 
++    /**
++     * Fails the authentication attempt when a user was not found because the database could not be read. It is not known
++     * then whether the user exists, or has the password: that should not be answered as if the password is wrong.
++     *
++     * @param e The exception that says that the user was not found.
++     */
++    private static void failOnDatabaseError(final UserNotFoundException e)
++    {
++        for (Throwable cause = e.getCause(); cause != null; cause = cause.getCause()) {
++            if (cause instanceof SQLException) {
++                throw new IllegalStateException("Unable to read the credentials of a user.", e);
++            }
++        }
++    }
++
+     /**
+      * Retrieve the iteration count from the database for a given username.
+      *
+@@ -838,6 +855,7 @@ public abstract class ScramSaslServer implements SaslServer
+         try {
+             return AuthFactory.getIterations(username, getMechanismBaseName());
+         } catch (UserNotFoundException e) {
++            failOnDatabaseError(e);
+             return getDefaultIterationCount();
+         }
+     }
+@@ -858,7 +876,8 @@ public abstract class ScramSaslServer implements SaslServer
+             if (key != null) {
+                 return key;
+             }
+-        } catch (UserNotFoundException ignored) {
++        } catch (UserNotFoundException e) {
++            failOnDatabaseError(e);
+             // fall through
+         }
+         return generateFakeKey("server-key-" + username);
+@@ -895,7 +914,8 @@ public abstract class ScramSaslServer implements SaslServer
+             if (key != null) {
+                 return key;
+             }
+-        } catch (UserNotFoundException ignored) {
++        } catch (UserNotFoundException e) {
++            failOnDatabaseError(e);
+             // fall through
+         }
+         return generateFakeKey("stored-key-" + username);
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/user/UserNotFoundException.java b/xmppserver/src/main/java/org/jivesoftware/openfire/user/UserNotFoundException.java
+index c0c80bc..3a4da52 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/user/UserNotFoundException.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/user/UserNotFoundException.java
+@@ -16,8 +16,6 @@
+ 
+ package org.jivesoftware.openfire.user;
+ 
+-import java.io.PrintStream;
+-import java.io.PrintWriter;
+ 
+ /**
+  * Thrown when User cannot be found.
+@@ -26,8 +24,6 @@ import java.io.PrintWriter;
+  */
+ public class UserNotFoundException extends Exception {
+ 
+-    private Throwable nestedThrowable = null;
+-
+     public UserNotFoundException() {
+         super();
+     }
+@@ -37,35 +33,10 @@ public class UserNotFoundException extends Exception {
+     }
+ 
+     public UserNotFoundException(Throwable nestedThrowable) {
+-        this.nestedThrowable = nestedThrowable;
++        super(nestedThrowable);
+     }
+ 
+     public UserNotFoundException(String msg, Throwable nestedThrowable) {
+-        super(msg);
+-        this.nestedThrowable = nestedThrowable;
+-    }
+-
+-    @Override
+-    public void printStackTrace() {
+-        super.printStackTrace();
+-        if (nestedThrowable != null) {
+-            nestedThrowable.printStackTrace();
+-        }
+-    }
+-
+-    @Override
+-    public void printStackTrace(PrintStream ps) {
+-        super.printStackTrace(ps);
+-        if (nestedThrowable != null) {
+-            nestedThrowable.printStackTrace(ps);
+-        }
+-    }
+-
+-    @Override
+-    public void printStackTrace(PrintWriter pw) {
+-        super.printStackTrace(pw);
+-        if (nestedThrowable != null) {
+-            nestedThrowable.printStackTrace(pw);
+-        }
++        super(msg, nestedThrowable);
+     }
+ }
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/sasl/DatabaseFailureTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/sasl/DatabaseFailureTest.java
+new file mode 100644
+index 0000000..9ab88f5
+--- /dev/null
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/sasl/DatabaseFailureTest.java
+@@ -0,0 +1,125 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.jivesoftware.openfire.sasl;
++
++import org.jivesoftware.Fixtures;
++import org.jivesoftware.database.ConnectionProvider;
++import org.jivesoftware.database.DbConnectionManager;
++import org.jivesoftware.openfire.auth.AuthFactory;
++import org.jivesoftware.openfire.auth.UserLoginLimitManager;
++import org.jivesoftware.openfire.fast.FastTokenManager;
++import org.jivesoftware.openfire.net.SASLAuthentication;
++import org.jivesoftware.openfire.user.UserNotFoundException;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++import org.mockito.MockedStatic;
++
++import javax.security.sasl.SaslException;
++import java.nio.charset.StandardCharsets;
++import java.sql.SQLException;
++import java.util.Map;
++import java.util.Set;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.ArgumentMatchers.anyString;
++import static org.mockito.Mockito.*;
++
++/**
++ * Verifies that an authentication attempt that can not be judged, as the database can not be read, does not end as if the
++ * credentials are wrong.
++ */
++public class DatabaseFailureTest
++{
++    private static final byte[] CLIENT_FIRST = "n,,n=jane,r=fyko+d2lbbFgONRv9qkxdawL".getBytes(StandardCharsets.UTF_8);
++
++    private MockedStatic<AuthFactory> authFactory;
++    private MockedStatic<UserLoginLimitManager> loginLimits;
++
++    @BeforeEach
++    public void setUp() throws Exception
++    {
++        Fixtures.reconfigureOpenfireHome();
++        Fixtures.disableDatabasePersistence();
++        final UserLoginLimitManager manager = mock(UserLoginLimitManager.class);
++        when(manager.tryAcquireAttempt(anyString(), any())).thenReturn(mock(UserLoginLimitManager.Reservation.class));
++        loginLimits = mockStatic(UserLoginLimitManager.class);
++        loginLimits.when(UserLoginLimitManager::getInstance).thenReturn(manager);
++        authFactory = mockStatic(AuthFactory.class);
++    }
++
++    @AfterEach
++    public void tearDown()
++    {
++        authFactory.close();
++        loginLimits.close();
++        Fixtures.clearExistingProperties();
++    }
++
++    @Test
++    public void testScramWithoutDatabase() throws Exception
++    {
++        authFactory.when(() -> AuthFactory.getSalt(any(), any())).thenThrow(new UserNotFoundException(new SQLException("Thrown by the test.")));
++        final SaslException failure = assertThrows(SaslException.class, () -> new ScramSha256SaslServer(false, Map.of(), Set.of("SCRAM-SHA-256"), Set.of()).evaluateResponse(CLIENT_FIRST));
++        assertEquals(Failure.TEMPORARY_AUTH_FAILURE, SASLAuthentication.failureOf(failure));
++    }
++
++    @Test
++    public void testScramWithoutDatabaseForIterations() throws Exception
++    {
++        authFactory.when(() -> AuthFactory.getSalt(any(), any())).thenReturn("QSXCR+Q6sek8bf92");
++        authFactory.when(() -> AuthFactory.getIterations(any(), any())).thenThrow(new UserNotFoundException(new SQLException("Thrown by the test.")));
++        final SaslException failure = assertThrows(SaslException.class, () -> new ScramSha256SaslServer(false, Map.of(), Set.of("SCRAM-SHA-256"), Set.of()).evaluateResponse(CLIENT_FIRST));
++        assertEquals(Failure.TEMPORARY_AUTH_FAILURE, SASLAuthentication.failureOf(failure));
++    }
++
++    /**
++     * Whether a user exists is still not disclosed.
++     */
++    @Test
++    public void testScramForUnknownUser() throws Exception
++    {
++        authFactory.when(() -> AuthFactory.getSalt(any(), any())).thenThrow(new UserNotFoundException("jane"));
++        authFactory.when(() -> AuthFactory.getIterations(any(), any())).thenThrow(new UserNotFoundException("jane"));
++        final String challenge = new String(new ScramSha256SaslServer(false, Map.of(), Set.of("SCRAM-SHA-256"), Set.of()).evaluateResponse(CLIENT_FIRST), StandardCharsets.UTF_8);
++        assertTrue(challenge.contains(",s="), challenge);
++    }
++
++    @Test
++    public void testTokenWithoutDatabase() throws Exception
++    {
++        final ConnectionProvider original = DbConnectionManager.getConnectionProvider();
++        final ConnectionProvider provider = mock(ConnectionProvider.class);
++        when(provider.getConnection()).thenThrow(new SQLException("Thrown by the test."));
++        DbConnectionManager.setConnectionProvider(provider);
++        try {
++            final Exception failure = assertThrows(IllegalStateException.class,
++                () -> FastTokenManager.validateTokenHt2("jane", "client", "HT-SHA-256-NONE", new byte[32], new byte[0], "", "", null));
++            assertEquals(Failure.TEMPORARY_AUTH_FAILURE, SASLAuthentication.failureOf(failure));
++        } finally {
++            DbConnectionManager.setConnectionProvider(original);
++        }
++    }
++
++    @Test
++    public void testOtherFailures()
++    {
++        assertEquals(Failure.NOT_AUTHORIZED, SASLAuthentication.failureOf(new SaslException("Thrown by the test.")));
++        assertEquals(Failure.NOT_AUTHORIZED, SASLAuthentication.failureOf(new IllegalStateException(new RuntimeException())));
++        assertEquals(Failure.ACCOUNT_DISABLED, SASLAuthentication.failureOf(new SaslException("", new SaslFailureException(Failure.ACCOUNT_DISABLED))));
++    }
++}

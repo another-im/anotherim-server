@@ -219,7 +219,7 @@ deltagram_compose() {   # compose.env's lines
     [ "$dg_open" = 0 ] || echo "MAIL_FOR_EVERYBODY=1"
     [ -z "$dg_web" ] || printf '%s\n' "WEBMAIL_ENABLED=1" "WEBMAIL_PORT=$dg_web_port" "WEBMAIL_NET=$dg_web_net"
 }
-deltagram_files() { [ -z "$dg_web" ] || echo compose.webmail.yaml; }
+deltagram_files() { [ -z "$dg_web" ] || echo compose/webmail.yaml; }
 
 dg_env() {  # dg_env FILE NOTE LINE...: the lines, then every other KEY=value line of FILE as it was, but the settings that are gone
     f=$1 note=$2; shift 2

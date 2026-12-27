@@ -13,14 +13,15 @@
 --   REGISTRATION_INTERVAL seconds between two accounts of an address, or infinity
 --   INVITES_ENABLED       1: every account may invite new accounts; 0: the
 --                         admins alone
---   CAPTCHA_ENABLED       0: no proof of work anywhere; CAPTCHA_DIFFICULTY: that
---                         of registrations and rooms, in hex digits (6)
+--   CAPTCHA_ENABLED       1: a proof of work for registrations and rooms, image: a
+--                         picture of characters, 0: nothing; CAPTCHA_DIFFICULTY:
+--                         that proof of work in hex digits (6)
 --   UPLOAD_URL            where uploads are put and read: https://upload.<domain>/files/,
 --                         the operator's TLS proxy to the plain HTTP port (5445)
 --   SQL_HOST, SQL_PORT, SQL_DATABASE, SQL_USER, SQL_PASSWORD
 --                         the PostgreSQL (its TLS, SQL_SSL=1, is libpq's
 --                         PGSSLMODE, set by entrypoint.sh)
---   TURN_SECRET           shared with the TURN server beside (compose.prosody.yaml)
+--   TURN_SECRET           shared with the TURN server beside (compose/prosody.yaml)
 --   PUSH_SECRET           push.<domain>'s, apushd
 --   APUSHD                0: no apushd of ours at push.<domain>; mod_apush is
 --                         off, and push is mod_cloud_notify's alone, for
@@ -170,7 +171,7 @@ message_max_depth = 64
 network_settings = { read_timeout = 240 }
 
 ---- Components (XEP-0114), on the loopback, or where COMPONENT_LISTEN says
--- (compose.prosody.yaml: every address of the container). The seven ports are the
+-- (compose/prosody.yaml: every address of the container). The seven ports are the
 -- ones ejabberd's listeners have, so that a component's settings are the
 -- same on both servers; Prosody knows a component by its name and secret,
 -- on any of them, and lets it send from its own name alone.
@@ -210,11 +211,12 @@ modules_enabled = {
 	-- Bind 2, XEP-0198 inline, XEP-0484 FAST, XEP-0494 client access
 	"sasl2"; "sasl2_bind2"; "sasl2_sm"; "sasl2_fast"; "client_management";
 	-- ours: a token's session may not change the password; a login begun
-	-- before a password change ends with it; a storage quota
+	-- before a password change ends with it; what goes wrong while
+	-- PostgreSQL is away; a storage quota
 	-- per account; the bytestreams proxy's last block; a limit on a message;
 	-- what waits for somebody kept in the archive alone
 	-- (each file says why)
-	"token_session"; "password_fence"; "account_quota"; "proxy65_flush"; "message_bounds"; "offline_archived";
+	"token_session"; "password_fence"; "sql_away"; "account_quota"; "proxy65_flush"; "message_bounds"; "offline_archived";
 }
 
 ---- Registration (mod_registration, ours): closed, open, or by the ways of
@@ -230,6 +232,7 @@ registration_lan = words(ENV_REGISTRATION_LAN)
 registration_not_lan = words(ENV_REGISTRATION_NOT_LAN)
 registration_own_networks = ENV_REGISTRATION_OWN and words(ENV_REGISTRATION_OWN)
 captcha_pow = Lua.tonumber(ENV_CAPTCHA_DIFFICULTY or 6)
+captcha_image = ENV_CAPTCHA_ENABLED == "image"
 allow_user_invites = ENV_INVITES_ENABLED == "1"
 allow_contact_invites = true
 
@@ -295,7 +298,7 @@ local with_parts = { }
 if with_gateway then with_parts[#with_parts + 1] = "privilege" end
 -- (a state from before GUESTS_ENABLED: with MUX)
 if (ENV_GUESTS_ENABLED or ENV_MUX) == "1" then with_parts[#with_parts + 1] = "guests" end
--- the proof of work and its page, https://<domain>:5443/captcha/<id> (ours):
+-- the proof of work or the picture and its page, https://<domain>:5443/captcha/<id> (ours):
 -- for the registration, and for Prosody's own rooms whose owner wants it
 local with_captcha = ENV_CAPTCHA_ENABLED ~= "0"
 if with_captcha then with_parts[#with_parts + 1] = "captcha_pow" end
@@ -321,7 +324,7 @@ if rooms_mux then
 else
 	Component ("conference."..domain) "muc"
 		name = "Rooms"
-		modules_enabled = { "muc_mam"; "muc_moderation"; "muc_sub"; "muc_account_gone"; with_captcha and "muc_captcha" or nil }
+		modules_enabled = { "muc_mam"; "muc_moderation"; "sql_away"; "muc_sub"; "muc_account_gone"; with_captcha and "muc_captcha" or nil }
 		restrict_room_creation = "local"
 		muc_room_default_persistent = true
 		-- a new room takes others at once, as ejabberd's, not once it is configured

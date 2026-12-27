@@ -1,6 +1,6 @@
 #!/bin/sh
 # The server's certificate for the Telegram gateway's own HTTPS listener
-# (compose.tackygram.yaml's service tackygram-tls, as root with only the
+# (compose/tackygram.yaml's service tackygram-tls, as root with only the
 # capabilities CHOWN and DAC_READ_SEARCH, in a container of the server's
 # image with no network and a read-only root). ejabberd keeps the
 # certificate where only its own uid reads it: with TLS_CERTS=acme in the

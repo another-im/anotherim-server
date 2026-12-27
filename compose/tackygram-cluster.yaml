@@ -1,0 +1,7 @@
+# The Telegram gateway in a cluster (CLUSTER_ENABLED=yes), laid over
+# compose/tackygram.yaml: the same one service, on the host with
+# CLUSTER_PARTS=yes, on its own network (compose/mux-cluster.yaml says why and
+# what `nodes` is), its calls' and media links' ports published on it.
+services:
+  tackygram:
+    command: ["-data", "/var/lib/tackygram", "-host", "nodes", "-port", "5350"]

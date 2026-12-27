@@ -5,7 +5,10 @@
 package im.another.openfire.server.register;
 
 import im.another.openfire.server.Props;
+import im.another.openfire.server.captcha.Asker;
 import im.another.openfire.server.captcha.Challenges;
+import im.another.openfire.server.captcha.PictureTest;
+import im.another.openfire.server.common.Hashcash;
 import im.another.openfire.server.common.HashcashTest;
 import im.another.openfire.server.tombstones.Tombstones;
 import org.dom4j.DocumentHelper;
@@ -45,7 +48,7 @@ class RegisterHandlerTest {
     private final Contacts contacts = mock(Contacts.class);
     private final Map<JID, LocalClientSession> sessions = new HashMap<>();
     private String page;
-    private final RegisterHandler handler = new RegisterHandler(sessions::get, accounts, invites, contacts, new Challenges(),
+    private final RegisterHandler handler = new RegisterHandler(sessions::get, accounts, invites, contacts, new Challenges(), new Asker(Hashcash::now),
         id -> page == null ? null : page + id);
     private Props props;
 
@@ -321,6 +324,45 @@ class RegisterHandlerTest {
         verify(contacts).befriend("carol", "ann");
         // used: the stream is like any other now
         refused(ask(session, "set", plain("dave", "secret")), PacketError.Condition.not_allowed, null);
+    }
+
+    private static String typed(Element form, String username, String text) {
+        return "<query xmlns='jabber:iq:register'><x xmlns='jabber:x:data' type='submit'>"
+            + "<field var='username'><value>" + username + "</value></field><field var='password'><value>secret</value></field>"
+            + "<field var='challenge'><value>" + pictureField(form, "challenge").elementText("value") + "</value></field>"
+            + "<field var='ocr'><value>" + text + "</value></field></x></query>";
+    }
+
+    private static Element pictureField(Element form, String var) {
+        return form.elements("field").stream().filter(f -> var.equals(f.attributeValue("var"))).findFirst().orElseThrow();
+    }
+
+    @Test
+    void aPictureInPlaceOfTheProof() throws Exception {
+        page = "https://example.com:5443/captcha/";
+        props.set("plugin.anotherim.captcha.image", true).set("plugin.anotherim.captcha.image.program", PictureTest.program(PictureTest.DRAWS))
+            .set("plugin.anotherim.captcha.image.rate", 3).set("plugin.anotherim.register.timeout", 0);
+        LocalClientSession session = stream("192.0.2.1");
+        Element query = ask(session, "get", GET).getChildElement();
+        Element form = query.element(QName.get("x", "jabber:x:data"));
+        String id = pictureField(form, "challenge").elementText("value");
+        assertEquals(page + id + "/image", pictureField(form, "captcha-fallback-url").elementText("value"));
+        Element data = query.element(QName.get("data", "urn:xmpp:bob"));
+        assertEquals("cid:" + data.attributeValue("cid"),
+            pictureField(form, "ocr").element(QName.get("media", "urn:xmpp:media-element")).elementText("uri"));
+        assertFalse(query.asXML().contains("ACEF37"));
+        // Dino answers on another stream; once
+        done(ask(stream("192.0.2.1"), "set", typed(form, "ann", " acef37")));
+        verify(accounts).create("ann", "secret");
+        refused(ask(session, "set", typed(form, "bob", "ACEF37")), PacketError.Condition.not_allowed, "The CAPTCHA verification has failed");
+        Element second = ask(session, "get", GET).getChildElement().element(QName.get("x", "jabber:x:data"));
+        refused(ask(session, "set", typed(second, "bob", "ACEF39")), PacketError.Condition.not_allowed, "The CAPTCHA verification has failed");
+        refused(ask(session, "set", typed(second, "bob", "ACEF37")), PacketError.Condition.not_allowed, "The CAPTCHA verification has failed");
+        ask(session, "get", GET);
+        refused(ask(session, "get", GET), PacketError.Condition.resource_constraint, "Too many CAPTCHA requests");
+        assertNotNull(ask(stream("192.0.2.2"), "get", GET).getChildElement().element(QName.get("x", "jabber:x:data")));
+        props.set("plugin.anotherim.captcha.image.program", "/nowhere/captcha-image");
+        refused(ask(stream("192.0.2.3"), "get", GET), PacketError.Condition.internal_server_error, "Unable to generate a CAPTCHA");
     }
 
     /** An account by invitation from ADDRESS; the token is good for USERNAME. */

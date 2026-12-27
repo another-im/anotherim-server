@@ -166,15 +166,20 @@ end
 local function send_form(session, stanza)
 	-- a stream's newer one takes the older one's place
 	if session.register_pow then captcha.cancel(session.register_pow) end
-	local challenge = captcha.create { prefix = host, kind = "register", key = hashcash.address(session.ip) };
+	local challenge, why = captcha.create { prefix = host, kind = "register", key = hashcash.address(session.ip) };
 	session.register_pow = challenge;
+	if not challenge then
+		return session.send(why == "limit" and st.error_reply(stanza, "wait", "resource-constraint", "Too many CAPTCHA requests")
+			or st.error_reply(stanza, "wait", "internal-server-error", "Unable to generate a CAPTCHA"));
+	end
 	local reply = st.reply(stanza):tag("query", { xmlns = xmlns_register }):tag("x", { xmlns = xmlns_data, type = "form" });
 	captcha.add_instructions(reply, challenge);
 	reply:text_tag("instructions", "Choose a username and password to register with this server")
 		:tag("field", { var = "FORM_TYPE", type = "hidden" }):text_tag("value", xmlns_register):up()
 		:tag("field", { var = "username", type = "text-single", label = "User" }):tag("required"):up():up()
 		:tag("field", { var = "password", type = "text-private", label = "Password" }):tag("required"):up():up();
-	captcha.add_fields(reply, challenge, stanza.attr.id):up()
+	captcha.add_fields(reply, challenge, stanza.attr.id):up();
+	captcha.add_picture(reply, challenge)
 		:text_tag("instructions", "You need a client that supports x:data and CAPTCHA to register");
 	session.send(reply);
 end
@@ -183,7 +188,7 @@ end
 local function unproven(session, query)
 	local form = query:get_child("x", xmlns_data);
 	if not form then return "cancel", "not-allowed", "You need a client that supports x:data and CAPTCHA to register" end
-	local id, solution = captcha.value(form, "challenge"), captcha.value(form, "SHA-256");
+	local id, solution = captcha.value(form, "challenge"), captcha.answer(form);
 	if not id or not solution then return "modify", "bad-request", "Incorrect CAPTCHA submit" end
 	-- by its id, as on ejabberd: Dino closes the stream it got the form on and
 	-- answers on another. The stream's own may be pushed out of the table

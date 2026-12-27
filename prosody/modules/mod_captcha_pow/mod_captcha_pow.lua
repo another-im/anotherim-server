@@ -13,12 +13,19 @@
 --   another server). Past either the oldest goes. Nobody new is refused, for
 --   one address may be everybody's (rootless Podman).
 -- * One costs the server some random bytes, an answer one SHA-256.
+--
+-- With captcha_image a picture of characters takes the proof's place for both
+-- (image.lib.lua): 300 seconds, and 60 pictures a minute for a KEY
+-- (captcha_image_rate), since each costs a process.
 local cache = require "prosody.util.cache";
 local hex = require "prosody.util.hex";
 local random = require "prosody.util.random";
 local now = require "prosody.util.time".monotonic;
+local urldecode = require "prosody.util.http".urldecode;
 local hashcash = module:require "mod_captcha_pow/hashcash";
 local page = module:require "mod_captcha_pow/page";
+local image = module:get_option_boolean("captcha_image", false) and module:require "mod_captcha_pow/image" or nil;
+local lifetime = image and image.LIFETIME or hashcash.LIFETIME;
 
 module:depends("http");
 
@@ -66,8 +73,14 @@ end
 
 -- A new challenge: { prefix = what the solution begins with; kind, key = whom
 -- it counts for; done = nil or a function(solved), called when it ends, and
--- then its page can answer it too }. It gets id, label, url.
+-- then its page can answer it too }. It gets id, label, url. With pictures nil
+-- and why there is none: "limit" or "failed".
 function create(challenge)
+	if image then
+		if not image.allowed(challenge.kind .. " " .. challenge.key) then return nil, "limit" end
+		challenge.text, challenge.png = image.draw();
+		if not challenge.text then return nil, "failed" end
+	end
 	challenge.id = hex.encode(random.bytes(16));
 	challenge.label = hashcash.label(digits);
 	challenge.url = module:http_url("captcha", "/captcha"):gsub("/*$", "/") .. challenge.id;
@@ -77,7 +90,7 @@ function create(challenge)
 end
 
 local function alive(challenge)
-	return challenge and not challenge.used and now() - challenge.at < hashcash.LIFETIME and challenge or nil;
+	return challenge and not challenge.used and now() - challenge.at < lifetime and challenge or nil;
 end
 
 -- The open challenge ID of KIND, or nil
@@ -97,12 +110,14 @@ function solve(challenge, solution)
 	drop(challenge);
 	if not alive(challenge) then return false end
 	challenge.used = true;
+	if challenge.text then return image.same(challenge.text, solution) end
 	return hashcash.solves(solution, challenge.prefix, challenge.label);
 end
 
 -- The form's fields and first line for CHALLENGE, ejabberd's: FORM is an
 -- open jabber:x:data element
 function add_instructions(form, challenge)
+	if challenge.text then return form end
 	return form:text_tag("instructions", "If your client cannot solve the proof of work, open "
 		.. challenge.url .. " and enter the answer it shows.");
 end
@@ -116,7 +131,13 @@ function add_fields(form, challenge, stanza_id)
 	field(form, "from", "hidden", "Attribute 'to' of stanza that triggered challenge", challenge.prefix);
 	field(form, "challenge", "hidden", "Challenge ID", challenge.id, true);
 	field(form, "sid", "hidden", "Stanza ID", stanza_id or "");
+	if challenge.text then return image.add_fields(form, challenge) end
 	return field(form, "SHA-256", "text-single", challenge.label, nil, true);
+end
+
+-- What belongs beside the form, in the same STANZA: the picture
+function add_picture(stanza, challenge)
+	return challenge.text and image.add_picture(stanza, challenge) or stanza;
 end
 
 -- FORM's value of the field VAR, or nil
@@ -124,6 +145,11 @@ function value(form, var)
 	for f in form:childtags("field") do
 		if f.attr.var == var then return f:get_child_text("value") end
 	end
+end
+
+-- The answer FORM has for a challenge, or nil
+function answer(form)
+	return value(form, image and "ocr" or "SHA-256");
 end
 
 module:add_timer(5, function ()
@@ -152,16 +178,22 @@ module:provides("http", {
 	cors = { enabled = false };
 	route = {
 		["GET /*"] = function (_, id)
-			local challenge = alive(open[id]);
-			return challenge and page.challenge(challenge, challenge.done ~= nil) or page.unknown;
+			local picture = id:match("^(%x+)/image$");
+			local challenge = alive(open[picture or id]);
+			if picture then return challenge and challenge.png and page.picture(challenge.png) or page.unknown end
+			if not challenge then return page.unknown end
+			local send = challenge.done ~= nil;
+			return challenge.text and page.image(image.body(challenge, send)) or page.challenge(challenge, send);
 		end;
 		["POST /*"] = function (event, id)
 			local challenge = alive(open[id]);
 			-- a registration's answer goes into the client's form
 			if not challenge or not challenge.done then return page.unknown end
-			local counter = not foreign(event.request.headers) and ("&" .. (event.request.body or "")):match("&counter=(%d+)");
-			if not counter then return page.wrong end
-			local solved = solve(challenge, challenge.prefix .. counter);
+			local body = not foreign(event.request.headers) and "&" .. (event.request.body or "");
+			local solution = body and body:match(challenge.text and "&key=([^&]*)" or "&counter=(%d+)");
+			if not solution then return page.wrong end
+			solution = challenge.text and urldecode((solution:gsub("+", " "))) or challenge.prefix .. solution;
+			local solved = solve(challenge, solution);
 			finish(challenge, solved);
 			return solved and page.valid or page.wrong;
 		end;
@@ -183,4 +215,4 @@ function module.unload()
 	for _, challenge in ipairs(module.save().open) do evict(nil, challenge) end
 end
 
-module:log("info", "ready: a proof of work of %d digits, its page at %s", digits, module:http_url("captcha", "/captcha"));
+module:log("info", "ready: %s, its page at %s", image and "a picture" or "a proof of work of " .. digits .. " digits", module:http_url("captcha", "/captcha"));

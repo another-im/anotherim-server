@@ -264,7 +264,7 @@ new file mode 100644
 index 0000000..dad7c9e
 --- /dev/null
 +++ b/src/test/java/com/reucon/openfire/plugin/archive/impl/MucMamSenderTest.java
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,58 @@
 +/*
 + * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
 + *
@@ -282,16 +282,38 @@ index 0000000..dad7c9e
 + */
 +package com.reucon.openfire.plugin.archive.impl;
 +
++import org.jivesoftware.openfire.XMPPServer;
++import org.jivesoftware.openfire.container.PluginManager;
++import org.junit.After;
++import org.junit.Before;
 +import org.junit.Test;
 +
 +import static org.junit.Assert.assertEquals;
 +import static org.junit.Assert.assertNull;
++import static org.mockito.Mockito.mock;
++import static org.mockito.Mockito.when;
 +
 +/**
 + * Unit tests that verify the address of a sender as {@link MucMamPersistenceManager} reads it from the database.
 + */
 +public class MucMamSenderTest
 +{
++    /** The class under test asks the server for its properties' texts when it is loaded, which may be here. */
++    @Before
++    public void setUp() throws Exception
++    {
++        final XMPPServer server = mock(XMPPServer.class);
++        final PluginManager pluginManager = mock(PluginManager.class);
++        when(server.getPluginManager()).thenReturn(pluginManager);
++        XMPPServer.setInstance(server);
++    }
++
++    @After
++    public void tearDown() throws Exception
++    {
++        XMPPServer.setInstance(null);
++    }
++
 +    @Test
 +    public void testFullAddress() throws Exception
 +    {

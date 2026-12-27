@@ -165,7 +165,8 @@ def show(el, room=""):
     text = ET.tostring(el, encoding="unicode")
     text = text.replace(value(x, "challenge"), "ID")
     el = ET.fromstring(text)
-    fields(el)["SHA-256"].set("label", "LABEL")
+    if "SHA-256" in fields(el):
+        fields(el)["SHA-256"].set("label", "LABEL")
     el.attrib.pop("to", None)
     for e in el.iter():
         e.attrib.pop("{http://www.w3.org/XML/1998/namespace}lang", None)

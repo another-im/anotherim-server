@@ -94,7 +94,7 @@ mux_write() {
         { echo "# make env: one MUX for each other domain that has rooms (ROOMS=mux with DOMAINS; rewritten by every make env)"
           echo "services:"
           if [ -n "$(mux_norooms)" ]; then
-              # compose.mux.yaml's command again, with the creation policy: the
+              # compose/mux.yaml's command again, with the creation policy: the
               # accounts of the domains without rooms are local to this one
               echo "  mux:"
               echo "    command: [\"-data\", \"/var/lib/mux\", \"-public-ip\", \"\${MUX_PUBLIC_IP:?}\","
@@ -105,13 +105,15 @@ mux_write() {
           for d in $(mux_others); do
               n=mux-$(echo "$d" | tr . -)
               echo "  $n:"
-              echo "    extends: {file: compose.mux.yaml, service: mux}"
+              echo "    image: \${MUX_IMAGE:?}"       # (written out: what compose \`extends\` it takes paths from another directory)
+              echo "    depends_on: [ejabberd, mux-tls]"
+              echo "    environment: {MUX_HOST: ejabberd}"
+              echo "    restart: unless-stopped"
               echo "    command: [\"-data\", \"/var/lib/mux\", \"-voice\", \"off\", \"-turn\", \"off\","
               echo "              \"-tls-cert\", \"/run/tls/cert.pem\", \"-tls-key\", \"/run/tls/key.pem\"]"
-              echo "    ports: !reset []"      # the voice's are the first one's
-              echo "    env_file: !override"
+              echo "    env_file:"
               echo "      - state/$DOMAIN/mux-$d/env"
-              echo "    volumes: !override"
+              echo "    volumes:"
               echo "      - $n:/var/lib/mux"
               echo "      - mux-tls:/run/tls:ro"
           done

@@ -186,8 +186,36 @@ if awk -F "$tab" '$1 == "auth" && $3 == "sql" || $1 == "store" && $4 == "sql" { 
     done <<EOF
 $(of sql)
 EOF
-    ${PG_DUMP:-pg_dump} -Fc -Z1 --no-owner --no-acl "$@" "${base:-ejabberd}" < /dev/null > "$dir/part" ||
+    # (the rows of each table, counted in the very moment the dump is of: a session holds that snapshot, and
+    # pg_dump takes it. The server may go on; the import compares what it reads with these numbers)
+    grep -v "^rows$tab" "$work/found" > "$work/f" || true; mv "$work/f" "$work/found"
+    psql=$(printf %s "${PG_DUMP:-pg_dump}" | sed 's/pg_dump$/psql/') snapshot=
+    mkfifo "$work/hold"
+    $psql -qAtX -F "$tab" -v ON_ERROR_STOP=1 "$@" "${base:-ejabberd}" < "$work/hold" > "$work/rows" 2> "$work/rows.err" &
+    session=$!
+    trap '' PIPE
+    exec 3> "$work/hold"
+    cat >&3 2>/dev/null <<'SQL' || true
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SELECT 'snapshot', pg_export_snapshot();
+SELECT 'many', count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p') AND NOT relispartition AND relname ~ '^[a-z0-9_]+$' HAVING count(*) > 1000;
+SELECT format('SELECT ''rows'', ''-'', %L, count(*) FROM public.%I', relname, relname) FROM pg_class
+    WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p') AND NOT relispartition AND relname ~ '^[a-z0-9_]+$' ORDER BY relname LIMIT 1000 \gexec
+\echo counted
+SQL
+    while kill -0 "$session" 2>/dev/null; do
+        snapshot=$(sed -n "s/^snapshot$tab\([0-9A-F-]*\)$/\1/p" "$work/rows"); [ -z "$snapshot" ] || break
+        sleep 0.2
+    done
+    ${PG_DUMP:-pg_dump} -Fc -Z1 --no-owner --no-acl ${snapshot:+"--snapshot=$snapshot"} "$@" "${base:-ejabberd}" < /dev/null 3>&- > "$dir/part" ||
         die "pg_dump failed. PG_DUMP and PG_HOST: see the top of this script; the password of a stopped server's database: PGPASSWORD=..."
+    while kill -0 "$session" 2>/dev/null && ! grep -qx counted "$work/rows"; do sleep 0.2; done
+    if [ -n "$snapshot" ] && grep -qx counted "$work/rows"; then
+        grep "^rows$tab" "$work/rows" >> "$work/found" || true
+        ! grep -q "^many$tab" "$work/rows" || echo "LOOK: the database has $(sed -n "s/^many$tab//p" "$work/rows") tables, more than an ejabberd's alone: the first 1000 by name are counted, and the import names those of ejabberd's that are not" >&2
+    else echo "LOOK: the rows of the database could not be counted ($(head -n 1 "$work/rows.err")): the import will have nothing to compare the dump with" >&2; fi
+    exec 3>&-
+    wait "$session" 2>/dev/null || true
     mv "$dir/part" "$dir/ejabberd.dump"
     made="$made ejabberd.dump"
 fi

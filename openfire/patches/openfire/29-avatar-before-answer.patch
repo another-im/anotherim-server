@@ -1,6 +1,6 @@
-Subject: answers who publishes an avatar once the vCard has its photo
-Why: a client that set a picture and, at the answer, a nickname read its card without the photo yet, and its own
-  card then put the old photo back
+Subject: answers who publishes an avatar once the vCard has its photo, and handles his next vCard request after that
+Why: a client that set a picture and, at once or at the answer, a nickname read its card without the photo yet, and
+  its own card then put the old photo back
 Upstream: not offered yet; no ticket found
 Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
 
@@ -12,12 +12,73 @@ subscribers were notified. A client that changed the vCard upon the answer read
 the one with the old photo, and restored that photo by storing its change. The
 listeners of published items are now invoked before the publisher is answered.
 Subscribers are still notified after that, so that the publisher does not wait
-for them.
+for them. When a listener fails, the publisher is still answered.
+
+A client does not need to wait for the answer. A publication is processed in
+another thread than the requests that follow it, such as one for the vCard. The
+requests of a client for its own vCard are now processed after the avatar that
+it is publishing. What it publishes to the two nodes of an avatar is processed
+in the order in which it was received: these could be processed at the same
+time, and the metadata before the data.
 
 The vCard was read, changed and stored without a lock: a change made by the user
 in between was lost. The lock that is now held while a vCard is stored is also
 held for that.
 
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/handler/IQvCardHandler.java b/xmppserver/src/main/java/org/jivesoftware/openfire/handler/IQvCardHandler.java
+index 16533e4..b54d933 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/handler/IQvCardHandler.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/handler/IQvCardHandler.java
+@@ -26,6 +26,8 @@ import org.jivesoftware.openfire.PacketException;
+ import org.jivesoftware.openfire.SessionManager;
+ import org.jivesoftware.openfire.XMPPServer;
+ import org.jivesoftware.openfire.auth.UnauthorizedException;
++import org.jivesoftware.openfire.pep.IQPEPHandler;
++import org.jivesoftware.openfire.pep.PEPServiceManager;
+ import org.jivesoftware.openfire.user.User;
+ import org.jivesoftware.openfire.user.UserManager;
+ import org.jivesoftware.openfire.user.UserNotFoundException;
+@@ -81,6 +83,17 @@ public class IQvCardHandler extends IQHandler {
+         info = new IQHandlerInfo("vCard", "vcard-temp");
+     }
+ 
++    @Override
++    public void process(IQ iq) throws PacketException {
++        // A client that publishes an avatar and does not wait for the answer should find the avatar in its vCard all the same.
++        final boolean isOwn = iq.isRequest() && iq.getFrom() != null && (iq.getTo() == null || iq.getTo().asBareJID().equals(iq.getFrom().asBareJID()));
++        final IQPEPHandler pepHandler = isOwn ? XMPPServer.getInstance().getIQPEPHandler() : null;
++        final PEPServiceManager serviceManager = pepHandler == null ? null : pepHandler.getServiceManager();
++        if (serviceManager == null || !serviceManager.processAfterAvatar(iq, () -> super.process(iq))) {
++            super.process(iq);
++        }
++    }
++
+     @Override
+     public IQ handleIQ(IQ packet) throws UnauthorizedException, PacketException {
+         IQ result = IQ.createResultIQ(packet);
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/pep/PEPServiceManager.java b/xmppserver/src/main/java/org/jivesoftware/openfire/pep/PEPServiceManager.java
+index e6c1493..43b3f2e 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/pep/PEPServiceManager.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/pep/PEPServiceManager.java
+@@ -281,6 +281,18 @@ public class PEPServiceManager implements EntityCapabilitiesListener {
+         return pubSubEngine.process(service, iq);
+     }
+ 
++    /**
++     * Has a request of a user processed after the avatar that it is publishing, if any: that changes its vCard.
++     *
++     * @param iq the request.
++     * @param handler processes the request, and answers it.
++     * @return false when no avatar is being published: the request is not processed.
++     */
++    public boolean processAfterAvatar(IQ iq, Runnable handler) {
++        final PubSubEngine engine = pubSubEngine;
++        return engine != null && engine.processAfterPending(iq.getFrom().asBareJID().toString(), "urn:xmpp:avatar:metadata", iq, handler);
++    }
++
+     public boolean hasCachedService(JID owner) {
+         return pepServices.get(owner.asBareJID()) != null;
+     }
 diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/LeafNode.java b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/LeafNode.java
 index 0a5b1bb..f191d91 100644
 --- a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/LeafNode.java
@@ -63,10 +124,93 @@ index 0a5b1bb..f191d91 100644
  
      /**
 diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java
-index 21a0b92..8196d06 100644
+index 21a0b92..10ca92e 100644
 --- a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java
 +++ b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/PubSubEngine.java
-@@ -638,10 +638,8 @@ public class PubSubEngine
+@@ -167,7 +167,7 @@ public class PubSubEngine
+             // The requests of an entity that relate to the same node are processed in the order in which these were received: the last
+             // item that it publishes with a certain identifier should be the one that is kept. Requests that relate to another node do
+             // not wait for these: publishing an item takes as long as it takes to notify all subscribers.
+-            final RequestKey key = new RequestKey(iq.getFrom(), service.getServiceID(), getNodeID(iq));
++            final RequestKey key = new RequestKey(iq.getFrom(), service.getServiceID(), getOrderedNodeID(iq.getFrom(), getNodeID(iq)));
+             final FutureTask<?> task = new FutureTask<>(() -> executeQueued(service, iq), null);
+             final boolean isFirst;
+             final boolean isRefused;
+@@ -180,14 +180,7 @@ public class PubSubEngine
+                     isRefused = false;
+                     pendingRequests.put(key, new ArrayDeque<>());
+                 } else {
+-                    final int size = iq.toXML().length();
+-                    final PendingAmount amount = pendingAmounts.computeIfAbsent(iq.getFrom(), k -> new PendingAmount());
+-                    isRefused = amount.count >= MAX_PENDING_REQUESTS || (amount.count > 0 && amount.size + size > MAX_PENDING_SIZE);
+-                    if (!isRefused) {
+-                        amount.count++;
+-                        amount.size += size;
+-                        pending.add(new PendingRequest(iq, task, size));
+-                    }
++                    isRefused = !addPending(pending, iq, task);
+                 }
+             }
+             // Nothing that can block, or that can fail, is done while the lock is held: it is shared by all entities.
+@@ -214,6 +207,57 @@ public class PubSubEngine
+         return execute(service, iq);
+     }
+ 
++    /**
++     * Adds a request to those that wait, unless there are too many.
++     *
++     * @return false when the request is to be refused.
++     */
++    @GuardedBy("pendingRequests")
++    private boolean addPending(final Queue<PendingRequest> pending, final IQ iq, final FutureTask<?> task) {
++        final int size = iq.toXML().length();
++        final PendingAmount amount = pendingAmounts.computeIfAbsent(iq.getFrom(), k -> new PendingAmount());
++        if (amount.count >= MAX_PENDING_REQUESTS || (amount.count > 0 && amount.size + size > MAX_PENDING_SIZE)) {
++            return false;
++        }
++        amount.count++;
++        amount.size += size;
++        pending.add(new PendingRequest(iq, task, size));
++        return true;
++    }
++
++    /**
++     * Has a request that is not a PubSub request itself processed after the requests of the same entity that relate to a node,
++     * when there are any that have not been processed yet.
++     *
++     * @param serviceID the identifier of the service of the node.
++     * @param nodeID the identifier of the node.
++     * @param iq the request.
++     * @param handler processes the request, and answers it.
++     * @return false when there is nothing to wait for: the request is not processed.
++     */
++    public boolean processAfterPending(final String serviceID, final String nodeID, final IQ iq, final Runnable handler) {
++        final boolean isRefused;
++        synchronized (pendingRequests) {
++            final Queue<PendingRequest> pending = pendingRequests.get(new RequestKey(iq.getFrom(), serviceID, getOrderedNodeID(iq.getFrom(), nodeID)));
++            if (pending == null) {
++                return false;
++            }
++            isRefused = !addPending(pending, iq, new FutureTask<>(handler, null));
++        }
++        if (isRefused) {
++            refuse(iq);
++        }
++        return true;
++    }
++
++    /**
++     * An avatar is published on two nodes (XEP-0084). What a client publishes on these is processed in one order: the metadata
++     * that is published should find the data there. (The server itself, that has no resource, waits for the first to be published.)
++     */
++    private static String getOrderedNodeID(final JID sender, final String nodeID) {
++        return nodeID != null && nodeID.startsWith("urn:xmpp:avatar:") && sender.getResource() != null ? "urn:xmpp:avatar" : nodeID;
++    }
++
+     /**
+      * Executes a task, followed by all tasks that were added for the same key in the meantime.
+      *
+@@ -638,10 +682,8 @@ public class PubSubEngine
              items.add(item);
          }
  
@@ -222,10 +366,10 @@ index 4a581ab..1e76529 100644
          {
 diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/pubsub/PublishAnswerTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/pubsub/PublishAnswerTest.java
 new file mode 100644
-index 0000000..3761d4d
+index 0000000..e533241
 --- /dev/null
 +++ b/xmppserver/src/test/java/org/jivesoftware/openfire/pubsub/PublishAnswerTest.java
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,188 @@
 +/*
 + * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
 + *
@@ -255,9 +399,11 @@ index 0000000..3761d4d
 +
 +import java.util.List;
 +import java.util.concurrent.CopyOnWriteArrayList;
++import java.util.concurrent.CountDownLatch;
++import java.util.concurrent.Future;
 +import java.util.concurrent.TimeUnit;
 +
-+import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.junit.jupiter.api.Assertions.*;
 +import static org.mockito.ArgumentMatchers.any;
 +import static org.mockito.Mockito.*;
 +
@@ -308,6 +454,57 @@ index 0000000..3761d4d
 +    {
 +        assertEquals(List.of("listener", "answer result", "notification"), publish(new IllegalStateException("Thrown by the test.")));
 +        assertEquals(List.of("listener", "answer result", "notification"), publish(new OutOfMemoryError("Thrown by the test.")));
++    }
++
++    /**
++     * Asserts that requests that relate to an avatar, and a request that is to follow on these, are processed in the order in
++     * which these were received, when the client does not wait for answers.
++     */
++    @Test
++    public void testRequestsForAvatarAreProcessedInOrder() throws Exception
++    {
++        // Setup test fixture.
++        final CountDownLatch release = new CountDownLatch(1);
++        final List<String> processed = new CopyOnWriteArrayList<>();
++        final PacketRouter router = mock(PacketRouter.class);
++        doAnswer(invocation -> { // There are no nodes: each request is answered with an error.
++            final String id = invocation.<IQ>getArgument(0).getID();
++            if (id.equals("data")) {
++                release.await(10, TimeUnit.SECONDS);
++            }
++            return processed.add(id);
++        }).when(router).route(any(IQ.class));
++        final PubSubService service = mock(PubSubService.class);
++        when(service.getServiceID()).thenReturn("owner@example.org");
++        final PubSubEngine engine = new PubSubEngine(router);
++        final IQ vCard = request("vcard", "urn:example");
++
++        // Execute system under test.
++        assertFalse(engine.processAfterPending("owner@example.org", "urn:xmpp:avatar:metadata", vCard, () -> processed.add("early")));
++        engine.process(service, request("data", "urn:xmpp:avatar:data"));
++        final Future<?> metadata = engine.process(service, request("metadata", "urn:xmpp:avatar:metadata"));
++        final CountDownLatch done = new CountDownLatch(1);
++        assertTrue(engine.processAfterPending("owner@example.org", "urn:xmpp:avatar:metadata", vCard, () -> {
++            processed.add("vcard");
++            done.countDown();
++        }));
++        engine.process(service, request("other", "urn:example")).get(10, TimeUnit.SECONDS);
++        assertFalse(metadata.isDone());
++        release.countDown();
++        assertTrue(done.await(10, TimeUnit.SECONDS));
++
++        // Verify results.
++        assertEquals(List.of("other", "data", "metadata", "vcard"), processed);
++    }
++
++    private static IQ request(final String id, final String nodeID)
++    {
++        final IQ result = new IQ(IQ.Type.set);
++        result.setID(id);
++        result.setFrom(new JID("owner@example.org/res"));
++        result.setTo(OWNER);
++        result.setChildElement("pubsub", "http://jabber.org/protocol/pubsub").addElement("publish").addAttribute("node", nodeID);
++        return result;
 +    }
 +
 +    /**

@@ -15,7 +15,7 @@
 
 sm_confirm_delivery_test_() ->
     {setup, fun start/0, fun stop/1,
-     {foreach, fun() -> ets:delete_all_objects(sm_handovers), session(<<"phone">>), confirms(?NODE) end,
+     {foreach, fun() -> empty(), session(<<"phone">>), confirms(?NODE) end,
       fun(_) -> [ejabberd_sm_mnesia:delete_session(S) || S <- ejabberd_sm_mnesia:get_sessions()] end,
       [{"a message the dead node had not dealt with goes to the offline storage", fun lost/0},
        {"in the order they came", fun order/0},
@@ -27,7 +27,8 @@ sm_confirm_delivery_test_() ->
        {"nodes tell each other that they confirm", fun greeting/0},
        {"while ejabberd stops a message is sent as ever", fun stopping/0},
        {"no more than a hundred thousand are kept", fun bound/0},
-       {"another session gets it", fun other_session/0},
+       {"nor more than 128 MiB of them", fun bytes/0},
+      {"another session gets it", fun other_session/0},
        {"no stanza but a chat message is kept", fun not_kept/0},
        {"nor a copy", fun copies/0},
        {"nor anything with the option off", fun off/0},
@@ -70,7 +71,7 @@ full() ->
 confirmed() ->
     ejabberd_router:route(msg(<<"1">>)),
     ejabberd_router:route(msg(<<"2">>)),
-    [{_, Ref} | _] = lists:sort([{xmpp:get_id(M), R} || {R, _, _, _, M} <- entries()]),
+    [{_, Ref} | _] = lists:sort([{xmpp:get_id(M), R} || {R, _, _, _, M, _} <- entries()]),
     %% as the c2s of the other node does with the stanza it got
     ejabberd_sm:handed_over(xmpp:put_meta(msg(<<"1">>), handover, {node(), Ref})),
     ok = ejabberd_sm:handed_over(msg(<<"3">>)),
@@ -79,7 +80,7 @@ confirmed() ->
 
 given_back() ->
     ejabberd_router:route(msg(<<"1">>)),
-    [{Ref, _, _, _, M}] = entries(),
+    [{Ref, _, _, _, M, _}] = entries(),
     clear(),
     self() ! {route, xmpp:put_meta(M, handover, {node(), Ref})},
     SID = {erlang:timestamp(), self()},
@@ -144,11 +145,35 @@ stopping() ->
 
 %% not without bound
 bound() ->
-    ets:insert(sm_handovers, [{I, ?NODE, erlang:monotonic_time(microsecond), true, none} || I <- lists:seq(1, 100000)]),
+    ets:insert(sm_handovers, [{I, ?NODE, erlang:monotonic_time(microsecond), true, none, 1} || I <- lists:seq(1, 100000)]),
     ?assertMatch([{route, _}], sent_to(fun() -> ejabberd_router:route(msg(<<"1">>)) end)),
     check(),
     ?assertEqual(100000, kept()),
-    ets:delete_all_objects(sm_handovers).
+    empty().
+
+%% nor by their size: 128 MiB, and what is dealt with makes room again
+bytes() ->
+    ?assertEqual(0, held()),
+    Big = binary:copy(<<"x">>, 8 * 1048576),
+    [ejabberd_router:route((msg(<<"1">>))#message{body = [#text{data = Big}]}) || _ <- lists:seq(1, 20)],
+    ?assertEqual(16, kept()),
+    [Ref | _] = [R || {R, _, _, _, _, _} <- entries()],
+    ejabberd_sm ! {handed_over, Ref},
+    ejabberd_sm ! {handed_over, Ref},
+    ?assertEqual(15, kept()),
+    ?assertEqual(lists:sum([S || {_, _, _, _, _, S} <- entries()]), held()),
+    ejabberd_router:route(msg(<<"2">>)),
+    ?assertEqual(16, kept()),
+    down(?NODE),
+    ?assertEqual({0, 0}, {kept(), held()}).
+
+%% the bytes that ejabberd_sm counts
+held() -> counters:get(ets:lookup_element(sm_handovers, bytes, 2), 1).
+
+%% no message and no node, as after the start
+empty() ->
+    counters:put(ets:lookup_element(sm_handovers, bytes, 2), 1, 0),
+    ets:select_delete(sm_handovers, [{'$1', [{'=/=', {element, 1, '$1'}, bytes}], [true]}]).
 
 other_session() ->
     ejabberd_router:route(msg(<<"1">>)),
@@ -198,7 +223,7 @@ not_sent() ->
 
 forgotten() ->
     ejabberd_router:route(msg(<<"1">>)),
-    [{Ref, _, _, _, _}] = entries(),
+    [{Ref, _, _, _, _, _}] = entries(),
     ets:update_element(sm_handovers, Ref, [{2, node()}, {4, true}]),
     check(),
     ?assertEqual(1, kept()),
@@ -208,7 +233,7 @@ forgotten() ->
     ?assertEqual([], stored()).
 
 %% As if the messages had got to the other node, which is not there
-sent() -> sent([Ref || {Ref, _, _, _, _} <- entries()]).
+sent() -> sent([Ref || {Ref, _, _, _, _, _} <- entries()]).
 sent(Refs) -> [ets:update_element(sm_handovers, Ref, {4, true}) || Ref <- Refs].
 
 confirms(Node) ->
@@ -265,7 +290,7 @@ check() ->
     settled().
 
 age(Seconds) ->
-    [ets:update_element(sm_handovers, Ref, {3, Time - Seconds * 1000000}) || {Ref, _, Time, _, _} <- entries()].
+    [ets:update_element(sm_handovers, Ref, {3, Time - Seconds * 1000000}) || {Ref, _, Time, _, _, _} <- entries()].
 
 %% (what is routed again is routed by a process of its own)
 settled() ->
@@ -274,9 +299,9 @@ settled() ->
 
 kept() ->
     _ = sys:get_state(ejabberd_sm),
-    length(ets:match(sm_handovers, {'$1', '_', '_', '_', '_'})).
+    length(ets:match(sm_handovers, {'$1', '_', '_', '_', '_', '_'})).
 
-entries() -> ets:match_object(sm_handovers, {'_', '_', '_', '_', '_'}).
+entries() -> ets:match_object(sm_handovers, {'_', '_', '_', '_', '_', '_'}).
 
 msg(Id) ->
     #message{type = chat, id = Id, from = jid:make(<<"bob">>, ?HOST), to = jid:make(<<"ann">>, ?HOST), body = [#text{data = <<"hi">>}]}.

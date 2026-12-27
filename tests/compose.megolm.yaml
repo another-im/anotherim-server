@@ -6,7 +6,7 @@ services:
   ejabberd:
     image: ${IMAGE:?}
     environment:
-      EJABBERD_MACRO_COMPONENT_LISTEN: 0.0.0.0    # MUX has a network of its own, as with compose.yaml
+      EJABBERD_MACRO_COMPONENT_LISTEN: 0.0.0.0    # MUX has a network of its own, as with compose/ejabberd.yaml
     env_file:
       - ${STATE:?}/settings.env
       - ${STATE:?}/secrets.env
@@ -20,7 +20,7 @@ services:
       postgres:
         condition: service_healthy
 
-  # the server's PostgreSQL, as compose.postgres.yaml's (make env's postgres.env)
+  # the server's PostgreSQL, as compose/postgres.yaml's (make env's postgres.env)
   postgres:
     image: ${POSTGRES_IMAGE:?}
     env_file:
@@ -36,7 +36,7 @@ services:
       retries: 60
 
   # MUX on its own component listener of ejabberd's (make env ROOMS=mux's
-  # mux/env), as compose.mux.yaml runs it in a deployment. No
+  # mux/env), as compose/mux.yaml runs it in a deployment. No
   # voice server (-voice off: a voice channel's chat needs none).
   mux:
     image: ${MUX_IMAGE:?}

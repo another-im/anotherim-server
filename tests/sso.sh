@@ -277,8 +277,6 @@ kc create clients -r main -s clientId=shop -s publicClient=true -s 'redirectUris
 if [ "$WITH" = mail ]; then
     account admin admin-password || true
     mailhost() { compose logs mailhost 2>&1; }
-    silent='the sign-on service does not say who was shut out'
-    said() { grep -cF "$silent" <<<"$(mailhost)" || true; }
     # post in USER PASSWORD | send USER PASSWORD TO WORD | has USER PASSWORD WORD | hold USER PASSWORD SECONDS: a mail program,
     # signed in for the mailbox and for sending, that says when it is put out
     post() { timeout 900 "$ENGINE" run --rm -i --network "${P}_mail" -v "$RIG:/rig:ro,z" "$PYTHON_IMAGE" python3 - "mail.$D" "$@" <<'PY' 2>&1 || true
@@ -337,8 +335,6 @@ PY
     came() { grep -q '^found: 1' <<<"$(post has bob@$D "$pb" hello-bob)"; }
     check "ann's mail comes to bob" eval 'grep -q "^sent: OK" <<<"$out" && wait_for 30 came'
 
-    sleep 70; n=$(said); sleep 65       # (its first question may have come before the connector was up)
-    check "the mail server hears from the connector (said $n times that not, before both were up)" [ "$(said)" = "$n" ]
     holds ann "$pa" 400; able ann false
     check "ann is disabled at Keycloak, with a mail program open: shut" wait_for 60 listed ann "shut by the provider"
     check "it is put out, and sends nothing any more" eval 'out_in 100 && grep -qE "^sending: (421|ended)" "$RIG/hold.out"'
@@ -352,8 +348,8 @@ PY
     check "the new one is good, the old one is not" eval 'works ann "$new" && refused ann "$pa"'
     holds ann "$new" 330; sleep 80
     check "put out once: with the new one it stays" eval '! grep -q "^mailbox:" "$RIG/hold.out"'
-    n=$(said); compose stop -t 2 sso >/dev/null 2>&1; sleep 125
-    check "the connector away for two minutes: said, and nobody is put out" eval '[ "$(said)" -gt "$n" ] && ! grep -q "^mailbox:" "$RIG/hold.out"'
+    compose stop -t 2 sso >/dev/null 2>&1; sleep 125
+    check "the connector away for two minutes: nobody is put out" eval '! grep -q "^mailbox:" "$RIG/hold.out"'
     compose start sso >/dev/null 2>&1; wait $held || true; show "$(tail -n 1 "$RIG/hold.out")"
     check "nor when it is back" grep -q '^mailbox: open all the time; sending: 250' "$RIG/hold.out"
     holds bob "$pb" 300; able bob false

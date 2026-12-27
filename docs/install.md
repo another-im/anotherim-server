@@ -92,7 +92,7 @@ docker compose --env-file state/chat.example.org/compose.env exec ejabberd \
     ejabberdctl register admin chat.example.org '<password>'
 ```
 
-**5. Put a TLS proxy in front of the uploads**, as in the [README](../README.md).
+**5. Put a TLS proxy in front of the uploads**, as in [uploads.md](uploads.md#the-proxy).
 
 **6. Check it:** `make check DOMAIN=chat.example.org`
 

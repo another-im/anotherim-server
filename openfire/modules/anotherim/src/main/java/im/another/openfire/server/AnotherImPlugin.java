@@ -7,9 +7,11 @@ package im.another.openfire.server;
 import im.another.openfire.server.access.AccessModule;
 import im.another.openfire.server.access.PushRegistrations;
 import im.another.openfire.server.bounds.BoundsModule;
+import im.another.openfire.server.captcha.Asker;
 import im.another.openfire.server.captcha.CaptchaModule;
 import im.another.openfire.server.captcha.Challenges;
 import im.another.openfire.server.captcha.Page;
+import im.another.openfire.server.common.Hashcash;
 import im.another.openfire.server.guests.GuestsModule;
 import im.another.openfire.server.moderation.ModerationModule;
 import im.another.openfire.server.mucsub.MucSubModule;
@@ -38,8 +40,9 @@ public class AnotherImPlugin implements Plugin {
         PushModule push = new PushModule();
         Challenges challenges = new Challenges();
         Page page = new Page(challenges);
-        CaptchaModule captcha = new CaptchaModule(challenges, page);
-        RegisterModule register = new RegisterModule(challenges, page::url);
+        Asker asker = new Asker(Hashcash::now);
+        CaptchaModule captcha = new CaptchaModule(challenges, page, asker);
+        RegisterModule register = new RegisterModule(challenges, asker, page::url);
         UploadsModule uploads = new UploadsModule();
         MucSubModule mucsub = new MucSubModule(captcha);
         return List.of(

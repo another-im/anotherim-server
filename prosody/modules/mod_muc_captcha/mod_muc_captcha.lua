@@ -131,10 +131,15 @@ module:hook("muc-occupant-pre-join", function (event)
 	end
 	forget(key);
 	local kind, whom = counts_for(from);
-	local challenge = pow.create {
+	local challenge, why = pow.create {
 		prefix = occupant.nick, kind = kind, key = whom;
 		done = function (solved) return finish_join(key, held, solved) end;
 	};
+	if not challenge then
+		event.origin.send(why == "limit" and st.error_reply(stanza, "wait", "resource-constraint", "Too many CAPTCHA requests", room.jid)
+			or st.error_reply(stanza, "wait", "internal-server-error", "Unable to generate a CAPTCHA", room.jid));
+		return true;
+	end
 	pending[key] = challenge;
 	local message = st.message({ from = room.jid, to = from, id = challenge.id },
 			"Your subscription request and/or messages to " .. room.jid .. " have been blocked. "
@@ -144,7 +149,8 @@ module:hook("muc-occupant-pre-join", function (event)
 		:tag("captcha", { xmlns = xmlns_captcha }):tag("x", { xmlns = xmlns_data, type = "form" });
 	pow.add_instructions(message, challenge);
 	message:tag("field", { var = "FORM_TYPE", type = "hidden" }):text_tag("value", xmlns_captcha):up();
-	pow.add_fields(message, challenge, stanza.attr.id);
+	pow.add_fields(message, challenge, stanza.attr.id):up():up();
+	pow.add_picture(message, challenge);
 	module:send(message);
 	return true;
 end, -100);
@@ -160,7 +166,7 @@ end, 10);
 module:hook("iq-set/bare/urn:xmpp:captcha:captcha", function (event)
 	local origin, stanza = event.origin, event.stanza;
 	local form, pow = stanza.tags[1]:get_child("x", xmlns_data), captcha();
-	local id, solution = form and pow and pow.value(form, "challenge"), form and pow and pow.value(form, "SHA-256");
+	local id, solution = form and pow and pow.value(form, "challenge"), form and pow and pow.answer(form);
 	if not id or not solution then
 		origin.send(st.error_reply(stanza, "modify", "bad-request", "Incorrect CAPTCHA submit"));
 		return true;

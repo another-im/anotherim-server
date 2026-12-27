@@ -23,10 +23,10 @@
 ###                         group rooms' guests log in anonymously)
 ###   SQL_HOST, SQL_PORT, SQL_DATABASE, SQL_USER, SQL_POOL, SQL_SSL
 ###                         the PostgreSQL everything durable is kept in:
-###                         the bundled one (`postgres`, compose.postgres.yaml)
+###                         the bundled one (`postgres`, compose/postgres.yaml)
 ###                         or the operator's (SQL_HOST at make env)
 ###   COMPONENT_LISTEN      where the component listeners listen: 0.0.0.0
-###                         (compose.yaml, in place of make env's 127.0.0.1)
+###                         (compose/ejabberd.yaml, in place of make env's 127.0.0.1)
 ###   SQL_PASSWORD          its password, generated once for the bundled one,
 ###                         kept in secrets.env
 ###   GUEST_SERVICES        where a guest may write besides itself and the
@@ -212,6 +212,11 @@ auth_password_types_hidden_in_sasl1: SASL1_HIDDEN
 ## the other brake: one registration per IP per this many seconds
 ## (`infinity` for a rehearsal that registers several in a row).
 captcha_pow: POW_DIFFICULTY
+## With CAPTCHA_ENABLED=image a picture of characters in its place (the entry
+## point takes the mark away): captcha_image has it from our program
+## captcha-image. So many a minute for an address or an account.
+#captcha_cmd: captcha_image
+captcha_limit: 60
 registration_timeout: REGISTRATION_TIMEOUT
 
 ## ejabberd's own OAuth (X-OAUTH2 tokens for the API; not a login flow).
@@ -224,7 +229,7 @@ oauth_expire: 3600
 
 ## Let's Encrypt, by ejabberd itself, with TLS_CERTS=acme: `make up` asks once
 ## for the domain and conference.<domain> (ejabberdctl request_certificate),
-## over HTTP-01 on the 8080 listener below, which compose.acme.yaml
+## over HTTP-01 on the 8080 listener below, which compose/acme.yaml
 ## publishes as the host's port 80. The certificate and the account key are
 ## kept in the database volume (acme/ beside mnesia's files), and ejabberd
 ## renews it in place a week before it expires, retrying a day and an hour
@@ -259,9 +264,9 @@ listen:
     module: ejabberd_s2s_in
     max_stanza_size: 524288
     shaper: s2s_shaper
-  ## XEP-0114 components (COMPONENT_LISTEN: with compose.yaml every address
+  ## XEP-0114 components (COMPONENT_LISTEN: with compose/ejabberd.yaml every address
   ## of the container, not published, so that this deployment's containers
-  ## alone reach them; in a cluster compose.cluster.yaml publishes them on
+  ## alone reach them; in a cluster compose/cluster.yaml publishes them on
   ## the node's private address, for a component on another host), each on a listener of its
   ## own: a listener takes a stanza from any name in its hosts map, so names
   ## sharing one could speak as each other (and the gateways' names hold
@@ -310,7 +315,7 @@ listen:
     ## operator's TLS proxy that is https://upload.<domain>/ (UPLOAD_URL),
     ## which passes the Host header unchanged (the slot's service is found
     ## by host and path):
-    ## compose.yaml publishes it on the host's loopback alone (UPLOAD_PORT).
+    ## compose/ejabberd.yaml publishes it on the host's loopback alone (UPLOAD_PORT).
     ## The same
     ## handler is on 5443 above, for a deployment without a proxy
     ## (UPLOAD_URL=https://<domain>:5443/files/).
@@ -321,7 +326,7 @@ listen:
       /files: UPLOAD_HANDLER
   -
     ## The ACME HTTP-01 challenges (acme above), plain HTTP: the host's port
-    ## 80 with TLS_CERTS=acme (compose.acme.yaml), unpublished otherwise. 8080
+    ## 80 with TLS_CERTS=acme (compose/acme.yaml), unpublished otherwise. 8080
     ## because ejabberd's uid may not bind 80 in a rootless container.
     port: 8080
     ip: "::"
@@ -420,11 +425,11 @@ acl:
   ## asks no access rule.
   role_names:
     user: RESERVED_NAMES
-  ## the Telegram gateway (tackygram, compose.tackygram.yaml), the one
+  ## the Telegram gateway (tackygram, compose/tackygram.yaml), the one
   ## component mod_privilege below trusts
   telegram_gateway:
     server: "telegram.@DOMAIN@"
-  ## the Delta Chat gateway (deltagram, compose.deltagram.yaml), the other
+  ## the Delta Chat gateway (deltagram, compose/deltagram.yaml), the other
   ## one it trusts
   delta_gateway:
     server: "delta.@DOMAIN@"
@@ -825,7 +830,7 @@ modules:
   ## minutes, and takes as long as it takes: slot_timeout; the quota counts
   ## a slot for as long) and the GET
   ## URL, both under UPLOAD_URL; the files are kept in docroot, the volume
-  ## uploads in compose.yaml, and an account's are deleted with it. The
+  ## uploads in compose/ejabberd.yaml, and an account's are deleted with it. The
   ## path is <sha1 of the uploader's bare JID>/<40 random characters>/<name>.
   ## The access rule upload lets the gateways ask too. CORS for the web
   ## client: any origin may GET, HEAD and PUT.

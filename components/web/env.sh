@@ -9,7 +9,7 @@
 #                 whose certificate the server has, and it takes them all.
 #   state/<domain>/web/site.json   the deployment's domains, DOMAIN first, each with
 #                 that address: what the page proposes to who signs in or
-#                 makes an account (compose.web-site.yaml: /site.json)
+#                 makes an account (compose/web-site.yaml: /site.json)
 
 web_check() {
     web_port=$(keep compose.env WEB_PORT 5446)
@@ -20,7 +20,7 @@ web_check() {
 
 web_compose() { echo "WEB_PORT=$web_port"; }
 
-web_files() { echo compose.web-site.yaml; }
+web_files() { echo compose/web-site.yaml; }
 
 web_write() {
     mkdir -p "$state/web"

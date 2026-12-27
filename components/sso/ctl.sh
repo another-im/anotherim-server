@@ -15,6 +15,7 @@ set -eu
 here=$(cd "$(dirname "$0")/../.." && pwd)
 DOMAIN=${1:?DOMAIN COMMAND ...} cmd=${2:-}
 state=$here/state/$DOMAIN
+[ ! -f "$state/compose.env" ] || DOMAIN=$DOMAIN "$here/gone.sh"
 . "$here/frame.sh"
 [ -f "$state/compose.env" ] && was_on sso || die "$DOMAIN has no one sign-on (make env ... AUTHENTICATION=keycloak or oidc)"
 ! has_word sso $(saved compose.env PARTS_ELSEWHERE || :) || die "it does not run on this host: ask on the one with CLUSTER_PARTS=yes"

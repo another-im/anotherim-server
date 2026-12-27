@@ -64,7 +64,7 @@ PY
 make --no-print-directory -s certs-selfsigned DOMAIN=$DOMAIN >/dev/null
 # a throw-away deployment: the database in memory
 printf 'services:\n  postgres:\n    volumes: !reset []\n    tmpfs: ["/var/lib/postgresql/data:size=1g"]\n    mem_limit: 1500m\n' > "$state/tmpfs.yaml"
-export COMPOSE_FILE=compose.openfire.yaml:compose.openfire-postgres.yaml:tests/compose.openfire.yaml:$state/tmpfs.yaml
+export COMPOSE_FILE=compose.yaml:compose/openfire.yaml:compose/openfire-postgres.yaml:tests/compose.openfire.yaml:$state/tmpfs.yaml
 compose up -d openfire postgres apushd >/dev/null 2>&1
 up() { octl status >/dev/null 2>&1; }
 wait_for 240 up || { compose logs --tail 40 openfire; exit 1; }

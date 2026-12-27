@@ -5,6 +5,7 @@
 package im.another.openfire.server.register;
 
 import im.another.openfire.server.Module;
+import im.another.openfire.server.captcha.Asker;
 import im.another.openfire.server.captcha.Challenges;
 import im.another.openfire.server.common.Sql;
 import im.another.openfire.server.common.StreamFeatures;
@@ -33,7 +34,7 @@ import java.util.function.UnaryOperator;
 
 /**
  * Registration and invitations. Properties, all plugin.anotherim.*: register.by, register.lan and its two (Ways),
- * register.pow (hex digits, 6; 0 none),
+ * register.pow (hex digits, 6; 0 none) or captcha.image (captcha.Asker),
  * register.timeout (seconds between two accounts of an address, 600; 0 or infinity no limit), invites.users (accounts
  * may invite accounts, true), invites.max (10), invites.expire (seconds, 432000).
  */
@@ -47,14 +48,16 @@ public class RegisterModule implements Module, SessionEventListener, UserEventLi
         new InviteCommand(InviteCommand.INVITE, invites, accounts),
         new InviteCommand(InviteCommand.CREATE_ACCOUNT, invites, accounts));
     private final Challenges challenges;
+    private final Asker asker;
     private final UnaryOperator<String> page;
     private Contacts contacts;
     private RegisterHandler handler;
     private StreamFeatures features;
 
     /** CHALLENGES: those the web page knows; PAGE: the address of one's page, or null. */
-    public RegisterModule(Challenges challenges, UnaryOperator<String> page) {
+    public RegisterModule(Challenges challenges, Asker asker, UnaryOperator<String> page) {
         this.challenges = challenges;
+        this.asker = asker;
         this.page = page;
     }
 
@@ -71,7 +74,7 @@ public class RegisterModule implements Module, SessionEventListener, UserEventLi
         }
         XMPPServer server = XMPPServer.getInstance();
         contacts = new Contacts(invites);
-        handler = new RegisterHandler(server.getSessionManager()::getSession, accounts, invites, contacts, challenges, page);
+        handler = new RegisterHandler(server.getSessionManager()::getSession, accounts, invites, contacts, challenges, asker, page);
         server.getIQRouter().addHandler(handler);
         InterceptorManager.getInstance().addInterceptor(preLogin);
         InterceptorManager.getInstance().addInterceptor(contacts);

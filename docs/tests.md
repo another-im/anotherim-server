@@ -65,11 +65,13 @@ The head of `tests/docker.sh` says the rest.
 | `test-migrate-rooms` | where imported rooms are: read out of the dumps, in `make env`, DNS, the certificate and the entry point; no container |
 | `test-migrate-undo` | an import that was broken off is taken back: only its own project, nothing when the project or the engine cannot be told, no database of your own; no container |
 | `test-migrate-mnesia` | an ejabberd with thousands of entries in every table of Mnesia, stopped in order and killed: each table's count in the old server and here |
+| `test-migrate-counts` | an ejabberd on PostgreSQL, also while it is written to, and a Prosody on files, SQLite and PostgreSQL: the old server's own count, and something taken out of each kind |
 | `test-migrate-config`, `-hostile`, `-breaks`, `-size` | its parts: what a source's configuration says and is refused for; dumps made to harm; the database gone in the middle; a large archive's time and memory |
 | `tests/move-package.sh` (script; on a Debian 13 machine to be thrown away) | the move from ProcessOne's ejabberd package to the image, by the commands of [move-from-package.md](move-from-package.md), and back |
 | `test-federation [SERVER=prosody]` | `FEDERATION` on, a list, off, beside two other servers |
 | `test-message-bounds [SERVER=]` | the limit on the size and structure of a message, beside another server |
 | `test-acme` | `TLS_CERTS=acme` against a test authority |
+| `test-captcha-image [SERVER=] [OLD_IMAGE=]` | `CAPTCHA_ENABLED=image`: the form, right and wrong texts, used up, too late, sixty a minute, the page in a phone's browser, rooms; about 9 minutes |
 | `test-captcha [SERVER=]` | the proof of work before a registration and a room, its web page in a browser, invitations; about 6 minutes |
 | `test-registration [SERVER=]` | who may register: every way, whose address counts as your network, guests on and off. With Docker on a machine of its own: `tests/docker.sh run tests/registration.sh`; about 8 minutes |
 | `OLD_IMAGE= IMAGE= tests/offline-copies.sh` | Prosody: what waits for somebody signed out is kept once and comes once, over the update from 202612.2 |
@@ -92,7 +94,7 @@ Prosody's `f850bfc94952` and `cc039a003e74`, Openfire's `fb2ff27fa459` and
 | `test-guests`, `test-tombstones`, `test-client-access`, `test-account-quota` | our modules |
 | `test-upload-quota [SERVER=] [SLOW=1]` | the quota of files, an account's own limits by `quota.sh`; `SLOW=1`: also an upload of eleven minutes |
 | `test-upload-quota-cluster` | that quota on two nodes |
-| `test-db-away` | PostgreSQL away for a while: what a login is told then |
+| `test-db-away [SERVER=]` | PostgreSQL away for a while: what a login is told then, that nobody is shut out for it, and that Prosody runs on |
 | `test-stop` | ejabberd stopped under load: in its time, and nothing it had taken is lost, nor what waits for phones that are away |
 | `test-offline`, `test-ping`, `test-probe` | offline messages, silent clients, does an account exist |
 | `test-tls-sync` | the parts' copy of the certificate |
@@ -120,5 +122,4 @@ Prosody's `f850bfc94952` and `cc039a003e74`, Openfire's `fb2ff27fa459` and
 | `tests/cluster-parted.sh` (script) | a node cut off for a moment, 5 and 90 seconds |
 | `tests/cluster-loss.sh`, `tests/cluster-roll.sh` (scripts) | a node lost while people write; 26.09 to 26.12, node by node |
 
-What has passed on which server, and what was never run, is in the
-[README](../README.md).
+What has passed on which server, and what was never run: [results.md](results.md).

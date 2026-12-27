@@ -82,19 +82,21 @@ history. Going over means that the rooms there are lost to everybody.
   the server's rooms, and MUX stops with all of its rooms (the volume `mux` stays, nothing
   reads it); or stay on 202612.1.
 
-## A room behind a proof of work
+## A room behind a CAPTCHA
 
 The owner of a public room can keep robots out: "Make room CAPTCHA protected" in
 the room's settings (`captcha_protected`). It is off in a new room.
 
-- Who is no member then has to solve a proof of work before they are in. Our
-  apps do it by themselves, in some seconds. Other clients show a message with a
-  link; its page solves it and lets the person in. There are 120 seconds.
+- Who is no member then has to solve the server's CAPTCHA before they are in
+  ([accounts.md](accounts.md#the-captcha)): a proof of work, or with `CAPTCHA_ENABLED=image` the
+  text of a picture. Our apps do a proof of work by themselves, in some seconds, and show a picture. Other
+  clients show a message with a link; its page solves the proof, or shows the picture and takes the text, and
+  lets the person in. There are 120 seconds, for a picture five minutes.
 - Members, admins and owners are not asked, nor is anybody in a room with a
   password: that is asked for instead.
 - Who was in the room within the last hour comes back without it. After a kick
   they are asked again, and after a restart of the server.
-- It is as hard as the registration's (`CAPTCHA_DIFFICULTY`). Past 6 digits our apps
+- The proof of work is as hard as the registration's (`CAPTCHA_DIFFICULTY`). Past 6 digits our apps
   do not solve it by themselves.
 - It guards the way in, not the history: a room that is not for members only
   gives its archive to anybody who asks for it. On Prosody only who is in the
@@ -161,13 +163,13 @@ also when all are signed out. Our apps follow by themselves every room they ente
 not take them yet ([web.md](web.md)). Other options, such as
 administrators or who may create rooms (by default this server's users), are
 options of its command. A compose override replaces the whole command, so copy
-the one in `compose.mux.yaml` and add to it:
+the one in `compose/mux.yaml` and add to it:
 
 ```yaml
 # mux-options.yaml
 services:
   mux:
-    command: [..., the options of compose.mux.yaml's command, ..., -admins, admin@chat.example.org]
+    command: [..., the options of compose/mux.yaml's command, ..., -admins, admin@chat.example.org]
 ```
 
 ```sh
@@ -181,7 +183,7 @@ head of its `component/main.tcl` list the options.
 
 **Run one MUX for a name, never two**: the server would split the messages
 between them. MUX can run a waiting second one with a lease; how is written at
-the head of `compose.mux.yaml`, and `make env` does not set it up. In a cluster
+the head of `compose/mux.yaml`, and `make env` does not set it up. In a cluster
 too MUX is one instance ([cluster.md](cluster.md)).
 
 ## MUX with an ejabberd of your own

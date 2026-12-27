@@ -6,6 +6,7 @@ package im.another.openfire.server.captcha;
 
 import im.another.openfire.server.common.Hashcash;
 import im.another.openfire.server.common.Kicks;
+import im.another.openfire.server.common.Riddle;
 import org.dom4j.DocumentException;
 import org.dom4j.DocumentHelper;
 import org.jivesoftware.openfire.interceptor.PacketInterceptor;
@@ -26,13 +27,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Function;
-import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
 import java.util.function.UnaryOperator;
 
 /**
  * The door of the rooms behind a CAPTCHA, as ejabberd's mod_muc_room has it: a join of somebody without an affiliation
- * is held and answered with a proof of work (XEP-0158 in a message); solved, it goes on, and wrong or too late it is
+ * is held and answered with a proof of work or a picture (XEP-0158 in a message); solved, it goes on, and wrong or too late it is
  * refused not-authorized. mayEnter is the gate itself, asked by the room at every join; the rest is there so that an
  * honest client is told what to do.
  */
@@ -48,7 +48,7 @@ final class Door implements PacketInterceptor {
     private final Option option;
     private final UnaryOperator<String> page;
     private final Function<JID, String> guestKey;
-    private final IntSupplier difficulty;
+    private final Asker asker;
     private final LongSupplier clock;
     private final Passes passes = new Passes();
     /** The challenge of each join that is held, by holder. */
@@ -56,13 +56,13 @@ final class Door implements PacketInterceptor {
 
     /** PAGE: the address of a challenge's web page, or null; GUESTKEY: a guest's address, null for anybody else. */
     Door(Challenges challenges, Protected chosen, Rooms rooms, UnaryOperator<String> page, Function<JID, String> guestKey,
-            IntSupplier difficulty, LongSupplier clock) {
+            Asker asker, LongSupplier clock) {
         this.challenges = challenges;
         this.chosen = chosen;
         this.rooms = rooms;
         this.page = page;
         this.guestKey = guestKey;
-        this.difficulty = difficulty;
+        this.asker = asker;
         this.clock = clock;
         option = new Option(rooms, chosen);
     }
@@ -73,7 +73,7 @@ final class Door implements PacketInterceptor {
     }
 
     private boolean asks(JID room, JID user) {
-        return difficulty.getAsInt() > 0 && chosen.contains(room.toBareJID())
+        return Asker.asks() && chosen.contains(room.toBareJID())
             && !passes.has(room.toBareJID(), user.toBareJID(), clock.getAsLong());
     }
 
@@ -85,7 +85,7 @@ final class Door implements PacketInterceptor {
         }
         try {
             if (packet instanceof IQ iq) {
-                option.look(iq, difficulty.getAsInt() > 0);
+                option.look(iq, Asker.asks());
             } else if (packet instanceof Presence presence && presence.getTo() != null && presence.getFrom() != null) {
                 look(presence, session);
             }
@@ -113,7 +113,11 @@ final class Door implements PacketInterceptor {
                 if (join.length() > MAX_JOIN) {
                     refuse(presence, session, PacketError.Condition.not_acceptable, "The presence is too large");
                 }
-                ask(room, user, presence.getID(), join);
+                try {
+                    ask(room, user, presence.getID(), join);
+                } catch (Asker.NoPicture e) {
+                    refuse(presence, session, e.tooMany ? PacketError.Condition.resource_constraint : PacketError.Condition.internal_server_error, e.getMessage());
+                }
                 if (session == null) {
                     throw new PacketRejectedException("Held for the CAPTCHA");
                 }
@@ -150,12 +154,14 @@ final class Door implements PacketInterceptor {
     }
 
     /** A second join to the same room takes the place of the first: its end must not fail the second. */
-    private void ask(JID room, JID user, String joinId, String join) {
+    private void ask(JID room, JID user, String joinId, String join) throws Asker.NoPicture {
         String holder = holder(room, user);
         // Hashcash.verify takes 256 bytes: with a long nick the room alone is what is hashed
         String prefix = room.toString().getBytes(StandardCharsets.UTF_8).length > 200 ? room.toBareJID() : room.toString();
-        Hashcash.Challenge challenge = new Hashcash.Challenge(Hashcash.randomHex(16), prefix,
-            Hashcash.label(difficulty.getAsInt()), clock.getAsLong() + Hashcash.LIFETIME_MS);
+        boolean here = rooms.isHere(user);
+        String guest = here ? guestKey.apply(user) : null;
+        String key = !here ? user.getDomain() : guest != null ? guest : user.toBareJID();
+        Riddle challenge = asker.ask(key, prefix);
         String before;
         synchronized (held) {
             before = held.put(holder, challenge.id());
@@ -163,10 +169,8 @@ final class Door implements PacketInterceptor {
         if (before != null) {
             challenges.drop(before);
         }
-        boolean here = rooms.isHere(user);
-        String guest = here ? guestKey.apply(user) : null;
         challenges.add(new Challenges.Open(here ? Challenges.Kind.HERE : Challenges.Kind.ELSEWHERE,
-            !here ? user.getDomain() : guest != null ? guest : user.toBareJID(), challenge, holder,
+            key, challenge, holder,
             solved -> end(challenge.id(), holder, room, user, joinId, join, solved)));
         rooms.route(message(room, user, challenge, joinId, page.apply(challenge.id())));
     }
@@ -192,24 +196,23 @@ final class Door implements PacketInterceptor {
         }
     }
 
-    static Message message(JID room, JID user, Hashcash.Challenge challenge, String joinId, String url) {
+    static Message message(JID room, JID user, Riddle challenge, String joinId, String url) {
         Message message = new Message();
         message.setFrom(room.asBareJID());
         message.setTo(user);
         message.setID(challenge.id());
         message.setBody("Your subscription request and/or messages to " + room.toBareJID() + " have been blocked. To unblock your subscription request, "
-            + (url == null ? "solve the proof of work in this message" : "visit " + url));
+            + (url == null ? challenge instanceof Picture ? "enter the text of the picture in this message" : "solve the proof of work in this message" : "visit " + url));
         message.getElement().addElement("no-store", "urn:xmpp:hints");
         if (url != null) {
             message.getElement().addElement("x", "jabber:x:oob").addElement("url").setText(url);
         }
         DataForm form = new DataForm(DataForm.Type.form);
-        if (url != null) {
-            form.addInstruction(Page.instruction(url));
-        }
+        Form.instruction(form, challenge, url);
         Form.field(form, "FORM_TYPE", FormField.Type.hidden, null, AnswerHandler.NAMESPACE);
-        Form.challenge(form, challenge, joinId);
+        Form.challenge(form, challenge, joinId, url);
         message.getElement().addElement("captcha", AnswerHandler.NAMESPACE).add(form.getElement());
+        Form.picture(message.getElement(), challenge);
         return message;
     }
 

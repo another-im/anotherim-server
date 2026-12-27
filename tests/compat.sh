@@ -81,6 +81,8 @@ explained() {
         # the settings' names in comments; without an API id of the operator's there was none, and now it is ours
         tackygram/env) sed '/^#/{s/WITH_//g;s/=yes/=1/}' | if grep -q '^# the API id is the default of this tree, ' "$file"; then sed '/^# the API id is the default of this tree, /d; s/^\(TG_API_ID\|TG_API_HASH\)=.*/\1=/'; else cat; fi ;;
         deltagram/env) sed '/^#/{s/WITH_//g;s/=yes/=1/}' ;;
+        # the further domains' MUX, written out where it took the first one's service
+        compose.rooms.yaml) sed '/^# /d; /^    \(extends\|image\|depends_on\|environment\|restart\|ports\): /d; s/: !override$/:/; /^$/d' ;;
         compose.*.yaml) sed 's/^# \(.*\)MORE_DOMAINS/# \1DOMAINS/; s/(CLUSTER)/(CLUSTER_NODES)/' ;;
         # the quotas are always written, also those a deployment had without a line (1G and 128M)
         # the registration's settings, by their new names, in no order: what a deployment had is kept, and the new words

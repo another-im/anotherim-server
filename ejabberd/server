@@ -26,6 +26,7 @@ knows=RESERVED_NAMES /opt/ejabberd/conf/ejabberd.yml RESERVED_NAMES
 knows=UPLOAD_STORE /opt/ejabberd/conf/ejabberd.yml UPLOAD_HANDLER
 # who may register: an older image would let people in by its own rule
 knows=- /opt/ejabberd/conf/ejabberd.yml REGISTRATION_WAYS
+knows=CAPTCHA_ENABLED=image /opt/ejabberd/conf/ejabberd.yml captcha_image
 # the mail side of WITH_DELTAGRAM=yes (compose.env has MAIL_ADMIN with it alone)
 knows=MAIL_ADMIN /opt/ejabberd/conf/ejabberd.yml global_routes: false, hosts: DELTA_COMPONENT
 # its own fixed choice (the file `choices` says how these lines read): the
@@ -35,11 +36,11 @@ fixed=UPLOAD_DIR compose.env value - the uploads that are there would be left be
 rooms_named=yes
 fixed=ROOMS_AT compose.env value - the rooms at the address there is now would be left behind in the database, unreachable | there is no procedure for it yet
 fixed=ROOMS_ALSO compose.env list - the rooms at %s would be left behind in the database, unreachable | there is no procedure for it yet
-compose=compose.yaml
-compose_postgres=compose.postgres.yaml
-compose_cluster=compose.cluster.yaml
-compose_cluster_postgres=compose.cluster-postgres.yaml
-compose_acme=compose.acme.yaml
+compose=compose.yaml:compose/ejabberd.yaml
+compose_postgres=compose/postgres.yaml
+compose_cluster=compose/cluster.yaml
+compose_cluster_postgres=compose/cluster-postgres.yaml
+compose_acme=compose/acme.yaml
 upload_path=files
 port=5222/tcp clients, STARTTLS
 port=5223/tcp clients, direct TLS

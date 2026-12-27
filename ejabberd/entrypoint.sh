@@ -32,8 +32,12 @@ esac
 # (own-networks.sh says why).
 yaml_list() { l=; for w in "$@"; do l="$l${l:+, }\"$w\""; done; echo "[$l]"; }
 ways=${REGISTRATION_VIA:-invite captcha} access=register asks=true invites=accounts hop=false
-[ "${CAPTCHA_ENABLED:-1}" = 1 ] && EJABBERD_MACRO_POW_DIFFICULTY=${CAPTCHA_DIFFICULTY:-${EJABBERD_MACRO_POW_DIFFICULTY:-6}} ||
-    { EJABBERD_MACRO_POW_DIFFICULTY=false asks=false; }
+case ${CAPTCHA_ENABLED:-1} in
+    1) EJABBERD_MACRO_POW_DIFFICULTY=${CAPTCHA_DIFFICULTY:-${EJABBERD_MACRO_POW_DIFFICULTY:-6}} ;;
+    image) EJABBERD_MACRO_POW_DIFFICULTY=false ;;    # (and below the line captcha_cmd of ejabberd.yml)
+    0) EJABBERD_MACRO_POW_DIFFICULTY=false asks=false ;;
+    *) echo "ejabberd-entrypoint: CAPTCHA_ENABLED is 1, 0 or image, not '$CAPTCHA_ENABLED'" >&2; exit 1 ;;
+esac
 [ "${INVITES_ENABLED:-1}" = 1 ] || invites=admins
 EJABBERD_MACRO_REGISTRATION_TIMEOUT=${REGISTRATION_INTERVAL:-${EJABBERD_MACRO_REGISTRATION_TIMEOUT:-600}}
 case ${REGISTRATION:-restricted} in
@@ -91,6 +95,7 @@ case ${UPLOAD_PATH:-} in
     *) echo "ejabberd-entrypoint: UPLOAD_URL: the uploads can be at /files/ or /upload/, not at /$UPLOAD_PATH/" >&2; exit 1 ;;
 esac
 # (a state from before GUESTS_ENABLED: guests came with ROOMS=mux)
+[ "${CAPTCHA_ENABLED:-1}" != image ] || cut="$cut -e s/^#captcha_cmd:\ /captcha_cmd:\ /"
 case ${GUESTS_ENABLED:-${ROOMS:-}} in 1|mux) cut="$cut -e s/^\ \ #guests:\ /\ \ /" ;; esac
 [ "${SSO:-0}" != 1 ] || cut="$cut -e /^\ \ ##\ REGISTRATION:\ begin/,/^\ \ ##\ REGISTRATION:\ end/d"
 domains=$(printf '%s' "$EJABBERD_MACRO_XMPP_DOMAINS" | tr -d '[]" ' | tr ',' ' ')

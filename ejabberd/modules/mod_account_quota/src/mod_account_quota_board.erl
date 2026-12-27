@@ -41,7 +41,7 @@
 -module(mod_account_quota_board).
 -behaviour(gen_server).
 
--export([start/2, stop/1, others/2, publish/3, gone/2]).
+-export([start/2, stop/1, others/2, publish/3, gone/2, made/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -include_lib("kernel/include/file.hrl").
@@ -135,6 +135,21 @@ gone(U, S) ->
 	    Dir = persistent_term:get({?MODULE, S}),
 	    write(limits(Dir), name(U, S), <<"0">>),
 	    write(chat(Dir), name(U, S), <<"0">>)
+    end.
+
+%% An account is made. When no other program has the name, what stands here
+%% is of one that had it before; left there, it would look like this one's
+%% as soon as another program has the name again. (No program at all is a
+%% fault, and then nothing goes.)
+-spec made(binary(), binary()) -> ok.
+made(U, S) ->
+    Dir = persistent_term:get({?MODULE, S}, undefined),
+    case Dir /= undefined andalso others(U, S) == [] andalso programs(Dir) /= [] of
+	true ->
+	    delete(chat(Dir), name(U, S)),
+	    delete(limits(Dir), name(U, S));
+	false ->
+	    ok
     end.
 
 %%--------------------------------------------------------------------

@@ -673,5 +673,113 @@ event.value = false;
 fire(ROOMS, "muc-config-submitted/captcha_protected", event);
 eq("turned off there", tostring(room._data.captcha_protected) .. " " .. tostring(event.status_codes["104"]), "nil true");
 
+---------------------------------------------------------------------------
+-- The same three with pictures (captcha_image), drawn by a stand-in
+---------------------------------------------------------------------------
+local program = os.tmpname();
+local function draws(what)
+	local f = assert(io.open(program, "w"));
+	f:write("#!/bin/sh\n", what, "\n");
+	f:close();
+	assert(os.execute("chmod 755 " .. program));
+end
+local PNG = "\137PNG\r\n\26\nsome\0bytes\n";
+draws([[printf 'ACEF37\n\211PNG\r\n\032\nsome\000bytes\n']]);
+options[HOST].captcha_image, options[HOST].captcha_image_program, options[HOST].captcha_image_rate = true, program, 8;
+options[HOST].registration_open, options[HOST].registration_via = nil, { "captcha" };
+for _, where in ipairs { HOST, ROOMS } do
+	for _, name in ipairs { "captcha_pow", "registration", "muc_captcha" } do
+		prosody.hosts[where].modules[name] = nil;
+		for event, list in pairs(hooks[where]) do
+			local kept = {};
+			for _, h in ipairs(list) do if h.of ~= name then kept[#kept + 1] = h end end
+			hooks[where][event] = kept;
+		end
+	end
+end
+captcha = loaded(HOST, "captcha_pow");
+loaded(HOST, "registration");
+loaded(ROOMS, "muc_captcha");
+clock = clock + 1000;
+
+local function picture_form(from)
+	local s = stream(from);
+	local got = ask(s, "get");
+	local query = got:get_child("query", "jabber:iq:register");
+	return s, query and query:get_child("x", "jabber:x:data"), query, got;
+end
+local function typed(s, form, name, text)
+	local x = st.stanza("x", { xmlns = "jabber:x:data", type = "submit" });
+	for var, v in pairs { username = name, password = "secret", challenge = captcha.value(form, "challenge"), ocr = text } do
+		x:tag("field", { var = var }):text_tag("value", v):up();
+	end
+	return outcome(ask(s, "set", { x }));
+end
+local function has(form, var)
+	for f in form:childtags("field") do if f.attr.var == var then return f end end
+end
+local P, form, query = picture_form("203.0.113.1");
+local id = captcha.value(form, "challenge");
+local uri = has(form, "ocr"):get_child("media", "urn:xmpp:media-element"):get_child("uri");
+local data = query:get_child("data", "urn:xmpp:bob");
+eq("a picture's form: the field ocr, whose picture is beside the form", uri.attr.type .. " " .. uri:get_text(), "image/png cid:" .. data.attr.cid);
+eq("whole", base64.decode(data:get_text()), PNG);
+eq("named by its sum", data.attr.cid, "sha1+" .. hashes.sha1(PNG, true) .. "@bob.xmpp.org");
+eq("and its address in the web", captcha.value(form, "captcha-fallback-url"), "https://home.test:5443/captcha/" .. id .. "/image");
+eq("no proof of work beside it", has(form, "SHA-256"), nil);
+eq("the text stands nowhere", tostring(query):find("ACEF37", 1, true), nil);
+answer = get(id .. "/image");
+eq("there it is, as the client got it", answer.headers.content_type .. " " .. tostring(answer.body == PNG), "image/png true");
+answer = get(id);
+eq("a registration's page shows it and takes nothing", tostring(answer.body:find(id .. "/image", 1, true) ~= nil) .. " " .. tostring(answer.body:find("<form", 1, true)), "true nil");
+eq("nor is anything taken there", post(id, "key=ACEF37").status_code, 404);
+eq("the text registers", typed(P, form, "pat", "ACEF37"), "result");
+eq("once", typed(stream("203.0.113.2"), form, "pam", "ACEF37"), "not-allowed: The CAPTCHA verification has failed");
+P, form = picture_form("203.0.113.3");
+eq("in small letters and with spaces too", typed(P, form, "paul", " acef37 "), "result");
+P, form = picture_form("203.0.113.4");
+eq("a wrong one does not", typed(P, form, "quin", "ACEF39"), "not-allowed: The CAPTCHA verification has failed");
+eq("and uses the picture up", typed(P, form, "quin", "ACEF37"), "not-allowed: The CAPTCHA verification has failed");
+P, form = picture_form("203.0.113.4");
+eq("nor does a proof of work", submit(P, form, "quin", "home.test1"), "bad-request: Incorrect CAPTCHA submit");
+P, form = picture_form("203.0.113.5");
+clock = clock + 290;
+eq("five minutes it is good", typed(P, form, "rosa", "ACEF37"), "result");
+P, form = picture_form("203.0.113.6");
+clock = clock + 301;
+eq("and no longer", typed(P, form, "rob", "ACEF37"), "not-allowed: The CAPTCHA verification has failed");
+for _ = 1, 8 do picture_form("203.0.113.7") end
+eq("eight a minute for an address (here)", outcome(select(4, picture_form("203.0.113.7"))), "resource-constraint: Too many CAPTCHA requests");
+eq("not for another", select(4, picture_form("203.0.113.8")).attr.type, "result");
+clock = clock + 61;
+eq("a minute on again", select(4, picture_form("203.0.113.7")).attr.type, "result");
+
+room._data.captcha_protected, room._data.password = true, nil;
+local V = "vera@far.test/1";
+message = join(V, "vera");
+form = message:get_child("captcha", "urn:xmpp:captcha"):get_child("x", "jabber:x:data");
+eq("a room's message has the picture beside its form", message:get_child("data", "urn:xmpp:bob").attr.cid, has(form, "ocr"):get_child("media", "urn:xmpp:media-element"):get_child_text("uri"):sub(5));
+id = captcha.value(form, "challenge");
+eq("its page takes the answer", get(id).body:find("name='key'", 1, true) ~= nil, true);
+eq("the text lets in", post(id, "id=" .. id .. "&key=+acef37&enter=OK").status_code .. " " .. tostring(in_room(V)), "200 true");
+room:leave(V, true);
+message = join(V, "vera");
+form = message:get_child("captcha", "urn:xmpp:captcha"):get_child("x", "jabber:x:data");
+local iq = st.iq({ type = "set", id = "b", from = V, to = room.jid }):tag("captcha", { xmlns = "urn:xmpp:captcha" })
+	:tag("x", { xmlns = "jabber:x:data", type = "submit" })
+	:tag("field", { var = "challenge" }):text_tag("value", captcha.value(form, "challenge")):up()
+	:tag("field", { var = "ocr" }):text_tag("value", "ACEF37"):reset();
+local told;
+fire(ROOMS, "iq-set/bare/urn:xmpp:captcha:captcha", { origin = { send = function (r) told = r end }, stanza = iq });
+eq("and so in the client", told.attr.type .. " " .. tostring(in_room(V)), "result true");
+room:leave(V, true);
+
+draws("exit 1");
+eq("a program that draws nothing registers nobody", outcome(select(4, picture_form("203.0.113.9"))), "internal-server-error: Unable to generate a CAPTCHA");
+eq("and lets nobody in", outcome(join(V, "vera")), "internal-server-error: Unable to generate a CAPTCHA");
+draws("echo ACEF37; echo no picture");
+eq("nor one without a picture", outcome(select(4, picture_form("203.0.113.9"))), "internal-server-error: Unable to generate a CAPTCHA");
+os.remove(program);
+
 print(("%d checks, %d failed"):format(ran, failed));
 os.exit(failed == 0 and 0 or 1);

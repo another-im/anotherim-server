@@ -76,9 +76,10 @@ the name `<database>_old`. A dump that is empty or cut changes nothing.
 
 What was written since the backup is not in it. To go back to an older image,
 do this first: check out its tree, put `state/<domain>/` back from the same backup
-(as under "On a new host"), and give the image to `make env` (`IMAGE=`). **Without
-that directory the older tree drops choices without a word**, such as further
-domains or `TLS_CERTS=acme`: it does not know their new names. In a cluster stop
+(as under "On a new host"), and give the image to `make env` (`IMAGE=`). **An older
+tree cannot read the directory as 2026.12-5 or later has written it**: there `make env`
+stops with "nothing is written: this state directory is of 2026.12-5 or later",
+and the other commands at compose files that are not there. In a cluster stop
 the server on every other host first: `make down`.
 
 ```sh
@@ -171,8 +172,8 @@ E=$(command -v podman >/dev/null && echo podman || echo docker)
 $E run --rm -i -v "$PWD/state/$D:/v:z" docker.io/library/python:3-slim tar -C /v -xpf - < $B/state.tar
 ```
 
-If the backup was made with 202612.1 or 202612.2, now `make env DOMAIN=$D IP=<its address>`: the
-settings have new names since.
+If the backup was made with a release before 2026.12-5, now `make env DOMAIN=$D IP=<its address>`: the
+settings have new names since, or compose's files are elsewhere.
 
 Then the lines at the head, "Restoring the database", and "Restoring volumes"
 with all of them in `V`. If the address changed: `make env` with the new `IP` and
@@ -266,7 +267,7 @@ and change nothing. They go on working with their own tree and image. To move on
 | MUX | `MUX_IMAGE` | `mux:0.4-rc3`, a pre-release |
 | the web client | `WEB_IMAGE` | `anotherim-js-web:1.5.0-beta1` |
 | FreeSWITCH, the telephone | `SIP_IMAGE` | `anotherim-server-sip:0.1` |
-| deltagram, its mail server, its web mail | `DELTAGRAM_IMAGE`, `MAILHOST_IMAGE`, `WEBMAIL_IMAGE` | `deltagram:0.1-rc3`, `deltagram-mail:0.1-rc3`, `deltagram-webmail:0.1-rc3`, a pre-release; the three go together |
+| deltagram, its mail server, its web mail | `DELTAGRAM_IMAGE`, `MAILHOST_IMAGE`, `WEBMAIL_IMAGE` | `deltagram:0.1-rc4`, `deltagram-mail:0.1-rc4`, `deltagram-webmail:0.1-rc4`, a pre-release; the three go together |
 | matrigram | `MATRIGRAM_IMAGE` | none yet ([not-yet.md](not-yet.md)) |
 | ntfy | `NTFY_IMAGE` | its author's own, 2.39.0 by digest |
 | PostgreSQL 17 | `POSTGRES_IMAGE` | Docker's own, 17.12 by digest |

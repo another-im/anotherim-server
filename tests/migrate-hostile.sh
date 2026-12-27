@@ -309,5 +309,103 @@ said "one that is dropped does not come, and the name is closed" eval 'm tables 
 said "no word for everything" eval '! m check IMPORT_ACCEPT=all one && grep -q "names each risk by itself" out'
 two=$(mkdir -p other && cp -r good other/good; echo other/good)
 said "two sources of one name" eval '! m check good "$two" && grep -q "two sources are called good" out'
+# ---- what the old server had by its own count: names and numbers out of the dump, shown and compared
+quiet() { ! LC_ALL=C grep -qa $'[\001-\010\013-\037\177]\|\302[\200-\237]' out; }        # nothing for a terminal
+# lines WHAT LINE...: each is put into the `found` of an ejabberd's dump by itself, as printf writes it
+lines() {
+    local what=$1 l; shift
+    for l; do
+        rm -rf ej; cp -r counted ej; printf "$l" >> ej/found; esums ej
+        said "$what: $(tr -d '\\' <<<"$l" | cut -c1-46)" eval '! m check IMPORT_ACCEPT=admin ej && grep -q "its counts of the old server are none an export writes\|its configuration has words none has" out && unharmed && quiet'
+    done
+}
+ej sql; evil pg.sql <<S
+$people
+INSERT INTO last (username, seconds, state) VALUES ('u1', '1', '');
+S
+esums ej; rm -rf counted; mv ej counted
+for k in rows count; do
+    lines "$k, a name" "$k"'\t-\t$(touch pwned)\t1\n' "$k"'\t-\tusers`touch pwned`\t1\n' "$k"'\t-\tusers'"'"'; DROP TABLE mark; --\t1\n' "$k"'\t-\tusers"; DROP TABLE mark; --\t1\n' \
+        "$k"'\t-\t\\! touch pwned\t1\n' "$k"'\t-\t\033[2J\033]0;x\007users\t1\n' "$k"'\t-\t\302\2332Jusers\t1\n' "$k"'\t-\t../../users\t1\n' "$k"'\t-\t\t1\n' "$k"'\tred.example\tusers\t1\n' "$k\t-\t$(printf 'x%.0s' $(seq 64))\t1\n"
+    lines "$k, a number" "$k"'\t-\tusers\t-1\n' "$k"'\t-\tusers\t99999999999999999999999999\n' "$k"'\t-\tusers\tNaN\n' "$k"'\t-\tusers\t1e9\n' "$k"'\t-\tusers\t1.5\n' "$k"'\t-\tusers\t 1\n' "$k"'\t-\tusers\t\n' \
+        "$k"'\t-\tusers\t1; DROP TABLE mark\n' "$k"'\t-\tusers\t$(touch pwned)\n' "$k"'\t-\tusers\ta[$(touch pwned)]\n' "$k"'\t-\tusers\t\033[2J1\n'
+    lines "$k, a line that is broken, or has more" "$k"'\t-\tusers\n1\n' "$k"'\t-\tusers\t1\tx\n' "$k"'\n'
+    lines "$k, one twice" "$k"'\t-\tusers\t1\n'"$k"'\t-\tusers\t1\n' "$k"'\t-\tusers\t1\n'"$k"'\t-\tusers\t999\n'
+    rm -rf ej; cp -r counted ej; seq 5000 | sed "s/.*/$k\t-\tt&\t1/" >> ej/found; esums ej
+    said "$k, thousands of them" eval '! m check IMPORT_ACCEPT=admin ej && grep -q "its counts of the old server are none an export writes" out && unharmed'
+done
+rm -rf ej; cp -r counted ej; printf 'rows\t-\tusers\t3\nrows\t-\tnothere\t7\n' >> ej/found; esums ej
+said "one missing is said, and one of a table that is not there does nothing" eval 'm check IMPORT_ACCEPT=admin ej && grep -q "own count says nothing of these tables.*: last (1)" out && ! grep -q "nothere\|fewer:" out && unharmed'
+rm -rf ej; cp -r counted ej; printf 'rows\t-\tusers\t999999999999999\nrows\t-\tlast\t1\n' >> ej/found; esums ej
+said "a number as large as it may be: both are said, with a word that can be given back" eval '! m check IMPORT_ACCEPT=admin ej && grep -q "PROBLEM: ej: the old server had 999999999999999 rows in users when they were counted, and in this dump there are 3" out && m check IMPORT_ACCEPT="admin fewer:users" ej'
+# Mnesia's, of the dump made above: the reader takes them into Erlang
+of_mnesia() { "$ENGINE" unshare rm -rf ej3 2>/dev/null || rm -rf ej3; "$ENGINE" unshare cp -r ej2 ej3 2>/dev/null || cp -r ej2 ej3; { cat ej2/found; printf "$1"; } > found3; "$ENGINE" unshare cp found3 ej3/found 2>/dev/null || cp found3 ej3/found; "$ENGINE" unshare chmod -R a+rwX ej3 2>/dev/null || true; esums ej3; }
+of_mnesia 'count\t-\tpasswd\t9\n'
+said "Mnesia: fewer than were counted, both numbers" eval '! m check ej3; grep -q "the old server had 9 rows in passwd when they were counted, and in this dump there are 3" out && unharmed'
+of_mnesia 'count\t-\tpasswd\t3\ncount\t-\tnothere\t0\n'
+said "Mnesia: as many as were counted is no word of it" eval '! m check ej3; ! grep -q "fewer:" out && unharmed'
+of_mnesia 'count\t-\tvcard\t0\n'
+said "Mnesia: one missing is said" eval '! m check ej3; grep -q "own count says nothing of these tables.*passwd (3)" out && unharmed'
+of_mnesia "$(seq 1900 | sed 's/.*/count\\t-\\tn&\\t0/' | paste -sd: - | sed 's/:/\\n/g')\\n"
+said "Mnesia: as many names as are let through do no harm to the reader" eval '! m check ej3; ! grep -q "not read to the end\|not restored" out && unharmed'
+
+# own WHAT JSON [REST]: the manifest of a Prosody's dump with these counts, the text as it stands
+own() {
+    # (by files: thousands of them are more than a command's words may be)
+    harm; printf %s "$2" > own.json; printf %s "${3-, \"uncounted\": []}" > uncounted.json
+    python3 -I - bad/manifest.json own.json uncounted.json <<'P'
+import sys
+s, own, uncounted = (open(f).read() for f in sys.argv[1:])
+s = s.rstrip("\n"); assert s.endswith("}")
+open(sys.argv[1], "w").write(s[:-1] + ', "own": ' + own + uncounted + "}\n")
+P
+    sums bad; what=$1
+}
+none() { own "$@"; said "a Prosody's counts, $what" eval '! m check bad && grep -q "its counts of the old server are none an export writes" out && ! grep -qF "IMPORT_ACCEPT=" out && unharmed && quiet'; }
+h='"green.example"'; one='{"had": 1, "read": 1}'
+none "a store that is a command" "{$h: {\"\$(touch pwned)\": $one}}"
+none "a store that ends a word" "{$h: {\"a'; DROP TABLE mark; --\": $one}}"
+none "a store with a quote of JSON's" "{$h: {\"a\\\"b\": $one}}"
+none "a store with a new line" "{$h: {\"a\\nPROBLEM: b\": $one}}"
+none "a store that is a terminal's" "{$h: {\"\\u001b[2Jarchive\": $one}}"
+none "a store of 41 letters" "{$h: {\"$(printf 'x%.0s' $(seq 41))\": $one}}"
+none "a store without a name" "{$h: {\"\": $one}}"
+none "a host it does not name" "{\"other.example\": {\"archive\": $one}}"
+none "a host that is a command" "{\"\$(touch pwned)\": {\"archive\": $one}}"
+none "a negative number" "{$h: {\"archive\": {\"had\": -5, \"read\": 1}}}"
+none "a huge one" "{$h: {\"archive\": {\"had\": 99999999999999999999999999, \"read\": 1}}}"
+none "one with a power" "{$h: {\"archive\": {\"had\": 1e400, \"read\": 1}}}"
+none "a broken one" "{$h: {\"archive\": {\"had\": 1.5, \"read\": 1}}}"
+none "a word" "{$h: {\"archive\": {\"had\": \"NaN\", \"read\": 1}}}"
+none "SQL" "{$h: {\"archive\": {\"had\": \"1); DROP TABLE mark; --\", \"read\": 1}}}"
+none "nothing" "{$h: {\"archive\": {\"had\": null, \"read\": 1}}}"
+none "a list" "{$h: {\"archive\": {\"had\": [1, 2], \"read\": 1}}}"
+none "what was read missing" "{$h: {\"archive\": {\"had\": 5}}}"
+none "a number too many" "{$h: {\"archive\": {\"had\": 5, \"read\": 5, \"x\": 1}}}"
+none "a number twice" "{$h: {\"archive\": {\"had\": 5, \"read\": 1, \"read\": 5}}}"
+none "a store twice" "{$h: {\"archive\": {\"had\": 5, \"read\": 1}, \"archive\": $one}}"
+none "a host twice" "{$h: {\"archive\": {\"had\": 5, \"read\": 1}}, $h: {\"archive\": $one}}"
+none "twice as a whole" "{$h: {\"archive\": {\"had\": 5, \"read\": 1}}}, \"own\": {}"
+none "twice, and nothing beside it" "{$h: {\"archive\": {\"had\": 5, \"read\": 1}}}, \"own\": {}" ""
+none "a store that is a number" "{$h: {\"archive\": 1}}"
+none "a host that is a list" "{$h: [1]}"
+none "a list for all of it" "[]"
+none "null for all of it" "null"
+none "thousands of stores" "{$h: {$(seq 5000 | sed "s/.*/\"s&\": $one/" | paste -sd, -)}}"
+began=$SECONDS
+none "200,000 stores" "{$h: {$(seq 200000 | sed "s/.*/\"s&\": $one/" | paste -sd, -)}}"
+none "200,000 hosts" "{$(seq 200000 | sed "s/.*/\"h&\": {\"archive\": $one}/" | paste -sd, -)}"
+said "and that is soon said: $((SECONDS - began)) s for both" [ $((SECONDS - began)) -lt 240 ]
+none "uncounted, a terminal's" "{}" ', "uncounted": ["green.example \u001b[2Jarchive"]'
+none "uncounted, a new line" "{}" ', "uncounted": ["green.example a\nPROBLEM: b"]'
+none "uncounted, no words" "{}" ', "uncounted": [1, {"a": 2}]'
+none "uncounted, no list" "{}" ', "uncounted": "archive"'
+none "uncounted, thousands" "{}" ", \"uncounted\": [$(seq 10001 | sed 's/.*/"green.example s&"/' | paste -sd, -)]"
+own "" "{$h: {\"archive\": $one}}"
+said "a Prosody's counts, one missing is said" eval 'm check bad && grep -q "own count says nothing of these.*green.example accounts (1)" out && unharmed'
+own "" "{$h: {\"accounts\": $one}}" ', "uncounted": ["green.example \"$(touch pwned)\" '"'"'; DROP TABLE mark"]'
+said "a Prosody's counts, what nobody could count is shown as a plain word" eval 'm check bad && grep -q "nobody could count by another way" out && ! grep -q "[\$\"'"'"';]*touch pwned)" out && unharmed && quiet'
+own "" "{$h: {\"accounts\": {\"had\": 999999999999999, \"read\": 1}, \"pep items\": {\"had\": 2, \"read\": 1}}}"
+said "a Prosody's counts, fewer read than there were: both numbers, and words that can be given back" eval '! m check bad && grep -q "has 999999999999999 in accounts (green.example), and 1 of them" out && a=$(sed -n "s/^If all of that may be: IMPORT_ACCEPT=\"\(.*\)\"$/\1/p" out) && [ "$a" = "fewer:green.example:accounts fewer:green.example:pep_items" ] && m check IMPORT_ACCEPT="$a" bad'
 [ "$fail" = 0 ] && echo "all checks pass" || echo "some checks FAILED"
 exit "$fail"

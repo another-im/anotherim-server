@@ -18,6 +18,7 @@ is another. The tables here are made from it and show twelve digits of the sum.
 |---|---|---|---|---|
 | `ejabberd` | `26.12` | `sha256:9944fa2dcecb` | GPL-2.0-or-later | `https://github.com/processone/ejabberd/archive/refs/tags/26.12.tar.gz` |
 | `image/erlang` | `OTP-28.5.0.11` | `sha256:a352701da4ba` | Apache-2.0 | `docker.io/library/erlang` |
+| `image/golang` | `1.27-trixie` | `sha256:9e90ede802d8` | BSD-3-Clause | `docker.io/library/golang` |
 | `image/debian` | `trixie` | `sha256:7792b1f7702a` | various | `docker.io/library/debian` |
 <!-- end -->
 
@@ -41,6 +42,7 @@ files of the [community modules](https://modules.prosody.im)
 | `prosody-modules/mod_muc_moderation/mod_muc_moderation.lua` | `ab902813457ccbe7b691f156cb0b7b509dcff8ef` | `sha256:26da8e40c7c1` | MIT | `https://hg.prosody.im/prosody-modules/raw-file/ab902813457ccbe7b691f156cb0b7b509dcff8ef/mod_muc_moderation/mod_muc_moderation.lua` |
 | `prosody-modules/mod_privilege/mod_privilege.lua` | `ab902813457ccbe7b691f156cb0b7b509dcff8ef` | `sha256:1ec96fa10c48` | MIT | `https://hg.prosody.im/prosody-modules/raw-file/ab902813457ccbe7b691f156cb0b7b509dcff8ef/mod_privilege/mod_privilege.lua` |
 | `prosody-modules/mod_block_registrations/mod_block_registrations.lua` | `ab902813457ccbe7b691f156cb0b7b509dcff8ef` | `sha256:a4fe83ced7df` | MIT | `https://hg.prosody.im/prosody-modules/raw-file/ab902813457ccbe7b691f156cb0b7b509dcff8ef/mod_block_registrations/mod_block_registrations.lua` |
+| `image/golang` | `1.27-trixie` | `sha256:9e90ede802d8` | BSD-3-Clause | `docker.io/library/golang` |
 | `image/debian` | `trixie` | `sha256:7792b1f7702a` | various | `docker.io/library/debian` |
 <!-- end -->
 
@@ -61,6 +63,7 @@ their source; their `.jar` as released is for an image without patches alone
 | `httpfileupload.jar` | `1.5.1` | `sha256:e79c1a7e27aa` | Apache-2.0 | `https://github.com/igniterealtime/openfire-httpFileUpload-plugin/releases/download/v1.5.1/httpfileupload.jar` |
 | `externalservicediscovery.jar` | `1.0.4` | `sha256:ad6a969bc615` | Apache-2.0 | `https://github.com/igniterealtime/openfire-externalservicediscovery-plugin/releases/download/v1.0.4/externalservicediscovery.jar` |
 | `restAPI.jar` | `1.12.0` | `sha256:a1cd5b71437e` | Apache-2.0 | `https://github.com/igniterealtime/openfire-restAPI-plugin/releases/download/v1.12.0/restAPI.jar` |
+| `image/golang` | `1.27-trixie` | `sha256:9e90ede802d8` | BSD-3-Clause | `docker.io/library/golang` |
 | `image/maven` | `3.9.16` | `sha256:80034909d9a9` | Apache-2.0 | `docker.io/library/maven` |
 | `image/eclipse-temurin` | `21-jre` | `sha256:29a28010cbba` | GPL-2.0-with-classpath-exception | `docker.io/library/eclipse-temurin` |
 <!-- end -->
@@ -84,8 +87,7 @@ their source; their `.jar` as released is for an image without patches alone
 | [FreeSWITCH](https://github.com/signalwire/freeswitch) 1.11.5, for `WITH_SIP=yes` alone: built from its source, unchanged, by `make sip-image`, with six of its modules | `https://github.com/signalwire/freeswitch` | `4bd5e8085484b876ef69813d75bc73bbebf660cb` | MPL-1.1 | [components/sip/Dockerfile](../components/sip/Dockerfile) |
 | [sofia-sip](https://github.com/freeswitch/sofia-sip) 1.13.20, its SIP library, unchanged | `https://github.com/freeswitch/sofia-sip` | `32d723dd1877f00ac8fa119b2544a97c460593e2` | LGPL-2.1 | [components/sip/Dockerfile](../components/sip/Dockerfile) |
 | [SpanDSP](https://github.com/freeswitch/spandsp) 3.1.2, its telephone sound library, unchanged | `https://github.com/freeswitch/spandsp` | `8a1ca58291c9d8bd2f5adf1f86f1e2d56f7b3b0d` | LGPL-2.1 | [components/sip/Dockerfile](../components/sip/Dockerfile) |
-| [libstrophe](https://github.com/strophe/libstrophe) 0.14.0, the XMPP library of our `mod_jingle`, with one patch, `components/sip/patches/libstrophe-component.patch`: without it a component crashes on its first stanza (not offered yet) | `https://github.com/strophe/libstrophe` | `7c2e78937d1f8614339bfa88bdcc21bb406deadd` | MIT | [components/sip/Dockerfile](../components/sip/Dockerfile) |
-| [libphonenumber](https://github.com/google/libphonenumber)'s metadata, v9.0.46: `mod_jingle/src/countries.h` is made from it, nothing of its code is here | `https://github.com/google/libphonenumber` | `sha256:b6fc0945c4e1` of `resources/PhoneNumberMetadata.xml` | Apache-2.0 | [components/sip/mod_jingle/tools/countries.py](../components/sip/mod_jingle/tools/countries.py) |
+| [libstrophe](https://github.com/strophe/libstrophe) 0.14.0, the XMPP library of our `mod_jingle`, with the one patch that is in [its repository](https://dev.another.im/another-im/mod_jingle), `patches/libstrophe-component.patch`: without it a component crashes on its first stanza (not offered yet) | `https://github.com/strophe/libstrophe` | `7c2e78937d1f8614339bfa88bdcc21bb406deadd` | MIT | [components/sip/Dockerfile](../components/sip/Dockerfile) |
 
 **Nextcloud** (`WITH_NEXTCLOUD=yes`), unchanged
 
@@ -99,13 +101,13 @@ The versions are tags in the file named.
 
 | image | repository | licence | where the tag is |
 |---|---|---|---|
-| apushd, push | [apushd](https://dev.another.im/another-im/apushd) | MIT | [Makefile](../Makefile) `APUSHD_IMAGE` |
+| apushd, push | [apushd](https://dev.another.im/another-im/apushd) | MPL-2.0 | [Makefile](../Makefile) `APUSHD_IMAGE` |
 | MUX, group rooms | [mux](https://dev.another.im/another-im/mux) | GPL-3.0 | [components/mux/component](../components/mux/component) `image_default` |
 | tackygram, the Telegram gateway | [tackygram](https://dev.another.im/another-im/tackygram) | GPL-3.0 | [components/tackygram/component](../components/tackygram/component) `image_default` |
 | the web client | [anotherim-js](https://dev.another.im/another-im/anotherim-js) | MPL-2.0 | [components/web/component](../components/web/component) `image_default` |
 | one sign-on's connector | here: [components/sso/connector](../components/sso/connector) | MPL-2.0 | [components/sso/component](../components/sso/component) `image_default` |
 | nextcloud-signin, which asks the XMPP server whether a password is right | this one, [components/nextcloud/signin](../components/nextcloud/signin/README.md); from deltagram | GPL-3.0 | [components/nextcloud/component](../components/nextcloud/component) `image_default` |
-| the telephone: FreeSWITCH with our `mod_jingle` | here, `components/sip/`; the module comes from our another-sip-server, commit `7809d64`, and is [rewritten](../components/sip/mod_jingle/README.md) | MPL-2.0 (the module); where each source is, says `/usr/share/doc/SOURCES` in the image | [components/sip/component](../components/sip/component) `image_default` |
+| the telephone: FreeSWITCH with our `mod_jingle` | the image here, `components/sip/`; the module from [mod_jingle](https://dev.another.im/another-im/mod_jingle), v0.1, commit `0664394d9e81b962e8d4e6e1c7a7a63ce8f68ef9` | MPL-2.0 (the module; one of its files, made from the metadata of [libphonenumber](https://github.com/google/libphonenumber), Apache-2.0); where each source is, says `/usr/share/doc/SOURCES` in the image | [components/sip/component](../components/sip/component) `image_default` |
 
 **Not pinned**: what `apt` installs in a build comes from Debian (for Openfire
 from Ubuntu) as it is on that day. That includes
@@ -131,7 +133,7 @@ States of 2026-12-25.
 ### ejabberd
 
 <!-- made patches ejabberd/patches/ejabberd -->
-30 patches, applied in the order of the numbers.
+32 patches, applied in the order of the numbers.
 
 | patch | what it does | why | upstream |
 |---|---|---|---|
@@ -165,6 +167,8 @@ States of 2026-12-25.
 | [`28-route-owner`](../ejabberd/patches/ejabberd/28-route-owner.patch) | in a cluster a node's routes are deleted when the node is gone, not when the others lose sight of it for a moment; and what another node deleted all the same it puts back | with the connection between two nodes broken and back at once a node could lose the routes to its own domain, rooms and components: nobody could sign in there, it asked federation for its own domain, and stayed so until it was restarted | not offered yet |
 | [`29-cluster-check`](../ejabberd/patches/ejabberd/29-cluster-check.patch) | a node notices that it serves apart from nodes it reaches, or without a route to its own domain; `ejabberdctl status` then says so and fails, and the log has it as an error | after the nodes of a cluster had lost each other for a moment each side served alone until somebody restarted one, and every health check called all of them well | not offered yet; `28-route-owner` first |
 | [`30-invite-no-wait`](../ejabberd/patches/ejabberd/30-invite-no-wait.patch) | who registers with an administrator's invitation does not wait for `registration_timeout` | two people invited to one household or one office, and behind one address, registered ten minutes apart | not offered yet |
+| [`32-start-crash`](../ejabberd/patches/ejabberd/32-start-crash.patch) | a start of ejabberd that crashes ends the Erlang node, as one that fails otherwise does | the node ran on without ejabberd, so the container was "running" and its restart policy did nothing | not offered yet |
+| [`34-captcha-image`](../ejabberd/patches/ejabberd/34-captcha-image.patch) | a CAPTCHA by a picture: capitals or small letters, five minutes, one picture for each challenge | who typed the text of the picture in small letters was refused; two minutes are short for a name, a password and a picture; the web page drew the same text anew at each load, which helps a program that reads pictures, and an answer sent from the page of a registration used up the one the client was to send | not offered yet |
 <!-- end -->
 
 Its library [xmpp](https://github.com/processone/xmpp), Apache-2.0, at the version `rebar.lock` names
@@ -219,6 +223,8 @@ Prosody itself is unchanged.
 - [mod_muc_account_gone](../prosody/modules/mod_muc_account_gone): a deleted account's rights in rooms go with it
 - [mod_token_session](../prosody/modules/mod_token_session): no password change with a device's token alone
 - [mod_password_fence](../prosody/modules/mod_password_fence): a login begun before a password change ends with it
+- [mod_sql_away](../prosody/modules/mod_sql_away): PostgreSQL away for a while: a login is told to come later, not that the password is
+  wrong, a message that cannot be kept is refused, and Prosody does not crash as it comes back; for faults of Prosody 13.0 and LuaDBI 0.7.4
 - [mod_push_fence](../prosody/modules/mod_push_fence): closes `push.<domain>` to other servers
 - [mod_tombstones_stored](../prosody/modules/mod_tombstones_stored): a deleted name is refused at once, by `prosodyctl adduser` too, until the operator frees it
 - [mod_proxy65_flush](../prosody/modules/mod_proxy65_flush): file transfers through `proxy65` that finish; for a fault of Prosody 13.0
@@ -228,7 +234,7 @@ Also ours: the configuration, `prosody/prosody.cfg.lua`.
 ### Openfire
 
 <!-- made patches openfire/patches/openfire -->
-30 patches, applied in the order of the numbers.
+33 patches, applied in the order of the numbers.
 
 | patch | what it does | why | upstream |
 |---|---|---|---|
@@ -260,8 +266,11 @@ Also ours: the configuration, `prosody/prosody.cfg.lua`.
 | [`26-room-limit-option`](../openfire/patches/openfire/26-room-limit-option.patch) | a room's limit of people is among the choices of the owner's form, whatever it is | a room for 200 had 10 to 50 and none to choose from. A client that shows the first choice for a value it does not find, as Psi does, made it 10 when the owner changed the name alone | not offered yet; no ticket found |
 | [`27-caps-query`](../openfire/patches/openfire/27-caps-query.patch) | asks every client that announces an unknown version what it can do | while one client was being asked, or for a minute after its line was lost, another of the same version was not, and got no pins, drafts or read marks live | not offered yet yet; no ticket found |
 | [`28-history-by-configuration`](../openfire/patches/openfire/28-history-by-configuration.patch) | the history of a semi-anonymous room has the form of its other messages | a message in the history kept the form that it had when it was sent | not offered yet; no ticket found |
-| [`29-avatar-before-answer`](../openfire/patches/openfire/29-avatar-before-answer.patch) | answers who publishes an avatar once the vCard has its photo | a client that set a picture and, at the answer, a nickname read its card without the photo yet, and its own card then put the old photo back | not offered yet yet; no ticket found |
+| [`29-avatar-before-answer`](../openfire/patches/openfire/29-avatar-before-answer.patch) | answers who publishes an avatar once the vCard has its photo, and handles his next vCard request after that | a client that set a picture and, at once or at the answer, a nickname read its card without the photo yet, and its own card then put the old photo back | not offered yet yet; no ticket found |
 | [`30-picture-dimensions`](../openfire/patches/openfire/30-picture-dimensions.patch) | takes the width and height of a picture from its header, and scales pictures up to 2048x2048, one at a time | a picture in a vCard was read whole to learn its width and height | not offered yet yet; no ticket found |
+| [`31-database-away`](../openfire/patches/openfire/31-database-away.patch) | a login that the database could not judge ends in `temporary-auth-failure`, not in `not-authorized` | with PostgreSQL away for a moment every client was told that its right password, or its device's token, is wrong. It asks the person for another then, or forgets the one it has | not offered yet yet; no ticket found |
+| [`32-avatar-deleted`](../openfire/patches/openfire/32-avatar-deleted.patch) | takes the picture out of the vCard when the avatar's nodes are deleted, or its metadata is | Conversations takes an avatar away so, and the old photo stayed for all who look at the vCard | not offered yet yet; no ticket found |
+| [`33-photo-namespace`](../openfire/patches/openfire/33-photo-namespace.patch) | puts the picture into the vCard where clients look for it, whatever way the vCard is written | a vCard that a client wrote with a namespace prefix got the picture outside its namespace, and every later picture went to that same place: none was ever seen again by who looks at the vCard | not offered yet yet; no ticket found |
 <!-- end -->
 
 ### Openfire's plugins

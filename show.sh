@@ -104,6 +104,11 @@ if reg=$(saved settings.env REGISTRATION); then
         *) row REGISTRATION "restricted, by $(saved settings.env REGISTRATION_VIA)$(l=$(saved settings.env REGISTRATION_LAN) && echo " ($l)")" ;;
     esac
 fi
+case $(saved settings.env CAPTCHA_ENABLED || echo 1) in
+    0) row CAPTCHA_ENABLED "no: nobody is asked, in a room neither" ;;
+    image) row CAPTCHA_ENABLED "image: the text of a picture, for registrations by captcha and rooms that ask" ;;
+    *) row CAPTCHA_ENABLED "pow: a proof of work (CAPTCHA_DIFFICULTY=$(saved settings.env CAPTCHA_DIFFICULTY || echo 6)), for registrations by captcha and rooms that ask" ;;
+esac
 # (no line: 202612.2's own, until the next make env)
 size() { case $1 in unlimited) echo unlimited ;; *) awk -v b="$1" 'BEGIN { split("K M G T", u); n = 0; while (b >= 1024 && b % 1024 == 0 && n < 4) { b /= 1024; n++ } print b (n ? u[n] : "") }' ;; esac; }
 row QUOTA_FILES "$(size "$(saved settings.env UPLOAD_QUOTA || echo 1073741824)") an account; QUOTA_MESSAGES: $(size "$(saved settings.env MESSAGE_QUOTA || echo 134217728)")"

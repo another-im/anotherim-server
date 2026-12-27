@@ -15,11 +15,11 @@ image_default=tackygram:0.7-rc3
 # the server's hosts map for its listener: macro, the secret's first letter, the name
 secret=TELEGRAM_COMPONENT t telegram
 component_port=5350
-compose_ejabberd=compose.tackygram.yaml
-compose_ejabberd_cluster=compose.tackygram-cluster.yaml
-compose_ejabberd_acme=compose.tackygram-acme.yaml
-compose_prosody=compose.prosody-tackygram.yaml
-compose_openfire=compose.openfire-tackygram.yaml
+compose_ejabberd=compose/tackygram.yaml
+compose_ejabberd_cluster=compose/tackygram.yaml:compose/tackygram-cluster.yaml
+compose_ejabberd_acme=compose/tackygram-acme.yaml
+compose_prosody=compose/tackygram.yaml:compose/prosody-tackygram.yaml
+compose_openfire=compose/tackygram.yaml:compose/openfire-tackygram.yaml
 # its ports are settings (env.sh here checks them against the others')
 port=TELEGRAM_CALL_PORTS/udp the gateway's calls
 port=TELEGRAM_HTTPS_PORT/tcp the gateway's media links

@@ -1726,20 +1726,24 @@ class Session:
 
 def avatar(host, port, jid, password, other, other_password, rounds):
     """A picture (XEP-0084) and the vCard: ROUNDS times a new picture and, at the answer, a nickname, set as a client does
-    that reads its card, changes it and sends it whole; then the picture taken away, and a nickname after that. What the
-    card and the nodes hold is said, to its owner and to a contact."""
+    that reads its card, changes it and sends it whole; as often the same by a client that sends the picture and asks for
+    its card in one breath; then the picture taken away, and a nickname after that. What the card and the nodes hold is
+    said, to its owner and to a contact."""
     s, c = Session(host, port, jid, password), Session(host, port, other, other_password)
     ps, av, bare = "http://jabber.org/protocol/pubsub", "urn:xmpp:avatar:", jid.split("/")[0]
 
-    def publish(node, item, payload):
-        return outcome(s.ask("<pubsub xmlns='%s'><publish node='%s%s'><item id='%s'>%s</item></publish></pubsub>"
-                             % (ps, av, node, item, payload), "set", bare))
+    def publication(node, item, payload):
+        return ("<pubsub xmlns='%s'><publish node='%s%s'><item id='%s'>%s</item></publish></pubsub>"
+                % (ps, av, node, item, payload))
 
-    def picture(n):
+    def publish(*args):
+        return outcome(s.ask(publication(*args), "set", bare))
+
+    def picture(n, tell=publish):
         data = ("picture %s " % n).encode() * 400
         id_ = hashlib.sha1(data).hexdigest()
-        said = [publish("data", id_, "<data xmlns='%sdata'>%s</data>" % (av, b64(data))),
-                publish("metadata", id_, "<metadata xmlns='%smetadata'><info id='%s' type='image/png' bytes='%d'/></metadata>"
+        said = [tell("data", id_, "<data xmlns='%sdata'>%s</data>" % (av, b64(data))),
+                tell("metadata", id_, "<metadata xmlns='%smetadata'><info id='%s' type='image/png' bytes='%d'/></metadata>"
                         % (av, id_, len(data)))]
         return id_, said
 
@@ -1751,8 +1755,8 @@ def avatar(host, port, jid, password, other, other_password, rounds):
         b = v.findtext("{vcard-temp}PHOTO/{vcard-temp}BINVAL")
         return hashlib.sha1(base64.b64decode(b)).hexdigest() if b and b.strip() else "none"
 
-    def nickname(name):
-        v = card(s)
+    def nickname(name, v=None):
+        v = card(s) if v is None else v
         for e in v.findall("{vcard-temp}NICKNAME"):
             v.remove(e)
         ET.SubElement(v, "{vcard-temp}NICKNAME").text = name
@@ -1762,15 +1766,57 @@ def avatar(host, port, jid, password, other, other_password, rounds):
         a = s.ask("<pubsub xmlns='%s'><items node='%s%s'/></pubsub>" % (ps, av, node), to=bare)
         return [i.get("id") if len(i) and (node == "data" or len(i[0])) else "empty" for i in a.iter(q(ps, "item"))]
 
-    good = 0
-    for n in range(int(rounds)):
+    def at_once(n):
+        """The picture and the question for the card, without waiting for an answer; the nickname at the card."""
+        sent = []
+        id_, _ = picture("%s at once" % n, lambda *args: sent.append(publication(*args)))
+        ids = ["p%s-%d" % (n, i) for i in range(3)]
+        s.s.write("".join("<iq type='%s' id='%s' to=%s>%s</iq>" % (type_, i, quoteattr(bare), x) for i, type_, x in
+                          zip(ids, ("set", "set", "get"), sent + ["<vCard xmlns='vcard-temp'/>"])))
+        said, waiting = {}, []
+        while not all(i in said for i in ids):
+            el = waiting.pop(0) if waiting else s.s.read()
+            if el is None:
+                raise RuntimeError("no answer to all of %s" % ids)
+            if el.tag == q(NS_CLIENT, "iq") and el.get("id") in ids:
+                said[el.get("id")] = outcome(el)
+                if el.get("id") == ids[2]:
+                    s.events.clear()
+                    said["nick"] = nickname("nick %s" % n, el.find("{vcard-temp}vCard"))
+                    waiting = list(s.events)    # what came before the answer to that
+        return id_, [said[i] for i in ids[:2]] + [said["nick"]]
+
+    def rounds_of(what, set_both):
+        good = 0
+        for n in range(int(rounds)):
+            id_, said = set_both(n)
+            time.sleep(0.5)
+            v = card(s)
+            if said == ["result"] * 3 and photo(v) == id_ and v.findtext("{vcard-temp}NICKNAME") == "nick %s" % n:
+                good += 1
+        print("%s: both kept in %d of %s" % (what, good, rounds))
+
+    def at_answer(n):
         id_, said = picture(n)
-        said.append(nickname("nick %d" % n))
+        return id_, said + [nickname("nick %s" % n)]
+
+    rounds_of("avatar, then nickname", at_answer)
+    rounds_of("avatar and nickname in one breath", at_once)
+    # as clients take a picture away: Conversations deletes both nodes, Gajim publishes empty metadata and purges the data
+    owner = "<pubsub xmlns='%s#owner'><%%s node='%s%%s'/></pubsub>" % (ps, av)
+    empty = ("metadata", "none", "<metadata xmlns='%smetadata'/>" % av)
+    for way, sent in (
+            ("both nodes deleted", lambda i: [owner % ("delete", "metadata"), owner % ("delete", "data")]),
+            ("empty metadata, the data purged", lambda i: [publication(*empty), owner % ("purge", "data")]),
+            ("the metadata retracted", lambda i: ["<pubsub xmlns='%s'><retract node='%smetadata' notify='true'><item id='%s'/></retract></pubsub>"
+                                                  % (ps, av, i)])):
+        id_, told = picture(way)
+        was = photo(card(s))
+        answers = [outcome(s.ask(x, "set", bare)) for x in sent(id_)]
+        nickname("after " + way)
         time.sleep(0.5)
-        v = card(s)
-        if said == ["result"] * 3 and photo(v) == id_ and v.findtext("{vcard-temp}NICKNAME") == "nick %d" % n:
-            good += 1
-    print("avatar, then nickname: both kept in %d of %s" % (good, rounds))
+        print("%s: %s; photo before: %s, after: %s" % (way, " ".join(answers), "the new one" if was == id_ else "%s, published: %s" % (was, " ".join(told)),
+                                                      "none" if photo(card(c)) == "none" else "still there"))
     id_, said = picture("last")
     print("the picture is taken away: %s" % publish("metadata", "none", "<metadata xmlns='%smetadata'/>" % av))
     print("photo in the card at the answer: %s" % photo(card(s)))

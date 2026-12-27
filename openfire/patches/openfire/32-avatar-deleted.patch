@@ -1,0 +1,155 @@
+Subject: takes the picture out of the vCard when the avatar's nodes are deleted, or its metadata is
+Why: Conversations takes an avatar away so, and the old photo stayed for all who look at the vCard
+Upstream: not offered yet; no ticket found
+Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
+
+Avatar: remove the photo from the vCard when the metadata of the avatar is deleted
+
+An avatar can be disabled by publishing empty metadata, as XEP-0084 describes.
+Some clients delete the nodes of the avatar instead, or retract the metadata.
+The photo then remained in the vCard of the user. It is now removed when there
+is no metadata left. The listeners of deleted items are also invoked when a node
+is deleted.
+
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/LeafNode.java b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/LeafNode.java
+index f191d91..14ba0ac 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/LeafNode.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/pubsub/LeafNode.java
+@@ -594,6 +594,16 @@ public class LeafNode extends Node {
+         broadcastNodeEvent(message, false);
+     }
+ 
++    @Override
++    public void delete() {
++        final PublishedItem last = getLastPublishedItem();
++        super.delete();
++        // Invoke event listeners: with the node, its items are deleted. The last one will do, there can be many.
++        if (last != null) {
++            PubSubEventDispatcher.dispatchItemsDeleted(this.getUniqueIdentifier(), Collections.singletonList(last));
++        }
++    }
++
+     @Override
+     public int getCachedSize() throws CannotCalculateSizeException
+     {
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertor.java b/xmppserver/src/main/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertor.java
+index a715b4b..c41ea4a 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertor.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertor.java
+@@ -234,6 +234,28 @@ public class UserAvatarToVCardConvertor implements VCardListener, PubSubListener
+     @Override
+     public void itemsDeleted(@Nonnull final LeafNode.UniqueIdentifier nodeId, @Nonnull final Collection<PublishedItem> items)
+     {
++        if (DISABLED.getValue() || !nodeId.getNodeId().equals("urn:xmpp:avatar:metadata")) {
++            return;
++        }
++        final PEPService pepService = XMPPServer.getInstance().getIQPEPHandler().getServiceManager().getPEPService(nodeId.getServiceIdentifier(), false);
++        if (pepService == null) {
++            return;
++        }
++        // Some clients disable an avatar by deleting its nodes, or by retracting the metadata. Older metadata than what is retracted
++        // can still be there: it is removed some time after it was replaced.
++        final Node metadataNode = pepService.getNode(nodeId.getNodeId());
++        final PublishedItem last = metadataNode == null ? null : metadataNode.getLastPublishedItem();
++        if (last != null && items.stream().allMatch(item -> item.getCreationDate().before(last.getCreationDate()))) {
++            return;
++        }
++        final String owner = pepService.getAddress().getNode();
++        final Lock lock = VCardManager.getInstance().getLock(owner);
++        lock.lock();
++        try {
++            removePhoto(owner);
++        } finally {
++            lock.unlock();
++        }
+     }
+ 
+     @Override
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertorDisableTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertorDisableTest.java
+index bf628be..c567e3b 100644
+--- a/xmppserver/src/test/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertorDisableTest.java
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertorDisableTest.java
+@@ -34,6 +34,7 @@ import org.mockito.ArgumentCaptor;
+ import org.mockito.MockedStatic;
+ import org.xmpp.packet.JID;
+ 
++import java.util.Date;
+ import java.util.List;
+ import java.util.concurrent.locks.ReentrantLock;
+ 
+@@ -52,6 +53,7 @@ public class UserAvatarToVCardConvertorDisableTest
+     private static final String WITHOUT_PHOTO = "<vCard xmlns='vcard-temp'><FN>John</FN></vCard>";
+ 
+     private VCardManager vCardManager;
++    private PEPService pepService;
+     private MockedStatic<VCardManager> vCardManagerClass;
+ 
+     @BeforeAll
+@@ -65,7 +67,7 @@ public class UserAvatarToVCardConvertorDisableTest
+     public void setUp()
+     {
+         final XMPPServer xmppServer = Fixtures.mockXMPPServer();
+-        final PEPService pepService = mock(PEPService.class);
++        pepService = mock(PEPService.class);
+         when(pepService.getAddress()).thenReturn(new JID("john", Fixtures.XMPP_DOMAIN, null));
+         final PEPServiceManager serviceManager = mock(PEPServiceManager.class);
+         when(serviceManager.getPEPService(any(PubSubService.UniqueIdentifier.class), eq(false))).thenReturn(pepService);
+@@ -120,6 +122,58 @@ public class UserAvatarToVCardConvertorDisableTest
+         verify(vCardManager, never()).setVCard(any(), any());
+     }
+ 
++    /**
++     * Asserts that the photo is removed when the metadata of the avatar is deleted, with or without its node, also when there
++     * is metadata of an earlier avatar.
++     */
++    @Test
++    public void testDeletedMetadataRemovesPhoto() throws Exception
++    {
++        when(vCardManager.getVCard("john")).thenAnswer(invocation -> parse(WITH_PHOTO));
++
++        delete("urn:xmpp:avatar:metadata", 2);
++        final Node metadataNode = mock(Node.class);
++        when(pepService.getNode("urn:xmpp:avatar:metadata")).thenReturn(metadataNode);
++        delete("urn:xmpp:avatar:metadata", 2);
++        final PublishedItem earlier = item(1);
++        when(metadataNode.getLastPublishedItem()).thenReturn(earlier);
++        delete("urn:xmpp:avatar:metadata", 2);
++
++        final ArgumentCaptor<Element> stored = ArgumentCaptor.forClass(Element.class);
++        verify(vCardManager, times(3)).setVCard(eq("john"), stored.capture());
++        assertNull(stored.getValue().element("PHOTO"));
++        assertEquals("John", stored.getValue().elementText("FN"));
++    }
++
++    /**
++     * Asserts that the photo remains when other items are deleted, or when there is newer metadata.
++     */
++    @Test
++    public void testPhotoRemainsWhileThereIsMetadata() throws Exception
++    {
++        delete("urn:xmpp:avatar:data", 2);
++        final Node metadataNode = mock(Node.class);
++        final PublishedItem newer = item(3);
++        when(metadataNode.getLastPublishedItem()).thenReturn(newer);
++        when(pepService.getNode("urn:xmpp:avatar:metadata")).thenReturn(metadataNode);
++        delete("urn:xmpp:avatar:metadata", 2);
++
++        verify(vCardManager, never()).setVCard(any(), any());
++    }
++
++    private static PublishedItem item(final long time)
++    {
++        final PublishedItem result = mock(PublishedItem.class);
++        when(result.getCreationDate()).thenReturn(new Date(time));
++        return result;
++    }
++
++    private static void delete(final String nodeID, final long time)
++    {
++        final PubSubService.UniqueIdentifier service = new PubSubService.UniqueIdentifier("john");
++        new UserAvatarToVCardConvertor().itemsDeleted(new Node.UniqueIdentifier(service, nodeID), List.of(item(time)));
++    }
++
+     private static void publish(final String metadata) throws Exception
+     {
+         final PublishedItem item = mock(PublishedItem.class);

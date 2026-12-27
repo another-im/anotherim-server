@@ -21,6 +21,15 @@
 
 ARG MAVEN_IMAGE
 ARG ECLIPSE_TEMURIN_IMAGE
+ARG GOLANG_IMAGE
+
+# ---- the picture of CAPTCHA_ENABLED=image (captcha/): one static program, the same in each of our images
+FROM ${GOLANG_IMAGE} AS captcha
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-buildvcs=false HOME=/tmp
+COPY captcha /src
+WORKDIR /src
+RUN test -z "$(gofmt -l .)" && go vet . && go test . && go build -trimpath -ldflags='-s -w -buildid=' -o /captcha-image .
+
 FROM ${MAVEN_IMAGE} AS build
 ARG PATCHES=1
 WORKDIR /src
@@ -97,6 +106,7 @@ COPY --from=plugins /plugins /opt/openfire/plugins
 COPY --from=patched-plugins /plugins /opt/openfire/plugins
 COPY --from=ours /out /opt/openfire/plugins
 COPY --from=ours /setup /opt/setup
+COPY --from=captcha /captcha-image /usr/local/bin/
 COPY openfire/openfire.properties /opt/setup/
 COPY openfire/log4j2.xml /opt/openfire/lib/log4j2.xml
 COPY --chmod=0755 own-networks.sh openfire/entrypoint.sh prosody/acme.sh /usr/local/bin/

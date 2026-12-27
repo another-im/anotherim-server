@@ -39,16 +39,16 @@ the descriptions say; run it after adding one.
 | `servers`, `servers_why` | for a part that is inside one server: that server's name, and the reason in a line | `ejabberd` |
 | `image` | the variable that names its image; written into `compose.env` | `MUX_IMAGE` |
 | `image_default` | the image under `REGISTRY` when none is given and the deployment names none. A name with its registry is somebody else's image, taken as it is, by digest | `mux:0.4-rc3` |
-| `image_more` | one more image the part needs, once per image: `VARIABLE DEFAULT [SWITCH]`; with `SWITCH` only when that setting of the part's is 1. Taken, kept and shown as `image` is | `WEBMAIL_IMAGE deltagram-webmail:0.1-rc3 WEBMAIL_ENABLED` |
+| `image_more` | one more image the part needs, once per image: `VARIABLE DEFAULT [SWITCH]`; with `SWITCH` only when that setting of the part's is 1. Taken, kept and shown as `image` is | `WEBMAIL_IMAGE deltagram-webmail:0.1-rc4 WEBMAIL_ENABLED` |
 | `image_has` | `FILE WORD WHY`: `make up` refuses an image whose `FILE` has no `WORD`, being `WHY` | |
 | `once` | `1`: it has no `secret` and still runs once in a cluster, on the host with `CLUSTER_PARTS=yes` | `1` (ntfy) |
 | `image_note` | with `rooms_as`: a few words `make env` says of that default | `a pre-release of MUX` |
 | `secret` | `MACRO LETTER NAME`: a component secret made once in `secrets.env` as ejabberd's hosts map `MACRO` for `NAME.<domain>`, beginning with `LETTER`; the hooks get it as `$secret_NAME` | `MUX_COMPONENT m mux` |
 | `component_port` | the port of its own listener on the server (a server with one port for all says so itself) | `5348` |
-| `compose_<server>` | its compose file with that server; no such line means it does not go with that server yet | `compose.mux.yaml` |
+| `compose_<server>` | its compose file with that server, or several with `:` between, each laid over the one before; no such line means it does not go with that server yet | `compose/mux.yaml` |
 | `no_<server>` | why it has no compose file for a server that has all it needs, in a line; without it the refusal says there is none yet | |
-| `compose_<server>_acme` | one more file with `TLS_CERTS=acme` | `compose.mux-acme.yaml` |
-| `compose_<server>_cluster` | its file with `CLUSTER_ENABLED=yes`, in place of `compose_<server>`: the service, named as the part's directory, on a network of its own and connecting to `nodes` (`state/<domain>/compose.nodes.yaml` gives it the address of every node). A part with a `secret` runs once, on the host with `CLUSTER_PARTS=yes` | `compose.mux-cluster.yaml` |
+| `compose_<server>_acme` | one more file with `TLS_CERTS=acme` | `compose/mux-acme.yaml` |
+| `compose_<server>_cluster` | its file with `CLUSTER_ENABLED=yes`, in place of `compose_<server>`: the service, named as the part's directory, on a network of its own and connecting to `nodes` (`state/<domain>/compose.nodes.yaml` gives it the address of every node). A part with a `secret` runs once, on the host with `CLUSTER_PARTS=yes` | `compose/mux-cluster.yaml` |
 | `server_<server>` | a compose file with what the server's own service needs for it (a directory mounted), taken on every host of a cluster, also where the part does not run; `server_<server>_cluster`: one more there | `components/nextcloud/ejabberd.yaml` |
 | `nodes_to` | the services that connect to `nodes`, when it is not the one named as the part | `nextcloud-signin` |
 | `nodes` | `SERVICE [others]`: a further service of the part that gets the nodes' addresses as `nodes`; with `others` without this host's own | `mailhost others` |
@@ -60,7 +60,7 @@ the descriptions say; run it after adding one.
 | `said` | how the operator asks for it, when that is not `SWITCH=1`: its switch is then an inner one, set by the setting named (`push_setting` in frame.sh) | `PUSH_SERVICE=fpush`, `UPLOAD_STORE=s3` |
 | `new` | `1`: on in a new deployment unless its switch is `no`. A deployment that is there keeps what it has | `1` (web) |
 | `later` | `1`: it waits for something the operator sets up, and nothing else suffers until then. `make check` says `--`, not WRONG, of its missing names; `make setup` does not stop for them and names it at the end by its `<name>_show` | `1` (web) |
-| `default`, `without` | `default=1`: on unless its switch is `no`; its service is in the servers' own compose files, and `without` is the one compose file that leaves it out | `1`, `compose.no-apushd.yaml` (apushd) |
+| `default`, `without` | `default=1`: on unless its switch is `no`; its service is in the servers' own compose files, and `without` is the one compose file that leaves it out | `1`, `compose/no-apushd.yaml` (apushd) |
 | `secret_on` | the map and secret are made when the part is first on, not for every deployment (a part added later: existing deployments get no new line) | `1` (matrigram) |
 | `guests` | 1: its rooms take guests, who log in anonymously (the server then takes anonymous logins) | `1` |
 | `accounts` | the label of the page where people get their accounts, for a part that makes them: while it is on `REGISTRATION` is `closed`, nobody invites, and another `REGISTRATION` is refused | `sso` |
@@ -148,10 +148,11 @@ deltagram, 5352 matrigram, 5353 the telephone (sip), 5354 sso, each with its own
 listener of its own: a listener lets a component send from any name in its map.
 Openfire has one port for all, 5347.
 
-A compose file's paths are relative to the repository's root, where
-`compose.yaml` is, wherever the file itself lies. The parts that exist keep
-their files at the root (`compose.tackygram.yaml`, ...); a new one may keep
-its own in its directory.
+A compose file's paths are relative to the repository's root, wherever the
+file itself lies: compose takes them from the directory of the first file, which is
+always `compose.yaml` and has no container. Not `extends`: what a file is taken from
+that way has its paths from its own directory. Most parts have their files in
+`compose/` (`compose/tackygram.yaml`, ...); a new one may keep its own in its directory.
 
 ### A part that is planned
 
@@ -200,7 +201,7 @@ data is its own and stays), its image, its ports.
 | `has` | what it offers the parts: `component` (XEP-0114), `privilege` (XEP-0356), `anonymous` (anonymous logins), `cluster` | `component` |
 | `federation` | what it can do of `FEDERATION`: words of `on off list` | `on off` |
 | `rooms`, `rooms_why` | what can serve its rooms: `muc` (its own) and the parts it can have in their place; the reason when a part is not among them | `muc mux` |
-| `compose`, `compose_postgres`, `compose_acme`, `compose_cluster`, `compose_cluster_postgres` | its compose files: always, with the bundled PostgreSQL, with `TLS_CERTS=acme`, with `CLUSTER_ENABLED=yes` | `compose.prosody.yaml` |
+| `compose`, `compose_postgres`, `compose_acme`, `compose_cluster`, `compose_cluster_postgres` | its compose files: always, with the bundled PostgreSQL, with `TLS_CERTS=acme`, with `CLUSTER_ENABLED=yes` | `compose.yaml:compose/prosody.yaml` |
 | `knows` | `SETTING FILE WORD`: the image knows `SETTING` when its `FILE` has `WORD`. `make up` asks the image for every such setting the deployment has in `compose.env` or `settings.env` and does not start one that lacks it (`up.sh`) | `FEDERATION /etc/prosody/prosody.cfg.lua ENV_FEDERATION` |
 | `domains`, `domains_why` | `many` when it can have more domains beside the first (`DOMAINS`), else `one` and the reason | `one` |
 | `upload_path` | the path of its uploads under `https://upload.<domain>/` | `files` |

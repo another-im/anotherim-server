@@ -1,0 +1,9 @@
+# With WITH_TACKYGRAM=yes and TLS_CERTS=acme: the database volume, where ejabberd keeps
+# its ACME certificate (acme/live/<hash>), read-only for tls-sync.sh
+# (compose/tackygram.yaml's tackygram-tls). Not the volume's acme/ alone: a
+# volume's subpath must exist when the container is made, and acme/ is
+# there only once ejabberd has asked for its first certificate.
+services:
+  tackygram-tls:
+    volumes:
+      - database:/database:ro

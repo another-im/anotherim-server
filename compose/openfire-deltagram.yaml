@@ -1,0 +1,17 @@
+# The mail side (WITH_DELTAGRAM=yes) with SERVER=openfire: compose/deltagram.yaml's
+# services, started after Openfire, the certificate from where Openfire's is.
+services:
+  openfire:
+    networks: [default, signin]
+  mailhost:
+    depends_on: !override [openfire, mailhost-tls]
+  deltagram:
+    depends_on: !override [openfire, mailhost]
+    # Openfire's one component port, and the name its uploads have
+    command: ["-data", "/var/lib/deltagram", "-host", "openfire", "-port", "5347", "-upload", "httpfileupload.${DOMAIN:?}",
+              "-engine-args", "-hostname ${DOMAIN:?}"]
+  mailhost-tls:
+    volumes: !override
+      - ./tls-sync.sh:/tls-sync.sh:ro,z
+      - ${CERTS_FROM:?}:/certs:ro,z
+      - mailhost-tls:/tls

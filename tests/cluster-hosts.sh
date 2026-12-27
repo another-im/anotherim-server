@@ -14,9 +14,9 @@
 #   MUX_IMAGE=...                     MUX with it, on host A alone, connected to any node (CLUSTER_NODES)
 #
 # What one machine cannot do, and how it is done instead: a host's
-# addresses are not this machine's, so compose.cluster.yaml's published
+# addresses are not this machine's, so compose/cluster.yaml's published
 # ports (CLUSTER_NODE:CLUSTER_PORT, CLUSTER_NODE:5347-5348, CLUSTER_NODE:5350-5354) and
-# compose.yaml's are reset by tests/compose.cluster-hosts.yaml, which puts
+# compose/ejabberd.yaml's are reset by tests/compose.cluster-hosts.yaml, which puts
 # the node on the private network at CLUSTER_NODE instead; make pg-schema's psql
 # runs with --network host, which reaches no container network of a
 # rootless engine, so its ENGINE is a shim that runs it on the private
@@ -69,7 +69,7 @@ trap 'echo "stopped by a failing command at line $LINENO"' ERR
 # files H: host H's compose files, make env's and the overlay
 files() {
     local f; f=$(sed -n 's/^COMPOSE_FILE=//p' "$work/$1/state/$DOMAIN/compose.env"):tests/compose.cluster-hosts.yaml
-    case $f in *compose.mux-cluster.yaml*) f=$f:tests/compose.cluster-hosts-mux.yaml ;; esac
+    case $f in *compose/mux-cluster.yaml*) f=$f:tests/compose.cluster-hosts-mux.yaml ;; esac
     echo "$f"
 }
 # hc H ARGS...: compose in host H's project
@@ -143,8 +143,8 @@ common=(CLUSTER_ENABLED=1 SQL_HOST=$ipP UPLOAD_DIR=$uploads IMAGE=$IMAGE APUSHD_
 mk a env IP=192.0.2.21 CLUSTER_NODE=$ipA SQL_PASSWORD=$sqlpw "${common[@]}" >/dev/null
 mk a certs-selfsigned >/dev/null
 envA=$work/a/state/$DOMAIN/compose.env
-check "make env CLUSTER_ENABLED=1: compose.yaml and compose.cluster.yaml, no bundled PostgreSQL" \
-    grep -qx "COMPOSE_FILE=compose.yaml:compose.cluster.yaml${MUX_IMAGE:+:compose.mux-cluster.yaml:state/$DOMAIN/compose.nodes.yaml}" "$envA"
+check "make env CLUSTER_ENABLED=1: compose/ejabberd.yaml and compose/cluster.yaml, no bundled PostgreSQL" \
+    grep -qx "COMPOSE_FILE=compose.yaml:compose/ejabberd.yaml:compose/cluster.yaml${MUX_IMAGE:+:compose/mux.yaml:compose/mux-cluster.yaml:state/$DOMAIN/compose.nodes.yaml}" "$envA"
 check "the node's settings (CLUSTER_NODE, no CLUSTER_SEED, CLUSTER_PORT 4370, the components on 0.0.0.0)" \
     eval 'grep -qx "NODE=$ipA" "$work/a/state/$DOMAIN/settings.env" && grep -qx "SEED=" "$work/a/state/$DOMAIN/settings.env" &&
         grep -qx ERL_DIST_PORT=4370 "$work/a/state/$DOMAIN/settings.env" &&

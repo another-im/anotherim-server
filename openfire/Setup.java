@@ -133,6 +133,7 @@ public class Setup {
         env.putIfAbsent("GUESTS_DIFFICULTY", env.getOrDefault("ANONYMOUS_POW", "auto"));
         if (env.get("GUESTS_DIFFICULTY").equals("auto")) env.put("GUESTS_DIFFICULTY", env.get("CAPTCHA_DIFFICULTY"));
         if ("0".equals(env.get("CAPTCHA_ENABLED"))) env.put("CAPTCHA_DIFFICULTY", "0");
+        env.put("CAPTCHA_IMAGE", Boolean.toString("image".equals(env.get("CAPTCHA_ENABLED"))));
         env.put("INVITES_USERS", Boolean.toString(!"0".equals(env.get("INVITES_ENABLED"))));
         env.putIfAbsent("SIGN_IN_HOSTS", "");
         env.putIfAbsent("UPLOAD_QUOTA", "1073741824");

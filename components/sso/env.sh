@@ -130,7 +130,7 @@ sso_compose() {
     [ "$AUTHENTICATION" != keycloak ] || printf '%s\n' "KEYCLOAK_PORT=$kc_port" "KEYCLOAK_DB_IMAGE=$POSTGRES_IMAGE"
 }
 # the mail host asks who is shut, where the mail part has one
-sso_mail() { [ "${WITH_DELTAGRAM:-0}" = 1 ] && grep -q '^  mailhost:' "$here/$(cget deltagram "compose_$SERVER")" 2>/dev/null; }
+sso_mail() { [ "${WITH_DELTAGRAM:-0}" = 1 ] && (cd "$here" && cat $(cget deltagram "compose_$SERVER" | tr : ' ') 2>/dev/null | grep '^  mailhost:' >/dev/null); }
 sso_files() {
     [ "$AUTHENTICATION" != keycloak ] || echo components/sso/compose.keycloak.yaml
     ! sso_mail || echo components/sso/compose.mail.yaml

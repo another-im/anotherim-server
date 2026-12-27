@@ -130,14 +130,14 @@ for w in "e ejabberd" "p prosody" "o openfire"; do
         shape "$2"
 done
 check "TLS_CERTS=acme on ejabberd: the copier sees the database volume, where the certificate is" \
-    eval 'grep -q "^COMPOSE_FILE=.*compose.deltagram.yaml:compose.deltagram-acme.yaml" "$root/state/e.$D/compose.env"'
+    eval 'grep -q "^COMPOSE_FILE=.*compose/deltagram.yaml:compose/ejabberd-deltagram.yaml:compose/deltagram-acme.yaml" "$root/state/e.$D/compose.env"'
 
 # --- from 0.0.6: the state and the volume as that line left them, its gateway running
 s=$root/state/$D
 made $D
 mkdir -p "$s/deltagram"; echo key > "$s/deltagram/key"; echo pem > "$s/deltagram/dkim.pem"; echo 'v=DKIM1; p=x' > "$s/deltagram/dkim.txt"
 printf '%s\n' "DELTAGRAM_DOMAIN=delta.$D" "MAIL_DOMAIN=$D" COMPONENT_SECRET=dx LEGACY_MX= SMARTHOST= > "$s/deltagram/env"
-sed -i 's/^COMPOSE_FILE=.*/&:compose.deltagram.yaml/' "$s/compose.env"; echo "DELTAGRAM_IMAGE=$OLD" >> "$s/compose.env"
+sed -i 's|^COMPOSE_FILE=.*|&:compose/deltagram.yaml|' "$s/compose.env"; echo "DELTAGRAM_IMAGE=$OLD" >> "$s/compose.env"
 up() { DOMAIN=$D ENGINE="$ENGINE" "$@" "$root/up.sh" 2>&1; }
 sum() { (cd "$s" && find . -type f ! -name '*.tmp' | sort | xargs cksum) | cksum; }
 queue() { "$ENGINE" exec "$old" sh -c "$1 /var/lib/deltagram/queue"; }

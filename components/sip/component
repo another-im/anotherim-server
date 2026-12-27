@@ -1,5 +1,5 @@
-# The telephone: FreeSWITCH as the component sip.<domain> (mod_jingle, in this
-# directory with its image). docs/sip.md; docs/components.md describes the keys.
+# The telephone: FreeSWITCH as the component sip.<domain> (mod_jingle, a
+# repository of its own; the image is made in this directory). docs/sip.md; docs/components.md describes the keys.
 title=the telephone (SIP)
 switch=WITH_SIP
 yesno=SIP_SRTP SIP_FOLLOW
@@ -16,10 +16,10 @@ secret=SIP_COMPONENT p sip
 # So the first time restarts ejabberd; off and on again does not
 secret_on=1
 component_port=5353
-compose_ejabberd=compose.sip.yaml
-compose_ejabberd_cluster=compose.sip-cluster.yaml
-compose_prosody=compose.prosody-sip.yaml
-compose_openfire=compose.openfire-sip.yaml
+compose_ejabberd=compose/sip.yaml
+compose_ejabberd_cluster=compose/sip.yaml
+compose_prosody=compose/sip.yaml:compose/prosody-sip.yaml
+compose_openfire=compose/sip.yaml:compose/openfire-sip.yaml
 # (its range is a setting; env.sh here checks it against the others')
 port=SIP_RTP_PORTS/udp the telephone calls' sound
 domains_note=telephone numbers are accounts' of any of them, at sip.<the first domain>

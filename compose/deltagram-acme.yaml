@@ -1,0 +1,8 @@
+# With WITH_DELTAGRAM=yes and TLS_CERTS=acme: the database volume, where ejabberd keeps
+# its ACME certificate, read-only for tls-sync.sh (compose/deltagram.yaml's
+# mailhost-tls), as compose/tackygram-acme.yaml does for the Telegram
+# gateway.
+services:
+  mailhost-tls:
+    volumes:
+      - database:/database:ro

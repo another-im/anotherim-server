@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The group rooms' deployment: make env ROOMS=mux, make dns, make certs-selfsigned
-# and compose config with compose.mux.yaml, for the test domain muxrig.test,
+# and compose config with compose/mux.yaml, for the test domain muxrig.test,
 # dry (nothing runs but python3 in a container, for reading compose's
 # JSON); then, when the component's image is there (MUX_IMAGE), the overlay
 # up for real: the component connects, its certificate synced, the box's
@@ -79,18 +79,18 @@ check "the component's secret is that one, not the others'" \
 check "the port is its own listener's" line "$env" "MUX_PORT=5348"
 check "the env is 0600, its directory 0700" \
     [ "$(stat -c %a "$env") $(stat -c %a "$state/mux")" = "600 700" ]
-check "compose.env names compose.mux.yaml, the image and the public address" \
-    eval 'line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.mux.yaml &&
+check "compose.env names compose/mux.yaml, the image and the public address" \
+    eval 'line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose/ejabberd.yaml:compose/postgres.yaml:compose/mux.yaml &&
           line "$state/compose.env" "MUX_IMAGE=$MUX_IMAGE" && line "$state/compose.env" "MUX_PUBLIC_IP=$IP"'
 check "make env says so" grep -q "^make env: group rooms (MUX): conference.$DOMAIN" <<<"$out"
 menv TLS_CERTS=acme >/dev/null
 check "a second make env keeps the secret" line "$env" "COMPONENT_SECRET=$mux_secret"
 check "with TLS_CERTS=acme the files come after acme's, the certificate overlay last" \
-    line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.acme.yaml:compose.mux.yaml:compose.mux-acme.yaml
+    line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose/ejabberd.yaml:compose/postgres.yaml:compose/acme.yaml:compose/mux.yaml:compose/mux-acme.yaml
 # a make env given only the domain and address keeps TLS_CERTS and the parts
 menv >/dev/null
 check "and a make env given neither ROOMS nor TLS_CERTS keeps both" \
-    line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.acme.yaml:compose.mux.yaml:compose.mux-acme.yaml
+    line "$state/compose.env" COMPOSE_FILE=compose.yaml:compose/ejabberd.yaml:compose/postgres.yaml:compose/acme.yaml:compose/mux.yaml:compose/mux-acme.yaml
 menv TLS_CERTS=files >/dev/null
 
 zone=$(mdns)
@@ -114,10 +114,10 @@ for n, s in json.load(sys.stdin)["services"].items():
         print("%s:%s:%s/%s" % (p.get("host_ip", ""), p.get("published"), p["target"], p.get("protocol", "tcp")))' "$@"
 }
 menv >/dev/null
-check "compose config is valid with compose.mux.yaml" config >/dev/null
+check "compose config is valid with compose/mux.yaml" config >/dev/null
 cfg=$(config || true)
 got=$(ports ejabberd <<<"$cfg" | sort)
-base=$( (cd "$root" && COMPOSE_FILE=compose.yaml $COMPOSE --env-file "$state/compose.env" config --format json 2>/dev/null) |
+base=$( (cd "$root" && COMPOSE_FILE=compose.yaml:compose/ejabberd.yaml $COMPOSE --env-file "$state/compose.env" config --format json 2>/dev/null) |
     ports ejabberd | sort)
 voice=$( { for p in $(seq 50000 50200); do echo ":$p:$p/udp"; done; echo ":7881:7881/tcp"; echo ":3479:3479/udp"; echo ":5349:5349/tcp"; echo "127.0.0.1:7880:7880/tcp"; } | sort)
 check "ejabberd publishes its own ports, the component the voice's, and no other" \
@@ -239,10 +239,10 @@ check "TELEGRAM_TEST_DC=yes is refused" \
 
 menv WITH_TACKYGRAM=0 TLS_CERTS=files >/dev/null
 check "make env without ROOMS keeps it, WITH_TACKYGRAM=0 drops the gateway" \
-    eval 'grep -q "compose.mux.yaml" "$state/compose.env" && ! grep -q "compose.tackygram\|^TACKYGRAM_" "$state/compose.env"'
+    eval 'grep -q "compose/mux.yaml" "$state/compose.env" && ! grep -q "compose/tackygram\|^TACKYGRAM_" "$state/compose.env"'
 menv ROOMS=muc CONVERTED=1 >/dev/null
 check "make env ROOMS=muc: no file, no image, no address" \
-    eval '! grep -q "compose.mux.yaml\|^MUX_IMAGE=\|^MUX_PUBLIC_IP=" "$state/compose.env"'
+    eval '! grep -q "compose/mux.yaml\|^MUX_IMAGE=\|^MUX_PUBLIC_IP=" "$state/compose.env"'
 check "WITH_DELTAGRAM=perhaps is refused" grep -q "WITH_DELTAGRAM is yes or no" <<<"$(menv WITH_DELTAGRAM=perhaps || true)"
 zone=$(mdns)
 check "make dns then lists no sfu" eval '! grep -q "^sfu " "$zone"'

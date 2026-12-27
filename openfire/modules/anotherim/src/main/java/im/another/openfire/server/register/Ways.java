@@ -4,6 +4,7 @@
  */
 package im.another.openfire.server.register;
 
+import im.another.openfire.server.captcha.Asker;
 import im.another.openfire.server.common.Networks;
 import im.another.openfire.server.common.Settings;
 import org.jivesoftware.openfire.nio.NettyConnection;
@@ -28,7 +29,7 @@ record Ways(boolean open, boolean invite, boolean captcha, boolean lan) {
         String by = Settings.text("register.by").trim();
         Set<String> words = Set.of((by.isEmpty() ? inband ? "invite captcha" : "closed" : by).split("\\s+"));
         boolean open = words.contains("open");
-        return new Ways(open, open || words.contains("invite"), words.contains("captcha") && RegisterHandler.difficulty() > 0,
+        return new Ways(open, open || words.contains("invite"), words.contains("captcha") && Asker.asks(),
             words.contains("lan"));
     }
 

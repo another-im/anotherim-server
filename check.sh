@@ -241,13 +241,14 @@ if registration=$(saved settings.env REGISTRATION); then
     if ! has_word 5223 $up; then say -- "$what" "nothing answers on 5223, so it cannot be asked"
     else
         case $(reg_form | tr -d '\n') in
-            *var=?SHA-256*) is=proof ;; *"<password"*) is=plain ;; *"type='error'"*|*'type="error"'*|*"<not-authorized"*) is=none ;; *) is=unknown ;;
+            *var=?SHA-256*) is=proof ;; *var=?ocr*) is=picture ;; *"<password"*) is=plain ;; *"type='error'"*|*'type="error"'*|*"<not-authorized"*) is=none ;; *) is=unknown ;;
         esac
         need=none; [ "$registration" != open ] || need=plain; ! has_word captcha $ways || need=proof
+        [ "$need" != proof ] || [ "$(saved settings.env CAPTCHA_ENABLED || :)" != image ] || need=picture
         case $is/$need in
             unknown/*) say -- "$what" "the server's answer was not understood" ;;
-            plain/none|plain/proof) say WRONG "$what" "an account is offered to this host for a name and a password alone; needed: $([ $need = proof ] && echo "the proof of work first" || echo "a refusal"). Where clients' addresses are hidden the whole world would get the same" ;;
-            "$need/$need") say ok "$what" "$(case $is in none) echo "nobody else is let in from here" ;; proof) echo "the proof of work is asked" ;; plain) echo "everybody is let in" ;; esac)" ;;
+            plain/none|plain/proof|plain/picture) say WRONG "$what" "an account is offered to this host for a name and a password alone; needed: $(case $need in proof) echo "the proof of work first" ;; picture) echo "the picture first" ;; *) echo "a refusal" ;; esac). Where clients' addresses are hidden the whole world would get the same" ;;
+            "$need/$need") say ok "$what" "$(case $is in none) echo "nobody else is let in from here" ;; proof) echo "the proof of work is asked" ;; picture) echo "the text of a picture is asked" ;; plain) echo "everybody is let in" ;; esac)" ;;
             *) say WRONG "$what" "is: $is; needed: $need" ;;
         esac
     fi

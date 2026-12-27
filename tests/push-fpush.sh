@@ -69,7 +69,7 @@ cd "$root"
     "$ENGINE" build --cpu-quota 200000 --cpu-period 100000 --build-arg TEST_ROOTS=1 -t "$FPUSH_TEST_IMAGE-base" "$root/components/fpush" >/dev/null
     "$ENGINE" build --build-arg BASE="$FPUSH_TEST_IMAGE-base" -t "$FPUSH_TEST_IMAGE" "$here/fpush" >/dev/null
 }
-chosen() { case :$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"): in *:compose.fpush.yaml:*) echo fpush ;; *:compose.no-apushd.yaml:*) echo off ;; *) echo apushd ;; esac; }
+chosen() { case :$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"): in *:compose/fpush.yaml:*) echo fpush ;; *:compose/no-apushd.yaml:*) echo off ;; *) echo apushd ;; esac; }
 files() {   # the deployment's compose files and the rig's: what PUSH_SERVICE chose, and on `foreign` the other server
     echo "$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):tests/compose.push-fpush.yaml:$RIG/server.yaml$(p=$(chosen); [ $p = off ] || echo ":$RIG/$p.yaml")$([ "$way" = instead ] || echo ":tests/compose.push-fpush-away.yaml")"
 }

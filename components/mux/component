@@ -23,11 +23,11 @@ image_default=mux:0.4-rc3
 image_note=a pre-release of MUX
 secret=MUX_COMPONENT m mux
 component_port=5348
-compose_ejabberd=compose.mux.yaml
-compose_ejabberd_cluster=compose.mux-cluster.yaml
-compose_ejabberd_acme=compose.mux-acme.yaml
-compose_prosody=compose.prosody-mux.yaml
-compose_openfire=compose.openfire-mux.yaml
+compose_ejabberd=compose/mux.yaml
+compose_ejabberd_cluster=compose/mux.yaml:compose/mux-cluster.yaml
+compose_ejabberd_acme=compose/mux-acme.yaml
+compose_prosody=compose/mux.yaml:compose/prosody-mux.yaml
+compose_openfire=compose/mux.yaml:compose/openfire-mux.yaml
 # names: LABEL federated|host NOTE (federated: other servers reach it, so SRV and the certificate)
 name=sfu host the voice signalling, your TLS proxy to 127.0.0.1:7880 (docs/rooms.md)
 port=50000-50200/udp the group rooms' voice (ROOMS=mux), 50000-50200

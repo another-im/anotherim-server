@@ -1,0 +1,12 @@
+# The group rooms (ROOMS=mux) with SERVER=prosody: compose/mux.yaml's services,
+# reaching Prosody. Everything said there holds; the guests are prosody/modules/mod_guests's.
+services:
+  mux:
+    environment:
+      MUX_HOST: prosody
+    depends_on: !override [prosody, mux-tls]
+  mux-tls:
+    volumes: !override
+      - ./tls-sync.sh:/tls-sync.sh:ro,z
+      - ${CERTS_FROM:?}:/certs:ro,z
+      - mux-tls:/tls

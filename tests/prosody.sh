@@ -35,7 +35,7 @@ IMAGE=${IMAGE:?IMAGE=<the Prosody image: make image SERVER=prosody builds it>}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
 MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc3}
 TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:latest}
-DELTAGRAM_IMAGE=${DELTAGRAM_IMAGE:-dev.another.im/another-im/deltagram:0.1-rc3} MAILHOST_IMAGE=${MAILHOST_IMAGE:-dev.another.im/another-im/deltagram-mail:0.1-rc3}
+DELTAGRAM_IMAGE=${DELTAGRAM_IMAGE:-dev.another.im/another-im/deltagram:0.1-rc4} MAILHOST_IMAGE=${MAILHOST_IMAGE:-dev.another.im/another-im/deltagram-mail:0.1-rc4}
 STEP_IMAGE=docker.io/smallstep/step-ca@sha256:a2b17872915c193259b75a5474c398326f41bd199f0842093e52cf4182bc8270
 DOMAIN=prosody.test IP=192.0.2.60
 state=$root/state/$DOMAIN
@@ -73,7 +73,7 @@ for s in CLUSTER_ENABLED=1 CAPTCHA_DIFFICULTY=0 REGISTRATION=yes GUESTS_DIFFICUL
         eval 'matches "^make env: .*${s%%=*}" && [ ! -e "$state" ]'
 done
 menv >/dev/null
-check "make env without SERVER is ejabberd's" grep -q '^COMPOSE_FILE=compose.yaml:' "$state/compose.env"
+check "make env without SERVER is ejabberd's" grep -q '^COMPOSE_FILE=compose.yaml:compose/ejabberd.yaml:' "$state/compose.env"
 # as a deployment from before SERVER is: no line for it, and long started
 sed -i '/^SERVER=/d' "$state/compose.env"
 rm -f "$state/unstarted"

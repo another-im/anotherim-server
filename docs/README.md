@@ -46,3 +46,16 @@ Start with the [README](../README.md).
 - [cores.md](cores.md): one main protocol and its transports; what stays open for mail or Matrix alone
 - [scale.md](scale.md): converting and measuring a large archive
 - [tests.md](tests.md): how to run which test
+- [results.md](results.md): what was run on this release, what never was, and how much of the code is ours
+
+**What is where in the tree**
+
+```
+Makefile, *.sh          the commands: env, dns, check, show, up, quota, invite
+compose/                the containers, one file for each server and part; compose.yaml is where they start
+components/             what each part is and needs
+ejabberd/               its image, configuration, what we take (upstream.txt), patches/, our modules/
+prosody/, openfire/     the same for the other two
+tests/                  live tests of all of it
+state/<domain>/         a deployment's settings, secrets and certificate (not in git)
+```

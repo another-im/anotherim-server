@@ -16,6 +16,15 @@
 # root. /var/lib/prosody is the one volume: the uploads (http_file_share);
 # all else that lasts is in PostgreSQL.
 ARG DEBIAN_IMAGE
+ARG GOLANG_IMAGE
+
+# ---- the picture of CAPTCHA_ENABLED=image (captcha/): one static program, the same in each of our images
+FROM ${GOLANG_IMAGE} AS captcha
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-buildvcs=false HOME=/tmp
+COPY captcha /src
+WORKDIR /src
+RUN test -z "$(gofmt -l .)" && go vet . && go test . && go build -trimpath -ldflags='-s -w -buildid=' -o /captcha-image .
+
 FROM ${DEBIAN_IMAGE} AS modules
 RUN apt-get update -q && apt-get install -y -q --no-install-recommends ca-certificates curl patch
 COPY upstream.sh prosody/upstream.txt /upstream/
@@ -45,6 +54,7 @@ COPY prosody/modules/mod_token_session /usr/local/lib/prosody/modules/mod_token_
 COPY prosody/modules/mod_proxy65_flush /usr/local/lib/prosody/modules/mod_proxy65_flush
 COPY prosody/modules/mod_push_fence/mod_push_fence.lua /usr/local/lib/prosody/modules/mod_push_fence/
 COPY prosody/modules/mod_password_fence/mod_password_fence.lua /usr/local/lib/prosody/modules/mod_password_fence/
+COPY prosody/modules/mod_sql_away/mod_sql_away.lua /usr/local/lib/prosody/modules/mod_sql_away/
 COPY prosody/modules/mod_guests/mod_guests.lua /usr/local/lib/prosody/modules/mod_guests/
 COPY prosody/modules/mod_captcha_pow/*.lua /usr/local/lib/prosody/modules/mod_captcha_pow/
 COPY prosody/modules/mod_registration/mod_registration.lua /usr/local/lib/prosody/modules/mod_registration/
@@ -55,8 +65,9 @@ COPY prosody/modules/mod_muc_account_gone/mod_muc_account_gone.lua /usr/local/li
 COPY prosody/modules/mod_account_quota/*.lua /usr/local/lib/prosody/modules/mod_account_quota/
 COPY prosody/modules/mod_message_bounds/mod_message_bounds.lua /usr/local/lib/prosody/modules/mod_message_bounds/
 COPY prosody/prosody.cfg.lua /etc/prosody/prosody.cfg.lua
+COPY --from=captcha /captcha-image /usr/local/bin/
 COPY --chmod=0755 own-networks.sh prosody/entrypoint.sh prosody/acme.sh prosody/prosodyctl /usr/local/bin/
-# mod_apush's, mod_guests', the proof of work's (mod_captcha_pow/test), mod_muc_sub's, mod_muc_account_gone's, mod_tombstones_stored's, mod_offline_archived's, mod_account_quota's, mod_message_bounds' mod_push_fence's and mod_password_fence's own tests and patched mod_privilege's, on the libraries of this very image
+# mod_apush's, mod_guests', the proof of work's (mod_captcha_pow/test), mod_muc_sub's, mod_muc_account_gone's, mod_tombstones_stored's, mod_offline_archived's, mod_account_quota's, mod_message_bounds' mod_push_fence's, mod_password_fence's and mod_sql_away's own tests and patched mod_privilege's, on the libraries of this very image
 COPY prosody/modules/mod_apush /tmp/mod_apush
 COPY prosody/modules/mod_guests /tmp/mod_guests
 COPY prosody/modules/mod_captcha_pow /tmp/mod_captcha_pow
@@ -70,6 +81,7 @@ COPY prosody/modules/mod_account_quota /tmp/mod_account_quota
 COPY prosody/modules/mod_message_bounds /tmp/mod_message_bounds
 COPY prosody/modules/mod_push_fence /tmp/mod_push_fence
 COPY prosody/modules/mod_password_fence /tmp/mod_password_fence
+COPY prosody/modules/mod_sql_away /tmp/mod_sql_away
 COPY prosody/patches/prosody-modules/test /tmp/patches
 RUN cd /tmp/mod_apush/test && lua5.4 test_seal.lua .. && lua5.4 test_module.lua .. && rm -rf /tmp/mod_apush && \
     cd /tmp/mod_guests/test && lua5.4 test_guests.lua .. && rm -rf /tmp/mod_guests && \
@@ -82,6 +94,7 @@ RUN cd /tmp/mod_apush/test && lua5.4 test_seal.lua .. && lua5.4 test_module.lua 
     cd /tmp/mod_message_bounds/test && lua5.4 test_message_bounds.lua .. && rm -rf /tmp/mod_message_bounds && \
     cd /tmp/mod_push_fence/test && lua5.4 test_module.lua .. && rm -rf /tmp/mod_push_fence && \
     cd /tmp/mod_password_fence/test && lua5.4 test_module.lua .. && rm -rf /tmp/mod_password_fence && \
+    cd /tmp/mod_sql_away/test && lua5.4 test_module.lua .. && rm -rf /tmp/mod_sql_away && \
     cd /tmp/patches && lua5.4 test_privilege.lua /usr/local/lib/prosody/modules/mod_privilege && \
     lua5.4 test_sasl2_fast.lua /usr/local/lib/prosody/modules/mod_sasl2_fast && rm -rf /tmp/patches
 USER prosody

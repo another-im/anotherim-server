@@ -24,7 +24,7 @@ hooks. A check every ten seconds does the same for what was not sent.
 
 Nodes tell each other that they confirm, at their start and when Mnesia sees
 a node. A node without this logs that and never answers, and is sent its
-messages as before. At most 100000 messages are kept, each for five minutes
+messages as before. At most 100000 messages and 128 MiB are kept, each for five minutes
 at most, and what is given up is logged. While ejabberd_sm is not there, as
 when ejabberd stops and the sessions are still being closed, nothing is kept
 and messages are sent as before.
@@ -37,8 +37,7 @@ A message can come twice, with one stanza-id: when the node dies between
 dealing with it and saying so, and to a user's second session of the same
 priority, which had it as a copy already. It can too after a short break
 between two nodes that both live on: mnesia_down has the kept messages routed
-again, though the session over there may have dealt with them. The bound on
-what is kept is a number of messages, not their size. With redis or sql as sm_db_type
+again, though the session over there may have dealt with them. With redis or sql as sm_db_type
 nobody tells that a node died; the check finds out within ten seconds, and
 the message finds its way once the dead node's sessions are out of the table.
 There a node that comes back with an older version is still taken for one
@@ -156,7 +155,7 @@ index 99eb5de..9794938 100644
        #{value => "mnesia | redis | sql",
          desc =>
 diff --git a/src/ejabberd_sm.erl b/src/ejabberd_sm.erl
-index 097edd2..da5baae 100644
+index 097edd2..7f837ab 100644
 --- a/src/ejabberd_sm.erl
 +++ b/src/ejabberd_sm.erl
 @@ -37,6 +37,10 @@
@@ -170,16 +169,18 @@ index 097edd2..da5baae 100644
  	 open_session/5,
  	 open_session/6,
  	 open_session/7,
-@@ -108,6 +112,19 @@
+@@ -108,6 +112,21 @@
  
  -record(state, {}).
  
 +%% Messages sent to sessions on other nodes that these have not confirmed:
-+%% {Ref, Node, Time, Sent, Message}; and {{confirms, Node}} for each node
++%% {Ref, Node, Time, Sent, Message, Size}; and {{confirms, Node}} for each node
 +%% that says it does: one of an older version is sent its messages as ever.
 +-define(HANDOVERS, sm_handovers).
-+%% So many at most; what is more is sent as ever
++%% So many, and so many bytes of them, at most; what is more is sent as ever.
++%% The bytes are counted in the entry `bytes'
 +-define(MAX_HANDOVERS, 100000).
++-define(MAX_HANDOVER_BYTES, 134217728).
 +%% In seconds: how often they are looked through; how old one must be to be
 +%% routed again when its node is not there or it was not sent; and to be
 +%% forgotten
@@ -190,16 +191,17 @@ index 097edd2..da5baae 100644
  %% default value for the maximum number of user connections
  -define(MAX_USER_SESSIONS, infinity).
  
-@@ -517,6 +534,8 @@ config_reloaded() ->
+@@ -517,6 +536,9 @@ config_reloaded() ->
  
  init([]) ->
      process_flag(trap_exit, true),
 +    ets:new(?HANDOVERS, [named_table, public, {write_concurrency, true}]),
++    ets:insert(?HANDOVERS, {bytes, counters:new(1, [])}),
 +    erlang:send_after(timer:seconds(?HANDOVER_CHECK), self(), check_handovers),
      init_cache(),
      case lists:foldl(
  	   fun(Mod, ok) -> Mod:init();
-@@ -524,6 +543,8 @@ init([]) ->
+@@ -524,6 +546,8 @@ init([]) ->
  	   end, ok, get_sm_backends()) of
  	ok ->
  	    clean_cache(),
@@ -208,12 +210,12 @@ index 097edd2..da5baae 100644
  	    gen_iq_handler:start(?MODULE),
  	    ejabberd_hooks:add(host_up, ?MODULE, host_up, 50),
  	    ejabberd_hooks:add(host_down, ?MODULE, host_down, 60),
-@@ -543,6 +564,43 @@ handle_cast(Msg, State) ->
+@@ -543,6 +567,46 @@ handle_cast(Msg, State) ->
      ?WARNING_MSG("Unexpected cast: ~p", [Msg]),
      {noreply, State}.
  
 +handle_info({handed_over, Ref}, State) ->
-+    ets:delete(?HANDOVERS, Ref),
++    _ = take(Ref),
 +    {noreply, State};
 +handle_info({confirms, Node, Answer}, State) ->
 +    ets:insert(?HANDOVERS, {{confirms, Node}}),
@@ -222,37 +224,40 @@ index 097edd2..da5baae 100644
 +    {noreply, State};
 +handle_info({node_left, Node}, State) ->
 +    ets:delete(?HANDOVERS, {confirms, Node}),
-+    route_again(ets:select(?HANDOVERS, [{{'$1', Node, '$2', '_', '_'}, [],
++    route_again(ets:select(?HANDOVERS, [{{'$1', Node, '$2', '_', '_', '_'}, [],
 +					 [{{'$2', '$1'}}]}])),
 +    {noreply, State};
 +handle_info(check_handovers, State) ->
 +    erlang:send_after(timer:seconds(?HANDOVER_CHECK), self(), check_handovers),
 +    Now = erlang:monotonic_time(microsecond),
-+    Forgotten = ets:select_delete(
-+		  ?HANDOVERS,
-+		  [{{'_', '_', '$1', '_', '_'},
-+		    [{'<', '$1', Now - ?HANDOVER_LIFETIME * 1000000}],
-+		    [true]}]),
++    Forgotten = length(
++		  [Ref || Ref <- ets:select(
++				   ?HANDOVERS,
++				   [{{'$1', '_', '$2', '_', '_', '_'},
++				     [{'<', '$2', Now - ?HANDOVER_LIFETIME * 1000000}],
++				     ['$1']}]),
++			  take(Ref) /= []]),
 +    Forgotten == 0 orelse
 +	?WARNING_MSG("~B message(s) that no session on another node has "
 +		     "confirmed within ~B seconds are forgotten here",
 +		     [Forgotten, ?HANDOVER_LIFETIME]),
 +    %% Without the messages: there may be many
 +    Old = ets:select(?HANDOVERS,
-+		     [{{'$1', '$2', '$3', '$4', '_'},
++		     [{{'$1', '$2', '$3', '$4', '_', '_'},
 +		       [{'=<', '$3', Now - ?HANDOVER_RETRY * 1000000}],
 +		       [{{'$3', '$1', '$2', '$4'}}]}]),
 +    Nodes = ejabberd_cluster:get_nodes(),
 +    route_again([{Time, Ref} || {Time, Ref, Node, Sent} <- Old,
 +				not Sent orelse not lists:member(Node, Nodes)]),
-+    ets:info(?HANDOVERS, size) < ?MAX_HANDOVERS orelse
-+	?WARNING_MSG("~B messages wait for other nodes to confirm them: more "
-+		     "are not kept", [?MAX_HANDOVERS]),
++    room() orelse
++	?WARNING_MSG("~B messages (~B MiB) wait for other nodes to confirm "
++		     "them: more are not kept",
++		     [ets:info(?HANDOVERS, size), bytes() div 1048576]),
 +    {noreply, State};
  handle_info(Info, State) ->
      ?WARNING_MSG("Unexpected info: ~p", [Info]),
      {noreply, State}.
-@@ -785,9 +843,110 @@ do_route(Packet) ->
+@@ -785,9 +849,132 @@ do_route(Packet) ->
  	    Session = lists:max(Ss),
  	    Pid = element(2, Session#session.sid),
  	    ?DEBUG("Sending to process ~p:~n~ts", [Pid, xmpp:pp(Packet)]),
@@ -290,22 +295,44 @@ index 097edd2..da5baae 100644
 +    Node = node(Pid),
 +    Ref = make_ref(),
 +    try ets:member(?HANDOVERS, {confirms, Node}) andalso
-+	ets:info(?HANDOVERS, size) < ?MAX_HANDOVERS andalso
-+	ets:insert(?HANDOVERS, {Ref, Node, erlang:monotonic_time(microsecond),
-+				true, Packet}) of
-+	true -> Ref;
-+	false -> false
++	room() of
++	true ->
++	    Size = erlang:external_size(Packet),
++	    counters:add(ets:lookup_element(?HANDOVERS, bytes, 2), 1, Size),
++	    ets:insert(?HANDOVERS, {Ref, Node, erlang:monotonic_time(microsecond),
++				    true, Packet, Size}),
++	    Ref;
++	false ->
++	    false
 +    catch _:badarg ->
 +	    false
 +    end.
 +
++room() ->
++    ets:info(?HANDOVERS, size) < ?MAX_HANDOVERS andalso
++	bytes() < ?MAX_HANDOVER_BYTES.
++
++bytes() ->
++    counters:get(ets:lookup_element(?HANDOVERS, bytes, 2), 1).
++
++%% Whoever takes an entry has it alone, and its bytes are free
++-spec take(reference()) -> [message()].
++take(Ref) ->
++    case ets:take(?HANDOVERS, Ref) of
++	[{_, _, _, _, Packet, Size}] ->
++	    counters:sub(ets:lookup_element(?HANDOVERS, bytes, 2), 1, Size),
++	    [Packet];
++	[] ->
++	    []
+     end.
+ 
 +%% The node is away, or its connection busy: the next check routes it again
 +-spec not_sent(reference()) -> boolean().
 +not_sent(Ref) ->
 +    try ets:update_element(?HANDOVERS, Ref, {4, false})
 +    catch _:badarg -> false
-     end.
- 
++    end.
++
 +%% The session has dealt with the stanza: the node that keeps it may forget
 +%% it. Not while ejabberd stops here: the modules go before the sessions
 +%% then, and what a session does with a message is not archived any more.
@@ -358,13 +385,13 @@ index 097edd2..da5baae 100644
 +    spawn(fun() ->
 +		  [do_route(Packet)
 +		   || {_, Ref} <- lists:sort(Kept),
-+		      {_, _, _, _, Packet} <- ets:take(?HANDOVERS, Ref)]
++		      Packet <- take(Ref)]
 +	  end).
 +
  %% The default list applies to the user as a whole,
  %% and is processed if there is no active list set
  %% for the target session/resource to which a stanza is addressed,
-@@ -825,7 +984,7 @@ route_message(#message{to = To, type = Type} = Packet) ->
+@@ -825,7 +1012,7 @@ route_message(#message{to = To, type = Type} = Packet) ->
  								   LResource,
  								   LMaxRes,
  								   P, MaxPrio),

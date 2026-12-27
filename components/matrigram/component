@@ -22,11 +22,11 @@ secret=MATRIX_COMPONENT x matrix
 # made when the part is first on: a deployment without it has no line of it
 secret_on=1
 component_port=5352
-compose_ejabberd=compose.matrigram.yaml
-compose_ejabberd_acme=compose.matrigram-acme.yaml
-compose_ejabberd_cluster=compose.matrigram-cluster.yaml
+compose_ejabberd=compose/matrigram.yaml
+compose_ejabberd_acme=compose/matrigram-acme.yaml
+compose_ejabberd_cluster=compose/matrigram.yaml
 cluster_name=matrix
-compose_prosody=compose.prosody-matrigram.yaml
-compose_openfire=compose.openfire-matrigram.yaml
+compose_prosody=compose/matrigram.yaml:compose/prosody-matrigram.yaml
+compose_openfire=compose/matrigram.yaml:compose/openfire-matrigram.yaml
 port=8448/tcp Matrix federation: the gateway's own listener
 domains_note=one Matrix server name

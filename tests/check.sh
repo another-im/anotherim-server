@@ -152,7 +152,7 @@ echo "ok port 25 is open outwards (asked: mx.example.org)" > "$tmp/outward-says"
 sed -i '/^7777$/d' "$tmp/open";                                     spoiled "a closed port" "7777/tcp .*nothing answers at $IP:7777"
 
 # the web client: the page, and where the server is at https://<domain>
-sed -i "s/^COMPOSE_FILE=.*/&:compose.web.yaml/" "$state/compose.env"
+sed -i "s|^COMPOSE_FILE=.*|&:compose/web.yaml|" "$state/compose.env"
 cp "$tmp/records" "$tmp/records.plain"
 webgood() {
     { cat "$tmp/records.plain"; echo "A web.$D $IP"; echo "AAAA web.$D $IP6"; } > "$tmp/records"
@@ -178,7 +178,7 @@ rm "$tmp/web/$D-_.well-known_host-meta";                            spoiled "not
 printf 'HTTP/1.1 404 Not Found\r\n\r\n<h1>no</h1>\n' > "$tmp/web/$D-_.well-known_host-meta"; spoiled "another website at https://<domain>" "https://$D/.well-known/host-meta .*names no WebSocket.*state/$D/web/host-meta"; webgood
 sed -i '/^Access/d' "$tmp/web/$D-_.well-known_host-meta";           spoiled "its answer not for other sites" "https://$D/.well-known/host-meta .*Access-Control-Allow-Origin"
 sed -i '/^WEB_IMAGE=/d' "$state/compose.env"; [ -z "$webwas" ] || echo "$webwas" >> "$state/compose.env"
-sed -i "s/^\(COMPOSE_FILE=.*\):compose.web.yaml/\1/" "$state/compose.env"; rm -f "$tmp/web"/*; good
+sed -i "s|^\(COMPOSE_FILE=.*\):compose/web.yaml|\1|" "$state/compose.env"; rm -f "$tmp/web"/*; good
 
 touch "$tmp/noproxy";                                               spoiled "no TLS proxy for the uploads" "https://upload.$D/files/ .*nothing answers there.*127.0.0.1:5445"
 rc=0; chk $D UPLOAD_URL=https://files.example.net:8443/up/ >/dev/null || rc=$?

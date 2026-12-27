@@ -17,6 +17,7 @@ knows=APUSHD /opt/setup/openfire.properties APUSHD
 knows=ADMIN_NAME /opt/setup/openfire.properties ADMIN_NAME
 knows=AUTHENTICATION /opt/setup/openfire.properties SSO_ADMIN
 knows=RESERVED_NAMES /opt/setup/openfire.properties RESERVED_NAMES
+knows=CAPTCHA_ENABLED=image /opt/setup/openfire.properties CAPTCHA_IMAGE
 knows=SIGN_IN_HOSTS /opt/setup/openfire.properties SIGN_IN_HOSTS
 knows=UPLOAD_STORE /opt/setup/openfire.properties DOWNLOADS
 # who may register: an older image would let people in by its own rule
@@ -25,9 +26,9 @@ knows=- /opt/setup/openfire.properties REGISTER_BY
 knows=MAIL_ADMIN /opt/setup/openfire.properties SIGN_IN_HOSTS
 domains=one
 domains_why=Openfire serves one domain by design
-compose=compose.openfire.yaml
-compose_postgres=compose.openfire-postgres.yaml
-compose_acme=compose.openfire-acme.yaml
+compose=compose.yaml:compose/openfire.yaml
+compose_postgres=compose/openfire-postgres.yaml
+compose_acme=compose/openfire-acme.yaml
 upload_path=httpfileupload
 # one port for every component
 component_port=5347

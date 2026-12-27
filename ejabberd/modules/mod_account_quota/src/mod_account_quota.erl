@@ -111,7 +111,7 @@ hooks() ->
      {hook, pubsub_delete_node, pubsub_delete_node, 50},
      {hook, http_upload_slot_request, mod_account_quota_uploads, slot_request, 50},
      {hook, http_upload_delete_file, mod_account_quota_uploads, delete_file, 50},
-     {hook, register_user, mod_account_quota_uploads, refresh, 50},
+     {hook, register_user, mod_account_quota_uploads, register_user, 50},
      {hook, adhoc_local_commands, mod_account_quota_adhoc, adhoc_local_commands, 60},
      {hook, remove_user, remove_user, 50}].
 

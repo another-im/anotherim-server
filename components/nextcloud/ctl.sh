@@ -14,6 +14,7 @@ set -eu
 here=$(cd "$(dirname "$0")/../.." && pwd)
 DOMAIN=${1:?DOMAIN COMMAND ...} cmd=${2:-} user=${3:-}
 state=$here/state/$DOMAIN
+[ ! -f "$state/compose.env" ] || DOMAIN=$DOMAIN "$here/gone.sh"
 . "$here/frame.sh"
 [ -f "$state/compose.env" ] && was_on nextcloud || die "$DOMAIN has no Nextcloud (make env ... WITH_NEXTCLOUD=yes)"
 ! has_word nextcloud $(saved compose.env PARTS_ELSEWHERE || :) || die "Nextcloud runs on another host of the cluster, the one with CLUSTER_PARTS=yes: run this there"

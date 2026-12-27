@@ -1,0 +1,10 @@
+# The Matrix gateway (WITH_MATRIGRAM=yes) with SERVER=openfire:
+# compose/matrigram.yaml's services, reaching Openfire.
+services:
+  matrigram:
+    depends_on: !override [openfire]
+  matrigram-tls:
+    volumes: !override
+      - ./tls-sync.sh:/tls-sync.sh:ro,z
+      - ${CERTS_FROM:?}:/certs:ro,z
+      - matrigram-tls:/tls

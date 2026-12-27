@@ -4,12 +4,13 @@
  */
 package im.another.openfire.server.register;
 
+import im.another.openfire.server.captcha.Asker;
 import im.another.openfire.server.captcha.Challenges;
 import im.another.openfire.server.captcha.Form;
-import im.another.openfire.server.captcha.Page;
 import im.another.openfire.server.common.Addresses;
 import im.another.openfire.server.common.Hashcash;
 import im.another.openfire.server.common.RateLimit;
+import im.another.openfire.server.common.Riddle;
 import im.another.openfire.server.common.Settings;
 import im.another.openfire.server.tombstones.Tombstones;
 import org.dom4j.Element;
@@ -68,6 +69,7 @@ class RegisterHandler extends IQHandler {
     private final Invites invites;
     private final Contacts contacts;
     private final Challenges challenges;
+    private final Asker asker;
     private final UnaryOperator<String> page;
     private final RateLimit rate = new RateLimit(20_000);
 
@@ -82,18 +84,15 @@ class RegisterHandler extends IQHandler {
     }
 
     RegisterHandler(Function<JID, ClientSession> sessions, Accounts accounts, Invites invites, Contacts contacts,
-            Challenges challenges, UnaryOperator<String> page) {
+            Challenges challenges, Asker asker, UnaryOperator<String> page) {
         super("Registration with proof of work and invitations");
         this.sessions = sessions;
         this.accounts = accounts;
         this.invites = invites;
         this.contacts = contacts;
         this.challenges = challenges;
+        this.asker = asker;
         this.page = page;
-    }
-
-    static int difficulty() {
-        return Hashcash.digits(Settings.number("register.pow", 6));
     }
 
     static long timeoutMs() {
@@ -215,25 +214,29 @@ class RegisterHandler extends IQHandler {
             query.addElement("password");
             return reply;
         }
-        Hashcash.Challenge challenge = new Hashcash.Challenge(Hashcash.randomHex(16), accounts.domain().getDomain(),
-            Hashcash.label(difficulty()), Hashcash.now() + Hashcash.LIFETIME_MS);
-        session.setSessionData(CHALLENGE, challenges.registration(Addresses.of(session), challenge));
+        String address = Addresses.of(session);
+        Riddle challenge;
+        try {
+            challenge = asker.ask(address, accounts.domain().getDomain());
+        } catch (Asker.NoPicture e) {
+            throw new Refused(e.tooMany ? PacketError.Condition.resource_constraint : PacketError.Condition.internal_server_error, e.getMessage());
+        }
+        session.setSessionData(CHALLENGE, challenges.registration(address, challenge));
         query.add(challengeForm(challenge, packet.getID(), page.apply(challenge.id())));
+        Form.picture(query, challenge);
         query.addElement("instructions").setText("You need a client that supports x:data and CAPTCHA to register");
         return reply;
     }
 
-    /** ejabberd's registration form with captcha_pow; URL: the challenge's web page, first, since Dino shows one line alone. */
-    static Element challengeForm(Hashcash.Challenge challenge, String stanzaId, String url) {
+    /** ejabberd's registration form with its CAPTCHA; URL: the challenge's web page, first, since Dino shows one line alone. */
+    static Element challengeForm(Riddle challenge, String stanzaId, String url) {
         DataForm form = new DataForm(DataForm.Type.form);
-        if (url != null) {
-            form.addInstruction(Page.instruction(url));
-        }
+        Form.instruction(form, challenge, url);
         form.addInstruction(INSTRUCTIONS);
         Form.field(form, "FORM_TYPE", FormField.Type.hidden, null, NAMESPACE);
         Form.field(form, "username", FormField.Type.text_single, "User", null).setRequired(true);
         Form.field(form, "password", FormField.Type.text_private, "Password", null).setRequired(true);
-        Form.challenge(form, challenge, stanzaId);
+        Form.challenge(form, challenge, stanzaId, url);
         return form.getElement();
     }
 
@@ -284,7 +287,7 @@ class RegisterHandler extends IQHandler {
             throw new Refused(PacketError.Condition.not_allowed, "You need a client that supports x:data and CAPTCHA to register");
         }
         String id = value(query, "challenge");
-        String solution = value(query, "SHA-256");
+        String solution = Form.answer(name -> value(query, name));
         if (id == null || solution == null) {
             throw new Refused(PacketError.Condition.bad_request, "Incorrect CAPTCHA submit");
         }

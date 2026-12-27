@@ -86,8 +86,8 @@ out=$(mk env IP=$IP REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1 REGISTR
 show
 mk certs-selfsigned >/dev/null
 mux=; ! grep -qx ROOMS=mux "$state/compose.env" || mux=1
-tg=; ! grep -q 'compose.tackygram.yaml' "$state/compose.env" || tg=1
-dg=; ! grep -q 'compose.deltagram.yaml' "$state/compose.env" || dg=1
+tg=; ! grep -q 'compose/tackygram.yaml' "$state/compose.env" || tg=1
+dg=; ! grep -q 'compose/deltagram.yaml' "$state/compose.env" || dg=1
 muxname=conference.$DOMAIN
 out=$(mk show)
 check "make show names the deployment's choices (${settings[*]:-the default})" \
@@ -105,7 +105,7 @@ PY
   echo "  postgres: {cpus: 0.5, mem_limit: 1g}"
   echo "  apushd: {cpus: 0.25, mem_limit: 256m, environment: {APUSHD_LOG: debug}}"
   [ -z "$mux" ] || echo "  mux: {ports: !reset [], cpus: 0.75, mem_limit: 1g}"
-  ! grep -q 'compose.web.yaml' "$state/compose.env" || echo "  web: {ports: !reset []}"
+  ! grep -q 'compose/web.yaml' "$state/compose.env" || echo "  web: {ports: !reset []}"
   [ -z "$tg" ] || echo "  tackygram: {ports: !reset [], cpus: 0.5, mem_limit: 1g}"
   # RIG_TMP: the stores of this throw-away deployment in a directory there
   # (a memory disk: the databases' commits are what a loaded machine's disk
@@ -140,7 +140,7 @@ if [ -n "$tg" ]; then
     wait_for 30 logged tackygram 'the server grants the roster' || true
     check "and is granted the roster (XEP-0356)" logged tackygram 'the server grants the roster'
 fi
-if grep -q 'compose.web.yaml' "$state/compose.env"; then
+if grep -q 'compose/web.yaml' "$state/compose.env"; then
     page() { "$ENGINE" run --rm --network "${COMPOSE_PROJECT_NAME}_web" "$PYTHON_IMAGE" python3 -c "import urllib.request as u; print(u.urlopen('http://web:8080/', timeout=5).read().decode())" 2>/dev/null | grep -i '<html' >/dev/null; }
     check "the web client gives its page" wait_for 60 page
 fi

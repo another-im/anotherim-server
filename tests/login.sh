@@ -250,7 +250,7 @@ check "and its listener, certificate, key and links' base" \
     [ "$(tgenv TACKYGRAM_HTTPS_LISTEN) $(tgenv TACKYGRAM_TLS_CERT) $(tgenv TACKYGRAM_TLS_KEY) $(tgenv TACKYGRAM_PROXY_URL)" = \
       ":5444 /run/tls/cert.pem /run/tls/key.pem https://$DOMAIN:5444/tg/" ]
 check "and its plain loopback listener off, in a network namespace it shares" [ "$(tgenv TACKYGRAM_HTTP_LISTEN)" = off ]
-tlssync() {     # as compose.tackygram.yaml runs it
+tlssync() {     # as compose/tackygram.yaml runs it
     "$ENGINE" run --rm --user 0 --network none --read-only --tmpfs /tmp --cap-drop ALL --cap-add CHOWN \
         --cap-add DAC_READ_SEARCH -e DOMAIN=$DOMAIN -e TLS_SETTLE=1 --entrypoint /bin/sh \
         -v "$root/tls-sync.sh:/tls-sync.sh:ro,z" -v "$acme:/database:ro,z" -v "$state/certs:/certs:ro,z" \

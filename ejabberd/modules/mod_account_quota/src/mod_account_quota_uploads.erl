@@ -50,7 +50,7 @@
 %%% SPDX-License-Identifier: MPL-2.0
 -module(mod_account_quota_uploads).
 
--export([init/0, slot_request/6, delete_file/4, limit/2, used/2, ages/2, older/3, delete_older/3, others/1, remove_user/2, refresh/2, open/1]).
+-export([init/0, slot_request/6, delete_file/4, limit/2, used/2, ages/2, older/3, delete_older/3, others/1, remove_user/2, register_user/2, refresh/2, open/1]).
 
 -include_lib("xmpp/include/xmpp.hrl").
 -include_lib("kernel/include/file.hrl").
@@ -189,6 +189,12 @@ refresh(U, S) ->
 		   mod_account_quota_board:publish(U, S, Used)
 	   end),
     ok.
+
+%% An account is made: its name may have been another's.
+-spec register_user(binary(), binary()) -> ok.
+register_user(U, S) ->
+    mod_account_quota_board:made(U, S),
+    refresh(U, S).
 
 %% The accounts of S with slots not used yet when they were last looked at.
 -spec open(binary()) -> [binary()].

@@ -30,7 +30,7 @@ project anotherim-acme-test
 project_free
 cd "$root"
 
-export COMPOSE_FILE=compose.yaml:compose.postgres.yaml:compose.acme.yaml:tests/compose.test.yaml
+export COMPOSE_FILE=compose.yaml:compose/ejabberd.yaml:compose/postgres.yaml:compose/acme.yaml:tests/compose.test.yaml
 export STEP_VOLUME=$COMPOSE_PROJECT_NAME-step STEP_ROOT=$state/step-root.crt
 compose() { $COMPOSE --env-file "$state/compose.env" "$@"; }
 
@@ -110,7 +110,7 @@ compose down -v >/dev/null 2>&1
 rm -f "$state/compose.env" "$state/settings.env"
 make --no-print-directory -s env DOMAIN=$DOMAIN IP=127.0.0.1 TLS_CERTS=acme REGISTRATION_VIA=invite,captcha CAPTCHA_DIFFICULTY=1 ROOMS=mux MUX_IMAGE="$MUX_IMAGE" \
     IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" TLS_ACME_URL=https://localhost:9000/acme/acme/directory >/dev/null 2>&1
-COMPOSE_FILE=$COMPOSE_FILE:compose.mux.yaml:compose.mux-acme.yaml:$(tests/noports.sh "$state")
+COMPOSE_FILE=$COMPOSE_FILE:compose/mux.yaml:compose/mux-acme.yaml:$(tests/noports.sh "$state")
 out=$(make --no-print-directory up DOMAIN=$DOMAIN 2>&1) || { echo "      make up ended with an error"; tail -5 <<<"$out"; }
 grep '^make up' <<<"$out" | sed 's/^/      /' || true
 check "a new deployment with ROOMS=mux: make up asks for conference.$DOMAIN" \

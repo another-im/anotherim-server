@@ -690,6 +690,20 @@ rounds() ->
     %% ... and its name taken anew
     ok = ejabberd_auth:try_register(<<"lea">>, H, <<"secret">>),
     ?assertEqual({<<"0">>, missing}, {Chat(<<"lea">>), Limit(<<"lea">>)}),
+    %% ... also when the other program has let go of it and nobody has looked since: it may have the new one's a moment later
+    ok = ejabberd_auth:remove_user(<<"lea">>, H),
+    ?assertEqual({<<"0">>, <<"0">>}, {Chat(<<"lea">>), Limit(<<"lea">>)}),
+    ok = file:delete(on_board(<<"cloud">>, ?B:name(<<"lea">>, H))),
+    ok = ejabberd_auth:try_register(<<"lea">>, H, <<"secret">>),
+    ?assertEqual({missing, missing}, {Chat(<<"lea">>), Limit(<<"lea">>)}),
+    cloud(<<"lea">>, <<"5">>),
+    _ = ?B:tick(S4, Now + 90060),
+    ?assertEqual({<<"0">>, missing}, {Chat(<<"lea">>), Limit(<<"lea">>)}),
+    %% ... but with the others' directories away for a moment nothing goes
+    ok = file:rename(Cloud, <<Cloud/binary, "-away">>),
+    ok = ?U:register_user(<<"lea">>, H),
+    ok = file:rename(<<Cloud/binary, "-away">>, Cloud),
+    ?assertEqual({<<"0">>, missing}, {Chat(<<"lea">>), Limit(<<"lea">>)}),
     %% the process itself: begins with a round, a moment after its start, and takes what is not its own
     say(on_board(<<"chat">>, ?B:name(<<"mia">>, H)), <<"wrong">>),
     Proc = gen_mod:get_module_proc(H, ?B),

@@ -33,6 +33,11 @@ state/<domain>/compose.env exec openfire openfirectl ...`):
 | `quota-get`, `quota-set`, `quota-reset`, `quota-list`, `quota-files` | an account's limits: [accounts.md](accounts.md), "The quotas" |
 | `api METHOD PATH [JSON]` | any call of the admin API |
 
+When PostgreSQL is stopped, whoever signs in is told to come back later. When it is there
+and does not answer, a sign-in can wait for minutes. An app that gives up and tries again
+ten times within a quarter of an hour is then refused for another quarter, though its
+password is right.
+
 ## Its own rooms with other clients
 
 A new room is open to others at once, as on the other two servers. A client
@@ -40,7 +45,7 @@ that wants it private sends its settings right after making it. A room keeps
 its history unless its owner turns archiving off.
 
 A room can be put behind a CAPTCHA, as on ejabberd:
-[rooms.md](rooms.md#a-room-behind-a-proof-of-work).
+[rooms.md](rooms.md#a-room-behind-a-captcha).
 
 An account can follow a room, and its phone is rung for it with the app closed;
 another.im's apps follow every room they enter

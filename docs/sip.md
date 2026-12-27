@@ -2,7 +2,8 @@
 
 With `WITH_SIP=yes` the people of your domain call telephone numbers from their XMPP
 app and are called on their own number. FreeSWITCH stands between your server
-and the telephone company, or a PBX of your own.
+and the telephone company, or a PBX of your own. What makes it speak XMPP is our module
+[mod_jingle](https://dev.another.im/another-im/mod_jingle), a repository of its own.
 
 > **Emergency numbers do not work.** 112, 911 and other short numbers are
 > refused, also with a country before them (`+372112`), and no call tells
@@ -114,7 +115,8 @@ Other lines go into `state/<domain>/sip/env` by hand and are kept: `SIP_NEAR=1`,
 PBX on this very host or in a container beside the gateway, from whose addresses
 no calls are taken otherwise; `SIP_RING`
 (seconds an incoming call rings); `SIP_DEBUG=1` (the whole log of FreeSWITCH, **with full numbers, addresses
-and the calls' keys**).
+and the calls' keys**). The log names two of these as the module's own settings are called: `trunk-near` is
+`SIP_NEAR`, `trunk-from` is `SIP_FROM`.
 
 ## Where the company's sound may come from
 

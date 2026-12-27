@@ -127,7 +127,7 @@ d=mail.$D st=$root/state/mail.$D; states="$states $d"; rm -rf "$st"
 mkdir -p "$st/deltagram"; for f in key dkim.pem dkim.txt; do echo x > "$st/deltagram/$f"; done      # (else make env runs the image)
 mail=(WITH_DELTAGRAM=1 MAIL_ADMIN=ann ENGINE="$here/compat/engine" DELTAGRAM_IMAGE=localhost/x:1 DELTAGRAM_MAIL_IMAGE=localhost/x:1 MAILHOST_IMAGE=localhost/x:1)
 if out=$(menv $d AUTHENTICATION=keycloak "${mail[@]}"); then
-    has=$(grep -c '^  mailhost:' "$root/$(sed -n 's/^compose_ejabberd=//p' "$root/components/deltagram/component")" || true)
+    has=$(cd "$root" && cat $(sed -n 's/^compose_ejabberd=//p' components/deltagram/component | tr : ' ') | grep -c '^  mailhost:' || true)
     cfg=$(cd "$root" && $COMPOSE --env-file "$st/compose.env" config 2>&1) && rc=0 || { rc=$?; echo "$cfg" | tail -5; }
     check "with the mail part compose takes both (its mail host: $has)" [ $rc = 0 ]
     if [ "$has" != 0 ]; then

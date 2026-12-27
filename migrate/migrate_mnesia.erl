@@ -66,6 +66,9 @@ left(T, Why, N) -> header(left_out), line(get(out), left_out, [atom_to_binary(T)
 
 %% what the running server counted (export-ejabberd.sh), and what was read here: fewer is said
 fewer() ->
+    %% (a table with rows of which it says nothing, though it counted others)
+    Had0 = [T || {{had, T}, _} <- get()],
+    [left(T, "uncounted", N) || Had0 =/= [], {{read, T}, N} <- lists:sort(get()), not lists:member(T, Had0), not lists:member(T, ?FLEETING)],
     [left(T, "had " ++ integer_to_list(Had), Read)
      || {{had, T}, Had} <- lists:sort(get()), not lists:member(T, ?FLEETING), Read <- [case get({read, T}) of undefined -> 0; N -> N end], Read < Had].
 

@@ -29,6 +29,7 @@ DOMAIN=$1 cmd=$2
 shift 2
 state=$here/state/$DOMAIN
 [ -f "$state/compose.env" ] || die "there is no deployment $DOMAIN in $here/state"
+DOMAIN=$DOMAIN "$here/gone.sh"
 SERVER=$(saved compose.env SERVER || echo ejabberd)
 ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
 server() { (cd "$here" && ${COMPOSE:-$ENGINE compose} --env-file "$state/compose.env" exec -T "$SERVER" "$@"); }

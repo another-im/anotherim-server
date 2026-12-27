@@ -16,6 +16,7 @@ case $# in 1|2) ;; *) sed -n '5,7s/^#   //p' "$0" >&2; exit 2 ;; esac
 DOMAIN=$1 host=${2:-$1}
 state=$here/state/$DOMAIN
 [ -f "$state/compose.env" ] || die "there is no deployment $DOMAIN in $here/state"
+DOMAIN=$DOMAIN "$here/gone.sh"
 SERVER=$(saved compose.env SERVER || echo ejabberd)
 ENGINE=${ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
 [ "$host" = "$DOMAIN" ] || has_word "$host" $(others) || die "$host is not a domain of this deployment"

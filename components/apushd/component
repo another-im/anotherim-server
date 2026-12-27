@@ -7,5 +7,5 @@ said=PUSH_SERVICE=apushd
 order=5
 default=1
 needs=component
-without=compose.no-apushd.yaml
+without=compose/no-apushd.yaml
 domains=all

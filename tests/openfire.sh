@@ -41,7 +41,7 @@ IMAGE=${IMAGE:?IMAGE=<the Openfire image>: make image SERVER=openfire builds it}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
 MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc3}
 TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:latest}
-DELTAGRAM_IMAGE=${DELTAGRAM_IMAGE:-dev.another.im/another-im/deltagram:0.1-rc3} MAILHOST_IMAGE=${MAILHOST_IMAGE:-dev.another.im/another-im/deltagram-mail:0.1-rc3}
+DELTAGRAM_IMAGE=${DELTAGRAM_IMAGE:-dev.another.im/another-im/deltagram:0.1-rc4} MAILHOST_IMAGE=${MAILHOST_IMAGE:-dev.another.im/another-im/deltagram-mail:0.1-rc4}
 # a JDK: the one the image is built with
 JAVA_IMAGE=${JAVA_IMAGE:-$("$root/upstream.sh" image openfire maven)}
 # a device's key pair, for the pushes
@@ -250,7 +250,15 @@ patched 27-caps-query "one that lost its line before it was asked is asked when 
     has "its line lost, and there again: asked yes, item yes" "its line lost with stream management, and there again: asked yes, item yes"
 out=$(c avatar ann@$DOMAIN secret-ann bob@$DOMAIN secret-bob 10)
 show
-patched 29-avatar-before-answer "a nickname set at the answer to a new picture: both are kept" has "avatar, then nickname: both kept in 10 of 10"
+patched 29-avatar-before-answer "a new picture and a nickname, at its answer and without waiting for it: both are kept" \
+    has "avatar, then nickname: both kept in 10 of 10" "avatar and nickname in one breath: both kept in 10 of 10"
+# (the client writes the vCard back with a namespace prefix, as Python's XML library does)
+patched 33-photo-namespace "a new picture is in the vCard also after one was taken away and the vCard written with a prefix" \
+    eval '! matches "photo before: none"'
+patched 32-avatar-deleted "so is one whose nodes a client deletes (Conversations), purges (Gajim) or whose metadata it retracts" \
+    has "both nodes deleted: result result; photo before: the new one, after: none" \
+        "empty metadata, the data purged: result result; photo before: the new one, after: none" \
+        "the metadata retracted: result; photo before: the new one, after: none"
 patched 14-disabled-avatar "a picture taken away is gone from the vCard, and stays away after a nickname" \
     has "photo in the card at the answer: none" "a nickname after that: result" "photo in the card for its owner: none" \
         "photo in the card for a contact: none" "metadata names a picture: no"

@@ -1,0 +1,160 @@
+Subject: puts the picture into the vCard where clients look for it, whatever way the vCard is written
+Why: a vCard that a client wrote with a namespace prefix got the picture outside its namespace, and every later picture went
+  to that same place: none was ever seen again by who looks at the vCard
+Upstream: not offered yet; no ticket found
+Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
+
+Avatar: add the photo to a vCard in the namespace of that vCard
+
+When an avatar was copied to a vCard that was stored with a namespace prefix, as
+in '<v:vCard xmlns:v="vcard-temp">', the photo was added without a namespace.
+Clients did not find it. It was found by its name when the next avatar was
+copied, and updated in the same place, so that this did not end. The photo is
+now added in the namespace of the vCard. One that is in another namespace is
+replaced.
+
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertor.java b/xmppserver/src/main/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertor.java
+index c41ea4a..6bb427e 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertor.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertor.java
+@@ -173,32 +173,26 @@ public class UserAvatarToVCardConvertor implements VCardListener, PubSubListener
+                     if (vCard == null) {
+                         vCard = DocumentHelper.createElement(QName.get("vCard", "vcard-temp"));
+                     }
+-                    if (vCard.element("PHOTO") == null) {
+-                        vCard.addElement("PHOTO");
+-                    }
+-                    Element photoEl = vCard.element("PHOTO");
+-                    if (photoEl == null) {
+-                        photoEl = vCard.addElement("PHOTO");
+-                    }
+-                    Element binvalEl = photoEl.element("BINVAL");
+-                    if (binvalEl == null) {
+-                        binvalEl = photoEl.addElement("BINVAL");
+-                    }
+-                    Element typeEl = photoEl.element("TYPE");
+-                    if (typeEl == null) {
+-                        typeEl = photoEl.addElement("TYPE");
+-                    }
++                    // A client can store its vCard with a namespace prefix: the photo has to be in that same namespace. Look for a photo
++                    // in any namespace, to replace one that was not.
++                    final List<Element> photos = new ArrayList<>(vCard.elements("PHOTO"));
++                    final boolean isStored = photos.size() == 1 && photos.get(0).getNamespaceURI().equals(vCard.getNamespaceURI())
++                        && avatarBase64.equals(photos.get(0).elementTextTrim("BINVAL"));
+ 
+                     // TODO Services SHOULD verify that the SHA-1 hash of the image matches the id.
+ 
+                     try {
+                         // Only update if there's a difference.
+-                        if (avatarBase64.equals(binvalEl.getTextTrim())) {
++                        if (isStored) {
+                             Log.debug("Not converting PEP avatar to vCard photo, as vCard already has this photo for {}", owner);
+                         } else {
+                             Log.debug("Publishing photo to VCard for user '{}'", owner);
+-                            binvalEl.setText(avatarBase64);
+-                            typeEl.setText(type);
++                            photos.forEach(vCard::remove);
++                            final Element photo = vCard.addElement(QName.get("PHOTO", vCard.getNamespace()));
++                            if (type != null) {
++                                photo.addElement(QName.get("TYPE", vCard.getNamespace())).setText(type);
++                            }
++                            photo.addElement(QName.get("BINVAL", vCard.getNamespace())).setText(avatarBase64);
+                             VCardManager.getInstance().setVCard(owner, vCard);
+                         }
+                         return;
+@@ -218,12 +212,12 @@ public class UserAvatarToVCardConvertor implements VCardListener, PubSubListener
+     private static void removePhoto(@Nonnull final String username)
+     {
+         final Element vCard = VCardManager.getInstance().getVCard(username);
+-        final Element photo = vCard == null ? null : vCard.element("PHOTO");
+-        if (photo == null) {
++        final List<Element> photos = vCard == null ? List.of() : new ArrayList<>(vCard.elements("PHOTO"));
++        if (photos.isEmpty()) {
+             return;
+         }
+         Log.debug("Avatar disabled via PEP for user '{}'. Removing it from the vCard.", username);
+-        vCard.remove(photo);
++        photos.forEach(vCard::remove);
+         try {
+             VCardManager.getInstance().setVCard(username, vCard);
+         } catch (Exception e) {
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertorConcurrencyTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertorConcurrencyTest.java
+index e79c3e0..4508930 100644
+--- a/xmppserver/src/test/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertorConcurrencyTest.java
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/vcard/xep0398/UserAvatarToVCardConvertorConcurrencyTest.java
+@@ -17,6 +17,7 @@ package org.jivesoftware.openfire.vcard.xep0398;
+ 
+ import org.dom4j.DocumentHelper;
+ import org.dom4j.Element;
++import org.dom4j.QName;
+ import org.jivesoftware.Fixtures;
+ import org.jivesoftware.openfire.XMPPServer;
+ import org.jivesoftware.openfire.pep.IQPEPHandler;
+@@ -39,6 +40,7 @@ import java.util.concurrent.TimeUnit;
+ import java.util.concurrent.TimeoutException;
+ 
+ import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.junit.jupiter.api.Assertions.assertNotNull;
+ import static org.mockito.ArgumentMatchers.any;
+ import static org.mockito.ArgumentMatchers.eq;
+ import static org.mockito.Mockito.*;
+@@ -140,6 +142,7 @@ public class UserAvatarToVCardConvertorConcurrencyTest
+         Provider.change = null;
+         VCardManager.VCARD_PROVIDER.setValue(Provider.class);
+         new VCardManager().initialize(xmppServer);
++        VCardManager.getInstance().reset(); // The cache is shared by all instances.
+     }
+ 
+     @AfterEach
+@@ -166,6 +169,51 @@ public class UserAvatarToVCardConvertorConcurrencyTest
+         assertEquals("new", Provider.stored.elementText("NICKNAME"));
+     }
+ 
++    /**
++     * Asserts that the photo is in the namespace of a vCard that a client stored with a prefix.
++     */
++    @Test
++    public void testPhotoOfVCardWithPrefix() throws Exception
++    {
++        assertPhotoIsReplaced("<v:vCard xmlns:v='vcard-temp'><v:NICKNAME>old</v:NICKNAME></v:vCard>");
++        assertPhotoIsReplaced("<v:vCard xmlns:v='vcard-temp'><v:PHOTO><v:BINVAL>BBBB</v:BINVAL></v:PHOTO></v:vCard>");
++        assertPhotoIsReplaced("<vCard xmlns='vcard-temp'><PHOTO><BINVAL>BBBB</BINVAL></PHOTO></vCard>");
++    }
++
++    /**
++     * Asserts that a photo that was stored in no namespace, where no client finds it, is replaced, also when it is the same.
++     */
++    @Test
++    public void testPhotoInNoNamespaceIsReplaced() throws Exception
++    {
++        assertPhotoIsReplaced("<v:vCard xmlns:v='vcard-temp'><PHOTO><BINVAL>BBBB</BINVAL><TYPE>image/png</TYPE></PHOTO></v:vCard>");
++        assertPhotoIsReplaced("<v:vCard xmlns:v='vcard-temp'><PHOTO><BINVAL>AAAA</BINVAL><TYPE>image/png</TYPE></PHOTO></v:vCard>");
++        assertPhotoIsReplaced("<v:vCard xmlns:v='vcard-temp'><v:PHOTO><v:BINVAL>AAAA</v:BINVAL></v:PHOTO><PHOTO><BINVAL>BBBB</BINVAL></PHOTO></v:vCard>");
++    }
++
++    private static void assertPhotoIsReplaced(final String vCard) throws Exception
++    {
++        // Setup test fixture.
++        VCardManager.getInstance().reset();
++        Provider.stored = parse(vCard);
++        Provider.change = CompletableFuture.completedFuture(null);
++        final PublishedItem metadata = mock(PublishedItem.class);
++        when(metadata.getID()).thenReturn("id");
++        when(metadata.getPayload()).thenReturn(parse("<metadata xmlns='" + AVATAR + "metadata'><info id='id' type='image/png'/></metadata>"));
++
++        // Execute system under test.
++        new UserAvatarToVCardConvertor().itemsPublished(new Node.UniqueIdentifier(new PubSubService.UniqueIdentifier("john"), AVATAR + "metadata"), List.of(metadata));
++
++        // Verify results.
++        final String stored = Provider.stored.asXML();
++        final List<Element> photos = parse(stored).elements("PHOTO");
++        assertEquals(1, photos.size(), stored);
++        final Element photo = parse(stored).element(QName.get("PHOTO", "vcard-temp"));
++        assertNotNull(photo, stored);
++        assertEquals("AAAA", photo.elementText(QName.get("BINVAL", "vcard-temp")), stored);
++        assertEquals("image/png", photo.elementText(QName.get("TYPE", "vcard-temp")), stored);
++    }
++
+     private static Element parse(final String xml) throws Exception
+     {
+         return DocumentHelper.parseText(xml).getRootElement();

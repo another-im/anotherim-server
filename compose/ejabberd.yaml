@@ -1,0 +1,73 @@
+# anotherim-server for one domain: ejabberd and apushd beside it. One
+# compose project per domain, its variables in state/<domain>/compose.env
+# (make env writes it):
+#
+#   docker compose --env-file state/<domain>/compose.env up -d    # or podman compose
+#
+# which is what `make up DOMAIN=<domain>` runs (with TLS_CERTS=acme it then asks
+# ejabberd for the certificate). compose/acme.yaml publishes port 80 for
+# Let's Encrypt (TLS_CERTS=acme at make env).
+services:
+  # Every service has a network of its own and finds the server by its name,
+  # ejabberd: when the server's process dies and its container starts again,
+  # nothing hangs in the dead one's network, and each part, dying, comes back
+  # alone. So the component ports listen on every address of the server's
+  # container (COMPONENT_LISTEN below): not published, only this deployment's
+  # containers reach them, each name with a secret of its own.
+  ejabberd:
+    image: ${IMAGE:?}
+    env_file:
+      - state/${DOMAIN:?}/settings.env
+      - state/${DOMAIN:?}/secrets.env
+    environment:
+      EJABBERD_MACRO_COMPONENT_LISTEN: 0.0.0.0
+    ports:
+      - "5222:5222"                   # clients, STARTTLS
+      - "5223:5223"                   # clients, direct TLS
+      - "5269:5269"                   # other servers
+      - "5443:5443"                   # the WebSocket, host-meta
+      - "3478:3478/udp"               # STUN and TURN
+      - "3478:3478/tcp"
+      - "49160-49199:49160-49199/udp" # the TURN relay
+      - "7777:7777"                   # the SOCKS5 bytestreams proxy (file transfers)
+      # XEP-0363 uploads, plain HTTP for the host's TLS proxy alone, which is
+      # https://upload.<domain>/ (UPLOAD_URL; docs/uploads.md)
+      # (with UPLOAD_STORE=s3 that port is components/s3uploads', and this one any that is free)
+      - "127.0.0.1:${UPLOAD_SERVER_PORT-${UPLOAD_PORT:-5445}}:5445"
+    volumes:
+      - database:/opt/ejabberd/database
+      - logs:/opt/ejabberd/logs
+      # the uploaded files (mod_http_upload's docroot)
+      - uploads:/opt/ejabberd/upload
+      # the certificate: PEM files (self-signed, or one of your own); empty
+      # with TLS_CERTS=acme, whose certificate is in the database volume
+      - ./state/${DOMAIN:?}/certs:/opt/ejabberd/conf/certs:ro,z
+    # a descriptor per connection: as many as the host lets (SERVER_NOFILE,
+    # compose.env; rootless podman: at most the user's own hard limit)
+    ulimits:
+      nofile: {soft: "${SERVER_NOFILE:-524288}", hard: "${SERVER_NOFILE:-524288}"}
+    # past the ten seconds' default, after which it would be killed: under load
+    # a stop was seen to take 22 seconds, with a database that hangs 32
+    stop_grace_period: 60s
+    # "unhealthy" is a node that does not run, has no route to its own domain,
+    # or serves apart from others it reaches (29-cluster-check.patch); why:
+    # `make status` and the log. Nothing restarts it for that
+    healthcheck:
+      test: ["CMD", "ejabberdctl", "status"]
+      interval: 60s
+      timeout: 20s
+      start_period: 120s
+    restart: unless-stopped
+
+  # The push App Server: it connects to ejabberd:5347, and nothing reaches it.
+  apushd:
+    image: ${APUSHD_IMAGE:?}
+    depends_on: [ejabberd]
+    volumes:
+      - ./state/${DOMAIN:?}/apushd:/etc/apushd:ro,Z
+    restart: unless-stopped
+
+volumes:
+  database:
+  logs:
+  uploads:

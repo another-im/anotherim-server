@@ -27,9 +27,10 @@ knows=UPLOAD_STORE /etc/prosody/prosody.cfg.lua ENV_UPLOAD_STORE
 knows=- /etc/prosody/prosody.cfg.lua ENV_COMPONENT_LISTEN
 # who may register: an older image would let people in by its own rule
 knows=- /etc/prosody/prosody.cfg.lua ENV_REGISTRATION_VIA
-compose=compose.prosody.yaml
-compose_postgres=compose.prosody-postgres.yaml
-compose_acme=compose.prosody-acme.yaml
+knows=CAPTCHA_ENABLED=image /etc/prosody/prosody.cfg.lua captcha_image
+compose=compose.yaml:compose/prosody.yaml
+compose_postgres=compose/prosody-postgres.yaml
+compose_acme=compose/prosody-acme.yaml
 upload_path=files
 port=5222/tcp clients, STARTTLS
 port=5223/tcp clients, direct TLS

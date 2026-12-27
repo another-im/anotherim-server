@@ -72,8 +72,9 @@ it" and "list them" stay yours.
   `INVITES_ENABLED=no` only administrators do; others can still invite a contact who
   has an account. A deployment on Prosody from 202612.2 keeps what it had there, 0
   unless it was set.
-- **Conversations** cannot register by `captcha`: it has no proof of work, and says
-  only "Registration failed". Send its users [an invitation](#an-invitation).
+- **Conversations** cannot register by a proof of work: it does not know it, and says
+  only "Registration failed". Send its users [an invitation](#an-invitation), or ask
+  for [a picture](#the-captcha) instead.
 - **Gajim, Dino and Psi** show a form whose first line is a link to a web page. The
   page solves the proof of work and shows an answer; paste it into the form.
   There are 120 seconds to finish it. The page is the server's own, on port 5443,
@@ -108,7 +109,7 @@ same on each server, and you can change it at any time. A new deployment is
 | way | who |
 |---|---|
 | `invite` | who has [an invitation](#an-invitation) |
-| `captcha` | everybody whose device has worked for some seconds (`CAPTCHA_DIFFICULTY`) |
+| `captcha` | everybody after [a CAPTCHA](#the-captcha): a device that has worked for some seconds, or a person who reads a picture |
 | `lan` | who comes from your own network, without a proof |
 
 ```sh
@@ -123,7 +124,7 @@ make up  DOMAIN=<domain>
   Podman, a proxy), that is one account in ten minutes for everybody else:
   [The clients' addresses](certificates-dns-ports.md#the-clients-addresses).
 - With `captcha`, the invitations of somebody who was invited himself ask for the
-  proof of work too. Without it they simply count.
+  CAPTCHA too. Without it they simply count.
 - With `INVITES_ENABLED=no` invitations made before by people who are no
   administrators stop working too.
 - Without `invite` among the ways, or with `closed`, no invitation makes an account,
@@ -131,8 +132,8 @@ make up  DOMAIN=<domain>
 - With `AUTHENTICATION=keycloak` or `oidc` it is `closed`, and another word beside
   it is refused. It stays `closed` when you turn that off, until you say otherwise.
 - After `closed`, `REGISTRATION=restricted` alone means by invitation again.
-- `CAPTCHA_ENABLED=no` asks nobody for a proof. A room whose owner wanted one then
-  lets everybody in.
+- `CAPTCHA_ENABLED=no` asks nobody for anything. A room whose owner wanted a CAPTCHA
+  then lets everybody in.
 
 **`lan`** needs your networks: `REGISTRATION_LAN="192.168.0.0/16 fd00::/8"`. They
 are not guessed. Everybody on them counts, on the guests' Wi-Fi too. An address is
@@ -145,6 +146,30 @@ proxy from a person, and would let in everybody. `make check` asks the server fo
 a form from the host, and must not get one without a proof. Tried with
 Docker 29 on Debian 13, by IPv4 and, with the `daemon.json` of [install.md](install.md),
 by IPv6; without that file nobody counts by IPv6. Not tried: Podman as root.
+
+### The CAPTCHA
+
+One kind for the whole server, for registrations and for
+[rooms whose owner wants one](rooms.md#a-room-behind-a-captcha):
+
+| `CAPTCHA_ENABLED` | what is asked | who can answer |
+|---|---|---|
+| `pow`, or `yes` | the device computes for some seconds (`CAPTCHA_DIFFICULTY`) | our apps by themselves; others on a web page, whose answer goes into the app |
+| `image` | the six characters in a picture | apps that show such a picture, as Conversations and ours do; others on the web page |
+| `no` | nothing | |
+
+**A picture stops few robots.** A common program that reads text (tesseract 5.5) got 11 of
+200 of ours right, as they came, and one trained for them will get most. The proof of
+work costs a robot its time at each account, and an invitation keeps it out:
+with the choice, take those.
+
+- **Who cannot see the picture** needs an invitation, or an account made by you. There is
+  no version to listen to.
+- Capitals or small letters are the same. A picture is good for one answer, within five minutes;
+  after a wrong one the app asks for a new form. An address may have 60 pictures a minute.
+- With `image` there is no `CAPTCHA_DIFFICULTY`, and `make env` refuses one. Guests go on with
+  a proof of work of their own ([guests.md](guests.md)): they have no form a picture could stand in.
+- An image of the server from before 2026.12-5 does not know `image`. `make up` does not start it.
 
 ### An invitation
 

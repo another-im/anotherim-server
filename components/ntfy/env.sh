@@ -7,7 +7,7 @@
 #                   so that strangers can use it as well
 #
 # What everybody may do is one line of ntfy's access list, NTFY_ACCESS;
-# compose.ntfy.yaml has the rest, the same for every deployment.
+# compose/ntfy.yaml has the rest, the same for every deployment.
 ntfy_check() {
     ntfy_port=$(pick compose.env NTFY_PORT 5451)
     case $ntfy_port in 0*|*[!0-9]*) die "NTFY_PORT is a port, not '$ntfy_port'" ;; esac

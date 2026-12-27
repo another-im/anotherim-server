@@ -1,0 +1,11 @@
+# The Telegram gateway (WITH_TACKYGRAM=yes) with SERVER=prosody:
+# compose/tackygram.yaml's services, reaching Prosody.
+services:
+  tackygram:
+    command: ["-data", "/var/lib/tackygram", "-host", "prosody", "-port", "5350"]
+    depends_on: !override [prosody]
+  tackygram-tls:
+    volumes: !override
+      - ./tls-sync.sh:/tls-sync.sh:ro,z
+      - ${CERTS_FROM:?}:/certs:ro,z
+      - tackygram-tls:/tls

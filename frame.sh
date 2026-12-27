@@ -23,8 +23,25 @@ new_names() {   # stdin, a compose.env in old names, in the new ones
         for _m in $_map; do [ "$_m" = - ] || echo "s/^$_o=${_m%%=*}\$/$_n=${_m#*=}/"; done
         case $_map in *-) ;; *) echo "s/^$_o=/$_n=/" ;; esac
     done)" | awk -v d="${DOMAIN:-}" '/^DOMAIN=/ { d = substr($0, 8) }
-        /^DOMAINS=\+/ { s = substr($0, 10); gsub(/[ ,]+/, ",", s); if (s != "") print "DOMAINS=" d "," s; next } { print }'
+        /^DOMAINS=\+/ { s = substr($0, 10); gsub(/[ ,]+/, ",", s); if (s != "") print "DOMAINS=" d "," s; next } { print }' | new_places
 }
+# new_places: compose's files of a compose.env on stdin, up to 2026.12-4 all in this directory, where they are now
+new_places() {
+    _two='(mux|tackygram|deltagram|matrigram|sip)'
+    sed -E '/^COMPOSE_FILE=(.*:)?compose\//b
+        /^COMPOSE_FILE=compose\./!b
+        s/=compose\.yaml/=compose.yaml:compose\/ejabberd.yaml/
+        s/=compose\.(prosody|openfire)\.yaml/=compose.yaml:compose\/\1.yaml/
+        s/:compose\.(prosody|openfire)-'"$_two"'\.yaml/:compose\/\2.yaml:compose\/\1-\2.yaml/g
+        s/:compose\.(matrigram|sip)-cluster\.yaml/:compose\/\1.yaml/g
+        s/:compose\.(mux|tackygram|deltagram)-cluster\.yaml/:compose\/\1.yaml:compose\/\1-cluster.yaml/g
+        s/:compose\.deltagram\.yaml/:compose\/deltagram.yaml:compose\/ejabberd-deltagram.yaml/g
+        s/:compose\.([a-z-]+)\.yaml/:compose\/\1.yaml/g
+        s|$|\nCOMPOSE_DIR=compose\nEJABBERD_MACRO_SERVER='"$no_way_back"'|'
+}
+# In compose.env for the trees up to 2026.12-4 alone. They tell by the files' names which parts are on, and would turn
+# every one off; but as the server's name they read this too, and stop before they write anything
+no_way_back='(nothing is written: this state directory is of 2026.12-5 or later. First put back your copy of it from before the update, docs/update-backup.md)'
 # old_state: the deployment's compose.env is in old names
 old_state() { [ -f "$state/compose.env" ] && ! new_names < "$state/compose.env" | cmp -s - "$state/compose.env"; }
 _old_state=
@@ -63,6 +80,7 @@ saved() {   # saved FILE NAME: NAME's (or EJABBERD_MACRO_NAME's) value in state/
     if [ -n "$_old_state" ] && [ "$1" = compose.env ]; then
         new_names < "$state/compose.env" | grep "^$2=" | sed "s/^$2=//;q" | grep '' && return 0 || return 1
     fi
+    [ "$1" != compose.env ] || { grep "^$2=" "$state/$1" 2>/dev/null | sed "s/^$2=//" | grep ''; return; }
     grep -q "^\(EJABBERD_MACRO_\)\{0,1\}$2=" "$state/$1" 2>/dev/null &&
         sed -n "s/^\(EJABBERD_MACRO_\)\{0,1\}$2=//p" "$state/$1"
 }
@@ -272,7 +290,8 @@ switches_given() {
             *=yes|*=1|*=on|*=+|*=true|CAPTCHA_ENABLED=pow) _t=1 ;;
             *=no|*=0|*=off|*=-|*=false) _t=0 ;;
             *=) has_word "$_n" ${GIVEN_EMPTY:-} || { unset "$_n"; continue; }; _t=0 ;;
-            CAPTCHA_ENABLED=*) die "CAPTCHA_ENABLED is yes, no or pow (the proof of work, which yes is too), not '$_v'" ;;
+            CAPTCHA_ENABLED=image) _t=image ;;
+            CAPTCHA_ENABLED=*) die "CAPTCHA_ENABLED is yes or pow (a proof of work), image (a picture of characters) or no, not '$_v'" ;;
             *) die "$_n is yes or no, not '$_v'" ;;
         esac
         eval "$_n=\$_t"; export "$_n"
@@ -297,7 +316,7 @@ switches_given() {
 # in_words NAME VALUE: the value as the operator says it
 in_words() {
     case $2 in
-        1|0) if has_word "$1" $(yes_no_names); then [ "$2" = 1 ] && echo yes || echo no; else echo "$2"; fi ;;
+        1|0) if [ "$1$2" = CAPTCHA_ENABLED1 ]; then echo pow; elif has_word "$1" $(yes_no_names); then [ "$2" = 1 ] && echo yes || echo no; else echo "$2"; fi ;;
         on|off) if [ "${1%FEDERATION}" != "$1" ]; then [ "$2" = on ] && echo yes || echo no; else echo "$2"; fi ;;
         *) echo "$2" ;;
     esac

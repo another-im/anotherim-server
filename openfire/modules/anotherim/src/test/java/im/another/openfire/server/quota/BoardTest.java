@@ -100,7 +100,22 @@ class BoardTest {
         assertNull(says("limit/" + NAME));
         board.gone(ANN);
         assertEquals("0 0", says("used/chat/" + NAME) + " " + says("limit/" + NAME));
-        Files.delete(dir.resolve("used/chat/" + NAME));
+        // the others have let go of it, and the name is somebody else's
+        Files.delete(dir.resolve("used/cloud/" + NAME));
+        Files.delete(dir.resolve("used/voicemail/" + NAME));
+        board.publish(ANN, 5, null);
+        assertEquals("0 0", says("used/chat/" + NAME) + " " + says("limit/" + NAME), "nothing goes for a number told");
+        Files.move(dir.resolve("used/cloud"), dir.resolve("away1"));
+        Files.move(dir.resolve("used/voicemail"), dir.resolve("away2"));
+        board.made(ANN);
+        assertEquals("0 0", says("used/chat/" + NAME) + " " + says("limit/" + NAME), "nor with no other program there, a fault");
+        Files.move(dir.resolve("away1"), dir.resolve("used/cloud"));
+        Files.move(dir.resolve("away2"), dir.resolve("used/voicemail"));
+        board.made(ANN);
+        assertNull(says("used/chat/" + NAME));
+        assertNull(says("limit/" + NAME));
+        board.made("a".repeat(300) + "@" + D);
+        write("used/cloud/" + NAME, "70");
         Files.createDirectories(dir.resolve("used/chat/" + NAME + "/x"));
         board.publish(ANN, 7, null); // cannot be written: said, and no more
     }

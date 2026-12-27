@@ -93,7 +93,7 @@ for s in $here_s; do
     d=web-$s.example.org f=$tmp/new/state/web-$s.example.org/compose.env
     out=$(mk new env DOMAIN=$d IP=192.0.2.8 SERVER=$s)
     check "$s, new: the web client is on, said with its switch and what it waits for" \
-        eval 'grep -q "^COMPOSE_FILE=.*:compose.web.yaml" "$f" && grep -q "a new deployment has the web client; WEB_ENABLED=no leaves it out" <<<"$out" &&
+        eval 'grep -q "^COMPOSE_FILE=.*:compose/web.yaml" "$f" && grep -q "a new deployment has the web client; WEB_ENABLED=no leaves it out" <<<"$out" &&
               grep -q "https://web.$d/ is there once you have set it up: .*docs/web.md, both to 127.0.0.1:5446" <<<"$out" && grep -q "WEB_ENABLED=yes" <<<"$(mk new show DOMAIN=$d)"'
     mk new env DOMAIN=$d IP=192.0.2.8 WEB_ENABLED=no >/dev/null; out=$(mk new env DOMAIN=$d IP=192.0.2.8)
     check "  turned off it stays off" eval '! grep -qE "compose.web|^WEB" "$f" && ! grep -q "web client" <<<"$out"'

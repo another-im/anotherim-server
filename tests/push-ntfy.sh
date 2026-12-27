@@ -53,6 +53,9 @@ cleanup() {
 on_exit cleanup
 wipe
 apushd=$APUSHD_IMAGE
+# addresses of a run's own, so that two runs at once do not meet: ntfy's network, a home's, and a public one
+own=$(($$ % 256))
+NTFY_NET=10.213.$own LAN_NET=10.214.$own.0/24 PUBLIC_NET=192.88.99.$((own / 16 * 16))/28
 
 out=$(menv WITH_NTFY=1) || { echo "$out"; exit 1; }
 mkdir -p "$rig"; chmod 755 "$rig"
@@ -66,11 +69,11 @@ cat "$rig/crt.pem" "$rig/key.pem" > "$state/certs/server.pem"
 # apushd may never reach on a private address
 { echo 'events {} http { access_log off; map $http_upgrade $x { default 1; }'
   sed -n '/```nginx/,/```$/p' docs/ntfy.md | grep -v '```' |
-      sed "s/chat\.example\.org/$DOMAIN/; s|\(ssl_certificate  *\)[^ ;]*;|\1/rig/crt.pem;|; s|\(ssl_certificate_key  *\)[^ ;]*;|\1/rig/key.pem;|; s/127\.0\.0\.1:5451/10.213.78.5:8080/"
-  echo "server { listen 8443 ssl; listen 443 ssl; server_name other.$DOMAIN; ssl_certificate /rig/crt.pem; ssl_certificate_key /rig/key.pem; location / { proxy_pass http://10.213.78.5:8080; proxy_set_header X-Forwarded-For \$remote_addr; } }"
+      sed "s/chat\.example\.org/$DOMAIN/; s|\(ssl_certificate  *\)[^ ;]*;|\1/rig/crt.pem;|; s|\(ssl_certificate_key  *\)[^ ;]*;|\1/rig/key.pem;|; s/127\.0\.0\.1:5451/$NTFY_NET.5:8080/"
+  echo "server { listen 8443 ssl; listen 443 ssl; server_name other.$DOMAIN; ssl_certificate /rig/crt.pem; ssl_certificate_key /rig/key.pem; location / { proxy_pass http://$NTFY_NET.5:8080; proxy_set_header X-Forwarded-For \$remote_addr; } }"
   echo '}'; } > "$rig/nginx.conf"
 chmod 644 "$rig"/*.pem "$rig/nginx.conf" "$state/certs/server.pem"
-grep -q "server_name $host;" "$rig/nginx.conf" && grep -q 'proxy_pass http://10.213.78.5:8080;' "$rig/nginx.conf" || { echo "FAIL  docs/ntfy.md has no nginx block for this"; exit 1; }
+grep -q "server_name $host;" "$rig/nginx.conf" && grep -q "proxy_pass http://$NTFY_NET.5:8080;" "$rig/nginx.conf" || { echo "FAIL  docs/ntfy.md has no nginx block for this"; exit 1; }
 
 # overlay WHERE [closed|off]: the rig's overlay. WHERE is the network, public
 # or lan, the proxy has its names on and apushd stands in beside the
@@ -83,14 +86,14 @@ overlay() {
       echo "  apushd: {environment: {APUSHD_LOG: debug, SSL_CERT_FILE: /rig/ca.pem}, networks: [default, $1], volumes: ['$rig:/rig:ro,z'], logging: {driver: $RIG_LOG}}"
       if [ "${2:-}" != off ]; then
           # (ntfy's address stays over its restarts, as the host's loopback does)
-          echo "  ntfy: {networks: {ntfy: {ipv4_address: 10.213.78.5}}}"
+          echo "  ntfy: {networks: {ntfy: {ipv4_address: $NTFY_NET.5}}}"
           echo "  front: {image: $NGINX_IMAGE, networks: {ntfy: {}, $1: {aliases: [$host, other.$DOMAIN]}}, volumes: ['$rig:/rig:ro,z'],"
           echo "    command: [nginx, -c, /rig/nginx.conf, -g, 'daemon off;'], restart: unless-stopped}"
       fi
       echo "networks:"
       echo "  default: {internal: true}"
-      echo "  $1: {internal: true, ipam: {config: [{subnet: $([ "$1" = lan ] && echo 10.213.77.0/24 || echo 192.88.99.0/24)}]}}"
-      [ "${2:-}" = off ] || echo "  ntfy: {internal: $([ "${2:-}" = closed ] && echo true || echo false), ipam: {config: [{subnet: 10.213.78.0/24}]}}"
+      echo "  $1: {internal: true, ipam: {config: [{subnet: $([ "$1" = lan ] && echo $LAN_NET || echo $PUBLIC_NET)}]}}"
+      [ "${2:-}" = off ] || echo "  ntfy: {internal: $([ "${2:-}" = closed ] && echo true || echo false), ipam: {config: [{subnet: $NTFY_NET.0/24}]}}"
     } > "$state/rig.yaml"
     export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$state/rig.yaml
 }

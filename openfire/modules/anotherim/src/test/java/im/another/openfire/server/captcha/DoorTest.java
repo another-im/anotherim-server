@@ -4,6 +4,7 @@
  */
 package im.another.openfire.server.captcha;
 
+import im.another.openfire.server.Props;
 import im.another.openfire.server.common.Hashcash;
 import im.another.openfire.server.common.HashcashTest;
 import org.dom4j.DocumentHelper;
@@ -11,6 +12,7 @@ import org.dom4j.Element;
 import org.dom4j.QName;
 import org.jivesoftware.openfire.interceptor.PacketRejectedException;
 import org.jivesoftware.openfire.session.ClientSession;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.xmpp.packet.IQ;
 import org.xmpp.packet.JID;
@@ -34,7 +36,7 @@ class DoorTest {
     private final List<Packet> routed = new ArrayList<>();
     private final Set<String> gone = new HashSet<>();
     private Rooms.Standing standing = Rooms.Standing.ASKED;
-    private int difficulty = 2;
+    private final Props props = new Props().set("plugin.anotherim.register.pow", 2);
     private final long now = Hashcash.now();
     private String page = "https://example.com:5443/captcha/";
     private final Protected chosen = new Protected() {
@@ -79,11 +81,46 @@ class DoorTest {
         }
     };
     private final Challenges challenges = new Challenges();
-    private final Door door = new Door(challenges, chosen, rooms, id -> page == null ? null : page + id, user -> null, () -> difficulty, () -> now);
+    private final Door door = new Door(challenges, chosen, rooms, id -> page == null ? null : page + id, user -> null, new Asker(() -> now), () -> now);
     private final AnswerHandler answers = new AnswerHandler(challenges, rooms);
 
     DoorTest() throws Exception {
         chosen.set(ROOM, true);
+    }
+
+    @AfterEach
+    void tearDown() {
+        props.close();
+    }
+
+    @Test
+    void aPictureInPlaceOfTheProof() throws Exception {
+        props.set("plugin.anotherim.captcha.image", true).set("plugin.anotherim.captcha.image.program", PictureTest.program(PictureTest.DRAWS));
+        come(ANN, "ann");
+        Packet message = routed.get(0);
+        Element form = form(message);
+        Element data = message.getElement().element(QName.get("data", "urn:xmpp:bob"));
+        assertEquals("cid:" + data.attributeValue("cid"), field(form, "ocr").element(QName.get("media", "urn:xmpp:media-element")).elementText("uri"));
+        assertThrows(java.util.NoSuchElementException.class, () -> field(form, "SHA-256"));
+        assertFalse(message.toXML().contains("ACEF37"));
+        IQ iq = new IQ(IQ.Type.set, "a1");
+        iq.setFrom(ANN);
+        iq.setTo(ROOM);
+        Element x = iq.setChildElement("captcha", "urn:xmpp:captcha").addElement("x", "jabber:x:data").addAttribute("type", "submit");
+        x.addElement("field").addAttribute("var", "challenge").addElement("value").setText(field(form, "challenge").elementText("value"));
+        x.addElement("field").addAttribute("var", "ocr").addElement("value").setText("acef37 ");
+        assertNull(answers.handleIQ(iq));
+        assertEquals(IQ.Type.result, ((IQ) routed.get(1)).getType());
+        assertInstanceOf(Presence.class, routed.get(2), "the join goes on");
+        assertTrue(door.mayEnter(new JID(ROOM), ANN));
+    }
+
+    @Test
+    void withoutAPictureNobodyIsLetIn() throws Exception {
+        props.set("plugin.anotherim.captcha.image", true).set("plugin.anotherim.captcha.image.program", "/nowhere/captcha-image");
+        PacketRejectedException e = assertThrows(PacketRejectedException.class, () -> come(ANN, "ann"));
+        assertEquals(PacketError.Condition.internal_server_error, e.getRejectionError().getCondition());
+        assertFalse(door.mayEnter(new JID(ROOM), ANN));
     }
 
     private static Presence join(JID user, String nick) {
@@ -218,7 +255,7 @@ class DoorTest {
         assertNull(come(ANN, "ann").getType());
         assertTrue(door.mayEnter(new JID(ROOM), ANN));
         chosen.set(ROOM, true);
-        difficulty = 0;
+        props.set("plugin.anotherim.register.pow", 0);
         assertNull(come(ANN, "ann").getType(), "no proof of work on this server");
         assertTrue(door.mayEnter(new JID(ROOM), ANN));
         assertEquals(List.of(), routed);
@@ -325,7 +362,7 @@ class DoorTest {
         pass(IQ.Type.set, "ann@example.com/x", ROOM, submit("0"));
         pass(IQ.Type.result, ROOM, "ann@example.com/x", "");
         assertTrue(chosen.contains(ROOM), "an owner's alone");
-        difficulty = 0;
+        props.set("plugin.anotherim.register.pow", 0);
         assertThrows(java.util.NoSuchElementException.class, () -> field(pass(IQ.Type.result, ROOM, owner, empty).getChildElement()
             .element(QName.get("x", "jabber:x:data")), Option.FIELD), "nothing to offer without a proof of work");
     }

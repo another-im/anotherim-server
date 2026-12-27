@@ -7,14 +7,14 @@
 # state/<domain>/ (docs/settings.md).
 #
 # SERVER=prosody instead runs Prosody 13 with our mod_apush (prosody/,
-# compose.prosody*.yaml; docs/servers.md: what it has and lacks).
+# compose/prosody*.yaml; docs/servers.md: what it has and lacks).
 # It is given at make env and kept there, and to make image and publish,
 # which know no domain; every other target finds it in state/<domain>/.
 # SERVER=openfire runs Openfire, built from its main branch (openfire/,
-# compose.openfire*.yaml), by the same targets.
+# compose/openfire*.yaml), by the same targets.
 #
 #   make image                         the server's image (its eunit suites run in the build)
-#   make sip-image                     the telephone's image, FreeSWITCH with our mod_jingle (components/sip/Dockerfile; its tests run in the build)
+#   make sip-image                     the telephone's image, FreeSWITCH with our mod_jingle (components/sip/Dockerfile; the module's tests run in the build)
 #   make sip-publish                   push it to the registry
 #   make publish                       push it to the registry (apushd's image is apushd's repository's)
 #   make test                          the image's build, stopping at the test stage (eunit)
@@ -70,6 +70,7 @@
 #                                      there: ok, WRONG or not checkable a line each (check.sh)
 #   make test-check                    make check against a stand-in resolver (tests/check.sh; no image needed)
 #   make test-captcha [SERVER=prosody|openfire]  live: the proof of work before a registration and a room, its web page (tests/captcha.sh)
+#   make test-captcha-image [SERVER=prosody|openfire]  live: the same by a picture of characters (tests/captcha-image.sh)
 #   make test-registration [SERVER=prosody|openfire]  live: who may register, by every way and from every side; guests (tests/registration.sh)
 #   make test-heir [SERVER=prosody|openfire]  live: a deleted account's name given to somebody else (tests/heir.sh)
 #   make test-follow [SERVER=prosody|openfire]  live: following a room (tests/follow.sh)
@@ -85,7 +86,7 @@
 #   make test-offered                  the servers of this release, the others refused and left alone (tests/offered.sh)
 #   make test-compat                   state directories made by master's make env, taken on by this one's:
 #                                      the same files, modes and bytes (tests/compat.sh; no image needed)
-#   make test-mux                     make env ROOMS=mux, make dns and compose config with compose.mux.yaml;
+#   make test-mux                     make env ROOMS=mux, make dns and compose config with compose/mux.yaml;
 #                                      with MUX_IMAGE present, the overlay up for real (tests/mux.sh)
 #   make certs-selfsigned DOMAIN=...   state/<domain>/certs/server.pem, for trying things out
 #   make pg-schema DOMAIN=...          ejabberd/sql/ (ejabberd/sql/init.sh) into the PostgreSQL: the
@@ -127,15 +128,15 @@ IMAGE        ?= $(REGISTRY)/$(IMAGE_NAME):$(or $(VERSION),dev)
 # that a tree with a newer line says so to a deployment on the older one
 APUSHD_IMAGE ?= $(REGISTRY)/apushd:0.6-rc3
 TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:0.7-rc3
-DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:0.1-rc3
-MAILHOST_IMAGE ?= $(REGISTRY)/deltagram-mail:0.1-rc3
-WEBMAIL_IMAGE ?= $(REGISTRY)/deltagram-webmail:0.1-rc3
+DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:0.1-rc4
+MAILHOST_IMAGE ?= $(REGISTRY)/deltagram-mail:0.1-rc4
+WEBMAIL_IMAGE ?= $(REGISTRY)/deltagram-webmail:0.1-rc4
 # (the tests' default. A deployment's is its description's, components/mux/component)
 MUX_IMAGE ?= $(REGISTRY)/mux:0.4-rc3
 NEXTCLOUD_SIGNIN_IMAGE ?= $(REGISTRY)/nextcloud-signin:0.1
-# the bundled PostgreSQL (compose.postgres.yaml): 17.12
+# the bundled PostgreSQL (compose/postgres.yaml): 17.12
 POSTGRES_IMAGE ?= docker.io/library/postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
-# the TURN server with SERVER=prosody and openfire (compose.prosody.yaml): eturnal 1.12.3
+# the TURN server with SERVER=prosody and openfire (compose/prosody.yaml): eturnal 1.12.3
 TURN_IMAGE ?= ghcr.io/processone/eturnal@sha256:88258657ba5e82bd52e58ad3735899ee1b4bddcec08a33aa73dee1671eb2c949
 # the S3 store of the parts that keep files (components/rustfs): RustFS 1.1.0. Its security notices are many, look often
 RUSTFS_IMAGE ?= docker.io/rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
@@ -401,10 +402,11 @@ test-ping: image
 test-client-access: image
 	ENGINE=$(ENGINE) tests/client-access.sh $(IMAGE)
 
-# PostgreSQL stopped, and silent, under a running ejabberd: what a login is
-# told, and that nobody is shut out for it (tests/db-away.sh). ~8 min.
+# PostgreSQL stopped, and silent, under a running ejabberd or, with SERVER=prosody
+# or openfire, another: what a login is told, that nobody is shut out for it and that
+# Prosody runs on (tests/db-away.sh, tests/db-away-openfire.sh). ~8 min, Prosody ~2.
 test-db-away: image
-	ENGINE=$(ENGINE) tests/db-away.sh $(IMAGE)
+	ENGINE=$(ENGINE) $(if $(filter openfire,$(SERVER)),IMAGE=$(IMAGE) tests/db-away-openfire.sh,tests/db-away.sh $(if $(filter prosody,$(SERVER)),prosody,ejabberd) $(IMAGE))
 
 # ejabberd stopped under load: it ends in its time, and what it had taken is
 # kept, also for phones that are away (tests/stop.sh). ~3 min.
@@ -451,7 +453,7 @@ test-compat:
 	tests/compat.sh
 
 # The group rooms' deployment without its image: make env ROOMS=mux, make dns,
-# certs-selfsigned and compose config with compose.mux.yaml (tests/mux.sh).
+# certs-selfsigned and compose config with compose/mux.yaml (tests/mux.sh).
 test-mux:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) tests/mux.sh
 
@@ -499,7 +501,7 @@ test-megolm:
 
 # The migration (docs/migrate.md): an ejabberd, a Prosody on PostgreSQL and
 # one on files, filled with made-up data, into a cluster of two.
-.PHONY: test-migrate test-migrate-hostile test-migrate-size test-migrate-page test-migrate-config test-migrate-rooms test-migrate-undo test-migrate-mnesia test-migrate-breaks
+.PHONY: test-migrate test-migrate-hostile test-migrate-size test-migrate-page test-migrate-config test-migrate-rooms test-migrate-undo test-migrate-mnesia test-migrate-counts test-migrate-breaks
 test-migrate:
 	ENGINE=$(ENGINE) $(if $(SOURCES),SOURCES="$(SOURCES)") tests/migrate.sh $(IMAGE)
 
@@ -523,6 +525,9 @@ test-migrate-undo:
 
 test-migrate-mnesia:
 	ENGINE=$(ENGINE) tests/migrate-mnesia.sh $(IMAGE)
+
+test-migrate-counts:
+	ENGINE=$(ENGINE) tests/migrate-counts.sh $(IMAGE)
 
 # the database goes away in the middle of each command (STEPS=0: at every step)
 test-migrate-breaks:
@@ -596,9 +601,13 @@ test-message-bounds:
 
 # The proof of work before a registration and a room's join, its web page in
 # a browser, invitations (tests/captcha.sh); SERVER=prosody or openfire for the others. ~6 min.
-.PHONY: test-captcha
+.PHONY: test-captcha test-captcha-image
 test-captcha:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) tests/captcha.sh $(server)
+
+# The same by a picture, CAPTCHA_ENABLED=image (tests/captcha-image.sh). OLD_IMAGE: a server's without it. ~9 min.
+test-captcha-image:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) OLD_IMAGE=$(OLD_IMAGE) tests/captcha-image.sh $(server)
 
 # A deleted account's name given to somebody else: what is found (tests/heir.sh).
 .PHONY: test-heir
@@ -720,7 +729,7 @@ pg-schema:
 # server's container ('has dependent containers which must be removed before
 # it'), and compose up alone ended there with an error: such a deployment is
 # taken down first and all of it started again, those that share the network
-# before the rest: compose.yaml no longer says that they do, so compose
+# before the rest: compose/ejabberd.yaml no longer says that they do, so compose
 # would take them away in any order and meet the same error. Before that
 # taking down, the images that are not on the machine are fetched: a name
 # mistyped or a registry away then leaves the old containers running (the

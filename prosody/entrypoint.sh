@@ -46,6 +46,7 @@ until (: < "/dev/tcp/$SQL_HOST/$SQL_PORT") 2>/dev/null; do
     n=$((n + 1)); sleep 1
 done
 [ "${SQL_SSL:-0}" != 1 ] || export PGSSLMODE=require
+export PGCONNECT_TIMEOUT=${PGCONNECT_TIMEOUT:-5}    # (Prosody does nothing else while it connects: not two minutes)
 
 REGISTRATION_OWN=$(own-networks.sh) && [ -n "$REGISTRATION_OWN" ] || REGISTRATION_OWN="0.0.0.0/0 ::/0"; export REGISTRATION_OWN    # never REGISTRATION_LAN's
 rm -f /run/prosody/prosody.pid

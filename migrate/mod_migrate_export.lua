@@ -11,8 +11,11 @@
 -- the archives only the new messages.
 module:set_global();
 
--- 13 has its libraries under prosody., older ones have not
+-- 13 has its libraries under prosody., older ones have not. There a file may be found by that
+-- name all the same, and would be a second storagemanager beside the server's: what is loaded goes first
 local function req(name)
+	local loaded = package.loaded["prosody."..name] or package.loaded[name];
+	if loaded then return loaded; end
 	local ok, lib = pcall(require, "prosody."..name);
 	if ok then return lib; end
 	return require(name);
@@ -92,6 +95,10 @@ local function leave(host, kind, reason, n)
 	left[host][kind][reason] = (left[host][kind][reason] or 0) + (n or 1);
 end
 
+-- own[host][store]: how much the storage has by itself (had) and how much of it was read or named as lost
+-- (read); uncounted[host .. store]: a storage nobody can count by another way than by reading it
+local own, uncounted = {}, {};
+
 local dir;
 -- a file, written beside and renamed when whole
 local function create(name)
@@ -139,11 +146,114 @@ local function open(host, store, typ)
 	return assert(storagemanager.open(host, store, typ));
 end
 local UNREAD = "the storage does not give it (damaged, or new since)";
+
+-- ---- what the storage has, counted by another way than it is read by: a
+-- database by a query of our own, files by their names and by the lines that begin
+-- an entry. What Prosody's reading passes over in silence shows here.
+
+local engines = {};
+local function engine_of(host)
+	if engines[host] ~= nil then return engines[host]; end
+	engines[host] = false;
+	local given, params = configmanager.get(host, "sql") or { driver = "SQLite3" }, {};
+	for k, v in pairs(given) do params[k] = v; end
+	if params.driver == "SQLite3" and params.database ~= ":memory:" then
+		params.database = req "util.paths".resolve_relative_path(prosody.paths.data or ".", params.database or "prosody.sqlite");
+	end
+	local ok, lib = false, nil;
+	if params.driver == "SQLite3" then ok, lib = pcall(req, "util.sqlite3"); end
+	if not ok then ok, lib = pcall(req, "util.sql"); end
+	if ok then
+		local made, engine = pcall(function ()
+			local e = lib:create_engine(params);
+			assert(e:connect());
+			return e;
+		end);
+		if made then engines[host] = engine; end
+	end
+	return engines[host];
+end
+-- one number, or with `each` what it is given for each row; nil when it cannot be asked
+local function ask(host, each, sql, ...)
+	local engine, args, n = engine_of(host), { ... }, 0;
+	if not engine then return nil; end
+	local ok, done = pcall(function ()
+		return engine:transaction(function ()
+			for row in engine:select(sql, (unpack or table.unpack)(args)) do
+				if each then each(row[1]); else n = tonumber(row[1]); end
+			end
+		end);
+	end);
+	if not (ok and done) then return nil; end
+	return n;
+end
+local function driver_of(host, store)
+	local driver = storagemanager.get_driver(host, store:match("^pep_") and "pep_data"
+		or store ~= "pubsub_nodes" and store:match("^pubsub_") and "pubsub_data" or store);
+	return driver and driver.name;
+end
+-- how many entries an archive or a list of `owner` has; of a keyval store 1 or 0
+local function own_count(host, store, archive, owner)
+	local driver = driver_of(host, store);
+	if driver == "sql" then
+		return ask(host, nil, archive and [[SELECT COUNT(*) FROM "prosodyarchive" WHERE "host"=? AND "user"=? AND "store"=?]]
+			or [[SELECT COUNT(DISTINCT "user") FROM "prosody" WHERE "host"=? AND "user"=? AND "store"=?]], host, owner or "", store);
+	elseif driver == "internal" then
+		local f = io.open(storagemanager.olddm.getpath(owner, host, store, archive and "list" or "dat"));
+		if not f then return 0; end
+		local n = 1;
+		if archive then
+			-- (a line that begins an entry, after one that ends one: a message's own lines are escaped)
+			n = 0;
+			local ended = true;
+			for line in f:lines() do
+				if ended and line:sub(1, 5) == "item(" then n = n + 1; end
+				ended = line:sub(-2) == ");";
+			end
+		end
+		f:close();
+		return n;
+	end
+end
+-- who has something in a keyval store, as names; nil when nobody can say
+local function own_users(host, store)
+	local names, driver = {}, driver_of(host, store);
+	if driver == "sql" then
+		return ask(host, function (name) names[name] = true; end, [[SELECT DISTINCT "user" FROM "prosody" WHERE "host"=? AND "store"=?]], host, store) and names;
+	elseif driver == "internal" then
+		local path = storagemanager.olddm.getpath("x", host, store, "dat"):match("^(.*)/");
+		if lfs.attributes(path, "mode") ~= "directory" then return names; end
+		for file in lfs.dir(path) do
+			local name = file:match("^(.+)%.dat$");
+			if name then names[storagemanager.olddm.path_decode(name)] = true; end
+		end
+		return names;
+	end
+end
+-- what was read of it beside what it had before (`had`), and once more now if that is less, since the
+-- server may run; `lost` was named already
+local function settle(host, kind, store, archive, owner, had, read, lost)
+	local name = store:gsub("^pep_.*", "pep items");
+	if name ~= "pubsub_nodes" then name = name:gsub("^pubsub_.*", "pubsub items"); end
+	if not had then uncounted[host.." "..name] = true; return; end
+	if had > read + lost then had = math.min(had, own_count(host, store, archive, owner) or had); end
+	if had > read + lost and lost > 0 then -- (of a storage that said it cannot give all: all that is missing is of that)
+		leave(host, kind, UNREAD, had - read - lost);
+		lost = had - read;
+	end
+	own[host] = own[host] or {};
+	local o = own[host][name] or { had = 0, read = 0 };
+	own[host][name] = o;
+	o.had, o.read = o.had + had, o.read + math.min(had, read + lost);
+end
+
 -- a user's data in a keyval store: nil when there is none. What cannot be read is
 -- counted as lost, as `kind` of `host`, and the second value is true; with no
 -- kind it is an error
 local function get(store, user, what, host, kind)
+	local had = store.store and own_count(host, store.store, false, user);
 	local ok, data, err = pcall(store.get, store, user);
+	if store.store and kind then settle(host, kind, store.store, false, user, had, ok and data and 1 or 0, (not ok or data == false or data == nil and err) and 1 or 0); end
 	if not ok then data, err = nil, data; end
 	if data == false or data == nil and err then
 		if not kind then error(("cannot read %s of %s: %s"):format(what, tostring(user), tostring(err)), 0); end
@@ -202,12 +312,14 @@ end
 -- the same of a whole archive that is no message archive; `kind` is what it
 -- counts as, and what the storage does not give is left out by name
 local function entries(host, kind, store, owner)
+	local had = store.store and own_count(host, store.store, true, owner);
 	local iter, n = messages(store, owner), 0;
 	return function ()
 		local key, stanza, when, with = iter();
 		if key then n = n + 1; return key, stanza, when, with; end
 		local total = total_of(host, store, owner);
 		if total and total > n then leave(host, kind, UNREAD, total - n); end
+		if store.store then settle(host, kind, store.store, true, owner, had, n, total and math.max(0, total - n) or 0); end
 	end;
 end
 
@@ -316,6 +428,7 @@ local function export_archive(record, name, store)
 	local host, owner = record.host, record.owner;
 	local o = state.owners[name];
 	local fresh = not o;
+	local had = store.store and own_count(host, store.store, true, owner);
 	local write, close, path, rows;
 	local function start()
 		-- (a part's name is not used twice: the import knows them by it)
@@ -384,10 +497,12 @@ local function export_archive(record, name, store)
 		ok, err = pcall(run);
 		if not ok and type(err) ~= "table" then error(("an archive of %s: %s"):format(host, tostring(err)), 0); end
 	end
-	if not ok and not total_of(host, store, owner) then leave(host, "messages", UNREAD); end
+	local lost = 0;
+	if not ok and not total_of(host, store, owner) then leave(host, "messages", UNREAD); lost = 1; end
 	end_part();
 	local total = total_of(host, store, owner);
-	if total and total > o.seen then leave(host, "messages", UNREAD, total - o.seen); end
+	if total and total > o.seen then leave(host, "messages", UNREAD, total - o.seen); lost = total - o.seen; end
+	if store.store then settle(host, "messages", store.store, true, owner, had, o.seen, lost); end
 	if unsaved >= PART then save_state(); end
 	record.n, record.sum, record.bytes, record.parts, record.last = o.n, o.sum, o.bytes, o.parts, o.max;
 	count(host, "messages", o.n);
@@ -448,9 +563,11 @@ local function export_accounts(host)
 		stores[s] = open(host, s);
 	end
 	local offline, archive = open(host, "offline", "archive"), open(host, "archive", "archive");
-	local users = {};
-	for user in stores.accounts:users() do users[#users+1] = user; end
+	local users, there = {}, stores.accounts.store and own_users(host, "accounts");
+	for user in stores.accounts:users() do users[#users+1] = user; if there then there[user] = nil; end end
 	table.sort(users);
+	-- (whom the storage has and does not name)
+	for _, user in ipairs(sorted(there or {}, "string")) do settle(host, "accounts", "accounts", false, user, 1, 0, 0); end
 	for _, user in ipairs(users) do
 		local el = st.stanza("user", { xmlns = xmlns_pie, ["xmlns:xi"] = xmlns_xi, name = user });
 		local extra = { user = user }; -- what XEP-0227 has no place for
@@ -787,6 +904,7 @@ function module.command(arg)
 			end
 		end
 	end
+	if not next(hosts) then error("the configuration names no host: nothing to export (CONFIG=... says where Prosody's configuration is)", 0); end
 	local refused = false;
 	if dir == "inspect" then inspect(config, hosts); end
 	for _, host in ipairs(sorted(hosts)) do
@@ -830,9 +948,16 @@ function module.command(arg)
 		end
 	end
 	local write, close = create("manifest.json");
-	write(encode { format = FORMAT, from = "Prosody "..tostring(prosody.version or ""), time = os.time(), hosts = kinds, counts = counts, left = left }, "\n");
+	write(encode { format = FORMAT, from = "Prosody "..tostring(prosody.version or ""), time = os.time(), hosts = kinds, counts = counts, left = left,
+		own = own, uncounted = A(sorted(uncounted)) }, "\n");
 	close();
 	sh("cd "..quote(dir).." && find . -path ./files -prune -o -type f ! -name 'SHA256SUMS*' ! -name state.json -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.part && mv SHA256SUMS.part SHA256SUMS");
+	for _, host in ipairs(sorted(own)) do
+		for _, store in ipairs(sorted(own[host])) do
+			local o = own[host][store];
+			if o.read < o.had then io.stderr:write(("LOOK: the storage of %s has %d in %s, and %d of them were read. The import will stop at that\n"):format(host, o.had, store, o.read)); end
+		end
+	end
 	print("done: "..dir);
 	local from = {};
 	for _, host in ipairs(sorted(hosts)) do

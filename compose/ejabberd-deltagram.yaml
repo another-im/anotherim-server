@@ -1,0 +1,5 @@
+# The mail side (WITH_DELTAGRAM=yes) with SERVER=ejabberd, laid over compose/deltagram.yaml: the network the mail
+# server and ejabberd share.
+services:
+  ejabberd:
+    networks: [default, signin]

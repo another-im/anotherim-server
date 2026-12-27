@@ -16,19 +16,16 @@ somebody leaves the company, their accounts are shut within minutes.
 
 One sign-on is new in this release and off unless you turn it on.
 
-Seen on a test deployment, on 25 and 26 December 2026:
+Seen on a test deployment, from 25 to 27 December 2026:
 - with our own Keycloak 26.8, on ejabberd, Prosody and Openfire: signing in, linking an account
   from before, a new password, shutting who leaves, the provider away, the
   mailbox, backup and restore, turning it off and on;
 - **Nextcloud**, on the three servers: its button, its sessions ending when somebody leaves, and that nobody gets
   the files of who had an account before;
 - on ejabberd alone: people from an OpenLDAP; Dex 2.45 as another provider, also with identifiers made
-  of names; the limits of files and messages set at Keycloak; and the
-  **mail server** that comes with `WITH_DELTAGRAM=yes`: when somebody leaves, an open mailbox is ended and nothing
-  more is sent; a new password ends an open mailbox too, but **a connection open for sending goes on until it is
-  closed** (after a lost device restart the mail server, which ends them all:
-  `docker compose --env-file state/<domain>/compose.env restart mailhost`); and nobody is put out while the
-  connector is away.
+  of names; the limits of files and messages set at Keycloak;
+- the **mail server** that comes with `WITH_DELTAGRAM=yes`, on the three servers: when somebody leaves or has a new
+  password, an open mail program is put out; and nobody is while the connector is away.
 
 In a **cluster** of three ejabberd nodes on one host too: who is shut is out at each node, also at one that has lost
 sight of the others; the connector takes another node when its own goes.
@@ -37,7 +34,7 @@ All of it on closed networks, without the internet.
 
 **Not tried:**
 - Active Directory, Entra ID, Google, and a Keycloak that is not ours;
-- LDAP, another provider and the mail server with one sign-on on Prosody and Openfire;
+- LDAP and another provider on Prosody and Openfire;
 - in a cluster: Nextcloud and mail with one sign-on, and separate machines.
 
 ## Turning it on: our own Keycloak

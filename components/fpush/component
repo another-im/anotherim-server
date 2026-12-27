@@ -9,7 +9,7 @@ needs=component
 image=FPUSH_IMAGE
 # fpush has no releases: the commit it is built from (components/fpush/Dockerfile)
 image_default=fpush:9c69814
-compose_ejabberd=compose.fpush.yaml
-compose_prosody=compose.fpush.yaml
-compose_openfire=compose.fpush.yaml
+compose_ejabberd=compose/fpush.yaml
+compose_prosody=compose/fpush.yaml
+compose_openfire=compose/fpush.yaml
 domains=all

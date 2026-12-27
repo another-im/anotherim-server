@@ -40,10 +40,10 @@ new people in the app, ten each, unless `INVITES_ENABLED=no`. A deployment from
 By invitation, unless you choose otherwise: `REGISTRATION` and
 `REGISTRATION_VIA`, the same as on the other servers
 ([accounts.md](accounts.md#who-may-register)). Port 5443 must be open for the web
-page of the proof of work.
+page of the CAPTCHA.
 
-A room's owner can ask for a proof of work before somebody joins:
-[rooms.md](rooms.md#a-room-behind-a-proof-of-work). That needs no setting.
+A room's owner can ask for a CAPTCHA before somebody joins:
+[rooms.md](rooms.md#a-room-behind-a-captcha). That needs no setting.
 
 ## The modules
 
@@ -57,12 +57,21 @@ A room's owner can ask for a proof of work before somebody joins:
   has no such choice; there, after any change of a gateway's rights, restart
   Prosody: after a reload the old ones can stay in force.
 - Ours: `mod_apush`, `mod_account_quota`, `mod_token_session`, `mod_password_fence`,
+  `mod_sql_away`, by which PostgreSQL may be restarted under a running Prosody;
   `mod_tombstones_stored`, `mod_proxy65_flush`, `mod_offline_archived`,
-  `mod_message_bounds`; the proof of work's page `mod_captcha_pow`,
+  `mod_message_bounds`; the CAPTCHA and its page `mod_captcha_pow`,
   `mod_muc_captcha` for rooms; `mod_registration`, who may register;
   `mod_muc_sub`, by which a room rings a closed app; `mod_muc_account_gone`, by which
   a deleted account's rights in rooms go with it; `mod_push_fence`, which closes
   `push.<domain>` to other servers; with `GUESTS_ENABLED=yes` `mod_guests`.
+
+## While PostgreSQL is away
+
+You may restart it under a running Prosody. Until it is back, and up to a few seconds longer, whoever signs in is told to
+come later, and a message is refused and its sender told; whoever is signed in stays so.
+
+A PostgreSQL that is there and does not answer (frozen, or its host gone) holds up the whole of Prosody until it does:
+its one process waits for each query. If that happens, restart PostgreSQL.
 
 ## Our modules on a Prosody of your own
 

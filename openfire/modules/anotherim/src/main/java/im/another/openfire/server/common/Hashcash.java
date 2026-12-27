@@ -25,7 +25,8 @@ public final class Hashcash {
     }
 
     /** A challenge given to one stream, for one answer until expiresAt (System.nanoTime based, in ms). */
-    public record Challenge(String id, String prefix, String label, long expiresAt) {
+    public record Challenge(String id, String prefix, String label, long expiresAt) implements Riddle {
+        @Override
         public boolean solvedBy(String solution, long now) {
             return now < expiresAt && verify(solution, prefix, label);
         }

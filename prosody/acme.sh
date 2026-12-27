@@ -1,5 +1,5 @@
 #!/bin/sh
-# TLS_CERTS=acme with SERVER=prosody (compose.prosody-acme.yaml): a Let's Encrypt
+# TLS_CERTS=acme with SERVER=prosody (compose/prosody-acme.yaml): a Let's Encrypt
 # certificate for ACME_NAMES (settings.env: the domain, conference.<domain>,
 # and the parts' own names) from ACME_URL, by lego over
 # HTTP-01 on 8080, the host's port 80. It is kept with the account key in

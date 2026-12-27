@@ -10,7 +10,8 @@
 # before this one, unless given; OLD_IMAGE is to be the same release's), in a
 # directory of its own, and puts this one (what is committed or in the index)
 # in its place, as git checkout does. It ends
-# with the way back: that tree and OLD_IMAGE again. OLD_TREE= (empty): this
+# with the way back: that tree and OLD_IMAGE again, with the copy of state/<domain>/ from before the update; without the copy
+# that tree's make env stops, nothing is written and the server runs on. OLD_TREE= (empty): this
 # tree alone, the images change. SETTINGS="ROOMS=mux ..." are more settings of make env, for parts that
 # run; each is connected before and after.
 # OLD_PARTS="MUX_IMAGE=..." are the parts' images beside OLD_IMAGE, where
@@ -73,7 +74,7 @@ cleanup() {
     [ -z "${COMPOSE_FILE:-}" ] || compose down -v --remove-orphans >/dev/null 2>&1 || true
     [ -z "${muxbox:-}" ] || "$ENGINE" volume rm "${COMPOSE_PROJECT_NAME}_mux" "${COMPOSE_PROJECT_NAME}_mux-tls" >/dev/null 2>&1 || true   # MUX's, which the last compose files do not name
     wipe
-    [ -z "$work" ] || { cd "$root"; rmdir "$work/state" 2>/dev/null || true; rm -r -- "$work"; }
+    [ -z "$work" ] || { [ ! -d "$work.copy" ] || as_root rm -r "$work.copy"; cd "$root"; rmdir "$work/state" 2>/dev/null || true; rm -r -- "$work"; }
     [ -z "${tagged:-}" ] || "$ENGINE" rmi "$tagged" >/dev/null 2>&1 || true
 }
 on_exit cleanup
@@ -139,7 +140,7 @@ c groupchat ann@$DOMAIN secret-ann room@conference.$DOMAIN ann "hello room" >/de
 day "on the older image"
 
 before=$(started) before_push=$(started apushd)
-[ -z "$work" ] || place "$new_tree"
+[ -z "$work" ] || { as_root cp -a "$state" "$work.copy"; place "$new_tree"; }
 check "the new image ($NEW_IMAGE): make env, make up, and the server answers again, no hand needed" apply "$NEW_IMAGE"
 sed 's/^/      /' <<<"$upout" | grep 'make up:' | cut -c1-240 || true
 check "the server alone is made anew: nothing is taken down, the push service's container is the same" \
@@ -192,6 +193,11 @@ if [ -n "$work" ]; then
         account xena; octl unregister xena >/dev/null
     fi
     place "$OLD_TREE"
+    before=$(same) sum=$(cksum < "$state/compose.env")
+    out=$(mk env IP=$IP "${settings[@]}" IMAGE="$OLD_IMAGE" ${OLD_PARTS:-} APUSHD_IMAGE="$APUSHD_IMAGE" 2>&1) && rc=0 || rc=$?
+    check "and back, without the copy of state/: that tree's make env stops and says what to do, and the server runs on" \
+        eval '[ $rc != 0 ] && matches "nothing is written: .*put back your copy" && [ "$(cksum < "$state/compose.env")" = "$sum" ] && [ "$(same)" = "$before" ]'
+    as_root rm -r "$state"; as_root cp -a "$work.copy" "$state"
     check "and back: that tree ($OLD_TREE) and its image, make env, make up: the server answers" apply "$OLD_IMAGE"
     day "back on the older tree"
     if [ $SERVER = openfire ]; then

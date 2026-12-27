@@ -1,0 +1,15 @@
+# The mail side (WITH_DELTAGRAM=yes) with SERVER=prosody: compose/deltagram.yaml's
+# services, started after Prosody, the certificate from where Prosody's is.
+services:
+  prosody:
+    networks: [default, signin]
+  mailhost:
+    depends_on: !override [prosody, mailhost-tls]
+  deltagram:
+    depends_on: !override [prosody, mailhost]
+    command: ["-data", "/var/lib/deltagram", "-host", "prosody", "-port", "5351", "-engine-args", "-hostname ${DOMAIN:?}"]
+  mailhost-tls:
+    volumes: !override
+      - ./tls-sync.sh:/tls-sync.sh:ro,z
+      - ${CERTS_FROM:?}:/certs:ro,z
+      - mailhost-tls:/tls

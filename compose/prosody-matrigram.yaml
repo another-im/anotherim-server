@@ -1,0 +1,10 @@
+# The Matrix gateway (WITH_MATRIGRAM=yes) with SERVER=prosody:
+# compose/matrigram.yaml's services, reaching Prosody.
+services:
+  matrigram:
+    depends_on: !override [prosody]
+  matrigram-tls:
+    volumes: !override
+      - ./tls-sync.sh:/tls-sync.sh:ro,z
+      - ${CERTS_FROM:?}:/certs:ro,z
+      - matrigram-tls:/tls

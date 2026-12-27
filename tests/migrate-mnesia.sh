@@ -94,7 +94,7 @@ done; done; done; done
 echo "--- a dump that lacks rows the old server had"
 sed -i "s/^\(count	-	archive_msg	\).*/\1999999/" "$W/dump/found"; (cd "$W/dump" && sha256sum $(awk '{ print $2 }' SHA256SUMS) > s && mv s SHA256SUMS)
 fresh; m check || true
-check "the check stops there, with both numbers" grep -q "PROBLEM: dump: the old server had 999999 rows in archive_msg when the first dump was made, and in this dump there are $messages" "$W/out"
+check "the check stops there, with both numbers" grep -q "PROBLEM: dump: the old server had 999999 rows in archive_msg when they were counted, and in this dump there are $messages" "$W/out"
 fresh; m tables || true; m report || true
 check "without the word the report is no \"accounted for\"" eval '! grep -q "everything accounted for" "$W/out" && grep -q "WRONG: the old server had 999999 rows" "$W/out"'
 sed -i '/^count/d' "$W/dump/found"; (cd "$W/dump" && sha256sum $(awk '{ print $2 }' SHA256SUMS) > s && mv s SHA256SUMS)

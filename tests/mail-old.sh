@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # From deltagram 0.0.6 to this tree's mail side, live, on ejabberd:
 # `make test-mail-old`. OLD_REF is a tree that runs the older line (the
-# release 202612.1), OLD_DELTAGRAM_IMAGE its gateway, OLD_IMAGE its server;
+# release 202612.1, whose tag is gone: its commit), OLD_DELTAGRAM_IMAGE its gateway, OLD_IMAGE its server;
 # IMAGE, APUSHD_IMAGE, DELTAGRAM_IMAGE and MAILHOST_IMAGE this tree's. The
 # network is closed, and the old gateway's smarthost an address nobody has:
 # what it is to send waits in its queue.
@@ -18,7 +18,7 @@ COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 D=${DOMAIN:-mail-old.test} IP=127.0.0.1
 export COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-anotherim-mail-old}
-OLD_REF=${OLD_REF:-202612.1}
+OLD_REF=${OLD_REF:-e51ab2411681}
 : "${IMAGE:?}" "${APUSHD_IMAGE:?}" "${DELTAGRAM_IMAGE:?}" "${MAILHOST_IMAGE:?}" "${OLD_IMAGE:?}" "${OLD_DELTAGRAM_IMAGE:?}"
 # compose takes these from the environment before compose.env: other names here, and none left exported
 new=$IMAGE apushd=$APUSHD_IMAGE gateway=$DELTAGRAM_IMAGE mailhost=$MAILHOST_IMAGE

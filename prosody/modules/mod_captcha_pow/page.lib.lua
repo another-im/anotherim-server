@@ -196,6 +196,17 @@ M.valid = answer(200, "<p>The CAPTCHA is valid.</p>");
 M.wrong = answer(401, "<h1>401 Unauthorized</h1>");
 M.unknown = answer(404, "<h1>404 Not Found</h1>");
 
+local head = "<meta name='viewport' content='width=device-width, initial-scale=1'/><title>CAPTCHA</title>";
+
+-- The PNG of a challenge by a picture
+function M.picture(png)
+	return { status_code = 200; body = png; headers = { content_type = "image/png"; cache_control = "no-store"; x_content_type_options = "nosniff" } };
+end
+-- Its page, of BODY
+function M.image(body)
+	return answer(200, body, head);
+end
+
 -- CHALLENGE's page; with SEND the answer can be sent from it, not only
 -- copied into the client's field
 function M.challenge(challenge, send)
@@ -214,8 +225,7 @@ function M.challenge(challenge, send)
 		.. (send and "<input type='submit' id='pow-send' disabled='disabled' value='Send'/>" or "")
 		.. "<input type='hidden' name='id' value='" .. challenge.id .. "'/>"
 		.. "<input type='hidden' name='counter' id='pow-counter' value=''/></div>"
-		.. "<script>" .. script .. "</script></form></div>",
-		"<meta name='viewport' content='width=device-width, initial-scale=1'/><title>CAPTCHA</title>");
+		.. "<script>" .. script .. "</script></form></div>", head);
 end
 
 return M;

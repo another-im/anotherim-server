@@ -57,8 +57,8 @@ new one, until 2027.02; the file `old-names` has them all.
 | `REGISTRATION_LAN` | with `lan`: your networks, such as `192.168.0.0/16 fd00::/8` | | free |
 | `REGISTRATION_INTERVAL` | seconds between two accounts of one address, or `infinity` for no limit in time. Who uses an administrator's invitation up does not wait | 600 | free |
 | `INVITES_ENABLED` | `yes`: every account invites new ones; `no`: the administrators alone | `yes` | free |
-| `CAPTCHA_ENABLED` | `yes` or `pow`: a proof of work, which is the only kind there is. `no`: none for a registration or a room; rooms that ask for one let everybody in then | `yes` | free |
-| `CAPTCHA_DIFFICULTY` | that proof of work in hex digits, 1 to 16. 6 is a few seconds; each digit more takes 16 times as long | 6 | free |
+| `CAPTCHA_ENABLED` | what a stranger is asked before an account or a room whose owner wants it: `pow` (or `yes`) a proof of work, `image` the text of a picture, `no` nothing; such rooms let everybody in then ([accounts.md](accounts.md#the-captcha)) | `pow` | free |
+| `CAPTCHA_DIFFICULTY` | with `pow`: the proof of work in hex digits, 1 to 16. 6 is a few seconds; each digit more takes 16 times as long | 6 | free |
 | `GUESTS_ENABLED` | with `ROOMS=mux`, `yes`: people without an account may enter the rooms that let them ([guests.md](guests.md)) | `no` | free |
 | `GUESTS_DIFFICULTY` | the guests' proof of work: `auto` (as `CAPTCHA_DIFFICULTY`), hex digits, or 0 for none | `auto` | free |
 | `UPLOAD_URL` | where clients put and get files ([uploads.md](uploads.md)) | `https://upload.<domain>/files/`; Openfire `.../httpfileupload/` | free |
@@ -212,7 +212,7 @@ You may add two more, then `make env` and `make up`:
 
 - `compose.local.yaml`: your own additions to the compose files, on every
   server. It is read last, so it has the last word, and `make env` never writes
-  to it. Paths in it start at the repository's directory. **What it changes is
+  to it. Paths in it start at the repository's directory, and it cannot take one of our services by `extends`. **What it changes is
   your own business**: no test of ours has run it, `make check` does not know of
   it, and a later release may name a service or a port otherwise. Read it again
   before every update. For instance the push service's port for a program on

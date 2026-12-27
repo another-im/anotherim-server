@@ -32,7 +32,15 @@
 # digest.
 ARG DEBIAN_IMAGE
 ARG ERLANG_IMAGE
+ARG GOLANG_IMAGE
 ARG EJABBERD_VERSION
+
+# ---- the picture of CAPTCHA_ENABLED=image (captcha/): one static program, the same in each of our images
+FROM ${GOLANG_IMAGE} AS captcha
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-buildvcs=false HOME=/tmp
+COPY captcha /src
+WORKDIR /src
+RUN test -z "$(gofmt -l .)" && go vet . && go test . && go build -trimpath -ldflags='-s -w -buildid=' -o /captcha-image .
 
 # ---- the Erlang/OTP 28 image: eunit, and the release's build
 FROM ${ERLANG_IMAGE} AS otp
@@ -109,17 +117,22 @@ RUN set -eux; \
         '# a cluster node, ejabberd@<NODE>, which listens for the other nodes on' \
         '# ERL_DIST_PORT alone (no epmd), on every address of the container (since' \
         '# 26.12 the default is 127.0.0.1); else ejabberd@localhost. +zhft: the' \
-        '# halt waits 10 s at most for a peer that stopped reading.' \
+        '# halt waits 10 s at most for a peer that stopped reading. nodelay: the' \
+        '# PostgreSQL driver prepares a statement in three small writes, which' \
+        '# took 40 ms each time, on every connection. It is the default of every' \
+        '# outgoing connection.' \
         'SPOOL_DIR=/opt/ejabberd/database' \
         'ERLANG_NODE=ejabberd@${NODE:-localhost}' \
         '[ -z "${NODE:-}" ] || { ERL_DIST_PORT=${ERL_DIST_PORT:-4370}; INET_DIST_INTERFACE=0.0.0.0; }' \
         'ERL_MAX_PORTS=${ERL_MAX_PORTS:-1048576}' \
         'ERL_PROCESSES=${ERL_PROCESSES:-2000000}' \
-        'ERL_OPTIONS="+zhft 10000 +sbwt none ${ERL_OPTIONS:-}"' \
+        'ERL_OPTIONS="+zhft 10000 +sbwt none -kernel inet_default_connect_options [{nodelay,true}] ${ERL_OPTIONS:-}"' \
         > /opt/ejabberd/conf/ejabberdctl.cfg; \
     chown -R ejabberd:ejabberd /opt/ejabberd; \
     chmod 755 /opt/ejabberd; \
     test -x "$rel/bin/ejabberdctl"
+
+COPY --from=captcha /captcha-image /usr/local/bin/
 
 # ---- build: the modules and the eunit suites
 FROM base AS build

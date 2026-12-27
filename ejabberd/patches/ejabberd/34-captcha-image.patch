@@ -1,0 +1,197 @@
+Subject: a CAPTCHA by a picture: capitals or small letters, five minutes, one picture for each challenge
+Why: who typed the text of the picture in small letters was refused; two minutes are short for a name, a password and a picture; the web page drew the same text anew at each load, which helps a program that reads pictures, and an answer sent from the page of a registration used up the one the client was to send
+Upstream: not offered
+Applies-to: ejabberd 26.12
+
+ejabberd_captcha: the CAPTCHA of captcha_cmd
+
+The answer is compared without regard to capitals, and without the spaces
+around it. A challenge with a picture lives for five minutes, one with a
+proof of work alone for two as before. The picture is kept with its
+challenge and shown at its address as often as it is asked for; captcha_cmd
+is not run again for it, and the text stays. The page of a challenge that
+calls nothing back (a registration's) shows the picture and says where the
+text goes; it has no form. The pages say in their headers that nothing else
+is to be loaded or kept.
+
+captcha_limit takes an IPv6 /64 for one address.
+
+diff --git a/src/ejabberd_captcha.erl b/src/ejabberd_captcha.erl
+index 9a19c76..aa4116e 100644
+--- a/src/ejabberd_captcha.erl
++++ b/src/ejabberd_captcha.erl
+@@ -55,6 +55,8 @@
+ -include("translate.hrl").
+ 
+ -define(CAPTCHA_LIFETIME, 120000).
++%% for one a person reads, who chooses a name and a password meanwhile
++-define(IMAGE_LIFETIME, 300000).
+ -define(LIMIT_PERIOD, 60*1000*1000).
+ %% The script element build_pow_html/2 leaves in a page; html_output/3
+ %% puts the solver in its place.
+@@ -72,7 +74,8 @@
+                   key :: binary() | undefined,
+                   tref :: reference(),
+                   args :: any(),
+-                  pow :: {binary(), binary()} | undefined}).
++                  pow :: {binary(), binary()} | undefined,
++                  image :: {binary(), binary()} | undefined}).
+ 
+ start_link() ->
+     gen_server:start_link({local, ?MODULE}, ?MODULE, [],
+@@ -93,10 +96,13 @@ mk_pow_field(Lang, Label) ->
+     [_, F] = captcha_form:encode([{'SHA-256', <<>>}], Lang, ['SHA-256']),
+     F#xdata_field{label = Label}.
+ 
+-update_captcha_key(_Id, Key, Key) ->
+-    ok;
+-update_captcha_key(Id, _Key, Key2) ->
+-    true = ets:update_element(captcha, Id, [{4, Key2}]).
++%% The picture is kept with its challenge: its web address shows the one that
++%% the client got, however often it is asked, and never another of the text.
++picture({ok, Type, _Key, Image}) -> {Type, Image};
++picture(_) -> undefined.
++
++lifetime(undefined) -> ?CAPTCHA_LIFETIME;
++lifetime(_Key) -> ?IMAGE_LIFETIME.
+ 
+ -spec create_captcha(binary(), jid(), jid(),
+                      binary(), any(),
+@@ -136,10 +142,10 @@ create_captcha(SID, From, To, Lang, Limiter, Args) ->
+ 		end,
+ 	    Body = xmpp:mk_text(BodyString, Lang),
+ 	    Hint = #hint{type = 'no-store'},
+-	    Tref = erlang:send_after(?CAPTCHA_LIFETIME, ?MODULE, {remove_id, Id}),
++	    Tref = erlang:send_after(lifetime(Key), ?MODULE, {remove_id, Id}),
+ 	    ets:insert(captcha,
+ 		       #captcha{id = Id, pid = self(), key = Key, tref = Tref,
+-				args = Args, pow = PowState}),
++				args = Args, pow = PowState, image = picture(ImageRes)}),
+ 	    {ok, Id, Body, [Hint | OOB] ++ [Captcha | ExtraEls]};
+ 	{error, _} = Err ->
+ 	    Err
+@@ -162,8 +168,9 @@ create_captcha_x(SID, To, Lang, Limiter, #xdata{fields = Fs} = X) ->
+ 		       end,
+ 	    Captcha = X#xdata{type = form, fields = [H | Fs ++ T],
+ 			      instructions = PowInstr ++ X#xdata.instructions},
+-	    Tref = erlang:send_after(?CAPTCHA_LIFETIME, ?MODULE, {remove_id, Id}),
+-	    ets:insert(captcha, #captcha{id = Id, key = Key, tref = Tref, pow = PowState}),
++	    Tref = erlang:send_after(lifetime(Key), ?MODULE, {remove_id, Id}),
++	    ets:insert(captcha, #captcha{id = Id, key = Key, tref = Tref, pow = PowState,
++					 image = picture(ImageRes)}),
+ 	    {ok, [Captcha | ExtraEls]};
+ 	{error, _} = Err ->
+ 	    Err
+@@ -334,6 +341,35 @@ pow_els(Id, Prefix, Label, Lang, Submit, Send) ->
+ 			{<<"value">>, <<>>}])]},
+      #xmlel{name = <<"script">>, children = [{xmlcdata, ?POW_MARK}]}].
+ 
++%% The page of a picture: with a field to answer in where that calls something
++%% back (a room's join); a registration's answer goes into the client's form,
++%% and one sent from here would use it up.
++image_page(Id, Lang, Send) ->
++    {Form, {Img, _, _, _}} = build_captcha_html(Id, Lang),
++    T = fun(Text) -> translate:translate(Lang, Text) end,
++    Els = case Send of
++	      true -> [Form];
++	      false ->
++		  [Img, #xmlel{name = <<"p">>,
++			       children = [{xmlcdata, T(?T("Enter the text you see in the field your "
++							   "client shows for this challenge."))}]}]
++	  end,
++    Origin = case web_origin() of undefined -> <<>>; O -> <<" ", O/binary>> end,
++    Head = [#xmlel{name = <<"meta">>,
++		   attrs = [{<<"name">>, <<"viewport">>},
++			    {<<"content">>, <<"width=device-width, initial-scale=1">>}]},
++	    #xmlel{name = <<"title">>, children = [{xmlcdata, T(?T("CAPTCHA"))}]}],
++    {200,
++     [{<<"Content-Type">>, <<"text/html; charset=utf-8">>},
++      {<<"Content-Security-Policy">>,
++       <<"default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'", Origin/binary, "; "
++	 "form-action 'self'", Origin/binary, "; base-uri 'none'; frame-ancestors 'none'">>},
++      {<<"Cache-Control">>, <<"no-store">>},
++      {<<"Referrer-Policy">>, <<"no-referrer">>},
++      {<<"X-Content-Type-Options">>, <<"nosniff">>}],
++     ejabberd_web:make_xhtml(Head, [#xmlel{name = <<"div">>, attrs = [{<<"align">>, <<"center">>}],
++					  children = Els}])}.
++
+ pow_page(Id, Prefix, Label, Lang, ImgEls, Send) ->
+     Form = #xmlel{name = <<"form">>,
+ 		  attrs = [{<<"action">>, Id}, {<<"name">>, <<"pow">>},
+@@ -536,33 +572,20 @@ process_here(_Handlers,
+ 		       _ -> []
+ 		   end,
+ 	  pow_page(Id, Prefix, Label, Lang, ImgEls, is_pid(Pid) orelse is_function(Args));
++      {ok, #captcha{pid = Pid, args = Args}} ->
++	  image_page(Id, Lang, is_pid(Pid) orelse is_function(Args));
+       _ ->
+-	  case build_captcha_html(Id, Lang) of
+-	    {FormEl, _} ->
+-		Form = #xmlel{name = <<"div">>,
+-			      attrs = [{<<"align">>, <<"center">>}],
+-			      children = [FormEl]},
+-		ejabberd_web:make_xhtml([Form]);
+-	    captcha_not_found -> ejabberd_web:error(not_found)
+-	  end
++	  ejabberd_web:error(not_found)
+     end;
+ process_here(_Handlers,
+-	#request{method = 'GET', path = [_, Id, <<"image">>],
+-		 ip = IP}) ->
+-    {Addr, _Port} = IP,
++	#request{method = 'GET', path = [_, Id, <<"image">>]}) ->
+     case lookup_captcha(Id) of
+-      {ok, #captcha{key = Key}} when Key /= undefined ->
+-	  case create_image(Addr, Key) of
+-	    {ok, Type, Key2, Img} ->
+-		update_captcha_key(Id, Key, Key2),
+-		{200,
+-		 [{<<"Content-Type">>, Type},
+-		  {<<"Cache-Control">>, <<"no-cache">>},
+-		  {<<"Last-Modified">>, list_to_binary(httpd_util:rfc1123_date())}],
+-		 Img};
+-	    {error, limit} -> ejabberd_web:error(not_allowed);
+-	    _ -> ejabberd_web:error(not_found)
+-	  end;
++      {ok, #captcha{image = {Type, Image}}} ->
++	  {200,
++	   [{<<"Content-Type">>, Type},
++	    {<<"Cache-Control">>, <<"no-store">>},
++	    {<<"X-Content-Type-Options">>, <<"nosniff">>}],
++	   Image};
+       _ -> ejabberd_web:error(not_found)
+     end;
+ process_here(_Handlers,
+@@ -862,6 +885,9 @@ get_captcha_transfer_protocol([_ | Listeners]) ->
+     get_captcha_transfer_protocol(Listeners).
+ 
+ is_limited(undefined) -> false;
++%% (a /64 is one address; an IPv4 one on a listener for both comes as ::ffff:A.B.C.D, and is one by itself)
++is_limited({A, B, C, D, E, F, _, _}) when {A, B, C, D, E, F} /= {0, 0, 0, 0, 0, 16#ffff} ->
++    is_limited({v6, A, B, C, D});
+ is_limited(Limiter) ->
+     case ejabberd_option:captcha_limit() of
+       infinity -> false;
+@@ -978,7 +1004,8 @@ check_captcha_here(Id, ProvidedKey) ->
+ 	{ok, #captcha{pid = Pid, args = Args, key = ValidKey, tref = Tref}} ->
+ 	    ets:delete(captcha, Id),
+ 	    misc:cancel_timer(Tref),
+-	    if ValidKey == ProvidedKey ->
++	    Same = same_text(ValidKey, ProvidedKey),
++	    if Same ->
+ 		    callback(captcha_succeed, Pid, Args),
+ 		    captcha_valid;
+ 	       true ->
+@@ -989,6 +1016,12 @@ check_captcha_here(Id, ProvidedKey) ->
+ 	    captcha_not_found
+     end.
+ 
++%% Capitals or small letters, and spaces around it: a phone's keyboard makes them
++same_text(Valid, Provided) when is_binary(Valid), is_binary(Provided), byte_size(Provided) =< 64 ->
++    string:uppercase(Valid) == string:uppercase(string:trim(Provided));
++same_text(_, _) ->
++    false.
++
+ %% The counter a web page found (build_pow_html/2): the answer is the
+ %% challenge's prefix and the counter, as in band (process_pow_reply/1).
+ -spec check_captcha_counter(binary(), binary()) -> captcha_not_found |

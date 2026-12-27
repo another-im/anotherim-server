@@ -7,7 +7,6 @@ package im.another.openfire.server.captcha;
 import im.another.openfire.server.Module;
 import im.another.openfire.server.common.Addresses;
 import im.another.openfire.server.common.Hashcash;
-import im.another.openfire.server.common.Settings;
 import im.another.openfire.server.common.Sql;
 import org.jivesoftware.openfire.XMPPServer;
 import org.jivesoftware.openfire.interceptor.InterceptorManager;
@@ -29,8 +28,8 @@ import java.util.Map;
 import java.util.TimerTask;
 
 /**
- * The proof of work outside the registration's own form: its web page (Page) and the rooms behind a CAPTCHA (Door).
- * Properties: plugin.anotherim.register.pow is the difficulty here too, 0 none, and then no room asks;
+ * The CAPTCHA outside the registration's own form: its web page (Page) and the rooms behind one (Door). Properties: what
+ * is asked is Asker's, here too, and where it asks nothing no room does;
  * plugin.anotherim.captcha.url, the page's address without the challenge's id, when it is not
  * https://DOMAIN:PORT/captcha, the port that of Openfire's web clients.
  */
@@ -40,12 +39,14 @@ public class CaptchaModule implements Module, MUCEventListener {
 
     private final Challenges challenges;
     private final Page page;
+    private final Asker asker;
     private final Map<MultiUserChatService, AnswerHandler> services = new HashMap<>();
     private Door door;
     private TimerTask clock;
 
-    public CaptchaModule(Challenges challenges, Page page) {
+    public CaptchaModule(Challenges challenges, Page page, Asker asker) {
         this.challenges = challenges;
+        this.asker = asker;
         this.page = page;
     }
 
@@ -84,7 +85,7 @@ public class CaptchaModule implements Module, MUCEventListener {
         }
         Rooms rooms = new OpenfireRooms(domains);
         door = new Door(challenges, chosen, rooms, page::url, CaptchaModule::guest,
-            () -> Hashcash.digits(Settings.number("register.pow", 6)), Hashcash::now);
+            asker, Hashcash::now);
         for (MultiUserChatService service : domains.values()) {
             AnswerHandler answers = new AnswerHandler(challenges, rooms);
             service.addIQHandler(answers);

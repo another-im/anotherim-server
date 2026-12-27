@@ -5,6 +5,7 @@
 package im.another.openfire.server.captcha;
 
 import im.another.openfire.server.common.Hashcash;
+import im.another.openfire.server.common.Riddle;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -18,7 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /**
- * The challenges that are open: found by their id, for one answer, for Hashcash.LIFETIME_MS. A new one is always taken;
+ * The challenges that are open: found by their id, for one answer, for Hashcash.LIFETIME_MS or Picture.LIFETIME_MS. A new one is always taken;
  * past a bound the oldest falls out, of its key (an address, an account, another server) or of the whole table. Each
  * kind has a table of its own, so that a flood of one takes no place of another. A registration's challenge is good on
  * any stream, since a client may ask for the form on one and send it on the next (Dino); its own stream keeps it too, so
@@ -35,8 +36,8 @@ public final class Challenges {
      * when its time is up or it fell out; both null for a registration's. ANSWERED: it has had its one answer, which a
      * registration's stream sees by it.
      */
-    record Open(Kind kind, String key, Hashcash.Challenge challenge, String holder, Consumer<Boolean> end, AtomicBoolean answered) {
-        Open(Kind kind, String key, Hashcash.Challenge challenge, String holder, Consumer<Boolean> end) {
+    record Open(Kind kind, String key, Riddle challenge, String holder, Consumer<Boolean> end, AtomicBoolean answered) {
+        Open(Kind kind, String key, Riddle challenge, String holder, Consumer<Boolean> end) {
             this(kind, key, challenge, holder, end, new AtomicBoolean());
         }
     }
@@ -58,7 +59,7 @@ public final class Challenges {
     }
 
     /** A registration's, of the address KEY; what its stream keeps of it, for registered. */
-    public Object registration(String key, Hashcash.Challenge challenge) {
+    public Object registration(String key, Riddle challenge) {
         Open open = new Open(Kind.REGISTRATION, key, challenge, null, null);
         add(open);
         return open;
@@ -128,11 +129,11 @@ public final class Challenges {
             : answer(id, solution, now, answered);
     }
 
-    /** The answer of the web page, whoever has its address: COUNTER alone. A registration's is not taken here. */
-    Result page(String id, String counter, long now) {
+    /** The answer of the web page, whoever has its address: the counter alone, or a picture's text. A registration's is not taken here. */
+    Result page(String id, String sent, long now) {
         Open open = find(id, now);
         return open == null || open.end() == null ? Result.NOT_FOUND
-            : answer(id, open.challenge().prefix() + counter, now, r -> { });
+            : answer(id, open.challenge() instanceof Picture ? sent : open.challenge().prefix() + sent, now, r -> { });
     }
 
     private Result answer(String id, String solution, long now, Consumer<Result> answered) {

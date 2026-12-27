@@ -1,0 +1,13 @@
+# The ejabberd captcha_image_tests starts: CAPTCHA_ENABLED=image's settings
+hosts:
+  - example.com
+loglevel: warning
+default_db: mnesia
+listen: []
+captcha_cmd: captcha_image
+captcha_url: "https://example.com:5443/captcha"
+captcha_limit: 8
+registration_timeout: infinity
+modules:
+  mod_register:
+    captcha_protected: true

@@ -127,11 +127,10 @@ check "the first domain's MUX is conference.<first>" line "$state/mux/env" "MUX_
 check "the server's component map names both, each with its own secret" \
     line "$state/secrets.env" "EJABBERD_MACRO_MUX_COMPONENT={conference.$D: {password: $first}, conference.$B: {password: $(key "$state/mux-$B/env")}}"
 r=$state/compose.rooms.yaml
-check "compose.rooms.yaml is among compose's files, last of MUX's" grep -q "^COMPOSE_FILE=.*:compose.mux.yaml:state/$D/compose.rooms.yaml" "$state/compose.env"
+check "compose.rooms.yaml is among compose's files, last of MUX's" grep -q "^COMPOSE_FILE=.*:compose/mux.yaml:state/$D/compose.rooms.yaml" "$state/compose.env"
 check "it has the second domain's MUX: its own env and store, no voice" \
     eval 'grep -q "^  mux-two-domains-test:" $r && grep -q "state/$D/mux-$B/env" $r && grep -q "mux-two-domains-test:/var/lib/mux" $r && grep -q "\"-voice\", \"off\"" $r'
-check "it takes compose.mux.yaml's service by a path from the repository's root (compose reads extends' file from the project's directory, not from the file's)" \
-    grep -q "extends: {file: compose.mux.yaml, service: mux}" $r
+check "it is written out: the image, the server, and takes nothing by extends" eval 'grep -qF "image: \${MUX_IMAGE:?}" $r && grep -q "MUX_HOST: ejabberd" $r && ! grep -q "extends:" $r'
 check "and the first one's creation policy: the accounts of the domain without rooms are local to it" \
     grep -q "\"-policy-local\", \"$D $T\"" $r
 check "make env says who has rooms, who has none and where its accounts make theirs" \

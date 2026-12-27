@@ -45,6 +45,19 @@ class PageTest {
     }
 
     @Test
+    void aPicturesPage() {
+        Picture picture = new Picture("id1", "p<", "ACEF37", new byte[] {1}, 1);
+        String room = Page.html(new Challenges.Open(Challenges.Kind.HERE, "k", picture, null, s -> { }));
+        String registration = Page.html(new Challenges.Open(Challenges.Kind.REGISTRATION, "k", picture, null, null));
+        for (String html : new String[] {room, registration}) {
+            assertTrue(html.contains("<img src='id1/image'"));
+            assertFalse(html.contains("ACEF37") || html.contains("<script") || html.contains("p<"));
+        }
+        assertTrue(room.contains("name='key'"));
+        assertFalse(registration.contains("<form"), "sent from there it would use up what the client is to answer");
+    }
+
+    @Test
     void anotherSitesForm() {
         assertTrue(Page.foreign("cross-site"));
         assertTrue(Page.foreign("same-site"));

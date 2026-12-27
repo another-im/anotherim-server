@@ -3,7 +3,7 @@
 [deltagram](https://dev.another.im/another-im/deltagram) makes every account of
 your domain a mail address, `name@<domain>`, with a mailbox. People chat with
 [Delta Chat](https://delta.chat) users from their XMPP app, and read and write
-ordinary mail in a mail program or in the app. The version is 0.1-rc3,
+ordinary mail in a mail program or in the app. The version is 0.1-rc4,
 a pre-release.
 
 **Turned on, this host is the mail server of your domain.** All mail for
@@ -87,16 +87,14 @@ web mail has to be named again (`WEBMAIL_ENABLED=yes`).
 - `mailbox` written to `delta.<domain>` says how full the mailbox is, `status`
   the rest.
 
-The new password holds for mail at once. The old one works for up to five minutes
-more, and **a mail program that is signed in stays in** until it connects again, also
-when the account was closed. To end that at once, in the directory of the deployment:
+The new password holds for mail at once. **A mail program that is signed in is put out within a
+minute** when the account has a new password or is shut or deleted; with more than 200 accounts that
+have one open it can take up to three minutes. For five minutes the old password can still sign in, and is put out
+the same way. At once, in the directory of the deployment:
 
 ```sh
 docker compose --env-file state/<domain>/compose.env exec mailhost adapter kick ann@<domain>
 ```
-
-With accounts at a provider (`AUTHENTICATION=keycloak` or `oidc`) that happens by itself
-within about a minute.
 
 ## Settings
 

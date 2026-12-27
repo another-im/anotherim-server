@@ -8,15 +8,22 @@
 -- how many messages the large archive has. What is awkward on purpose is
 -- said where it is made.
 module:set_global();
-local st = require "prosody.util.stanza";
-local storagemanager = require "prosody.core.storagemanager";
-local usermanager = require "prosody.core.usermanager";
+-- (as mod_migrate_export.lua has it)
+local function req(name)
+	local loaded = package.loaded["prosody."..name] or package.loaded[name];
+	if loaded then return loaded; end
+	local ok, lib = pcall(require, "prosody."..name);
+	return ok and lib or require(name);
+end
+local st = req "util.stanza";
+local storagemanager = req "core.storagemanager";
+local usermanager = req "core.usermanager";
 
 local T0 = 1700000000;
 
 -- --many DOMAIN N [NAME]: many1@ to manyN@, password pw, each in contact with the next, and NAME
 local function many(D, n, one)
-	prosody.hosts[D].events = require "prosody.util.events".new();
+	prosody.hosts[D].events = req "util.events".new();
 	storagemanager.initialize_host(D);
 	usermanager.initialize_host(D);
 	local roster, archive = assert(storagemanager.open(D, "roster")), assert(storagemanager.open(D, "archive", "archive"));
@@ -36,7 +43,7 @@ function module.command(arg)
 	local D, BIG = arg[1], tonumber(arg[2] or "0");
 	local MUC, UP, QUIET = "conference."..D, "upload."..D, "quiet."..D;
 	for _, host in ipairs { D, MUC, UP, QUIET } do
-		prosody.hosts[host].events = require "prosody.util.events".new(); -- not shared, as under prosodyctl
+		prosody.hosts[host].events = req "util.events".new(); -- not shared, as under prosodyctl
 		storagemanager.initialize_host(host);
 	end
 	usermanager.initialize_host(D);

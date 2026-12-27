@@ -1,6 +1,6 @@
 """Who may register, as a stream meets it, for tests/registration.sh: the same on every server.
 
-  client.py ask HOST DOMAIN           `feature: yes|no` (XEP-0077's in the stream features), then `form: plain`, `form: proof`
+  client.py ask HOST DOMAIN           `feature: yes|no` (XEP-0077's in the stream features), then `form: plain`, `form: proof`, `form: picture`
                                       or `form: refused <condition>: <text>`
   client.py ws HOST DOMAIN PATH       the form asked over the WebSocket, port 5443: `form: ...`
   client.py hold HOST DOMAIN SECONDS  a stream that stays, `ready` once it is there
@@ -27,8 +27,11 @@ def verdict(r):
         e = r.find("{jabber:client}error")
         cond = next((x.tag.split("}")[1] for x in e if x.tag != ERR + "text"), "?")
         return "refused %s: %s" % (cond, e.findtext(ERR + "text") or "")
-    if any(f.get("var") == "SHA-256" for f in r.iter(X + "field")):
+    names = [f.get("var") for f in r.iter(X + "field")]
+    if "SHA-256" in names:
         return "proof"
+    if "ocr" in names:
+        return "picture"
     return "plain" if r.find(".//%spassword" % REGISTER) is not None else "?"
 
 

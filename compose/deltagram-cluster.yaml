@@ -1,0 +1,18 @@
+# The mail side in a cluster (CLUSTER_ENABLED=yes), laid over
+# compose/deltagram.yaml: the same services, on the host with
+# CLUSTER_PARTS=yes, which go on when this host's node stops
+# (compose/mux-cluster.yaml says what `nodes` is). The gateway connects to
+# any node. The mail server asks any node about a password: this host's by
+# the network `signin`, since its own network is kept apart from this
+# host's others, and the rest by their private addresses, port 5222.
+#
+# Mail comes to one host, so the mail server has a name of its own here,
+# mail.<domain> (MAIL_NAME), in the MX, the certificate and the PTR.
+services:
+  ejabberd:
+    networks: [default, signin]
+  mailhost:
+    depends_on: !override [mailhost-tls]
+  deltagram:
+    depends_on: !override [mailhost]
+    command: ["-data", "/var/lib/deltagram", "-host", "nodes", "-port", "5351", "-engine-args", "-hostname ${MAIL_NAME:?}"]

@@ -1,0 +1,4 @@
+# The telephone (WITH_SIP=yes) with SERVER=openfire: compose/sip.yaml's service, reaching Openfire.
+services:
+  sip:
+    depends_on: !override [openfire]

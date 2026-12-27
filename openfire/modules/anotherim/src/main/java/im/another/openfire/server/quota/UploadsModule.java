@@ -171,7 +171,11 @@ public class UploadsModule implements Module, PacketInterceptor, UserEventListen
     @Override
     public void userCreated(User user, Map<String, Object> params) { // it may have had another's name before
         if (board != null) {
-            worker.submit(() -> accounting.tell(user.getUsername() + "@" + domain()));
+            String address = user.getUsername() + "@" + domain();
+            worker.submit(() -> {
+                board.made(address);
+                accounting.tell(address);
+            });
         }
     }
 

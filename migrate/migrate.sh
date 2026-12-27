@@ -176,10 +176,29 @@ verify() {
         ask format dst "WITH m AS (SELECT $(lit "$(cat "$1/manifest.json")")::jsonb AS j),
             h AS (SELECT key, value FROM m, jsonb_each(j -> 'counts') UNION ALL SELECT key, value FROM m, jsonb_each(j -> 'left')),
             k AS (SELECT h.key AS host, x.key AS kind, x.value FROM h, jsonb_each(h.value) x)
-            SELECT count(*) FROM (SELECT 1 FROM h, m WHERE NOT j -> 'hosts' ? h.key UNION ALL SELECT 1 FROM k WHERE kind !~ '^[A-Za-z0-9 _-]{1,40}\$'
+            SELECT count(*) FROM (SELECT 1 FROM (SELECT key FROM h EXCEPT SELECT jsonb_object_keys(j -> 'hosts') FROM m) x UNION ALL SELECT 1 FROM k WHERE kind !~ '^[A-Za-z0-9 _-]{1,40}\$'
                 UNION ALL SELECT 1 FROM k, jsonb_object_keys(CASE jsonb_typeof(k.value) WHEN 'object' THEN k.value ELSE '{}' END) w WHERE w ~ '[[:cntrl:]]' OR length(w) > 200
                 UNION ALL SELECT 1 FROM m, jsonb_each_text(j -> 'hosts') x WHERE x.value !~ '^[a-z]{1,20}\$') bad"
         [ "$format" = 0 ] || die "$1: its manifest has words no export writes"
+        # (and its counts of the old server: of its own hosts, each once, whole numbers. As json, which keeps what is there
+        # twice. Each part is walked once, however long it is)
+        ask format dst "WITH m AS (SELECT $(lit "$(cat "$1/manifest.json")")::json AS j),
+            h AS (SELECT key, value FROM m, json_each(CASE json_typeof(j -> 'own') WHEN 'object' THEN j -> 'own' ELSE '{}' END)),
+            s AS (SELECT h.key AS host, x.key AS store, x.value FROM h, json_each(CASE json_typeof(h.value) WHEN 'object' THEN h.value ELSE '{}' END) x),
+            n AS (SELECT host, store, y.key, y.value #>> '{}' AS n FROM s, json_each(CASE json_typeof(s.value) WHEN 'object' THEN s.value ELSE '{}' END) y),
+            u AS (SELECT value FROM m, json_array_elements(CASE json_typeof(j -> 'uncounted') WHEN 'array' THEN j -> 'uncounted' ELSE '[]' END))
+            SELECT count(*) FROM (SELECT 1 FROM m WHERE json_typeof(j -> 'own') <> 'object' OR json_typeof(j -> 'uncounted') <> 'array' OR EXISTS (SELECT 1 FROM json_object_keys(j) k WHERE k IN ('own', 'uncounted') GROUP BY k HAVING count(*) > 1)
+                UNION ALL SELECT 1 FROM h WHERE json_typeof(value) <> 'object'
+                UNION ALL SELECT 1 FROM (SELECT key FROM h EXCEPT SELECT json_object_keys(j -> 'hosts') FROM m) x
+                UNION ALL SELECT 1 FROM h GROUP BY key HAVING count(*) > 1
+                UNION ALL SELECT 1 FROM s WHERE json_typeof(value) <> 'object' OR store !~ '^[A-Za-z0-9_ ]{1,40}\$'
+                UNION ALL SELECT 1 FROM s GROUP BY host, store HAVING count(*) > 1
+                UNION ALL SELECT 1 FROM s GROUP BY host HAVING count(*) > 200
+                UNION ALL SELECT 1 FROM s LEFT JOIN (SELECT host, store, string_agg(key, ' ' ORDER BY key) AS keys FROM n GROUP BY host, store) k USING (host, store) WHERE k.keys IS DISTINCT FROM 'had read'
+                UNION ALL SELECT 1 FROM n WHERE n IS NULL OR n !~ '^[0-9]{1,15}\$'
+                UNION ALL SELECT 1 FROM u WHERE json_typeof(value) <> 'string' OR value #>> '{}' ~ '[[:cntrl:]]' OR length(value #>> '{}') > 300
+                UNION ALL SELECT 1 FROM u HAVING count(*) > 10000) bad"
+        [ "$format" = 0 ] || die "$1: its counts of the old server are none an export writes"
         ask format dst "SELECT string_agg(h, ',') FROM json_object_keys($(lit "$(cat "$1/manifest.json")")::json -> 'hosts') h"
     else
         for f in domain found; do grep -q "  $f\$" "$1/SHA256SUMS" || die "$1 has no sum of its $f"; done
@@ -187,6 +206,9 @@ verify() {
         format=$(cat "$1/domain")
         [ "$(tr ',' '\n' <<<"$format" | LC_ALL=C sort)" = "$(awk -F '\t' '$1 == "host" { print $2 }' "$1/found" | LC_ALL=C sort)" ] || die "$1: its domains are not those of its configuration"
         ! LC_ALL=C grep -q $'[\001-\010\013-\037\177]' "$1/found" && [ -z "$(awk -F '\t' '$1 == "module" && $3 !~ /^[A-Za-z0-9_.@-]+$/' "$1/found")" ] || die "$1: its configuration has words none has"
+        # (what the old server counted: a table's name, once, and a whole number)
+        LC_ALL=C awk -F '\t' '$1 == "rows" || $1 == "count" { if (NF != 4 || $2 != "-" || $3 !~ /^[a-z0-9_]+$/ || length($3) > 63 || $4 !~ /^[0-9]+$/ || length($4) > 15 || ($1, $3) in seen || ++n > 2000) exit 1; seen[$1, $3] = 1 }' "$1/found" ||
+            die "$1: its counts of the old server are none an export writes"
         format+=,$(awk -F '\t' '$1 == "service" { print $4 } $1 == "component" && $3 != "any name (one password for all)" { print $3 }' "$1/found" | paste -sd, -)
     fi
     # these names go into commands: letters, digits, dots, dashes, and what is no ASCII
@@ -332,7 +354,7 @@ server_schema() {
 # takes the text: as rows of a table with our types, and never as commands.
 # Everything later asks the staging database, which has nothing else in it.
 restore() {
-    local inbox=migrate-in-$$-$RANDOM t cols kind known mine skip extra c n i list='' full old=0 rc=0 hold
+    local inbox=migrate-in-$$-$RANDOM t cols kind known mine skip extra c n i list='' full part=() old=0 rc=0 hold
     own_pg "$inbox"
     restored "$1" "$2" || rc=1
     hold=${holds[$inbox]}; exec {hold}>&-
@@ -351,6 +373,13 @@ restored() {
         WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') AND NOT c.relispartition GROUP BY 1, 2 ORDER BY 1" || return 1
     cp "$work/asked" "$work/source-tables"
     skip=" $(dst <<<"SELECT name FROM migrate.skipped" | paste -sd ' ' -) "
+    # (which have anything in them, asked by hundreds: most have not, another program's may be a thousand, and each question is a moment)
+    : > "$work/filled"
+    while mapfile -t part -n 300 <&6 && [ ${#part[@]} -gt 0 ]; do
+        asked "$(printf '%s\n' "${part[@]}" | sed "s/.*/SELECT '&' WHERE EXISTS (SELECT 1 FROM public.\"&\")/; \$!s/\$/ UNION ALL/")" || return 1
+        cat "$work/asked" >> "$work/filled"
+    done 6< <(cut -d ' ' -f 1 "$work/source-tables")
+    full=" $(paste -sd ' ' - < "$work/filled") "
     while read -r t kind cols; do
         case $mine in *" $t "*) continue ;; esac
         c=$(sed -n "s/^$t //p" <<<"$known"); extra=''
@@ -367,14 +396,11 @@ restored() {
             list+=$t$'\t'$kind$'\t'$(for n in ${cols//,/ }; do [[ ",$c," != *",$n,"* ]] || printf '"%s"\n' "$n"; done | paste -sd, -)$'\n'
             extra=$(for n in ${cols//,/ }; do [[ ",$c," == *",$n,"* ]] || echo "$t.$n"; done | paste -sd ' ' -)
         fi
-        [ -n "$extra" ] || continue
+        [ -n "$extra" ] && [[ $full == *" $t "* ]] || continue
         asked "SELECT count(*) FROM public.\"$t\"" || return 1
         n=$(cat "$work/asked"); [[ $n =~ ^[0-9]{1,18}$ ]] || return 1
         [ "$n" = 0 ] || for c in $extra; do staged <<<"INSERT INTO left_out VALUES ($(lit "$c"), '', $n)" || return 1; done
     done < "$work/source-tables"
-    # (a table with nothing in it is not asked for: most are, and each is a moment)
-    asked "$(cut -f 1 <<<"$list" | sed "/^$/d; s/.*/SELECT '&' WHERE EXISTS (SELECT 1 FROM public.\"&\")/" | sed '$!s/$/ UNION ALL/')" || return 1
-    full=" $(paste -sd ' ' - < "$work/asked") "
     while IFS=$'\t' read -r t kind cols <&6; do
         [ -n "$t" ] || continue
         [[ $full == *" $t "* ]] || continue
@@ -382,6 +408,15 @@ restored() {
         $ENGINE exec -e PGOPTIONS='-c search_path=pg_catalog' "$inbox" psql -qAtX -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -c "COPY $c TO STDOUT" < /dev/null |
             staged -c "COPY public.\"$t\" ($cols) FROM STDIN" || return 1
     done 6<<<"$list"
+    # (what the old server's database had, by its own count, beside what has come this far)
+    while IFS=$'\t' read -r t n <&6; do
+        [[ $t =~ ^[a-z0-9_]+$ && $n =~ ^[0-9]{1,18}$ ]] && grep -q "^$t"$'\t' <<<"$list" || continue
+        staged <<<"INSERT INTO left_out SELECT $(lit "$t"), 'had $n', count(*) FROM public.\"$t\" HAVING count(*) < $n" || return 1
+    done 6< <(awk -F '\t' '$1 == "rows" { print $3 "\t" $4 }' "$1/found")
+    ! grep -q '^rows' "$1/found" || for t in $(cut -f 1 <<<"$list"); do
+        [[ $full == *" $t "* ]] || continue
+        grep -q "^rows"$'\t'"-"$'\t'"$t"$'\t' "$1/found" || staged <<<"INSERT INTO left_out SELECT $(lit "$t"), 'uncounted', count(*) FROM public.\"$t\"" || return 1
+    done
     [ "$old" = 0 ] || staged <<<'SELECT fresh.kinds()' >/dev/null
 }
 # past_bounds: messages and items larger than this server takes from anybody
@@ -444,6 +479,13 @@ plan_ejabberd() {
 damaged() { ask "$1" src "SELECT regexp_replace(name, '[^A-Za-z0-9_.]', '?', 'g'), n FROM left_out WHERE why = 'an entry that is not as this ejabberd or any before wrote it' OR why = 'it cannot be read' ORDER BY 1"; }
 # fewer: the tables of which less was read than the server had when it ran: name, what it had, what was read
 fewer() { ask "$1" src "SELECT regexp_replace(name, '[^A-Za-z0-9_.]', '?', 'g'), substr(why, 5), n FROM left_out WHERE why ~ '^had [0-9]+\$' ORDER BY 1"; }
+# uncounted: the tables with rows of which the old server's own count says nothing, though it has others
+uncounted() { ask "$1" src "SELECT string_agg(regexp_replace(name, '[^A-Za-z0-9_.]', '?', 'g') || ' (' || n || ')', ', ' ORDER BY name) FROM left_out WHERE why = 'uncounted'"; }
+# own_of: what a Prosody's storage has and how much of that its export read, out of the manifest in the table m
+own_of() {
+    echo "CREATE TEMP TABLE own AS SELECT regexp_replace(h.key, '[^A-Za-z0-9_.-]', '?', 'g') AS host, regexp_replace(s.key, '[^A-Za-z0-9_ ]', '?', 'g') AS store,
+        (s.value ->> 'had')::bigint AS had, (s.value ->> 'read')::bigint AS read FROM m, json_each(line::json -> 'own') h, json_each(h.value) s;"
+}
 # unclosed: the tables a server left open when it ended, each read whole (else migrate_mnesia.erl ends)
 unclosed() { ask "$1" src "SELECT string_agg(regexp_replace(name, '[^A-Za-z0-9_.]', '?', 'g') || ' (' || n || ')', ', ' ORDER BY name) FROM left_out WHERE why = 'unclosed'"; }
 # forms: the source's rooms are in a form this server can read
@@ -798,6 +840,29 @@ check() {
               echo "SELECT h.key || ':' || replace(k.key, ' ', '_') || ' ' || sum(y.value::bigint) FROM m, json_each(line::json -> 'left') h, json_each(h.value) k, json_each_text(k.value) y
                   WHERE y.key LIKE 'the storage does not give it%' OR y.key LIKE 'not text XML can hold%' GROUP BY h.key, k.key ORDER BY 1;"; } | dst)
             while read -r name n; do [ -z "$name" ] || problem "$(name_of "$s"): its own storage could not give $n of ${name#*:} (${name%%:*})" "lost:${name// /_}"; done <<<"$rest"
+            rest=$({ lines_table m < "$s/manifest.json"; own_of; echo "SELECT host, store, had, read FROM own WHERE read < had ORDER BY 1, 2;"; } | dst)
+            [ -z "$rest" ] || while IFS="$sep" read -r name wrong sh n; do
+                problem "$(name_of "$s"): the storage of the old server has $sh in $wrong ($name), and $n of them came into this dump. Make the dump again; what it said on the old server says more" "fewer:$name:${wrong// /_}"
+            done <<<"$rest"
+            rest=$({ lines_table m < "$s/manifest.json"; echo "SELECT CASE WHEN line::json -> 'own' IS NULL THEN 'old' ELSE (SELECT string_agg(regexp_replace(x, '[^A-Za-z0-9_. -]', '?', 'g'), ', ') FROM json_array_elements_text(line::json -> 'uncounted') x) END FROM m;"; } | dst)
+            case $rest in
+                '') ;;
+                old) echo "  look: this dump does not say how much the old server had, so nothing compares what was read with that: it is of an older export-prosody.sh. Make it again with this one" ;;
+                *) echo "  look: nobody could count by another way what the old server has in: $rest" ;;
+            esac
+            # (a kind that came, and nothing says how much of it there was)
+            rest=$({ lines_table m < "$s/manifest.json"; own_of; cat <<'SQL'
+WITH hosts AS (SELECT key AS host, value AS is FROM m, json_each_text(line::json -> 'hosts')), nobody AS (SELECT u FROM m, json_array_elements_text(line::json -> 'uncounted') u)
+SELECT string_agg(regexp_replace(c.host, '[^A-Za-z0-9_.-]', '?', 'g') || ' ' || c.kind || ' (' || c.n || ')', ', ' ORDER BY c.host, c.kind)
+    FROM (SELECT h.key AS host, k.key AS kind, k.value AS n FROM m, json_each(line::json -> 'counts') h, json_each_text(h.value) k WHERE k.value <> '0') c
+    JOIN (VALUES ('accounts', 'accounts'), ('roster', 'roster'), ('offline', 'offline'), ('uploads', 'uploads'), ('rooms', 'config'), ('messages', 'archive'), ('messages', 'muc_log'), ('pubsub_items', 'pep items'),
+        ('pubsub_items', 'pubsub items')) v (kind, store) USING (kind) LEFT JOIN hosts USING (host)
+        LEFT JOIN own ON own.host = regexp_replace(c.host, '[^A-Za-z0-9_.-]', '?', 'g') AND own.store = v.store
+    WHERE (SELECT line::json -> 'own' IS NOT NULL FROM m) AND own.host IS NULL AND CASE hosts.is WHEN 'accounts' THEN v.store NOT IN ('muc_log', 'pubsub items') WHEN 'rooms' THEN v.store <> 'archive' WHEN 'pubsub' THEN v.store <> 'pep items' ELSE true END
+        AND c.host || ' ' || v.store NOT IN (SELECT u FROM nobody);
+SQL
+            } | dst)
+            [ -z "$rest" ] || echo "  look: the old server's own count says nothing of these, so nothing compares them with it, how many came in brackets: $rest"
             only_sha1 "$({ (cd "$s" && find . -path ./files -prune -o -name '*.xml' ! -name '*.mam.*' -print0 | xargs -0 grep -l SCRAM-SHA-1 | tr '\n' '\0' | xargs -0r grep -L 'SCRAM-SHA-256\|SCRAM-SHA-512'); } | wc -l)"
             continue
         fi
@@ -826,12 +891,15 @@ check() {
         done <<<"$unknown"
         fewer rest
         [ -z "$rest" ] || while IFS="$sep" read -r name wrong n; do
-            problem "$(name_of "$s"): the old server had $wrong rows in $name when the first dump was made, and in this dump there are $n. What people did since can be the cause of a few; of more, make the dump again" "fewer:$name"
+            problem "$(name_of "$s"): the old server had $wrong rows in $name when they were counted, and in this dump there are $n. Of Mnesia, which is counted at the first dump, a few can be people's own doing since; of more, make the dump again" "fewer:$name"
         done <<<"$rest"
+        uncounted rest
+        [ -z "$rest" ] || echo "  look: the old server's own count says nothing of these tables, so nothing compares them with it, rows in brackets: $rest"
         unclosed rest
         [ -z "$rest" ] || echo "  look: the old ejabberd did not end in order and left tables open. They were read whole, rows in brackets: $rest. Do NOT start it again before you have a copy of its Mnesia directory (docs/migrate-details.md)"
-        [ -z "$(awk -F '\t' '$1 == "auth" && $3 == "mnesia" || $1 == "store" && $4 == "mnesia"' "$s/found")" ] || grep -q '^count' "$s/found" ||
-            echo "  look: this dump does not say how many rows the old server had, so nothing compares what was read with that: it is of an older export-ejabberd.sh, or the old server did not tell. Make both dumps again with this one"
+        { [ -z "$(awk -F '\t' '$1 == "auth" && $3 == "mnesia" || $1 == "store" && $4 == "mnesia"' "$s/found")" ] || grep -q '^count' "$s/found"; } &&
+            { ! grep -q '  ejabberd\.dump$' "$s/SHA256SUMS" || grep -q '^rows' "$s/found"; } ||
+            echo "  look: this dump does not say how many rows the old server had, so nothing compares what was read with that: it is of an older export-ejabberd.sh, or the old server did not tell. Make the dump again with this one"
         damaged rest
         [ -z "$rest" ] || while IFS="$sep" read -r name n; do problem "$(name_of "$s"): $n damaged entries of $name, which stay behind" "mnesia:$name"; done <<<"$rest"
     done
@@ -971,6 +1039,9 @@ SELECT format('%-26s %-22s %10s %10s %10s  %s', left(host, 26), kind, source + u
          WHEN kind NOT IN ('room nicks', 'room settings', 'history by default', 'room affiliations', 'component', 'archives', 'prefs addresses', 'pubsub people') AND source <> here + gone THEN 'WRONG: not all accounted for' ELSE 'ok' END
     || coalesce('; left out: ' || why, ''))
     FROM t ORDER BY host, kind;
+$(own_of)
+SELECT format('%-26s %-22s %10s %10s %10s  %s', left(host, 26), store, had, read, had - read, CASE WHEN 'fewer:' || host || ':' || replace(store, ' ', '_') = ANY ($(array ${accepted[@]+"${accepted[@]}"}))
+    THEN 'ok: fewer than the old server had, as told' ELSE 'WRONG: the storage of the old server has ' || had END) FROM own WHERE read < had ORDER BY 1;
 SELECT '  look: ' || look || ': ' || why FROM x WHERE look IS NOT NULL ORDER BY 1;
 SELECT '  look: the archive of ' || owner || '@' || host || ' has ' || got || ' messages here, ' || want || ' in the dump' FROM diff ORDER BY 1 LIMIT 50;
 SELECT '  look: ' || count(*) || ' messages name one that is not in the archive' FROM migrate.refs f JOIN migrate.owner o USING (host, owner) WHERE o.source = $name AND o.taken HAVING count(*) > 0;

@@ -41,7 +41,7 @@ final class AnswerHandler extends IQHandler {
         }
         Element form = iq.getChildElement().element(QName.get("x", "jabber:x:data"));
         String id = value(form, "challenge");
-        String solution = value(form, "SHA-256");
+        String solution = Form.answer(name -> value(form, name));
         if (iq.getTo().getNode() == null || id == null || solution == null) {
             return error(iq, PacketError.Condition.bad_request, "Incorrect CAPTCHA submit");
         }

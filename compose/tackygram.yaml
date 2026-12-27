@@ -1,0 +1,82 @@
+# The Telegram gateway, tackygram (https://dev.another.im/another-im/tackygram),
+# as the component telegram.<domain> (WITH_TACKYGRAM=yes at make env). It reaches its own
+# component listener at ejabberd:5350, and nothing reaches it but the ports
+# below. ejabberd grants that name the
+# XEP-0356 privileges it needs (mod_privilege in ejabberd/ejabberd.yml).
+#
+# The gateway's master key is state/<domain>/tackygram/key, made once by
+# make env (env.sh) and owned by the container's user; the users'
+# Telegram sessions are in the volume `tackygram`, sealed under that key,
+# so a copy of the volume alone opens nothing. Lose the key and every user
+# links their account again.
+#
+# Calls: the engine is one end of the media towards the users' devices
+# (ICE-UDP, DTLS-SRTP), on the UDP range TELEGRAM_CALL_PORTS, which is
+# published one to one, and announced at TELEGRAM_CALL_IP (and through
+# TELEGRAM_CALL_STUN's server); make env writes the range into compose.env
+# too, and the three into the gateway's env. Telegram's side goes out only.
+#
+# Media links (tackygram 0.5): the gateway serves Telegram files and takes
+# uploads for Telegram chats itself, over HTTPS on its own port,
+# TELEGRAM_HTTPS_PORT (5444); its links are
+# https://<domain>:<port>/tg/... (TACKYGRAM_PROXY_URL in its env). Its
+# certificate is the server's: tackygram-tls (tls-sync.sh) copies it, with
+# its key, from where ejabberd keeps it (the database volume's acme/live with
+# TLS_CERTS=acme, state/<domain>/certs otherwise) into the volume tackygram-tls,
+# owned by the gateway's uid 65534 and readable by it alone, hourly and when
+# it changes; the gateway mounts that volume read-only. tackygram-tls is root
+# with two capabilities only (CHOWN, for the copy's owner, and
+# DAC_READ_SEARCH, to read ejabberd's files), no network, a read-only root
+# and a tmpfs /tmp; the database volume is mounted into it only with
+# TLS_CERTS=acme (compose/tackygram-acme.yaml). The gateway's plain loopback
+# listener is off (TACKYGRAM_HTTP_LISTEN=off in its env): nothing here
+# uses it.
+services:
+  tackygram:
+    image: ${TACKYGRAM_IMAGE:?}
+    ports:
+      - "${TELEGRAM_CALL_PORTS:?}:${TELEGRAM_CALL_PORTS:?}/udp" # the gateway's calls
+      - "${TELEGRAM_HTTPS_PORT:?}:${TELEGRAM_HTTPS_PORT:?}"     # the gateway's media links
+    depends_on: [ejabberd]
+    command: ["-data", "/var/lib/tackygram", "-host", "ejabberd", "-port", "5350"]
+    env_file:
+      # TACKYGRAM_DOMAIN, COMPONENT_SECRET (its own), TG_API_ID, TG_API_HASH,
+      # TACKYGRAM_CALL_PORTS, TACKYGRAM_CALL_IP, TACKYGRAM_CALL_STUN,
+      # TACKYGRAM_HTTP_LISTEN, TACKYGRAM_HTTPS_LISTEN, TACKYGRAM_TLS_CERT, TACKYGRAM_TLS_KEY,
+      # TACKYGRAM_PROXY_URL, TACKYGRAM_TEST_DC when set, and any other line
+      # added there by hand (make env keeps it)
+      - state/${DOMAIN:?}/tackygram/env
+    environment:
+      CREDENTIALS_DIRECTORY: /run/credentials
+    volumes:
+      - tackygram:/var/lib/tackygram
+      - ./state/${DOMAIN:?}/tackygram/key:/run/credentials/gateway-key:ro,Z
+      - tackygram-tls:/run/tls:ro
+    # (here, since an image that Podman builds has no HEALTHCHECK)
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/tackygram-health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    restart: unless-stopped
+  tackygram-tls:
+    image: ${IMAGE:?}
+    network_mode: none
+    user: "0"
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH]
+    read_only: true
+    tmpfs: [/tmp]
+    environment:
+      DOMAIN: ${DOMAIN:?}
+    entrypoint: ["/bin/sh", "/tls-sync.sh"]
+    volumes:
+      - ./tls-sync.sh:/tls-sync.sh:ro,z
+      - ./state/${DOMAIN:?}/certs:/certs:ro,z
+      - tackygram-tls:/tls
+    restart: unless-stopped
+
+volumes:
+  tackygram:
+  tackygram-tls:

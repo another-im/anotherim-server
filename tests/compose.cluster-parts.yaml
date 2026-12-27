@@ -36,7 +36,7 @@ services:
     restart: unless-stopped
   # the mail side: the gateway to any node, the mail server asking any node
   # about a password. (On separate hosts it asks its own node by another name:
-  # compose.deltagram-cluster.yaml.)
+  # compose/deltagram-cluster.yaml.)
   mailhost:
     image: ${MAILHOST_IMAGE:-localhost/none}
     profiles: [mail]

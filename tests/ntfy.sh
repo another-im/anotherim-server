@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The UnifiedPush server (WITH_NTFY=1, components/ntfy), dry: what make env, make
 # dns, make show and make check write, say and refuse, and what compose makes
-# of compose.ntfy.yaml. In a copy of this tree, with tests/compat/engine for
+# of compose/ntfy.yaml. In a copy of this tree, with tests/compat/engine for
 # the engine and stand-ins for DNS and the ports: no image, no container, no
 # network. ~20 s. What ntfy itself does with these settings is a live row.
 #
@@ -44,7 +44,7 @@ for s in ejabberd prosody openfire; do
     cp -a "$t/state/$D" "$tmp/before-$s"
     out=$(mk env DOMAIN=$D IP=$IP WITH_NTFY=1)
     check "$s: WITH_NTFY=1: its file, image, port and access line; a stranger reads nothing" \
-        eval 'grep -q "^COMPOSE_FILE=.*:compose.ntfy.yaml\$" "$e" && line "$e" "NTFY_IMAGE=$image" && line "$e" NTFY_PORT=5451 && line "$e" NTFY_ACCOUNTS=1 && line "$e" "NTFY_ACCESS=*:up*:write-only"'
+        eval 'grep -q "^COMPOSE_FILE=.*:compose/ntfy.yaml\$" "$e" && line "$e" "NTFY_IMAGE=$image" && line "$e" NTFY_PORT=5451 && line "$e" NTFY_ACCOUNTS=1 && line "$e" "NTFY_ACCESS=*:up*:write-only"'
     check "  said, with the proxy and the accounts it wants" grep -q "UnifiedPush: https://ntfy.$D/, .*127.0.0.1:5451; each person needs an account" <<<"$out"
     check "  apushd may reach that one name on a private address" \
         python3 -c 'import json, sys; m = json.load(open(sys.argv[1]))["pushModules"]["anotherimWeb"]["webpush"]; assert m["privateHost"] == sys.argv[2] and "allowPrivateEndpoints" not in m' "$t/state/$D/apushd/settings.json" ntfy.$D
@@ -80,7 +80,7 @@ for p in PUSH_SERVICE=fpush PUSH_ENABLED=0; do
     D=p${p#*=}.example.org
     out=$(mk env DOMAIN=$D IP=$IP WITH_NTFY=1 $p PUSH_FPUSH_KEYS="$tmp/keys")
     check "$p with WITH_NTFY=1: ntfy is on, no privateHost anywhere, and that our app gets no push is said" \
-        eval 'grep -q ":compose.ntfy.yaml" "$t/state/$D/compose.env" && ! grep -rq privateHost "$t/state/$D" && [ "$(grep -c "our app gets no push through it with ${p/=0/=no}:" <<<"$out")" = 1 ] && config $D >/dev/null'
+        eval 'grep -q ":compose/ntfy.yaml" "$t/state/$D/compose.env" && ! grep -rq privateHost "$t/state/$D" && [ "$(grep -c "our app gets no push through it with ${p/=0/=no}:" <<<"$out")" = 1 ] && config $D >/dev/null'
 done
 
 D=n.example.org e=$t/state/$D/compose.env
@@ -134,7 +134,7 @@ check "  make show names it, and the one this tree would take" \
 
 C=c.example.org
 mk env DOMAIN=$C IP=$IP CLUSTER_ENABLED=1 CLUSTER_NODE=10.0.0.1 UPLOAD_DIR="$tmp/uploads" WITH_NTFY=1 >/dev/null
-check "CLUSTER_ENABLED=1: on the first host" eval 'grep -q "^COMPOSE_FILE=.*compose.ntfy.yaml" "$t/state/$C/compose.env" && config $C >/dev/null'
+check "CLUSTER_ENABLED=1: on the first host" eval 'grep -q "^COMPOSE_FILE=.*compose/ntfy.yaml" "$t/state/$C/compose.env" && config $C >/dev/null'
 out=$(mk env DOMAIN=$C IP=$IP CLUSTER_NODE=10.0.0.2 CLUSTER_SEED=10.0.0.1 SQL_HOST=10.0.0.1)
 check "  and on no other: there it is known, and not run" \
     eval '! grep -q "^COMPOSE_FILE=.*ntfy" "$t/state/$C/compose.env" && grep -q "^PARTS_ELSEWHERE=.*ntfy" "$t/state/$C/compose.env" && grep -q "runs on another host" <<<"$out"'

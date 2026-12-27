@@ -23,11 +23,12 @@ import java.util.Base64;
 /**
  * A challenge's web page, /captcha/ID on Openfire's port for web clients: ejabberd's page and script
  * (ejabberd/patches/ejabberd/06-captcha-pow-web.patch), for a client that cannot solve a proof of work. The browser finds
- * the answer, to be pasted into the client; a room's can be sent from the page. Nothing in it is from elsewhere, the
+ * the answer, to be pasted into the client; a room's can be sent from the page. A picture's page (ID, and ID/image) has no script. Nothing in it is from elsewhere, the
  * policy allows its one script by its hash, and what a challenge puts into it is escaped.
  */
 public final class Page extends HttpServlet {
     private static final String PATH = "/captcha";
+    private static final String IMAGE = "/image";
     private static final int MAX_BODY = 2048;
     private static final String TEMPLATE = read("/captcha/page.html");
     private static final String SCRIPT = read("/captcha/pow.js");
@@ -82,7 +83,16 @@ public final class Page extends HttpServlet {
         String id = path == null ? "" : path.substring(path.indexOf('/') + 1);
         switch (request.getMethod()) {
             case "GET", "HEAD" -> {
-                Challenges.Open open = challenges.find(id, Hashcash.now());
+                boolean image = id.endsWith(IMAGE);
+                Challenges.Open open = challenges.find(image ? id.substring(0, id.length() - IMAGE.length()) : id, Hashcash.now());
+                if (image) {
+                    if (open != null && open.challenge() instanceof Picture picture) {
+                        send(response, 200, "image/png", picture.png());
+                    } else {
+                        send(response, 404, "<h1>404 Not Found</h1>", false);
+                    }
+                    return;
+                }
                 if (open == null) {
                     send(response, 404, "<h1>404 Not Found</h1>", false);
                 } else {
@@ -109,9 +119,11 @@ public final class Page extends HttpServlet {
         return site != null && !site.equals("same-origin") && !site.equals("none");
     }
 
+    /** The proof's counter, or a picture's text. */
     private static String counter(HttpServletRequest request) {
         try {
-            return request.getParameter("counter");
+            String text = request.getParameter("key");
+            return text != null ? text : request.getParameter("counter");
         } catch (RuntimeException e) {
             return null; // no form, or one too long
         }
@@ -119,14 +131,30 @@ public final class Page extends HttpServlet {
 
     static String html(Challenges.Open open) {
         boolean send = open.end() != null;
+        if (!(open.challenge() instanceof Hashcash.Challenge proof)) {
+            return picture(open.challenge().id(), send);
+        }
         return TEMPLATE
             .replace("@HELP@", send ? "Enter the answer in the field your client shows for this challenge, or, if it shows none, send it from here."
                 : "Enter the answer in the field your client shows for this challenge.")
             .replace("@SEND@", send ? "<input type='submit' id='pow-send' disabled='disabled' value='Send'/>" : "")
             .replace("@SCRIPT@", SCRIPT)
             .replace("@ID@", open.challenge().id())
-            .replace("@LABEL@", open.challenge().label())
+            .replace("@LABEL@", proof.label())
             .replace("@PREFIX@", escape(open.challenge().prefix())); // the last: a nick is its owner's to choose
+    }
+
+    /** ejabberd's page of a picture; with SEND the answer can be sent from it. */
+    private static String picture(String id, boolean send) {
+        String picture = "<img src='" + id + IMAGE + "' alt=''/>";
+        return "<!DOCTYPE html>\n<html lang='en'><head><meta http-equiv='Content-Type' content='text/html; charset=utf-8'/>"
+            + "<meta name='viewport' content='width=device-width, initial-scale=1'/><title>CAPTCHA</title></head><body><div align='center'>"
+            + (send ? "<form action='" + id + "' name='captcha' method='POST'>" + picture
+                + "<br/>Enter the text you see<br/><input type='hidden' name='id' value='" + id + "'/>"
+                + "<input type='text' name='key' size='10' autocomplete='off' autocapitalize='characters'/><br/>"
+                + "<input type='submit' name='enter' value='OK'/></form>"
+                : picture + "<p>Enter the text you see in the field your client shows for this challenge.</p>")
+            + "</div></body></html>\n";
     }
 
     static String escape(String text) {
@@ -158,8 +186,12 @@ public final class Page extends HttpServlet {
     private void send(HttpServletResponse response, int status, String html, boolean whole) throws IOException {
         byte[] body = (whole ? html : "<!DOCTYPE html>\n<html lang='en'><body>" + html + "</body></html>\n")
             .getBytes(StandardCharsets.UTF_8);
+        send(response, status, "text/html; charset=utf-8", body);
+    }
+
+    private void send(HttpServletResponse response, int status, String type, byte[] body) throws IOException {
         response.setStatus(status);
-        response.setContentType("text/html; charset=utf-8");
+        response.setContentType(type);
         response.setHeader("Content-Security-Policy", policy(url("")));
         response.setHeader("Cache-Control", "no-store");
         response.setHeader("Referrer-Policy", "no-referrer");

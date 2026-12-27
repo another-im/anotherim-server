@@ -1,0 +1,27 @@
+Subject: a start of ejabberd that crashes ends the Erlang node, as one that fails otherwise does
+Why: the node ran on without ejabberd, so the container was "running" and its restart policy did nothing
+Upstream: not offered
+Applies-to: ejabberd 26.12
+
+ejabberd: halt when the application crashes at its start
+
+ejabberd_app:start/2 halts on what it finds wrong itself, such as a refused
+configuration. A crash in it, or in a process it starts, came back as an error
+to ejabberd:start/0, which logged it and returned: the node stayed, without
+ejabberd in it.
+
+diff --git a/src/ejabberd.erl b/src/ejabberd.erl
+index 645ff47..5db5401 100644
+--- a/src/ejabberd.erl
++++ b/src/ejabberd.erl
+@@ -50,7 +50,9 @@
+ 
+ start() ->
+     case application:ensure_all_started(ejabberd) of
+-      {error, Err} -> error_logger:error_msg("Failed to start ejabberd application: ~p", [Err]);
++      {error, Err} ->
++	    error_logger:error_msg("Failed to start ejabberd application: ~p", [Err]),
++	    halt();
+       Ok -> Ok
+     end.
+ 

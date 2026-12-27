@@ -254,7 +254,7 @@ check "it has nine capabilities and no more ($caps)" [ "$caps" = 404fb ]
 # (the rig's networks have no way out at all, which closes them by itself: the option is tried on a network of its own, from a stranger's)
 apart() {
     local p=$COMPOSE_PROJECT_NAME-apart rc=0
-    [ "$(grep -c "driver_opts: {isolate: strict}" compose.deltagram.yaml compose.webmail.yaml | cut -d: -f2 | xargs)" = "1 1" ] || return 1
+    [ "$(grep -c "driver_opts: {isolate: strict}" compose/deltagram.yaml compose/webmail.yaml | cut -d: -f2 | xargs)" = "1 1" ] || return 1
     printf 'services:\n  x: {image: "%s", init: true, command: [python3, -m, http.server, "8000"], networks: [n]}\nnetworks:\n  n: {driver_opts: {isolate: strict}}\n' "$RIG_TOOLS" > "$RIG_WORK/apart.yaml"
     env -u COMPOSE_FILE COMPOSE_PROJECT_NAME=$p $COMPOSE -f "$RIG_WORK/apart.yaml" up -d >/dev/null 2>&1
     "$ENGINE" network create $p-stranger >/dev/null
@@ -326,6 +326,8 @@ out=$(bash "$RIG_WORK/volumes.sh" 2>&1 || true)
 check "a backup taken now has the mail side's volumes all the same ($(xargs <<<"$out"))" eval 'for v in deltagram mailboxes mailqueue; do grep -qw $v <<<"$out" || exit 1; done'
 apply "WITH_DELTAGRAM=1 again" "${on[@]}"
 check "the mail side is healthy" wait_for 240 mailup
+# (Openfire answers nobody who writes to a gateway that is not connected yet)
+wait_for 60 eval '[ "$(connected delta)" -ge 1 ]' || true
 people_back
 is "ann's mailbox is still there" 1 "until(lambda: len(box('$A', 'secret-ann', 'letter-in')))"
 is "and dora, a message each way" "[1, 1]" "dora.chat('$A').send_text('still there'); ann.say(at('dora@peer.test'), 'and so am I'); until(lambda: ann.has('still there') and dora.has('and so am I'), 300); [ann.has('still there'), dora.has('and so am I')]"

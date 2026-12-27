@@ -11,6 +11,61 @@ tags v2026.10.26 and v2026.11.07.
 newer release refuses it and leaves it as it is. A 0.1.x one that does nothing goes on working with the image it has.
 One of v2026.10.26 or v2026.11.07 does **not** go to 202612.1, which would start with no accounts: [ask first](docs/update-backup.md#coming-from-before-2026121).
 
+## 2026.12-5 (not released yet)
+
+### What you must do or decide
+
+- **The way back to an earlier release needs your copy of `state/<domain>/` from before the update** (docs/update-backup.md):
+  the compose files have moved, and an older tree does not find them. Its `make env` stops and says so; nothing is stopped or lost
+- compose's files are in `compose/` now, without the prefix: `compose.mux.yaml` is `compose/mux.yaml`. Your deployment's own list,
+  in `compose.env`, is written anew by the first `make` command, `quota.sh`, `invite.sh` and the like. `docker compose
+  --env-file ... up` by hand before that ends with an error, and nothing is stopped. Where you name our files yourself, change it: a `COMPOSE_FILE` of your
+  own or `-f` (first `compose.yaml`, then `compose/ejabberd.yaml`, `compose/prosody.yaml` or `compose/openfire.yaml`), and in a
+  `compose.local.yaml` an `extends` with a file of ours, which does not work any more: write the service out
+
+### New
+
+- `CAPTCHA_ENABLED=image`: a picture of six characters in place of the proof of work, for registrations and for rooms whose
+  owner wants a CAPTCHA, on ejabberd, Prosody and Openfire. Clients that know no proof of work, as Conversations, can register
+  so. It stops few robots: the proof of work stays the default, and an invitation is better than both
+  ([docs/accounts.md](docs/accounts.md#the-captcha))
+
+### Changed
+
+- mail and Delta Chat: deltagram 0.1-rc4. Open connections end with the account or its password: a mail program that is open
+  when somebody is deleted, shut out or has a new password is put out within a minute; with more than 200 people who have a
+  mail program open up to three, and where nobody else has signed in since the mail server's start up to four
+- the import from an ejabberd on PostgreSQL and from a Prosody: the old server's own count goes into the dump, and less than that stops
+  the import with both numbers, as it does for Mnesia since 2026.12-4 (docs/migrate-details.md). No loss was ever seen there. A dump made
+  before is taken, and the check says that nothing was compared
+- the telephone's module, mod_jingle, is a [repository of its own](https://dev.another.im/another-im/mod_jingle); the image takes
+  it from there by its tag
+
+### Fixed
+
+- Prosody: when PostgreSQL was restarted or away, whoever signed in was told that the password was wrong. An app asked for the password
+  again, or threw its token away. It is told to come later now, as on ejabberd
+- Prosody crashed as PostgreSQL came back, more often than not, and everybody was disconnected. It runs on. While PostgreSQL is
+  away it also no longer grows by 3 MB for each hundred logins
+- Prosody: a message written while PostgreSQL was away went on and was in no archive: the other devices of whom it was for, and who
+  was not in the room, never had it, and the sender was not told. The sender is told that it was not sent, and nobody gets it
+- the export of a Prosody 0.12 said "done" and had nothing in it: it took a second copy of Prosody's own libraries, one that knows no
+  configuration. An export that finds no host ends with an error now
+- Docker without root: `make env` with an image that could not be fetched stopped half way, and apushd could not read its
+  settings until the next good one. The images are fetched first now, and nothing is written when one is not to be had
+- ejabberd, Openfire: an account made anew with the name of one deleted less than a minute before could have its files refused by
+  Nextcloud as full, for up to an hour
+- ejabberd: when its start crashed the container ran on without it, and was not started again
+- ejabberd in a cluster: what a node keeps of messages for others is bounded by its size too, 128 MiB
+- ejabberd: signing in is quicker, most of all after a start: each connection to PostgreSQL waited 40 ms for every kind of
+  question it had not put before. Our web client's first sign-in after a start took 0.7 s, now 0.4 s; later ones 0.5 s, now 0.3 s
+- Openfire: who set a new picture and then a nickname, in an app that does not wait for the answer, got the old picture back
+- Openfire: a picture taken away in Conversations stayed for contacts whose app reads it from the vCard
+- Openfire: after some apps had written a person's vCard, contacts whose app reads the picture from there never saw a new one
+  again. The next picture that is set is seen
+- Openfire: with PostgreSQL away for a moment, a right password or device's token was refused as wrong, so that apps asked for
+  another or forgot it. They are told to try again later, as on ejabberd
+
 ## 2026.12-4 — 2026-12-26
 
 ejabberd's image is new. Prosody's and Openfire's are the same as in 2026.12-3, which stays, with its tag and images.
@@ -250,7 +305,7 @@ until you turn it on. Back up, then update as the [README](README.md#daily-work)
 - Prosody: `OPEN_REGISTRATION=1` lets anybody register behind the proof of work, one account an address in ten minutes. The
   default stays: by invitation. `POW_DIFFICULTY` is taken there too, and the guests' `ANONYMOUS_POW=auto` follows it
 - rooms: on Openfire and Prosody too an owner can put a room behind the proof of work
-  ([docs/rooms.md](docs/rooms.md#a-room-behind-a-proof-of-work))
+  ([docs/rooms.md](docs/rooms.md#a-room-behind-a-captcha))
 - Openfire: a visitor of a moderated room can ask for the right to speak, once in 30 minutes, and a moderator gives it
 - Openfire: the items of a personal node are listed by service discovery
 - push: `PUSH_SERVICE=fpush`, Monal's push service in place of ours, for an app you publish yourself

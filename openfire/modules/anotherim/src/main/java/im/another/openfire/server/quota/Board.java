@@ -152,6 +152,22 @@ final class Board {
         return others;
     }
 
+    /**
+     * The account ADDRESS is made. When no other program has the name, what stands here is of an account that had it before,
+     * and would look like this one's as soon as another program has the name again. No program at all is a fault: nothing goes.
+     */
+    void made(String address) {
+        String name = name(address);
+        try {
+            if (name.length() <= LONGEST && !programs().isEmpty() && others(address).isEmpty()) {
+                delete(chat.resolve(name));
+                delete(limits.resolve(name));
+            }
+        } catch (IOException e) {
+            Log.warn("The programs that keep people's files cannot be looked at", e);
+        }
+    }
+
     /** ADDRESS has BYTES here, and OWN is its own limit, null when it has none. Nothing for one not on the board. */
     void publish(String address, long bytes, Long own) {
         if (others(address).isEmpty()) {

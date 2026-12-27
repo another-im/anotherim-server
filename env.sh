@@ -68,8 +68,9 @@
 #               REGISTRATION_LAN the networks of lan;
 #               REGISTRATION_INTERVAL the seconds between two accounts of
 #               one address (600). INVITES_ENABLED 1 or 0: whether every
-#               account invites; CAPTCHA_ENABLED 1 or 0 and
-#               CAPTCHA_DIFFICULTY (6): the proof of work of registrations and rooms.
+#               account invites; CAPTCHA_ENABLED 1, image or 0 and
+#               CAPTCHA_DIFFICULTY (6): the proof of work of registrations and rooms,
+#               or a picture of characters in its place.
 #               The same on every server, free to change, kept in
 #               settings.env (docs/accounts.md). With one sign-on
 #               (AUTHENTICATION=keycloak or oidc; local is without it, the
@@ -368,7 +369,7 @@ done
 is_on apushd || getall "$here/$SERVER/server" knows | grep -q '^APUSHD ' ||
     die "$([ $push = none ] && echo PUSH_ENABLED=no || echo "PUSH_SERVICE=$push") does not go with SERVER=$SERVER yet: its push module cannot be turned off without losing registrations"
 # the upload listener's port on the host's loopback, for the TLS proxy
-# that is https://upload.<domain>/ (compose.yaml)
+# that is https://upload.<domain>/ (compose/ejabberd.yaml)
 upload_port=$(keep compose.env UPLOAD_PORT 5445)
 case $upload_port in ''|0*|*[!0-9]*) die "UPLOAD_PORT is a port, not '$upload_port'" ;; esac
 [ "$upload_port" -le 65535 ] || die "UPLOAD_PORT is a port, not '$upload_port'"
@@ -562,7 +563,9 @@ registration_setting() {
     invites=$(pick settings.env INVITES_ENABLED "$invites_was")
     case $invites in 0|1) ;; *) die "INVITES_ENABLED is yes, everybody may invite, or no, the administrators alone, not '$invites'" ;; esac
     captcha=$(pick settings.env CAPTCHA_ENABLED "$captcha_was") pow=$(pick settings.env CAPTCHA_DIFFICULTY "$difficulty_was")
-    case $captcha in 0|1) ;; *) die "CAPTCHA_ENABLED is yes or no, not '$captcha'" ;; esac
+    case $captcha in 0|1) ;;
+        image) [ -z "${CAPTCHA_DIFFICULTY:-}" ] || die "CAPTCHA_DIFFICULTY is the proof of work's, and CAPTCHA_ENABLED=image asks for the text of a picture: leave it out, or CAPTCHA_ENABLED=pow. The guests' own proof is GUESTS_DIFFICULTY" ;;
+        *) die "CAPTCHA_ENABLED is yes or pow, image or no, not '$captcha'" ;; esac
     case $pow in [1-9]|1[0-6]) ;; *) die "CAPTCHA_DIFFICULTY is a number of hex digits, 1 to 16, not '$pow'$([ "$pow" != 0 ] || echo ": CAPTCHA_ENABLED=no asks nothing")" ;; esac
 
     registration=$(pick settings.env REGISTRATION restricted) ways= lan= not_lan=
@@ -576,7 +579,7 @@ registration_setting() {
             [ -n "$ways" ] || die "REGISTRATION_VIA names no way: that is REGISTRATION=closed" ;;
         *) die "REGISTRATION is closed, restricted or open, not '$registration'" ;;
     esac
-    [ "$captcha" = 1 ] || ! has_word captcha $ways || die "CAPTCHA_ENABLED=no asks nothing of anybody, and REGISTRATION_VIA=\"$ways\" lets people in by it: name the ways without captcha, such as REGISTRATION_VIA=invite"
+    [ "$captcha" != 0 ] || ! has_word captcha $ways || die "CAPTCHA_ENABLED=no asks nothing of anybody, and REGISTRATION_VIA=\"$ways\" lets people in by it: name the ways without captcha, such as REGISTRATION_VIA=invite"
     if [ "$registration" = open ]; then
         [ "$kind" = off ] || die "REGISTRATION=open is for a server that federates with nobody (FEDERATION=no): with accounts for every robot other servers would soon block this one. For everybody behind a proof of work: REGISTRATION=restricted REGISTRATION_VIA=\"invite captcha\""
         echo "make env: REGISTRATION=open: whoever reaches this server makes as many accounts as they like, robots too, without a proof and without a limit" >&2
@@ -674,7 +677,7 @@ for v in $env_vars; do
     case $n in ''|*[!A-Za-z0-9_]*) die "ENV_VARS is \"NAME=value ...\", each value without spaces, quotes and \$, not '$v'" ;; esac
     # ours: a name make env writes, or a container's file gives
     ! { [ "$n" != HEAP ] && { case $n in EJABBERD_*|OPENFIRE_*|ERLANG_COOKIE) true ;; *) false ;; esac ||
-        grep -qE "(^|[^A-Za-z0-9_]|EJABBERD_MACRO_)$n(=|:)" "$here/env.sh" "$here/$SERVER/env.sh" "$here/$(sget compose)"; }; } ||
+        grep -qE "(^|[^A-Za-z0-9_]|EJABBERD_MACRO_)$n(=|:)" "$here/env.sh" "$here/$SERVER/env.sh" "$here/compose/$SERVER.yaml"; }; } ||
         die "ENV_VARS: $n is one of our own names: give it as a setting of make env (docs/settings.md)"
 done
 
@@ -686,6 +689,13 @@ done
 # away; one without the mark, as every one made before there was a mark,
 # has started.
 fixed_check
+# The images that work below, before anything is written: docker without root gives the keys to the
+# containers' groups through the server's image (to_group), and deltagram's makes the mail's keys
+for i in $([ "$(id -u)" = 0 ] || [ "${ENGINE##*/}" = podman ] || echo "$IMAGE"
+           ! is_on deltagram || elsewhere deltagram || [ -e "$state/deltagram/key" ] || echo "$DELTAGRAM_IMAGE"); do
+    "$ENGINE" image inspect "$i" >/dev/null 2>&1 || "$ENGINE" pull -q "$i" >/dev/null ||
+        die "the image $i is not here and cannot be fetched (the reason is above). Nothing was written"
+done
 [ -f "$state/compose.env" ] || fresh=1
 mkdir -p "$state/certs" "$state/apushd"
 [ -z "${fresh:-}" ] || : > "$state/unstarted"
@@ -708,7 +718,7 @@ grep -q '^EJABBERD_MACRO_SQL_PASSWORD=.' "$state/secrets.env" ||
 grep -q '^ERLANG_COOKIE=.' "$state/secrets.env" || echo "ERLANG_COOKIE=$(rand)" >> "$state/secrets.env"
 sql_password=$(sed -n 's/^EJABBERD_MACRO_SQL_PASSWORD=//p' "$state/secrets.env")
 # the bundled PostgreSQL's own settings: its first start makes the user and
-# the database, and runs ejabberd/sql/init.sh (compose.postgres.yaml)
+# the database, and runs ejabberd/sql/init.sh (compose/postgres.yaml)
 if [ -n "$pg_bundled" ]; then
     (umask 077; printf '%s\n' '# make env: the bundled PostgreSQL (rewritten by every make env)' \
         "POSTGRES_USER=$sql_user" "POSTGRES_DB=$sql_db" "POSTGRES_PASSWORD=$sql_password" > "$state/postgres.env.tmp")
@@ -816,6 +826,8 @@ else rm -f "$state/compose.logs.yaml"; fi
     echo "# make env: compose's variables for this deployment (rewritten by every make env)"
     echo "COMPOSE_PROJECT_NAME=anotherim-$(echo "$DOMAIN" | tr . -)"
     echo "COMPOSE_FILE=$files"
+    echo "COMPOSE_DIR=compose"
+    echo "EJABBERD_MACRO_SERVER=$no_way_back"
     echo "DOMAIN=$DOMAIN"
     echo "SERVER=$SERVER"
     hook "${SERVER}_compose"

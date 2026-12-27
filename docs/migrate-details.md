@@ -44,8 +44,20 @@ kept 39 of 2,000 messages in our test. Up to that start everything is still in t
 - The dump can be made of such files. The export says so, and the import counts the rows of each open table by itself and
   goes on only if every one of them was read. The dry run names the tables.
 
-The first dump, of the running server, says how many rows each table had. Fewer in the last one is a `PROBLEM`
-with both numbers. A dump that `export-ejabberd.sh` of 2026.12-3 made has no such count: make both again.
+### The old server's own count
+
+A dump says how much the old server itself has, counted apart from the reading. If less of it came into the dump, the
+check stops with both numbers (`fewer:NAME`), and the report says `WRONG`.
+
+- An ejabberd's PostgreSQL: the rows of each table, in the very snapshot that `pg_dump` takes. So a server that goes
+  on raises no alarm. `psql` is taken from where `pg_dump` is; without it the dump is made and the script says that nothing was counted.
+- An ejabberd's Mnesia: the rows of each table at the first dump, of the running server.
+- A Prosody: its database by queries of our own, its files by their names and entries. What Prosody cannot read is
+  named as `lost:`, and not a second time here. Another storage than its own files, SQLite or PostgreSQL cannot be counted so; the check says that.
+
+A dump of an older export script has no such count (of an ejabberd's PostgreSQL and of a Prosody: before 2026.12-5; of Mnesia: before
+2026.12-4). It is taken, and the check says that nothing was compared.
+If a count has nothing on a table or a kind that came, the check names it. Counts that no export writes (not a whole number, a name twice) end the import.
 
 **Prosody.** The script goes through Prosody's own storage, so files and SQL are the
 same to it. Prosody may run or not. What an earlier storage left lying about is

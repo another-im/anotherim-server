@@ -1,5 +1,6 @@
 -- The domains of a source of the migration's rig, included by prosody.cfg.lua
-for domain in Lua.string.gmatch(ENV_DOMAINS, "%S+") do
+-- (13 has Lua's own functions under Lua, 0.12 as they are)
+for domain in (Lua or { string = string }).string.gmatch(ENV_DOMAINS, "%S+") do
 	VirtualHost (domain)
 	Component ("conference."..domain) "muc"
 		modules_enabled = { "muc_mam" }

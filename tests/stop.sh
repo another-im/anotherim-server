@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copyright (c) 2026 Another Foundation MTÜ. SPDX-License-Identifier: MPL-2.0
 # ejabberd stopped in order under load, as `make down` and `docker stop` do:
-# it ends by itself within the time compose.yaml gives it, every message it
+# it ends by itself within the time compose/ejabberd.yaml gives it, every message it
 # had said it has is in the reader's archive once when it is back, and people
 # sign in as before. And with two phones of one person waiting to be resumed
 # (ejabberd/patches/ejabberd/27-stop-ends-sessions.patch): what neither has
@@ -27,8 +27,8 @@ cleanup() {
     "$ENGINE" rm -f "$NAME-pg" >/dev/null 2>&1 || true
 }
 on_exit cleanup
-grace=$(sed -n 's/^ *stop_grace_period: \([0-9]*\)s$/\1/p' "$root/compose.yaml")
-[ -n "$grace" ] || { echo "compose.yaml has no stop_grace_period in seconds"; exit 1; }
+grace=$(sed -n 's/^ *stop_grace_period: \([0-9]*\)s$/\1/p' "$root/compose/ejabberd.yaml")
+[ -n "$grace" ] || { echo "compose/ejabberd.yaml has no stop_grace_period in seconds"; exit 1; }
 
 make_env
 certs

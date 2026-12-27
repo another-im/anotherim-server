@@ -7,6 +7,7 @@
 # A server's description says how its image shows that it knows a setting:
 #
 #   knows=SETTING FILE WORD     the image knows SETTING when its FILE has WORD
+#   knows=SETTING=VALUE FILE WORD   the same, asked when SETTING has that VALUE alone
 #
 # (ejabberd/server: FEDERATION, by S2S_ACCESS in its ejabberd.yml). For each
 # such line whose SETTING the deployment has in compose.env or settings.env, the image is
@@ -45,10 +46,12 @@ getall "$here/$SERVER/server" knows | while read -r setting file word; do
             die "the image $image is older than this tree (its $file has no $word): it would not do what the settings of this tree say. Use an image made from this tree or a later one (make env DOMAIN=$DOMAIN IP=... IMAGE=...; make image SERVER=$SERVER), or that image's own tree"
         continue
     fi
+    only=; case $setting in *=*) only=${setting#*=} setting=${setting%%=*} ;; esac
     value=$(saved compose.env "$setting" || saved settings.env "${setting#WITH_}") || continue
+    [ -z "$only" ] || [ "$value" = "$only" ] || continue
     [ ${#value} -le 40 ] || value="$(printf %.40s "$value")..."
     "$ENGINE" run --rm --entrypoint grep "$image" -q -e "$word" "$file" ||
-        die "$setting=$(in_words "$setting" "$value") is set, and the image $image does not know that setting (its $file has no $word): it would run as if it were not set. Use an image made from this tree or a later one (make image${SERVER:+ SERVER=$SERVER}, or a newer one from the registry), or take the setting back ($([ "$setting" = RESERVED_NAMES ] && echo "move $state/reserved-names away, then make env" || echo "make env DOMAIN=$DOMAIN IP=... $setting=$(case $setting in FEDERATION) echo yes ;; DOMAINS) echo "$DOMAIN" ;; esac)"))"
+        die "$setting=$(in_words "$setting" "$value") is set, and the image $image does not know that setting (its $file has no $word): it would run as if it were not set. Use an image made from this tree or a later one (make image${SERVER:+ SERVER=$SERVER}, or a newer one from the registry), or take the setting back ($([ "$setting" = RESERVED_NAMES ] && echo "move $state/reserved-names away, then make env" || echo "make env DOMAIN=$DOMAIN IP=... $setting=$(case $setting in FEDERATION) echo yes ;; CAPTCHA_ENABLED) echo pow ;; DOMAINS) echo "$DOMAIN" ;; esac)"))"
 done
 for c in $(components); do      # what a part has to look at before a start, on or not
     [ ! -f "$here/components/$c/env.sh" ] || . "$here/components/$c/env.sh"

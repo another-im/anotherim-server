@@ -1,0 +1,4 @@
+# The telephone (WITH_SIP=yes) with SERVER=prosody: compose/sip.yaml's service, reaching Prosody.
+services:
+  sip:
+    depends_on: !override [prosody]
