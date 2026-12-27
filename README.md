@@ -5,10 +5,10 @@ with a few `make` commands. Any XMPP app can use it, among them Conversations,
 Dino, Gajim and [another.im](https://dev.another.im/another-im/anotherim-js).
 
 Release 2026.12-4; this branch is the next one, 2026.12-5, not released yet.
-Licence MPL 2.0.
 
-Copyright (c) 2026 Another Foundation MTÜ. Code from other projects stays under
-its authors' own licences.
+The servers and parts are other people's work and keep their authors' licences: ejabberd
+GPL-2.0 or later, Prosody MIT, Openfire Apache-2.0, and so on. What we wrote ourselves is
+under the MPL 2.0, Copyright (c) 2026 Another Foundation MTÜ. [Licences](#licences)
 
 ## What you get
 
@@ -143,9 +143,13 @@ Lines of code without blanks and comments.
 - [docs/out-of-standard.md](docs/out-of-standard.md): what we do outside the XMPP standards
 - [CHANGELOG.md](CHANGELOG.md)
 
-## Licence
+## Licences
 
-[MPL 2.0](LICENSE), from 2026.12-3 on. `openfire/modules/privilege/` and
-`components/nextcloud/signin/` are GPL-3.0; each patch has the licence of the
-project it changes. The images hold other people's software under its own
-licences: [docs/upstream.md](docs/upstream.md).
+- **Other projects' code** keeps the licence and the copyright of its authors, also inside
+  our images: ejabberd GPL-2.0 or later, Prosody MIT, Openfire and its plugins Apache-2.0.
+  Every piece, its source and its licence: [docs/upstream.md](docs/upstream.md).
+- **Our patches** to it are under the licence of the project they change.
+- **Our own code**, the modules, plugins, scripts and pages: [MPL 2.0](LICENSE), from 2026.12-3
+  on; but `openfire/modules/privilege/` and `components/nextcloud/signin/` are GPL-3.0, after
+  the code they come from.
+- The ejabberd image as a whole is under the GPL.
