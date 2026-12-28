@@ -33,7 +33,7 @@ COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 IMAGE=${IMAGE:?IMAGE=<the Prosody image: make image SERVER=prosody builds it>}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
-MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc4}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc5}
 TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:latest}
 DELTAGRAM_IMAGE=${DELTAGRAM_IMAGE:-dev.another.im/another-im/deltagram:0.1-rc5} MAILHOST_IMAGE=${MAILHOST_IMAGE:-dev.another.im/another-im/deltagram-mail:0.1-rc5}
 STEP_IMAGE=docker.io/smallstep/step-ca@sha256:a2b17872915c193259b75a5474c398326f41bd199f0842093e52cf4182bc8270
@@ -323,7 +323,7 @@ echo "      $said"
 c invitereg $DOMAIN dora secret-dora "$(invite $DOMAIN)" >/dev/null
 compose stop apushd >/dev/null 2>&1
 counter=$COMPOSE_PROJECT_NAME-counter
-"$ENGINE" run -d --rm --name "$counter" --network "container:$(compose ps -q prosody)" -v "$root/tests/xmpp-client.py:/c.py:ro,z" "$PYTHON_IMAGE" \
+"$ENGINE" run -d --rm --log-driver "$RIG_LOG" --name "$counter" --network "container:$(compose ps -q prosody)" -v "$root/tests/xmpp-client.py:/c.py:ro,z" "$PYTHON_IMAGE" \
     python3 -u /c.py appserver 127.0.0.1 5347 push.$DOMAIN "$(sed -n 's/^PUSH_SECRET=//p' "$state/prosody.env")" 300 >/dev/null
 rung() { { "$ENGINE" logs "$counter" 2>&1 || true; } | sed -n 's/^publish \([a-z]*\)-node .*/\1/p' | sort | uniq -c | xargs; }
 check "(the stand-in is connected)" wait_for 20 eval '"$ENGINE" logs "$counter" 2>&1 | grep -x ready >/dev/null'

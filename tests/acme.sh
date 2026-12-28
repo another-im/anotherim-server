@@ -23,7 +23,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false   # podman compose's banner on stderr
 STEP_IMAGE=$(sed -n 's/^ *image: \(docker.io\/smallstep\/step-ca@.*\)/\1/p' "$here/compose.test.yaml")
-MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc4}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc5}
 DOMAIN=acme.test
 state=$root/state/$DOMAIN
 project anotherim-acme-test

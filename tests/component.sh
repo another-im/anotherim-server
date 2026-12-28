@@ -1192,11 +1192,11 @@ out=$(mk env DOMAIN=old.$D IP=192.0.2.8)
 check "a deployment keeps the images of MUX, the Telegram gateway and apushd that it names" \
     eval 'line "$t/state/old.$D/compose.env" MUX_IMAGE=registry.example.org/im/mux:0.2 && line "$t/state/old.$D/compose.env" TACKYGRAM_IMAGE=registry.example.org/im/tackygram:0.6.4 && line "$t/state/old.$D/compose.env" APUSHD_IMAGE=registry.example.org/im/apushd:0.5.2'
 check "and make env says for each which image this tree would take, with the way to it (a newer one may be a security release)" \
-    eval 'grep -q "the group rooms (MUX): the deployment runs registry.example.org/im/mux:0.2, this tree would take registry.example.org/im/mux:0.4-rc4: make env DOMAIN=old.$D IP=... MUX_IMAGE=registry.example.org/im/mux:0.4-rc4 and make up DOMAIN=old.$D update it" <<<"$out" &&
-          grep -q "the Telegram gateway: the deployment runs registry.example.org/im/tackygram:0.6.4, this tree would take registry.example.org/im/tackygram:0.7-rc3" <<<"$out" &&
+    eval 'grep -q "the group rooms (MUX): the deployment runs registry.example.org/im/mux:0.2, this tree would take registry.example.org/im/mux:0.4-rc5: make env DOMAIN=old.$D IP=... MUX_IMAGE=registry.example.org/im/mux:0.4-rc5 and make up DOMAIN=old.$D update it" <<<"$out" &&
+          grep -q "the Telegram gateway: the deployment runs registry.example.org/im/tackygram:0.6.4, this tree would take registry.example.org/im/tackygram:0.7-rc4" <<<"$out" &&
           grep -q "apushd: the deployment runs registry.example.org/im/apushd:0.5.2, this tree would take registry.example.org/im/apushd:0.6-rc3" <<<"$out"'
 check "make show says the same three" eval 'out=$(mk show DOMAIN=old.$D); [ "$(grep -c "the deployment runs .*, this tree would take" <<<"$out")" = 3 ]'
-mk env DOMAIN=old.$D IP=192.0.2.8 MUX_IMAGE=registry.example.org/im/mux:0.4-rc4 >/dev/null
+mk env DOMAIN=old.$D IP=192.0.2.8 MUX_IMAGE=registry.example.org/im/mux:0.4-rc5 >/dev/null
 check "given the tree's image, the line for it is gone" eval '! grep -q "mux:0.2" <<<"$(mk env DOMAIN=old.$D IP=192.0.2.8)"'
 check "a deployment on the tree's own image is told nothing of it" eval '! grep -q "this tree is" <<<"$(mk env DOMAIN=im-prosody.$D IP=192.0.2.8 SERVER=prosody; mk show DOMAIN=im-prosody.$D)"'
 # Docker writes its containers' logs without a bound unless told otherwise

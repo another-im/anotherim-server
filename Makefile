@@ -14,7 +14,7 @@
 # compose/openfire*.yaml), by the same targets.
 #
 #   make image                         the server's image (its eunit suites run in the build)
-#   make sip-image                     the telephone's image, FreeSWITCH with our mod_jingle (components/sip/Dockerfile; the module's tests run in the build)
+#   make sip-image                     the telephone's image, on the one of FreeSWITCH with mod_jingle (components/sip/Dockerfile; the module's tests run in the build)
 #   make sip-publish                   push it to the registry
 #   make publish                       push it to the registry (apushd's image is apushd's repository's)
 #   make test                          the image's build, stopping at the test stage (eunit)
@@ -130,12 +130,12 @@ IMAGE        ?= $(REGISTRY)/$(IMAGE_NAME):$(or $(VERSION),dev)
 # follow the line's patches: make update brings those), never :latest, so
 # that a tree with a newer line says so to a deployment on the older one
 APUSHD_IMAGE ?= $(REGISTRY)/apushd:0.6-rc3
-TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:0.7-rc3
+TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:0.7-rc4
 DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:0.1-rc5
 MAILHOST_IMAGE ?= $(REGISTRY)/deltagram-mail:0.1-rc5
 WEBMAIL_IMAGE ?= $(REGISTRY)/deltagram-webmail:0.1-rc5
 # (the tests' default. A deployment's is its description's, components/mux/component)
-MUX_IMAGE ?= $(REGISTRY)/mux:0.4-rc4
+MUX_IMAGE ?= $(REGISTRY)/mux:0.4-rc5
 NEXTCLOUD_SIGNIN_IMAGE ?= $(REGISTRY)/nextcloud-signin:0.1
 # the bundled PostgreSQL (compose/postgres.yaml): 17.12
 POSTGRES_IMAGE ?= docker.io/library/postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
@@ -154,7 +154,7 @@ MATRIGRAM_IMAGE ?=
 # The telephone (WITH_SIP=yes): FreeSWITCH, made here (make sip-image). The tag is
 # its release line, as components/sip/component's image_default
 WITH_SIP ?=
-SIP_IMAGE ?= $(REGISTRY)/anotherim-server-sip:0.1
+SIP_IMAGE ?= $(REGISTRY)/anotherim-server-sip:0.2
 need_domain = $(if $(DOMAIN),,$(error DOMAIN=<the XMPP domain> is required))$(if $(word 2,$(DOMAIN)),$(error DOMAIN is a domain in small letters (letters, digits, dots and dashes), not '$(DOMAIN)'))
 # the servers this release offers (the file scripts/offered)
 need_server = $(if $(filter $(server),$(or $(SERVERS),$(shell awk '!/^\#/ && $$2 == "here" { print $$1 }' scripts/offered))),,$(error SERVER=$(server) is not in this release$(shell awk -v s=$(server) '$$1 == s { print ": it comes with", $$2 }' scripts/offered)))
@@ -176,11 +176,11 @@ SSO_IMAGE ?= $(REGISTRY)/sso:0.1
 image-sso:
 	$(ENGINE) build $(BUILD_ARGS) -t $(SSO_IMAGE) components/sso/connector
 
-# The telephone's image: FreeSWITCH from source, ~7 min the first time on 4
-# CPUs; then mod_jingle alone, ~2 min. JOBS bounds make's jobs.
+# The telephone's image, on FreeSWITCH's (https://dev.narayana.im/narayana/freeswitch): ~3 min,
+# the tests. Another one below: FREESWITCH=<image>.
 .PHONY: sip-image sip-publish test-sip test-sip-cluster
 sip-image:
-	$(ENGINE) build $(BUILD_ARGS) $(if $(JOBS),--build-arg JOBS=$(JOBS)) -t $(SIP_IMAGE) components/sip
+	$(ENGINE) build $(BUILD_ARGS) $(if $(FREESWITCH),--build-arg FREESWITCH=$(FREESWITCH)) -t $(SIP_IMAGE) components/sip
 sip-publish:
 	$(ENGINE) push $(SIP_IMAGE)
 test-sip:
@@ -788,7 +788,7 @@ up:
 
 # The deployment's images fetched anew from their registries, then make up:
 # how a deployment gets a newer image of a tag that moves (a release line's:
-# mux:0.3, tackygram:0.6, apushd:0.5; an exact tag such as mux:0.4-rc4, and a date tag of the server's never
+# mux:0.3, tackygram:0.6, apushd:0.5; an exact tag such as mux:0.4-rc5, and a date tag of the server's never
 # moves: a newer release is a newer name, given to make env). make
 # up alone starts what is on this machine and fetches only what is missing.
 # An image that is on this machine alone (make image, a localhost/ name)

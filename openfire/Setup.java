@@ -354,8 +354,8 @@ public class Setup {
                     p.getKey(), p.getValue());
             }
         }
-        // The gateways act for the users (XEP-0356, the plugin privilege): their contacts and their messages from the other
-        // network's own apps; for Telegram the block list, for Delta Chat the users' presence, the rooms' bookmarks and the
+        // The gateways act for the users (XEP-0356, the plugin privilege): their contacts and the rooms' bookmarks; for
+        // Telegram also their messages from its own apps and the block list, for Delta Chat the
         // users' OpenPGP public keys (the key the gateway holds for somebody who has none in an app): the list, and each key in
         // a node named after it. By node, and not pubsub whole, which has everybody's OMEMO device lists too. Openfire
         // had no pubsub#send_last_published_item before patch 11 and refused a publish that asked for it. tackygram 0.6 takes that
@@ -364,7 +364,7 @@ public class Setup {
         // are components like any other and are granted nothing.
         grant(db, "telegram", parts, "roster both nopush; message outgoing; iq both urn:xmpp:blocking"
             + ("1".equals(env.get("TELEGRAM_BOOKMARKS")) ? "; iq both http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1" : ""));
-        grant(db, "delta", parts, "roster both nopush; message outgoing; presence roster; "
+        grant(db, "delta", parts, "roster both nopush; "
             + "iq both http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1 "
             + "urn:xmpp:openpgp:0:public-keys urn:xmpp:openpgp:0:public-keys:*");
     }

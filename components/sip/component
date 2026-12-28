@@ -1,5 +1,6 @@
-# The telephone: FreeSWITCH as the component sip.<domain> (mod_jingle, a
-# repository of its own; the image is made in this directory). docs/sip.md; docs/components.md describes the keys.
+# The telephone: FreeSWITCH as the component sip.<domain> (mod_jingle).
+# The image is made in this directory, from the one of FreeSWITCH alone.
+# docs/sip.md; docs/components.md describes the keys.
 title=the telephone (SIP)
 switch=WITH_SIP
 yesno=ENABLE_SIP_SRTP ENABLE_SIP_FOLLOW
@@ -9,7 +10,7 @@ between=xmpp sip
 needs=component
 image=SIP_IMAGE
 # made here: make sip-image
-image_default=anotherim-server-sip:0.1
+image_default=anotherim-server-sip:0.2
 # the server's hosts map for its listener: macro, the secret's first letter, the name
 secret=SIP_COMPONENT p sip
 # made when the part is first on: a deployment without it has no line of it.

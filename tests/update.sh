@@ -225,7 +225,7 @@ if [ -n "$work" ]; then
         check "and bob has what they wrote" matches "^archive: .*between zoe and bob"
     fi
 fi
-MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc4}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc5}
 if [ -n "$OLD_TREE" ] && [ "$(git -C "$root" rev-parse "$OLD_TREE^{commit}")" = e51ab2411681150aa3e9f09e25b588955921346a ] && [ -z "${SETTINGS:-}" ] && "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1; then
     place "$OLD_TREE"
     alone=("${settings[@]}") settings+=(MUX=1 MUX_IMAGE="$MUX_IMAGE") parts=2

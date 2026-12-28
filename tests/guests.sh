@@ -45,7 +45,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 IMAGE=${1:-${IMAGE:-localhost/anotherim-server:ejabberd}}
-MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc4}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc5}
 DOMAIN=guests.test
 IP=192.0.2.9
 NAME=anotherim-server-guests-test-$$
@@ -258,7 +258,8 @@ check "guestbook registers (not the prefix)" has "register guestbook: result"
 out=$(client register localhost 5223 $DOMAIN 123456789012345 secret-p 2>&1 || true)
 check "a shorter number registers (a phone number)" has "register 123456789012345: result"
 
-# last, as it uses up this address's logins for the minute
+# last, as it uses up this address's logins for the minute: the clock's, so all of them within one
+s=$(($(date +%s) % 60)); [ $s -lt 5 ] || sleep $((61 - s))
 out=$(client anonflood localhost 5223 $DOMAIN 25 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 check "anonymous logins from one address past 20 a minute are refused" \

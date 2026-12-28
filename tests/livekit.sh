@@ -23,7 +23,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 SERVER=${1:-ejabberd}
 COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
-MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc4}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc5}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:0.6-rc3}
 NGINX_IMAGE=${NGINX_IMAGE:-docker.io/library/nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236}
 DOMAIN=livekit-$SERVER.test
@@ -185,7 +185,7 @@ out=$(ask turn $IP "$K" "$S" $IP $net.3 203.0.113.9 9.9.9.9 || true)
 check "through its TURN one gets to our own address and to no other" [ "$(echo $out)" = "$IP open $net.3 refused 403 203.0.113.9 refused 403 9.9.9.9 refused 403" ]
 check "LiveKit does not even know the server's or the database's name" eval '! compose exec -T livekit sh -c "nslookup $SERVER || nslookup postgres" >/dev/null 2>&1'
 # what it sends out from here on; it starts twice more in that time
-"$ENGINE" run -d --name "$COMPOSE_PROJECT_NAME-ears" --network "container:$(id livekit)" --cap-add NET_RAW -v "$here/livekit:/t:ro,z" "$PYTHON_IMAGE" python3 /t/ask.py heard "${EARS:-150}" $net.0/24 >/dev/null
+"$ENGINE" run -d --log-driver "$RIG_LOG" --name "$COMPOSE_PROJECT_NAME-ears" --network "container:$(id livekit)" --cap-add NET_RAW -v "$here/livekit:/t:ro,z" "$PYTHON_IMAGE" python3 /t/ask.py heard "${EARS:-150}" $net.0/24 >/dev/null
 said() { DOMAIN=$DOMAIN "$root/scripts/status.sh" $COMPOSE --env-file "$state/compose.env"; }
 check "make status: no call now" [ "$(said)" = "ok     LiveKit: 0 calls, 0 people" ]
 check "make check: sfu.<domain> answers and sends a stranger away" eval '( fetch() { "$ENGINE" run --rm --network "${COMPOSE_PROJECT_NAME}_livekit" "$PYTHON_IMAGE" python3 -c "import socket, ssl, sys
@@ -203,7 +203,7 @@ if [ -n "${TACKY_SRC:-}" ]; then
             openfire) compose exec -T openfire openfirectl register $p secret-$p ;;
         esac >/dev/null 2>&1 || echo "      no account $p"
     done
-    "$ENGINE" run -d --name "$COMPOSE_PROJECT_NAME-talk" --network "${COMPOSE_PROJECT_NAME}_default" --network "${COMPOSE_PROJECT_NAME}_livekit" --init -e HOME=/tmp -e LANG=C.UTF-8 \
+    "$ENGINE" run -d --log-driver "$RIG_LOG" --name "$COMPOSE_PROJECT_NAME-talk" --network "${COMPOSE_PROJECT_NAME}_default" --network "${COMPOSE_PROJECT_NAME}_livekit" --init -e HOME=/tmp -e LANG=C.UTF-8 \
         -e TACKY_MEDIA_WEBRTC_TONE_AUDIO=440 -e TACKY_MEDIA_WEBRTC_FAKE_CAMERA=1 -v "$TACKY_SRC:/src:ro" -v "$here/livekit:/t:ro,z" -v "$rig/ca.crt:/ca.crt:ro,z" \
         "$DEVICE_IMAGE" tclsh9.0 /t/voice.tcl "$DOMAIN" "${STAY:-75}" >/dev/null
     talk() { "$ENGINE" logs "$COMPOSE_PROJECT_NAME-talk" 2>&1; }

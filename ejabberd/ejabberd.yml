@@ -494,7 +494,7 @@ access_rules:
     allow: telegram_gateway
   delta_gateway:
     allow: delta_gateway
-  ## the privileges both gateways get (mod_privilege below)
+  ## what both gateways get (mod_privilege below)
   gateways:
     - allow: telegram_gateway
     - allow: delta_gateway
@@ -707,10 +707,9 @@ modules:
   ## Of pubsub each gateway gets the nodes it needs, by name (`nodes`,
   ## ejabberd/patches/ejabberd/17-privilege-nodes.patch), never all of it: that
   ## would be everybody's OMEMO device lists too.
-  ## The Delta Chat gateway gets the same but the blocklist (deltagram keeps
-  ## its own): the people the user exchanged mail with in their roster with
-  ## their presence, messages as the user, and the user's Delta Chat groups
-  ## as XEP-0402 bookmarks. It also publishes the OpenPGP public key it holds
+  ## The Delta Chat gateway gets less: the people the user exchanged mail with
+  ## in their roster, and the user's Delta Chat groups as XEP-0402 bookmarks.
+  ## No message as the user, and nobody's presence. It also publishes the OpenPGP public key it holds
   ## for a user (XEP-0373): the list of keys, and each key in a node named
   ## after its fingerprint. Nothing is granted while no component of that
   ## name is connected.
@@ -718,9 +717,9 @@ modules:
     roster:
       both: gateways
     message:
-      outgoing: gateways
+      outgoing: telegram_gateway
     presence:
-      roster: gateways
+      roster: telegram_gateway
     iq:
       urn:xmpp:blocking:
         both: telegram_gateway

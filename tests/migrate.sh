@@ -48,7 +48,7 @@ rig=${RIG:-migrate-rig-$$}
 W=${W:-$root/.migrate-rig-$$}        # dumps, lists, configurations; gone at the end
 net=$rig
 CPUS=${CPUS:-2}
-run() { local name=$1; shift; "$ENGINE" run -d --name "$rig-$name" --hostname "$name" --network "$net" --network-alias "$name" --cpus "$CPUS" --memory "${MEMORY:-1g}" "$@" >/dev/null; }
+run() { local name=$1; shift; "$ENGINE" run -d --log-driver "$RIG_LOG" --name "$rig-$name" --hostname "$name" --network "$net" --network-alias "$name" --cpus "$CPUS" --memory "${MEMORY:-1g}" "$@" >/dev/null; }
 box() { local name=$1; shift; "$ENGINE" exec -i "$rig-$name" "$@"; }
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: $rig-*, $W"; return; fi

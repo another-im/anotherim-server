@@ -272,7 +272,7 @@ assert (s["id"], s.get("name"), s.get("claimed", "")) == tuple(sys.argv[2:])' "$
     # --- a new password: every other device is out, its push with it. A stand-in in apushd's place counts by device
     octl register gail secret-gail >/dev/null
     compose stop apushd >/dev/null 2>&1; sleep 2
-    "$ENGINE" run -d --rm --name of-push-test-stand --network "container:$(compose ps -q openfire)" -v "$here/xmpp-client.py:/c.py:ro,z" \
+    "$ENGINE" run -d --rm --log-driver "$RIG_LOG" --name of-push-test-stand --network "container:$(compose ps -q openfire)" -v "$here/xmpp-client.py:/c.py:ro,z" \
         "$PYTHON_IMAGE" python3 -u /c.py appserver 127.0.0.1 5347 push.$DOMAIN "$(sed -n 's/^PUSH_SECRET=//p' "$state/openfire.env")" 300 >/dev/null
     stand() { "$ENGINE" logs of-push-test-stand 2>&1; }
     rung() { stand | sed -n 's/^publish \([a-z]*\)-node .*/\1/p' | sort -u | xargs; }

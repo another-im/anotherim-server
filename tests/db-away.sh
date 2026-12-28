@@ -50,7 +50,7 @@ certs
     -v "$root/ejabberd/sql/init.sh:/docker-entrypoint-initdb.d/anotherim.sh:ro,z" \
     "$POSTGRES_IMAGE" postgres -c max_connections=200 -c fsync=off >/dev/null
 if [ $SERVER = prosody ]; then
-    "$ENGINE" run -d --name "$NAME" --network "$net" --env-file "$state/settings.env" --env-file "$state/prosody.env" --cap-drop ALL \
+    "$ENGINE" run -d --log-driver "$RIG_LOG" --name "$NAME" --network "$net" --env-file "$state/settings.env" --env-file "$state/prosody.env" --cap-drop ALL \
         -e SQL_HOST=postgres -v "$state/certs:/certs:ro,z" "$IMAGE" >/dev/null
     ctl() { [ "$1" != clear_cache ] || return 0; "$ENGINE" exec "$NAME" prosodyctl "$@"; }
     signs_in() { grep "^sasl2 PLAIN" <<<"$(client mechs localhost 5223 "nobody@$DOMAIN" x PLAIN 2>&1)" >/dev/null; }
@@ -58,7 +58,7 @@ if [ $SERVER = prosody ]; then
 else
 # (nobody exempt from mod_fail2ban, or the count would show nothing)
 sed 's/^    access: FAIL2BAN_EXEMPT.*/    access: none/' "$root/ejabberd/ejabberd.yml" >"$state/ejabberd.yml"; chmod 644 "$state/ejabberd.yml"
-"$ENGINE" run -d --name "$NAME" --network "$net" --env-file "$state/settings.env" --env-file "$state/secrets.env" \
+"$ENGINE" run -d --log-driver "$RIG_LOG" --name "$NAME" --network "$net" --env-file "$state/settings.env" --env-file "$state/secrets.env" \
     -e EJABBERD_MACRO_SQL_HOST=postgres -v "$state/certs:/opt/ejabberd/conf/certs:ro,z" \
     -v "$state/ejabberd.yml:/opt/ejabberd/conf/ejabberd.yml:ro,z" "$IMAGE" >/dev/null
 server_up

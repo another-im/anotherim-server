@@ -47,7 +47,7 @@ wipe
 # (exported: compose takes IMAGE from the environment before compose.env)
 new_image=$IMAGE; export IMAGE=${OLD_IMAGE:-$IMAGE}
 # (the Telegram gateway, which never reaches Telegram here: with it on a name is freed by free-name.sh alone)
-telegram=(); [ -n "${OLD_IMAGE:-}" ] || telegram=(WITH_TELEGRAM=yes TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x TACKYGRAM_IMAGE="${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:0.7-rc3}")
+telegram=(); [ -n "${OLD_IMAGE:-}" ] || telegram=(WITH_TELEGRAM=yes TELEGRAM_API_ID=1 TELEGRAM_API_HASH=x TACKYGRAM_IMAGE="${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:0.7-rc4}")
 mk env IP=192.0.2.93 SERVER=$SERVER WITH_WEB=no REGISTRATION_INTERVAL=infinity IMAGE="$IMAGE" APUSHD_IMAGE="$APUSHD_IMAGE" "${telegram[@]}" >/dev/null 2>&1
 { echo "services:"
   echo "  $SERVER: {ports: !reset [], cpus: 1.2, mem_limit: 1500m, logging: {driver: $RIG_LOG}, networks: {default: {aliases: [$DOMAIN]}}}"

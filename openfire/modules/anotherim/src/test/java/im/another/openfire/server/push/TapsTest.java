@@ -62,4 +62,49 @@ class TapsTest {
         assertEquals(List.of("tok message bob@example.com 1"), ann.pushed());
         lanes.stop();
     }
+
+    @Test
+    void whatAGatewaySendsInHerNameIsReadHereAndHoldsNothing() throws Exception {
+        Fakes ann = new Fakes();
+        ann.enable("phone", "tok", "apushRead=1");
+        ann.devices.put("laptop", Server.Device.ACTIVE);
+        OpenfireServer server = mock(OpenfireServer.class);
+        when(server.notRooms()).thenReturn(d -> d.equals("example.com"));
+        when(server.domain()).thenReturn("example.com");
+        RegistrationStore store = mock(RegistrationStore.class);
+        when(store.knows("ann")).thenReturn(true);
+        Lanes lanes = new Lanes(() -> ann.decider, () -> Settings.DEFAULTS);
+        Taps taps = new Taps(server, store, lanes);
+        String marker = "<displayed xmlns='urn:xmpp:chat-markers:0' id='x'/>";
+        String reaction = "<reactions xmlns='urn:xmpp:reactions:0' id='x'><reaction>+</reaction></reactions>";
+        for (String said : List.of(body("hi"), marker, reaction)) {
+            ann.comes("dora@tg.example/r");
+            ann.pushed();
+            taps.interceptPacket(new Message(stanza(ANN, "dora@tg.example", "chat", "m", said)), null, true, false);
+            settled(lanes);
+            assertEquals(said.equals(reaction) ? List.of() : List.of("tok read dora@tg.example"), ann.pushed(), said);
+            ann.pass(25_000);
+            ann.comes("dora@tg.example/r");
+            assertEquals(List.of("tok message dora@tg.example " + (said.equals(reaction) ? 2 : 1)), ann.pushed(), "told at once: " + said);
+            ann.now += 200_000;
+            ann.reads("laptop", "dora@tg.example");
+            ann.now += 200_000;
+            ann.pushed();
+        }
+        ann.comes("dora@tg.example/r");
+        ann.pushed();
+        // nobody of ours, or a client that is not logged in here
+        for (String from : List.of("ann@elsewhere.example", ANN + "/x", "example.com", "bob@example.com")) {
+            taps.interceptPacket(new Message(stanza(from, "dora@tg.example", "chat", "m", marker)), null, true, false);
+        }
+        settled(lanes);
+        assertEquals(List.of(), ann.pushed());
+        lanes.stop();
+    }
+
+    private static void settled(Lanes lanes) throws Exception {
+        CountDownLatch done = new CountDownLatch(1);
+        lanes.submit("ann", d -> done.countDown());
+        assertTrue(done.await(5, TimeUnit.SECONDS));
+    }
 }

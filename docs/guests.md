@@ -39,7 +39,8 @@ node counts by itself.
 
 - Write to the rooms at `conference.<domain>`, where they carry the role `guest`.
   A room takes guests when its owner allows it in our apps; one made by joining,
-  from Conversations or Gajim, is closed to them until then.
+  from Conversations or Gajim, is closed to them until then. No polls there, unless
+  an owner allows it (from MUX 0.4-rc5 on).
 - Ask the server the plain questions every client asks.
 
 Everything else is refused: writing to a person here or elsewhere, contacts,

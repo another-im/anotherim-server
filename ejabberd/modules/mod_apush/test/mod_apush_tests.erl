@@ -1506,7 +1506,23 @@ grace() ->
     [mod_apush:user_send_packet({msg(Tablet, ?BOB, chat, <<>>, [chatstate(State)]), #{jid => j(Tablet)}})
      || State <- [<<"inactive">>, <<"gone">>]],
     mod_apush:user_send_packet({msg(Tablet, ?BOB, headline, <<"news">>, []), #{jid => j(Tablet)}}),
-    ?assertEqual(1, length(pushes([Phone, Laptop], msg(?BOB, <<"hi">>)))).
+    ?assertEqual(1, length(pushes([Phone, Laptop], msg(?BOB, <<"hi">>)))),
+    %% what a gateway sends in ann's name (XEP-0356, mod_privilege's state:
+    %% her bare JID alone) is read, and holds nobody: whether she is still
+    %% in the other network's app is not known here
+    fresh(),
+    BobBare = <<"bob@example.com">>,
+    Marker = el(<<"displayed">>, <<"urn:xmpp:chat-markers:0">>, [{<<"id">>, <<"m">>}], []),
+    Reaction = el(<<"reactions">>, <<"urn:xmpp:reactions:0">>, [{<<"id">>, <<"m">>}], []),
+    [begin
+	 pushes([Phone], msg(?BOB, <<"counted">>)),
+	 timer:sleep(1),    % (a push for what came in the millisecond of the read is none)
+	 Said = msg(?ANN, BobBare, chat, Text, Els),
+	 ?assertMatch({Said, _}, mod_apush:user_send_packet({Said, #{jid => j(?ANN)}})),
+	 ?assertEqual({Els, Counted}, {Els, ets_cache:lookup(apush_counts, {?ANN, BobBare}) /= error}),
+	 ?assertEqual(2, length(pushes([Phone, Laptop], msg(?BOB, <<"hi">>)))),
+	 fresh()
+     end || {Text, Els, Counted} <- [{<<"hi">>, [], false}, {<<>>, [Marker], false}, {<<>>, [Reaction], true}]].
 
 %% A XEP-0085 chat state.
 chatstate(Name) ->

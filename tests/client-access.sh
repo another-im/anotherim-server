@@ -79,7 +79,7 @@ check "no module error in the log" sh -c "! $ENGINE logs $NAME 2>&1 | grep -E 'm
 # --- a new password: every other device is out, its push with it
 ctl register dora "$DOMAIN" secret-dora >/dev/null
 secret=$(sed -n 's/^EJABBERD_MACRO_PUSH_COMPONENT={[^:]*: {password: \([A-Za-z0-9]*\)}.*/\1/p' "$state/secrets.env")
-"$ENGINE" run -d --rm --name "$NAME-push" --network "container:$NAME-pg" -v "$here/xmpp-client.py:/c.py:ro,z" \
+"$ENGINE" run -d --rm --log-driver "$RIG_LOG" --name "$NAME-push" --network "container:$NAME-pg" -v "$here/xmpp-client.py:/c.py:ro,z" \
     "$PYTHON_IMAGE" python3 -u /c.py appserver 127.0.0.1 5347 "push.$DOMAIN" "$secret" 300 >/dev/null
 pushed() { "$ENGINE" logs "$NAME-push" 2>&1 | sed -n 's/^publish \([a-z]*\)-node .*/\1/p' | sort -u | xargs; }
 wait_for 20 eval '"$ENGINE" logs "$NAME-push" 2>&1 | grep -x ready >/dev/null' || true

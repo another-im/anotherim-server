@@ -141,7 +141,7 @@ head -c 300000000 /dev/urandom > "$tmp/large"
 stranger() { # stranger: 300 MB from somebody with no account, slowly; the most of it that was stored, in MB, in $most, what was sent in $sent
     # (nginx' by df on a disk of its own: it unlinks its file as soon as it has opened it, and du sees nothing)
     local n m
-    "$ENGINE" run -d --name "$COMPOSE_PROJECT_NAME-stranger" --network "$net" -v "$tmp:/t:ro,z" --entrypoint curl "$CURL_IMAGE" \
+    "$ENGINE" run -d --log-driver "$RIG_LOG" --name "$COMPOSE_PROJECT_NAME-stranger" --network "$net" -v "$tmp:/t:ro,z" --entrypoint curl "$CURL_IMAGE" \
         -sk -m 40 --limit-rate 15M -H 'Expect:' -o /dev/null -w '%{size_upload}' -T /t/large "https://$H/remote.php/dav/files/nobody@$DOMAIN/x.bin" >/dev/null
     most=0
     for _ in $(seq 12); do

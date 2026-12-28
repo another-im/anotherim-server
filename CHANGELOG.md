@@ -12,6 +12,30 @@ tags v2026.10.26 and v2026.11.07.
 newer release refuses it and leaves it as it is. A 0.1.x one that does nothing goes on working with the image it has.
 One of v2026.10.26 or v2026.11.07 does **not** go to 202612.1, which would start with no accounts: [ask first](docs/update-backup.md#coming-from-before-2026121).
 
+## 2026.12-8 — 2026-12-28
+
+A deployment keeps the images it has until you name the new ones; `make env` prints the commands.
+
+### Changed
+
+- MUX is 0.4-rc5 ([its list](https://dev.another.im/another-im/mux/src/tag/v0.4-rc5/CHANGELOG.md)): `make env ... MUX_IMAGE=dev.another.im/another-im/mux:0.4-rc5`.
+  **Some people can do less in its rooms than before: guests send no files and no polls, and members who are no moderators pin
+  nothing**, unless a room's owner allows it. Apps that do not know this yet still offer it, and show the refusal. What to know before
+  is on [its page](https://dev.another.im/another-im/mux/src/tag/v0.4-rc5/docs/upgrades.md); 0.4-rc4 can be put back
+- the Telegram gateway is tackygram 0.7-rc4 ([its list](https://dev.another.im/another-im/tackygram/releases/tag/v0.7-rc4)): a
+  Telegram group, channel or forum joined by its link opens at once, where it first said "You are banned from this room":
+  `make env ... TACKYGRAM_IMAGE=dev.another.im/another-im/tackygram:0.7-rc4`
+
+- the telephone: the gateway's image is 0.2. FreeSWITCH in it comes from [a repository of its own](https://dev.narayana.im/narayana/freeswitch)
+  now, for whoever wants it alone; settings and behaviour are the same. `make env ... SIP_IMAGE=dev.another.im/another-im/anotherim-server-sip:0.2`,
+  then `make up`: calls that go on at that moment end, and 0.1 can be put back
+- mail and Delta Chat: the gateway can no longer send messages as your users, and is not told who is online: it never used either. It
+  may write their contact list, their group bookmarks and the OpenPGP key it holds for them, as before
+
+### Fixed
+
+- Openfire: what one reads or writes in Telegram's own app takes that chat's notifications off the phones, as on ejabberd and Prosody
+
 ## 2026.12-7 — 2026-12-28
 
 A deployment keeps the images it has until you name the new ones; `make env` prints the commands.

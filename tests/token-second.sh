@@ -34,20 +34,20 @@ certs
     -v "$root/ejabberd/sql/init.sh:/docker-entrypoint-initdb.d/anotherim.sh:ro,z" \
     "$POSTGRES_IMAGE" postgres -c max_connections=200 -c fsync=off >/dev/null
 if [ $SERVER = prosody ]; then
-    "$ENGINE" run -d --name "$NAME" --network "$net" --env-file "$state/settings.env" --env-file "$state/prosody.env" --cap-drop ALL \
+    "$ENGINE" run -d --log-driver "$RIG_LOG" --name "$NAME" --network "$net" --env-file "$state/settings.env" --env-file "$state/prosody.env" --cap-drop ALL \
         -e SQL_HOST=postgres -v "$state/certs:/certs:ro,z" "$IMAGE" >/dev/null
     ctl() { [ "$1" != clear_cache ] || return 0; "$ENGINE" exec "$NAME" prosodyctl "$@"; }
     signs_in() { grep "^sasl2 PLAIN" <<<"$(client mechs localhost 5223 "nobody@$DOMAIN" x PLAIN 2>&1)" >/dev/null; }
     wait_for 90 signs_in || { echo "the server did not start"; "$ENGINE" logs "$NAME" | tail -20; exit 1; }
 elif [ $SERVER = openfire ]; then
-    "$ENGINE" run -d --name "$NAME" --network "$net" --env-file "$state/settings.env" --env-file "$state/openfire.env" \
+    "$ENGINE" run -d --log-driver "$RIG_LOG" --name "$NAME" --network "$net" --env-file "$state/settings.env" --env-file "$state/openfire.env" \
         -e SQL_HOST=postgres -v "$state/certs:/certs:ro,z" "$IMAGE" >/dev/null
     ctl() { if [ "$1" = register ]; then "$ENGINE" exec "$NAME" openfirectl register "$2" "$4"; else "$ENGINE" exec "$NAME" openfirectl "$@"; fi; }
     wait_for 240 eval 'ctl status >/dev/null 2>&1' || { echo "the server did not start"; "$ENGINE" logs "$NAME" | tail -20; exit 1; }
 else
 # (nobody exempt from mod_fail2ban, or the count would show nothing)
 sed 's/^    access: FAIL2BAN_EXEMPT.*/    access: none/' "$root/ejabberd/ejabberd.yml" >"$state/ejabberd.yml"; chmod 644 "$state/ejabberd.yml"
-"$ENGINE" run -d --name "$NAME" --network "$net" --env-file "$state/settings.env" --env-file "$state/secrets.env" \
+"$ENGINE" run -d --log-driver "$RIG_LOG" --name "$NAME" --network "$net" --env-file "$state/settings.env" --env-file "$state/secrets.env" \
     -e EJABBERD_MACRO_SQL_HOST=postgres -v "$state/certs:/opt/ejabberd/conf/certs:ro,z" \
     -v "$state/ejabberd.yml:/opt/ejabberd/conf/ejabberd.yml:ro,z" "$IMAGE" >/dev/null
 server_up

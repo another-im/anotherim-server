@@ -62,6 +62,8 @@ final class Taps implements PacketInterceptor {
                     arrived(m);
                 } else if (client != null) {
                     active(client, Activity.of(m.getElement(), account(client)));
+                } else if (session == null) {
+                    said(m);
                 }
             } else if (!processed && packet instanceof IQ iq && iq.getType() == IQ.Type.set) {
                 if (client != null && store.knows(client.getAddress().getNode())) {
@@ -185,6 +187,25 @@ final class Taps implements PacketInterceptor {
         if (activity != null && store.knows(user)) {
             String resource = client.getAddress().getResource();
             lanes.submit(user, d -> d.active(user, resource, activity));
+        }
+    }
+
+    /**
+     * A message from an account's bare address comes from no client of it: a
+     * gateway sends it in the user's name (XEP-0356), who wrote or read in the
+     * other network's own app. Read is read, on every device here; but
+     * whether they are still at it is not known, and the resource "", which
+     * is never there, holds no push.
+     */
+    private void said(Message m) {
+        JID from = m.getFrom();
+        if (from == null || from.getNode() == null || from.getResource() != null || !server.domain().equals(Jids.key(from.getDomain()))) {
+            return;
+        }
+        String user = from.getNode();
+        Activity activity = store.knows(user) ? Activity.of(m.getElement(), user + "@" + server.domain()) : null;
+        if (activity != null) {
+            lanes.submit(user, d -> d.active(user, "", activity));
         }
     }
 

@@ -165,7 +165,7 @@ if "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1; then
     lk() {  # lk NAME ARGS...: the image's box, voice alone, 7880 published
         local name=$1; shift
         "$ENGINE" rm -fv "$name" >/dev/null 2>&1 || true
-        "$ENGINE" run -d --name "$name" -p 127.0.0.1::7880 -e COMPONENT_SECRET=rig-secret-$$ \
+        "$ENGINE" run -d --log-driver "$RIG_LOG" --name "$name" -p 127.0.0.1::7880 -e COMPONENT_SECRET=rig-secret-$$ \
             -e MUX_DOMAIN=conference.$DOMAIN "$MUX_IMAGE" -data /var/lib/mux -port 9 -public-ip "$IP" \
             -voice builtin -turn off -voice-turn-udp 0 "$@" >/dev/null
         "$ENGINE" port "$name" 7880/tcp | head -1

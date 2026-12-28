@@ -226,9 +226,9 @@ not come from.
 
 ## What the gateway may do
 
-`delta.<domain>` puts Delta Chat contacts into your users' contact lists, sends
-messages as them, sees their presence, keeps their groups as bookmarks and
-publishes the OpenPGP key it holds for them. `email.<domain>` may do nothing of
+`delta.<domain>` puts Delta Chat contacts into your users' contact lists, keeps
+their groups as bookmarks and publishes the OpenPGP key it holds for them. It can
+send nothing as them, and is not told who is online. `email.<domain>` may do nothing of
 it. Of a user's other personal data on the server, the OMEMO device list for one,
 the gateway can change nothing.
 

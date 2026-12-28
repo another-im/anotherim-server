@@ -12,6 +12,8 @@
 # (all: ask out in ends people devices digits hold lan switch tls address kills; and "long",
 # only when it is named: calls of six minutes, and a gateway that dies, 13 min). SUBNET
 # (10.98.77) and DOMAIN, COMPOSE_PROJECT_NAME place the run; KEEP=1 leaves it.
+# OLD_SIP_IMAGE, the last release's: the deployment starts on it, and before
+# all else is taken to SIP_IMAGE in the middle of a call, back, and to it again.
 #
 # OUTSIDE=<this host's address>: as a deployment in the world: the sound's ports
 # published on the host, the company and the phone on the host itself, which
@@ -34,7 +36,7 @@ DOMAIN=${DOMAIN:-phone-$SERVER.test} IP=127.0.0.1 SUBNET=${SUBNET:-10.98.77}
 LIBTACKY=${LIBTACKY:?a libtacky tree with dist/ and _build/ext built}
 DEVICE_IMAGE=${DEVICE_IMAGE:-localhost/libtacky-build:linux}
 OPERATOR_IMAGE=${OPERATOR_IMAGE:-localhost/anotherim-sip-operator:1}
-CASES=${CASES:-ask out in ends people devices digits hold lan switch tls address kills}
+CASES=${OLD_SIP_IMAGE:+renew }${CASES:-ask out in ends people devices digits hold lan switch tls address kills}
 project anotherim-sip-$SERVER
 state=$root/state/$DOMAIN
 cd "$root"
@@ -72,7 +74,7 @@ esac
 # the deployment, its files and the rig's: menv SETTING...
 hostname=${HOSTNAME_IN:-169.254.1.2}
 menv() {
-    mk env IP=$IP "${settings[@]}" IMAGE="${IMAGE:?}" APUSHD_IMAGE="${APUSHD_IMAGE:?}" SIP_IMAGE="${SIP_IMAGE:?}" SIP_IP=${OUTSIDE:-$SUBNET.50} ${OUTSIDE:+SIP_RTP_PORTS=${PORTS:-30440-30459}} "$@" 2>&1 | grep -i 'telephone\|error' | sed 's/^/      /' || true
+    mk env IP=$IP "${settings[@]}" IMAGE="${IMAGE:?}" APUSHD_IMAGE="${APUSHD_IMAGE:?}" SIP_IMAGE="${gateway:-${SIP_IMAGE:?}}" SIP_IP=${OUTSIDE:-$SUBNET.50} ${OUTSIDE:+SIP_RTP_PORTS=${PORTS:-30440-30459}} "$@" 2>&1 | grep -i 'telephone\|error' | sed 's/^/      /' || true
     # (the company played here is a container beside the gateway, or the host)
     ! grep -q '^WITH_SIP=1' "$state/compose.env" || grep -qx SIP_NEAR=1 "$state/sip/env" || echo SIP_NEAR=1 >> "$state/sip/env"
     # (the logs in files: under load journald drops lines, and checks read them)
@@ -131,12 +133,15 @@ table=("alice@$DOMAIN +37251234567 +372 2 60" "bob@$DOMAIN +37251234568 - 1 60")
 connected() { [ "$(links "$(id "$SERVER")")" -ge 2 ]; }
 
 mkdir -p "$state/optls"
+gateway=${OLD_SIP_IMAGE:-}
+export -n SIP_IMAGE     # (compose takes it from the environment before compose.env)
 menv WITH_SIP=1 SIP_TRUNK=$([ -n "${OUTSIDE:-}" ] && echo $hostname:30491 || echo operator) SIP_USER=trunkuser SIP_PASSWORD='op3rator&<secret>' SIP_TRANSPORT=udp
 authority "$state/rigca" "$DOMAIN" "DNS:$DOMAIN,DNS:conference.$DOMAIN,DNS:push.$DOMAIN,DNS:upload.$DOMAIN"
 mkdir -p "$state/certs"; cat "$state"/rigca/cert.pem "$state"/rigca/key.pem > "$state/certs/server.pem"; chmod 0644 "$state/certs/server.pem"
 mk up >/dev/null 2>&1 || { echo "make up failed"; mk up 2>&1 | tail -5; compose ps -a; exit 1; }
 wait_for 240 connected || { echo "FAIL  the parts did not connect"; compose ps -a; for s in $SERVER sip; do compose logs --tail 15 $s 2>&1 | cut -c1-200; done; exit 1; }
 check "registered at the company" wait_for 40 registered
+[ -z "$gateway" ] || check "the gateway is $gateway" [ "$("$ENGINE" inspect -f '{{.Image}}' "$(id sip)")" = "$("$ENGINE" image inspect -f '{{.Id}}' "$gateway")" ]
 for u in alice bob; do wait_for 60 account $u || true; done
 for d in "phone alice" "laptop alice" "bobs bob"; do
     serve $d || { echo "FAIL  $d does not sign in"; "$ENGINE" exec "$(id device)" tail -20 "/tmp/${d%% *}.log"; exit 1; }
@@ -293,6 +298,28 @@ case_lan() {
     rings phone 0001
     check "lan: and a call" ends phone Active 30
     dev phone hangup >/dev/null; menv SIP_TRUNK=operator; up; back
+}
+case_renew() {
+    local was kept i n=0
+    was=$("$ENGINE" inspect -f '{{.Id}} {{.State.StartedAt}}' "$(id $SERVER)"); kept=$(cksum "$state/sip/env" "$state/sip/table/people")
+    for i in "$SIP_IMAGE" "$OLD_SIP_IMAGE" "$SIP_IMAGE"; do
+        n=$((n + 1))
+        rings phone 0001; check "renew $n: a call" ends phone Active 30
+        gateway=$i; menv; up
+        check "renew $n: to $i: the call ends for her" gone phone 60
+        over "renew $n"
+        check "renew $n: the container is that image's" [ "$("$ENGINE" inspect -f '{{.Image}}' "$(id sip)")" = "$("$ENGINE" image inspect -f '{{.Id}}' "$i")" ]
+        check "renew $n: registered, with nothing done by hand" back
+        check "renew $n: her app is signed in" dev phone up
+        rings phone 0001; check "renew $n: a call out" ends phone Active 30
+        both_ways "renew $n" phone
+        dev phone hangup >/dev/null; over "renew $n, out"
+        dev phone forget >/dev/null; company_calls +37251234567; ends phone Incoming 20 >/dev/null || true; dev phone accept >/dev/null
+        check "renew $n: a call in" ends phone Active 20
+        dev phone hangup >/dev/null; over "renew $n, in"
+    done
+    check "renew: the settings and the table are as they were" [ "$kept" = "$(cksum "$state/sip/env" "$state/sip/table/people")" ]
+    [ $SERVER != ejabberd ] || check "renew: ejabberd went on running" [ "$was" = "$("$ENGINE" inspect -f '{{.Id}} {{.State.StartedAt}}' "$(id $SERVER)")" ]
 }
 case_switch() {
     local was
