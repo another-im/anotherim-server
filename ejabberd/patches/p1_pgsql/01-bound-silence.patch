@@ -1,0 +1,54 @@
+Subject: a connection to a PostgreSQL whose host is gone is closed after 15 to 20 s
+Why: it was held for a quarter of an hour, and each sign-in or message that met it waited and failed
+Upstream: not offered
+Applies-to: p1_pgsql 1.1.41
+
+pgsql_util: bound the silence of a connection
+
+The host of the server gone without a word (a dead machine, a cut line), its
+connections looked alive until the kernel gave up sending again, some 15
+minutes, or for good where an answer was awaited and nothing under way.
+Every query on one waited for its own timeout meanwhile and failed, also
+after the host was back, until the kernel's next try.
+
+Now TCP's own bounds are set: TCP_USER_TIMEOUT for what is sent and not
+taken, keepalives for a silent line. A query that takes long is not cut
+off: the server's kernel answers for it. The numbers are Linux's; elsewhere
+only the keepalive is turned on, with the system's times.
+
+diff --git a/src/pgsql_util.erl b/src/pgsql_util.erl
+--- a/src/pgsql_util.erl
++++ b/src/pgsql_util.erl
+@@ -416,6 +416,7 @@ do_connect([{IP, Family}|AddrsFamilies], Port1, Timeout, _Err) ->
+     case gen_tcp:connect(IP, Port, [{active, false}, binary,
+ 				    {packet, raw}, Family], Timeout) of
+ 	{ok, Sock} ->
++	    bound_silence(Family, Sock),
+ 	    {ok, Sock};
+ 	{error, _} = Err ->
+ 	    do_connect(AddrsFamilies, Port, Timeout, Err)
+@@ -423,6 +424,24 @@ do_connect([{IP, Family}|AddrsFamilies], Port1, Timeout, _Err) ->
+ do_connect([], _Port, _Timeout, Err) ->
+     Err.
+ 
++%% A server whose host is gone says nothing any more, not even that the
++%% connection is closed. What is sent and not taken within 15 s closes it
++%% here, and so does a connection on which nothing has come for 10 s and
++%% which then does not answer the kernel's own question, asked every 5 s.
++%% A server that takes its time with a query answers those.
++bound_silence(local, _Sock) ->
++    ok;
++bound_silence(_Family, Sock) ->
++    inet:setopts(Sock, [{keepalive, true}]),
++    case os:type() of
++	{unix, linux} ->
++	    %% TCP_KEEPIDLE, TCP_KEEPINTVL, TCP_KEEPCNT; TCP_USER_TIMEOUT
++	    inet:setopts(Sock, [{raw, 6, Opt, <<Value:32/native>>}
++				|| {Opt, Value} <- [{4, 10}, {5, 5}, {6, 3}, {18, 15000}]]);
++	_ ->
++	    ok
++    end.
++
+ lookup([$u,$n,$i,$x,$: | Path], _Timeout) ->
+     {ok, [{{local, Path}, local}]};
+ lookup(Host, Timeout) ->

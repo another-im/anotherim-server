@@ -52,7 +52,7 @@
 -behaviour(gen_mod).
 
 -export([start/2, stop/1, reload/3, depends/2, mod_opt_type/1, mod_options/1, mod_doc/0]).
--export([remove_user/2, check_register_user/4, c2s_unauthenticated_packet/2, c2s_filter_send/1]).
+-export([remove_user/2, remove_user_prepare/3, remove_user_failed/2, remove_user_finish/3, check_register_user/4, c2s_unauthenticated_packet/2, c2s_filter_send/1]).
 -export([list_tombstones/1, remove_tombstone/2, remove_tombstone_parts_done/2]).
 
 -include_lib("xmpp/include/xmpp.hrl").
@@ -86,7 +86,10 @@ start(Host, Opts) ->
 		ok ->
 		    catch ets:new(?REFUSED, [named_table, public, set, {heir, erlang:group_leader(), none}]),
 		    {ok, [{commands, commands()},
+			  {hook, remove_user_prepare, remove_user_prepare, 50},
 			  {hook, remove_user, remove_user, 50},
+			  {hook, remove_user_failed, remove_user_failed, 50},
+			  {hook, remove_user_finish, remove_user_finish, 50},
 			  {hook, check_register_user, check_register_user, 50},
 			  {hook, c2s_unauthenticated_packet, c2s_unauthenticated_packet, 5},
 			  {hook, c2s_filter_send, c2s_filter_send, 50}]};
@@ -139,19 +142,72 @@ mod(Host) ->
 %%--------------------------------------------------------------------
 %% The hooks
 %%--------------------------------------------------------------------
+%% Before an account is removed (ejabberd/patches/ejabberd/36): its
+%% tombstone. Where it cannot be kept the account is not removed.
+remove_user_prepare(ok, LUser, LServer) ->
+    case leaves_one(LUser, LServer) of
+	true ->
+	    case begins(LUser, LServer) andalso (mod(LServer)):store(LUser, LServer, now_s()) of
+		ok ->
+		    ok;
+		false ->
+		    ?ERROR_MSG("~ts@~ts is being deleted already", [LUser, LServer]),
+		    {error, db_failure};
+		Err ->
+		    ends(LUser, LServer),
+		    ?ERROR_MSG("~ts@~ts is not deleted, its tombstone cannot be kept: ~p", [LUser, LServer, Err]),
+		    {error, db_failure}
+	    end;
+	false ->
+	    ok
+    end;
+remove_user_prepare(Acc, _LUser, _LServer) ->
+    Acc.
+
+%% From its first step to its last a deletion is alone with the name, in the
+%% whole cluster. (The process that asks holds it: it goes with the process,
+%% and with its node.)
+begins(LUser, LServer) ->
+    global:set_lock({{?MODULE, LUser, LServer}, self()}, [node() | nodes()], 0).
+
+ends(LUser, LServer) ->
+    global:del_lock({{?MODULE, LUser, LServer}, self()}, [node() | nodes()]).
+
+remove_user_failed(LUser, LServer) ->
+    ends(LUser, LServer),
+    ok.
+
+%% After the modules: what the database has of the name, with an answer for
+%% each table.
+remove_user_finish(ok, LUser, LServer) ->
+    Cleared = leaves_one(LUser, LServer) andalso mod_tombstones_clear:clear(LUser, LServer),
+    ends(LUser, LServer),
+    case Cleared of
+	{error, Where} ->
+	    ?ERROR_MSG("~ts@~ts is deleted, but not all that belonged to it: ~ts. Its name stays shut", [LUser, LServer, Where]),
+	    {error, {leftovers, Where}};
+	_ ->
+	    ok
+    end;
+remove_user_finish(Acc, _LUser, _LServer) ->
+    Acc.
+
+leaves_one(LUser, LServer) ->
+    acl:match_rule(LServer, gen_mod:get_module_opt(LServer, ?MODULE, access), jid:make(LUser, LServer)) == allow.
+
 %% An account removed: its tombstone, with the time (a name freed by hand
 %% and taken and deleted again gets a new one); none for a user `access`
 %% denies (a guest).
 remove_user(LUser, LServer) ->
-    case acl:match_rule(LServer, gen_mod:get_module_opt(LServer, ?MODULE, access), jid:make(LUser, LServer)) of
-	allow ->
+    case leaves_one(LUser, LServer) of
+	true ->
 	    case (mod(LServer)):store(LUser, LServer, now_s()) of
 		ok ->
 		    ?INFO_MSG("Tombstone kept for ~ts@~ts", [LUser, LServer]);
 		Err ->
 		    ?ERROR_MSG("Tombstone for ~ts@~ts not kept: ~p", [LUser, LServer, Err])
 	    end;
-	deny ->
+	false ->
 	    ok
     end,
     ok.
@@ -253,8 +309,12 @@ lookup(LUser, LServer) ->
 		true ->
 		    {ok, Time};
 		false ->
-		    (mod(LServer)):delete(LUser, LServer),
-		    none
+		    %% (the name is free then)
+		    case free(LUser, LServer) of
+			{left, Where} -> {error, {leftovers, Where}};
+			Res when Res == ok; Res == notfound -> none;
+			Err -> {error, Err}
+		    end
 	    end;
 	Other ->
 	    Other
@@ -309,7 +369,7 @@ list_tombstones(Host) ->
 	      case (mod(LServer)):list(LServer) of
 		  {ok, Rows} ->
 		      lists:sort([{LUser, encode_time(Time)}
-				  || {LUser, Time} <- Rows, lookup(LUser, LServer) /= none]);
+				  || {LUser, Time} <- Rows, is_live(LServer, Time)]);
 		  {error, Reason} ->
 		      cmd_error(db_failure, "The tombstones cannot be read: ~p", [Reason])
 	      end
@@ -336,13 +396,53 @@ remove_tombstone_parts_done(User, Host) ->
 		      cmd_error(invalid_user, "Malformed username", []);
 		  LUser ->
 		      Jid = <<LUser/binary, $@, LServer/binary>>,
-		      case (mod(LServer)):delete(LUser, LServer) of
+		      case free(LUser, LServer) of
 			  ok -> {ok, <<"Tombstone of ", Jid/binary, " removed">>};
 			  notfound -> cmd_error(not_found, "No tombstone for ~ts", [Jid]);
+			  {left, Where} ->
+			      cmd_error(leftovers, "Not freed: ~ts may still have what was the old one's of ~ts, and it cannot be cleared now. "
+					"The name stays shut. Give the command again", [Where, Jid]);
+			  busy -> cmd_error(busy, "Not freed: the deletion of ~ts is still going on. Give the command again later", [Jid]);
 			  {error, Reason} -> cmd_error(db_failure, "The tombstones cannot be changed: ~p", [Reason])
 		      end
 	      end
       end).
+
+%% A name is freed once all is cleared. Where there is an account, only the
+%% tombstone goes.
+free(LUser, LServer) ->
+    case begins(LUser, LServer) of
+	true -> try free_alone(LUser, LServer) after ends(LUser, LServer) end;
+	false -> busy
+    end.
+
+free_alone(LUser, LServer) ->
+    Mod = mod(LServer),
+    case Mod:lookup(LUser, LServer) of
+	{ok, _} ->
+	    case mod_tombstones_clear:exists(LUser, LServer) of
+		true -> Mod:delete(LUser, LServer);
+		false -> free_shut(LUser, LServer);
+		{error, _} -> {left, <<"the database">>}
+	    end;
+	none ->
+	    notfound;
+	Err ->
+	    Err
+    end.
+
+free_shut(LUser, LServer) ->
+    case mod_tombstones_clear:clear_and_free(LUser, LServer) of
+	ok ->
+	    _ = (mod(LServer)):delete(LUser, LServer),		% (Mnesia's)
+	    %% and what the nodes have in memory
+	    _ = ejabberd_admin:clear_cache(),
+	    ok;
+	none ->
+	    notfound;
+	{error, Where} ->
+	    {left, Where}
+    end.
 
 with_host(Host, F) ->
     LServer = jid:nameprep(Host),

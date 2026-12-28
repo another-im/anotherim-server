@@ -19,6 +19,7 @@ import org.slf4j.LoggerFactory;
 import org.xmpp.packet.StreamError;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TimerTask;
@@ -43,7 +44,10 @@ public class TombstonesModule implements Module, UserEventListener {
 
     /** MODULES are Leftovers'. */
     public TombstonesModule(List<Consumer<String>> modules) {
-        this.leftovers = new Leftovers(modules);
+        List<Consumer<String>> all = new ArrayList<>();
+        all.add(TombstonesModule::endSessions);
+        all.addAll(modules);
+        this.leftovers = new Leftovers(all);
     }
 
     @Override
@@ -88,7 +92,11 @@ public class TombstonesModule implements Module, UserEventListener {
 
     @Override
     public void userDeleting(User user, Map<String, Object> params) {
-        for (ClientSession session : Sessions.of(user.getUsername())) {
+        endSessions(user.getUsername());
+    }
+
+    private static void endSessions(String username) {
+        for (ClientSession session : Sessions.of(username)) {
             // a moment for the answer to the removal
             Sessions.end(session, StreamError.Condition.not_authorized, "The account was removed", Duration.ofMillis(500));
         }

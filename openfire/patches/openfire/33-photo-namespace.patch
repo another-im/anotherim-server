@@ -1,7 +1,7 @@
 Subject: puts the picture into the vCard where clients look for it, whatever way the vCard is written
 Why: a vCard that a client wrote with a namespace prefix got the picture outside its namespace, and every later picture went
   to that same place: none was ever seen again by who looks at the vCard
-Upstream: not offered yet; no ticket found
+Upstream: not offered; no ticket found
 Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
 
 Avatar: add the photo to a vCard in the namespace of that vCard

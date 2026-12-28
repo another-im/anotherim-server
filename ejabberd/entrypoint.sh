@@ -184,6 +184,8 @@ if [ -n "${EJABBERD_MACRO_SQL_HOST:-}" ]; then
 fi
 # in a cluster no message is lost with the node it was on its way to
 [ -z "${NODE:-}" ] || export EJABBERD_MACRO_SM_CONFIRM_DELIVERY=${EJABBERD_MACRO_SM_CONFIRM_DELIVERY:-true}
+# and nodes that had lost each other join again by themselves
+[ -z "${NODE:-}" ] || export EJABBERD_MACRO_CLUSTER_REUNITE=${EJABBERD_MACRO_CLUSTER_REUNITE:-true}
 ejabberdctl "$@" &
 pid=$!
 # SEED (a cluster's other nodes): once started, a node that the seed's

@@ -1,6 +1,6 @@
 Subject: takes the picture out of the vCard when the avatar's nodes are deleted, or its metadata is
 Why: Conversations takes an avatar away so, and the old photo stayed for all who look at the vCard
-Upstream: not offered yet; no ticket found
+Upstream: not offered; no ticket found
 Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
 
 Avatar: remove the photo from the vCard when the metadata of the avatar is deleted

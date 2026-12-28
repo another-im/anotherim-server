@@ -5,6 +5,7 @@ hosts:
   - example.com
   - expire.example
   - nosql.example
+  - insql.example
 loglevel: warning
 default_db: mnesia
 auth_method: mnesia
@@ -40,3 +41,9 @@ host_config:
   nosql.example:
     sql_type: odbc
     modules: {}
+  insql.example:
+    auth_method: sql
+    modules:
+      mod_register: {}
+      mod_tombstones:
+        db_type: sql

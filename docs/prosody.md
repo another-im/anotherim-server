@@ -70,8 +70,12 @@ A room's owner can ask for a CAPTCHA before somebody joins:
 You may restart it under a running Prosody. Until it is back, and up to a few seconds longer, whoever signs in is told to
 come later, and a message is refused and its sender told; whoever is signed in stays so.
 
-A PostgreSQL that is there and does not answer (frozen, or its host gone) holds up the whole of Prosody until it does:
-its one process waits for each query. If that happens, restart PostgreSQL.
+When its host is gone without a word (a dead machine, a cut line), Prosody stands still for some 20 seconds, everybody
+with it, because its one process waits for each query. Whoever signs in or writes is told to come later then. After that
+it tries again, 5 seconds at most and with a pause as long, and goes on by itself when the host is back.
+
+A PostgreSQL whose host is there and which does not answer (frozen) holds up the whole of Prosody until it does. If that
+happens, restart PostgreSQL.
 
 ## Our modules on a Prosody of your own
 

@@ -38,7 +38,9 @@ call() {
             -H 'Content-Type: application/json' -w '\n%{http_code}' "$@" "http://127.0.0.1:9090/plugins/restapi/v1/$p") || rc=$?
     case ${out##*"$nl"} in
     2??|4??|5??) printf %s "${out%"$nl"*}"; return $rc ;;
-    *) echo "Error: Openfire is still starting: again in some seconds" >&2; return 1 ;;
+    *)  if [ $rc = 28 ]; then echo "Error: no answer within 30 seconds. It may still be done: look again in a minute" >&2
+        else echo "Error: Openfire is still starting: again in some seconds" >&2; fi
+        return 1 ;;
     esac
 }
 json() { printf %s "$1" | sed 's/[\\"]/\\&/g'; }
@@ -60,7 +62,9 @@ password)
     printf '{"username":"%s","password":"%s"}' "$u" "$(json "$p")" > "/tmp/ctl.$$"
     trap 'rm -f "/tmp/ctl.$$"' EXIT
     call PUT "users/$u" --data-binary "@/tmp/ctl.$$"; echo "$u has a new password" ;;
-unregister) u=$(user "${2:-}"); call DELETE "users/$u"; echo "$u is deleted" ;;
+unregister)
+    u=$(user "${2:-}"); call DELETE "users/$u" || { echo "Error: $u is not known to be deleted. Look with: openfirectl users. If it is there, give the command again" >&2; exit 1; }
+    echo "$u is deleted" ;;
 quota|quota-*)
     what=${1#quota-}; shift
     case $what in quota) what=usage ;; esac

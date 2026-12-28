@@ -73,6 +73,7 @@ their source; their `.jar` as released is for an image without patches alone
 | what | from | pin | licence | where the pin is |
 |---|---|---|---|---|
 | [PostgreSQL](https://hub.docker.com/_/postgres) 17.12, unchanged | `docker.io/library/postgres` | `sha256:97fb53376be3` | PostgreSQL License | [Makefile](../Makefile) `POSTGRES_IMAGE` |
+| [LiveKit](https://github.com/livekit/livekit) 1.13.11, the media server of `WITH_LIVEKIT=yes`, unchanged; the same is in MUX's image | `docker.io/livekit/livekit-server` | `sha256:25cd902de7ca` | Apache-2.0 | [components/livekit/component](../components/livekit/component) `image_default` |
 | [ntfy](https://github.com/binwiederhier/ntfy) 2.39.0, the UnifiedPush server of `WITH_NTFY=yes`, unchanged | `docker.io/binwiederhier/ntfy` | `sha256:0d9454429e6a` | Apache-2.0 or GPL-2.0 | [components/ntfy/component](../components/ntfy/component) `image_default` |
 | [eturnal](https://github.com/processone/eturnal) 1.12.3, the TURN server with Prosody and Openfire, unchanged (ejabberd has its own) | `ghcr.io/processone/eturnal` | `sha256:88258657ba5e` | Apache-2.0 | [Makefile](../Makefile) `TURN_IMAGE` |
 | [RustFS](https://hub.docker.com/r/rustfs/rustfs) 1.1.0, the S3 store of the parts that keep files, unchanged | `docker.io/rustfs/rustfs` | `sha256:2b7ab5b97481` | Apache-2.0 | [Makefile](../Makefile) `RUSTFS_IMAGE` |
@@ -133,7 +134,7 @@ States of 2026-12-25.
 ### ejabberd
 
 <!-- made patches ejabberd/patches/ejabberd -->
-32 patches, applied in the order of the numbers.
+36 patches, applied in the order of the numbers.
 
 | patch | what it does | why | upstream |
 |---|---|---|---|
@@ -167,8 +168,12 @@ States of 2026-12-25.
 | [`28-route-owner`](../ejabberd/patches/ejabberd/28-route-owner.patch) | in a cluster a node's routes are deleted when the node is gone, not when the others lose sight of it for a moment; and what another node deleted all the same it puts back | with the connection between two nodes broken and back at once a node could lose the routes to its own domain, rooms and components: nobody could sign in there, it asked federation for its own domain, and stayed so until it was restarted | not offered yet |
 | [`29-cluster-check`](../ejabberd/patches/ejabberd/29-cluster-check.patch) | a node notices that it serves apart from nodes it reaches, or without a route to its own domain; `ejabberdctl status` then says so and fails, and the log has it as an error | after the nodes of a cluster had lost each other for a moment each side served alone until somebody restarted one, and every health check called all of them well | not offered yet; `28-route-owner` first |
 | [`30-invite-no-wait`](../ejabberd/patches/ejabberd/30-invite-no-wait.patch) | who registers with an administrator's invitation does not wait for `registration_timeout` | two people invited to one household or one office, and behind one address, registered ten minutes apart | not offered yet |
+| [`31-cluster-reunite`](../ejabberd/patches/ejabberd/31-cluster-reunite.patch) | an option, `cluster_reunite`: nodes that serve apart join by themselves, the smaller side restarts, one node after the other | hosts that had lost each other for a minute served apart until somebody noticed and restarted the right one | not offered yet; `29-cluster-check` first |
 | [`32-start-crash`](../ejabberd/patches/ejabberd/32-start-crash.patch) | a start of ejabberd that crashes ends the Erlang node, as one that fails otherwise does | the node ran on without ejabberd, so the container was "running" and its restart policy did nothing | not offered yet |
+| [`33-muc-history`](../ejabberd/patches/ejabberd/33-muc-history.patch) | update; the history of rooms | update; the history of rooms | offered, [#4724](https://github.com/processone/ejabberd/pull/4724) |
 | [`34-captcha-image`](../ejabberd/patches/ejabberd/34-captcha-image.patch) | a CAPTCHA by a picture: capitals or small letters, five minutes, one picture for each challenge | who typed the text of the picture in small letters was refused; two minutes are short for a name, a password and a picture; the web page drew the same text anew at each load, which helps a program that reads pictures, and an answer sent from the page of a registration used up the one the client was to send | not offered yet |
+| [`35-local-cleanup`](../ejabberd/patches/ejabberd/35-local-cleanup.patch) | a node that loses another forgets its sessions, routes and rooms in its own tables alone, not in those of the nodes that still have it | when one node was cut off, two healthy ones could lose each other's sessions and routes, and stayed so until one was restarted | not offered yet |
+| [`36-delete-account`](../ejabberd/patches/ejabberd/36-delete-account.patch) | update; deleting an account | update; deleting an account | not offered yet |
 <!-- end -->
 
 Its library [xmpp](https://github.com/processone/xmpp), Apache-2.0, at the version `rebar.lock` names
@@ -179,6 +184,17 @@ Its library [xmpp](https://github.com/processone/xmpp), Apache-2.0, at the versi
 | patch | what it does | why | upstream |
 |---|---|---|---|
 | [`01-fast-temporary-failure`](../ejabberd/patches/xmpp/01-fast-temporary-failure.patch) | a login by a device's token can fail for another reason than a wrong token | `24-fast-db-failure` of ejabberd's patches gives one: the database is away | not offered yet |
+<!-- end -->
+
+Its library [p1_pgsql](https://github.com/processone/p1_pgsql), EPL-1.1 and Apache-2.0, the same way
+
+<!-- made patches ejabberd/patches/p1_pgsql -->
+2 patches, applied in the order of the numbers.
+
+| patch | what it does | why | upstream |
+|---|---|---|---|
+| [`01-bound-silence`](../ejabberd/patches/p1_pgsql/01-bound-silence.patch) | a connection to a PostgreSQL whose host is gone is closed after 15 to 20 s | it was held for a quarter of an hour, and each sign-in or message that met it waited and failed | not offered yet |
+| [`02-statement-time`](../ejabberd/patches/p1_pgsql/02-statement-time.patch) | a prepared statement has the time any other has, a minute | one time for every kind of query, ejabberd's `sql_query_timeout` | not offered yet |
 <!-- end -->
 
 **Ours, new code** (`ejabberd/modules/`):
@@ -234,7 +250,7 @@ Also ours: the configuration, `prosody/prosody.cfg.lua`.
 ### Openfire
 
 <!-- made patches openfire/patches/openfire -->
-33 patches, applied in the order of the numbers.
+35 patches, applied in the order of the numbers.
 
 | patch | what it does | why | upstream |
 |---|---|---|---|
@@ -264,13 +280,15 @@ Also ours: the configuration, `prosody/prosody.cfg.lua`.
 | [`24-voice-request`](../openfire/patches/openfire/24-voice-request.patch) | a visitor of a moderated room asks for the right to speak and a moderator gives it, by the form of XEP-0045 | the request was refused as a bad one, and no moderator heard of it | not offered yet; no ticket found |
 | [`25-pep-node-items`](../openfire/patches/openfire/25-pep-node-items.patch) | lists the items of a personal node, by service discovery, to who may read them | a node with items was answered as one that is not there | not offered yet; no ticket found |
 | [`26-room-limit-option`](../openfire/patches/openfire/26-room-limit-option.patch) | a room's limit of people is among the choices of the owner's form, whatever it is | a room for 200 had 10 to 50 and none to choose from. A client that shows the first choice for a value it does not find, as Psi does, made it 10 when the owner changed the name alone | not offered yet; no ticket found |
-| [`27-caps-query`](../openfire/patches/openfire/27-caps-query.patch) | asks every client that announces an unknown version what it can do | while one client was being asked, or for a minute after its line was lost, another of the same version was not, and got no pins, drafts or read marks live | not offered yet yet; no ticket found |
+| [`27-caps-query`](../openfire/patches/openfire/27-caps-query.patch) | asks every client that announces an unknown version what it can do | while one client was being asked, or for a minute after its line was lost, another of the same version was not, and got no pins, drafts or read marks live | not offered yet; no ticket found |
 | [`28-history-by-configuration`](../openfire/patches/openfire/28-history-by-configuration.patch) | the history of a semi-anonymous room has the form of its other messages | a message in the history kept the form that it had when it was sent | not offered yet; no ticket found |
-| [`29-avatar-before-answer`](../openfire/patches/openfire/29-avatar-before-answer.patch) | answers who publishes an avatar once the vCard has its photo, and handles his next vCard request after that | a client that set a picture and, at once or at the answer, a nickname read its card without the photo yet, and its own card then put the old photo back | not offered yet yet; no ticket found |
-| [`30-picture-dimensions`](../openfire/patches/openfire/30-picture-dimensions.patch) | takes the width and height of a picture from its header, and scales pictures up to 2048x2048, one at a time | a picture in a vCard was read whole to learn its width and height | not offered yet yet; no ticket found |
-| [`31-database-away`](../openfire/patches/openfire/31-database-away.patch) | a login that the database could not judge ends in `temporary-auth-failure`, not in `not-authorized` | with PostgreSQL away for a moment every client was told that its right password, or its device's token, is wrong. It asks the person for another then, or forgets the one it has | not offered yet yet; no ticket found |
-| [`32-avatar-deleted`](../openfire/patches/openfire/32-avatar-deleted.patch) | takes the picture out of the vCard when the avatar's nodes are deleted, or its metadata is | Conversations takes an avatar away so, and the old photo stayed for all who look at the vCard | not offered yet yet; no ticket found |
-| [`33-photo-namespace`](../openfire/patches/openfire/33-photo-namespace.patch) | puts the picture into the vCard where clients look for it, whatever way the vCard is written | a vCard that a client wrote with a namespace prefix got the picture outside its namespace, and every later picture went to that same place: none was ever seen again by who looks at the vCard | not offered yet yet; no ticket found |
+| [`29-avatar-before-answer`](../openfire/patches/openfire/29-avatar-before-answer.patch) | answers who publishes an avatar once the vCard has its photo, and handles his next vCard request after that | a client that set a picture and, at once or at the answer, a nickname read its card without the photo yet, and its own card then put the old photo back | not offered yet; no ticket found |
+| [`30-picture-dimensions`](../openfire/patches/openfire/30-picture-dimensions.patch) | takes the width and height of a picture from its header, and scales pictures up to 2048x2048, one at a time | a picture in a vCard was read whole to learn its width and height | not offered yet; no ticket found |
+| [`31-database-away`](../openfire/patches/openfire/31-database-away.patch) | a login that the database could not judge ends in `temporary-auth-failure`, not in `not-authorized` | with PostgreSQL away for a moment every client was told that its right password, or its device's token, is wrong. It asks the person for another then, or forgets the one it has | not offered yet; no ticket found |
+| [`32-avatar-deleted`](../openfire/patches/openfire/32-avatar-deleted.patch) | takes the picture out of the vCard when the avatar's nodes are deleted, or its metadata is | Conversations takes an avatar away so, and the old photo stayed for all who look at the vCard | not offered yet; no ticket found |
+| [`33-photo-namespace`](../openfire/patches/openfire/33-photo-namespace.patch) | puts the picture into the vCard where clients look for it, whatever way the vCard is written | a vCard that a client wrote with a namespace prefix got the picture outside its namespace, and every later picture went to that same place: none was ever seen again by who looks at the vCard | not offered yet; no ticket found |
+| [`34-abandoned-login`](../openfire/patches/openfire/34-abandoned-login.patch) | a login that its client gave up before the password was judged does not count towards shutting anybody out | with PostgreSQL there and silent a login waits, the client gives up and tries again. Ten such tries, all with the right password, shut the person out for a quarter of an hour, and an app can take that for a wrong password or token | not offered yet; no ticket found |
+| [`35-account-deletion`](../openfire/patches/openfire/35-account-deletion.patch) | update; deleting an account | update; deleting an account | not offered yet; no ticket found |
 <!-- end -->
 
 ### Openfire's plugins

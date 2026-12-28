@@ -193,11 +193,14 @@ if [ -n "$work" ]; then
         account xena; octl unregister xena >/dev/null
     fi
     place "$OLD_TREE"
-    before=$(same) sum=$(cksum < "$state/compose.env")
-    out=$(mk env IP=$IP "${settings[@]}" IMAGE="$OLD_IMAGE" ${OLD_PARTS:-} APUSHD_IMAGE="$APUSHD_IMAGE" 2>&1) && rc=0 || rc=$?
-    check "and back, without the copy of state/: that tree's make env stops and says what to do, and the server runs on" \
-        eval '[ $rc != 0 ] && matches "nothing is written: .*put back your copy" && [ "$(cksum < "$state/compose.env")" = "$sum" ] && [ "$(same)" = "$before" ]'
-    as_root rm -r "$state"; as_root cp -a "$work.copy" "$state"
+    # (a tree from 2026.12-5 on has compose's files where ours are, and takes the state as it is; one before it refuses)
+    if ! git -C "$root" cat-file -e "$OLD_TREE:compose" 2>/dev/null; then
+        before=$(same) sum=$(cksum < "$state/compose.env")
+        out=$(mk env IP=$IP "${settings[@]}" IMAGE="$OLD_IMAGE" ${OLD_PARTS:-} APUSHD_IMAGE="$APUSHD_IMAGE" 2>&1) && rc=0 || rc=$?
+        check "and back, without the copy of state/: that tree's make env stops and says what to do, and the server runs on" \
+            eval '[ $rc != 0 ] && matches "nothing is written: .*put back your copy" && [ "$(cksum < "$state/compose.env")" = "$sum" ] && [ "$(same)" = "$before" ]'
+        as_root rm -r "$state"; as_root cp -a "$work.copy" "$state"
+    fi
     check "and back: that tree ($OLD_TREE) and its image, make env, make up: the server answers" apply "$OLD_IMAGE"
     day "back on the older tree"
     if [ $SERVER = openfire ]; then
@@ -222,7 +225,7 @@ if [ -n "$work" ]; then
         check "and bob has what they wrote" matches "^archive: .*between zoe and bob"
     fi
 fi
-MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc3}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc4}
 if [ -n "$OLD_TREE" ] && [ "$(git -C "$root" rev-parse "$OLD_TREE^{commit}")" = e51ab2411681150aa3e9f09e25b588955921346a ] && [ -z "${SETTINGS:-}" ] && "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1; then
     place "$OLD_TREE"
     alone=("${settings[@]}") settings+=(MUX=1 MUX_IMAGE="$MUX_IMAGE") parts=2

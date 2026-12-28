@@ -27,7 +27,7 @@ SERVER=${1:-${SERVER:-ejabberd}}
 COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 IMAGE=${IMAGE:?IMAGE=<the $SERVER image>}
-WEB_IMAGE=${WEB_IMAGE:-dev.another.im/another-im/anotherim-js-web:1.5.0-beta1}
+WEB_IMAGE=${WEB_IMAGE:-dev.another.im/another-im/anotherim-js-web:1.5.0-beta2}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:0.6-rc3}
 BROWSER_IMAGE=${BROWSER_IMAGE:?BROWSER_IMAGE=<an image with node and chromium>}
 case $WEB_IMAGE in *anotherim-js-web:0.1[01]*) old=1 ;; *) old=0 ;; esac      # before 1.5.0

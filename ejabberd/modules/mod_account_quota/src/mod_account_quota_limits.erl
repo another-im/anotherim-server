@@ -23,6 +23,7 @@
 
 -export([init/1, ready/1, own/3, all/1, set/4, reset/3, remove_user/2, owner/3, owners/1]).
 -export([parse/2, human/1]).
+-export([db/1, lock/1]).   % for mod_account_quota_told
 
 -include("logger.hrl").
 -include("ejabberd_sql_pt.hrl").

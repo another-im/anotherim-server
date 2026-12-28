@@ -138,5 +138,5 @@ mux_write() {
         1) echo "make env: rooms: a client makes a room by entering an address nobody uses, as on a server's own rooms (ENABLE_ROOMS_BY_JOIN=yes; from MUX 0.4.0 on)" >&2 ;;
         0) echo "make env: rooms: ordinary clients cannot make rooms by entering an unused address (ENABLE_ROOMS_BY_JOIN=no): the address of a room that was left behind looks unused to MUX, and whoever still has it bookmarked would own a new, empty room by that name. ENABLE_ROOMS_BY_JOIN=yes turns it on" >&2 ;;
     esac
-    echo "make env: group rooms (MUX): conference.$DOMAIN, open to other servers; make dns lists it, the certificate names it; voice on UDP 50000-50200, TCP 7881, TURN UDP 3479 and TLS 5349, announced at $IP; sfu.$DOMAIN wants your TLS proxy to 127.0.0.1:7880" >&2
+    echo "make env: group rooms (MUX): conference.$DOMAIN, open to other servers; make dns lists it, the certificate names it; $(is_on livekit && echo "its voice on LiveKit beside it" || echo "voice on UDP 50000-50200, TCP 7881, TURN UDP 3479 and TLS 5349, announced at $IP; sfu.$DOMAIN wants your TLS proxy to 127.0.0.1:7880")" >&2
 }

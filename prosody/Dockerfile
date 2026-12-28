@@ -90,7 +90,7 @@ RUN cd /tmp/mod_apush/test && lua5.4 test_seal.lua .. && lua5.4 test_module.lua 
     cd /tmp/mod_muc_sub/test && lua5.4 test_muc_sub.lua .. && rm -rf /tmp/mod_muc_sub && \
     cd /tmp/mod_muc_account_gone/test && lua5.4 test_module.lua .. && rm -rf /tmp/mod_muc_account_gone && \
     cd /tmp/mod_tombstones_stored/test && lua5.4 test_module.lua .. && rm -rf /tmp/mod_tombstones_stored && \
-    cd /tmp/mod_account_quota/test && lua5.4 test_uploads.lua .. && rm -rf /tmp/mod_account_quota && \
+    cd /tmp/mod_account_quota/test && lua5.4 test_uploads.lua .. && lua5.4 test_told.lua .. && rm -rf /tmp/mod_account_quota && \
     cd /tmp/mod_message_bounds/test && lua5.4 test_message_bounds.lua .. && rm -rf /tmp/mod_message_bounds && \
     cd /tmp/mod_push_fence/test && lua5.4 test_module.lua .. && rm -rf /tmp/mod_push_fence && \
     cd /tmp/mod_password_fence/test && lua5.4 test_module.lua .. && rm -rf /tmp/mod_password_fence && \

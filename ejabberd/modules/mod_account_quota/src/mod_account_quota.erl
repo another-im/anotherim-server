@@ -51,7 +51,8 @@
 %%% the cleanup (the archive's usernames in its index order, from the last
 %%% one seen), per account in the commands; the oldest rows are found and
 %%% deleted on the (server_host, username, timestamp) index
-%%% (mod_account_quota_sql). In a cluster the timer's cleanup runs on one
+%%% (mod_account_quota_sql). The same run tells an account's person when
+%%% 80 and 95 per cent of `limit` are used (mod_account_quota_told). In a cluster the timer's cleanup runs on one
 %%% node (the least of the cluster's names); the commands run where asked.
 %%%
 %%% Copyright (c) 2026 Another Foundation MTÜ
@@ -73,7 +74,7 @@
 -include("ejabberd_commands.hrl").
 
 -ifdef(TEST).
--export([payload_size/1, rebuild/2, node_rows/2, ledger/2, total/1, set_pause/1, leader/0, account/5]).
+-export([payload_size/1, rebuild/2, node_rows/2, ledger/2, total/1, set_pause/1, leader/0, account/6]).
 -endif.
 
 %% the least time between two rebuilds of one account a refusal asks for,
@@ -98,6 +99,7 @@ start(Host, Opts) ->
 			    {attributes, record_info(fields, account_quota_account)}]),
     %% (its error is logged: a quota does not keep ejabberd from starting)
     _ = mod_account_quota_limits:init(Host),
+    _ = mod_account_quota_told:init(Host),
     mod_account_quota_uploads:init(),
     ok = mod_account_quota_board:start(Host, Opts),
     {ok, _} = gen_mod:start_child(?MODULE, Host, Opts),
@@ -260,7 +262,7 @@ cleanup_host(S) ->
     case mod_account_quota_sql:available(S) of
 	true ->
 	    case mod_account_quota_limits:all(S) of
-		{ok, Own} -> pages(S, Own, <<>>, {0, 0, 0});
+		{ok, Own} -> pages(S, Own, told(S), <<>>, {0, 0, 0});
 		{error, Reason} = Err ->
 		    ?WARNING_MSG("The accounts' own limits on ~ts cannot be read, no archive is trimmed: ~p", [S, Reason]),
 		    Err
@@ -268,29 +270,77 @@ cleanup_host(S) ->
 	false -> {ok, 0, 0, 0}
     end.
 
-pages(S, Own, After, {A, R, B} = Acc) ->
+%% The marks the accounts were told of; none when they cannot be read, and
+%% then nobody is told of anything.
+told(S) ->
+    case mod_account_quota_told:all(S) of
+	{ok, Told} ->
+	    Told;
+	{error, Reason} ->
+	    ?WARNING_MSG("Nobody on ~ts is told how much of the quota is used: ~p", [S, Reason]),
+	    none
+    end.
+
+pages(S, Own, Told, After, {A, R, B} = Acc) ->
     case mod_account_quota_sql:mam_page(S, After, gen_mod:get_module_opt(S, ?MODULE, cleanup_batch)) of
 	{ok, []} ->
+	    %% those who were told and have no archive any more
+	    _ = [account(S, U, 0, maps:is_key(U, Own), Old, Acc) || is_map(Told), {U, Old} <- maps:to_list(Told)],
 	    {ok, A, R, B};
 	{ok, Page} ->
 	    {Last, _} = lists:last(Page),
-	    pages(S, Own, Last,
-		  lists:foldl(fun({U, Mam}, Acc0) ->
-				      account(S, U, Mam, maps:is_key(U, Own), Acc0)
-			      end, Acc, Page));
+	    Acc1 = lists:foldl(fun({U, Mam}, Acc0) ->
+				       account(S, U, Mam, maps:is_key(U, Own), mark(U, Told), Acc0)
+			       end, Acc, Page),
+	    pages(S, Own, seen(Page, Told), Last, Acc1);
 	{error, Reason} = Err ->
 	    ?WARNING_MSG("The archive of ~ts cannot be measured for the account quota: ~p", [S, Reason]),
 	    Err
     end.
 
+mark(_, none) -> none;
+mark(U, Told) -> maps:get(U, Told, 0).
+
+seen(_, none) -> none;
+seen(Page, Told) -> maps:without([U || {U, _} <- Page], Told).
+
 %% A room's archive is under its JID (name@service), not an account's.
-account(S, U, Mam, HasOwn, {A, R, B} = Acc) ->
-    %% before anything is deleted its own limit is asked for: it may be of
-    %% later than the start of a long run
-    case binary:match(U, <<"@">>) == nomatch andalso applies(U, S)
-	andalso (HasOwn orelse over(U, S, Mam, limit(S)) > 0) andalso cleanup_account(U, S) of
-	{ok, Rows, Bytes} when Rows > 0 -> {A + 1, R + Rows, B + Bytes};
-	_ -> Acc
+account(S, U, Mam, HasOwn, Old, {A, R, B} = Acc) ->
+    case binary:match(U, <<"@">>) == nomatch andalso limit(U, S, HasOwn) of
+	false -> Acc;
+	{error, _} -> Acc;
+	infinity -> tell(U, S, HasOwn, Old, 0, infinity), Acc;
+	Limit ->
+	    Use = Mam + rest(U, S),
+	    tell(U, S, HasOwn, Old, Use, Limit),
+	    %% before anything is deleted its own limit is asked for: it may be
+	    %% of later than the start of a long run
+	    case Use > Limit andalso cleanup_account(U, S) of
+		{ok, Rows, Bytes} when Rows > 0 -> {A + 1, R + Rows, B + Bytes};
+		_ -> Acc
+	    end
+    end.
+
+limit(U, S, HasOwn) ->
+    case applies(U, S) of
+	false -> infinity;
+	true when not HasOwn -> limit(S);
+	true ->
+	    case mod_account_quota_limits:own(messages, U, S) of
+		none -> limit(S);
+		{ok, Limit} -> Limit;
+		Err -> Err
+	    end
+    end.
+
+%% Told by a limit of its own that is of later: in the next run.
+tell(_, _, _, none, _, _) ->
+    ok;
+tell(U, S, HasOwn, Old, Use, Limit) ->
+    case HasOwn orelse mod_account_quota_told:changes(Old, Use, Limit) == false
+	orelse mod_account_quota_limits:own(messages, U, S) == none of
+	true -> mod_account_quota_told:tell(U, S, Old, Use, Limit);
+	false -> ok
     end.
 
 %% The oldest archived messages deleted until the account is within the
@@ -580,6 +630,7 @@ remove_user(User, Server) ->
     {U, S} = US = {jid:nodeprep(User), jid:nameprep(Server)},
     mod_account_quota_uploads:remove_user(U, S),
     _ = mod_account_quota_limits:remove_user(U, S),
+    _ = mod_account_quota_told:remove_user(U, S),
     [mnesia:dirty_delete(account_quota_item, K) || K <- keys(US, '_')],
     mnesia:dirty_delete(account_quota_account, US).
 

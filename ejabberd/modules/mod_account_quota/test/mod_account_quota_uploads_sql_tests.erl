@@ -30,6 +30,12 @@ mam(U) ->
 %% ann has more than the option's 2000, joe less; each by an own limit.
 trimmed() ->
     provider(),
+    %% (what they are told of it would take room itself, and much of so little)
+    Drop = fun(#message{from = #jid{luser = <<>>, lserver = ?HOST}}) -> drop; (P) -> P end,
+    ejabberd_hooks:add(filter_packet, Drop, 1),
+    try trimmed_to_limits() after ejabberd_hooks:delete(filter_packet, Drop, 1) end.
+
+trimmed_to_limits() ->
     [archive(U, [{TS, 1000} || TS <- lists:seq(1, 5)]) || U <- [<<"ann">>, <<"bob">>, <<"joe">>]],
     ok = ?L:set(messages, <<"ann">>, ?HOST, 4000),
     ok = ?L:set(messages, <<"bob">>, ?HOST, infinity),
@@ -38,7 +44,7 @@ trimmed() ->
     %% one that got its first own limit while a run was going on
     archive(<<"joe">>, [{TS, 1000} || TS <- lists:seq(11, 15)]),
     ok = ?L:set(messages, <<"joe">>, ?HOST, infinity),
-    ?assertEqual({0, 0, 0}, ?M:account(?HOST, <<"joe">>, 7000, false, {0, 0, 0})),
+    ?assertEqual({0, 0, 0}, ?M:account(?HOST, <<"joe">>, 7000, false, 0, {0, 0, 0})),
     ?assertEqual(7000, mam(<<"joe">>)),
     ok = ?L:reset(messages, <<"joe">>, ?HOST),
     ?assertEqual({ok, 1, 5, 5000}, ?M:cleanup_host(?HOST)),
@@ -46,7 +52,42 @@ trimmed() ->
     ok = ?L:set(messages, <<"ann">>, ?HOST, 3000),
     ?assertEqual({ok, 1, 1000}, ?M:cleanup_account(<<"ann">>, ?HOST)),
     ?assertEqual({ok, 0, 0}, ?M:cleanup_account(<<"bob">>, ?HOST)),
+    told(),
     [ok = ?L:reset(messages, U, ?HOST) || U <- [<<"ann">>, <<"bob">>]].
+
+%% The table of the marks away, and a mark another node changed meanwhile.
+told() ->
+    T = mod_account_quota_told,
+    [_, One] = T:ddl(false),
+    ?assertMatch({_, _}, binary:match(One, <<"(username)">>)),
+    ?assertEqual([true, false], [T:change(<<"kim">>, ?HOST, 0, 80) || _ <- [1, 2]]),
+    ?assertEqual([true, false], [T:change(<<"kim">>, ?HOST, 80, 95) || _ <- [1, 2]]),
+    ?assertMatch({ok, #{<<"kim">> := 95}}, T:all(?HOST)),
+    ?assertEqual([true, false], [T:change(<<"kim">>, ?HOST, 95, 0) || _ <- [1, 2]]),
+    true = T:change(<<"kim">>, ?HOST, 0, 80),
+    ok = T:remove_user(<<"kim">>, ?HOST),
+    {ok, Left} = T:all(?HOST),
+    ?assertNot(maps:is_key(<<"kim">>, Left)),
+    {updated, _} = sql(<<"alter table quota_told rename to quota_told_away">>),
+    try
+	?assertMatch({error, _}, T:all(?HOST)),
+	?assertMatch({error, _}, T:change(<<"kim">>, ?HOST, 0, 80)),
+	?assertMatch({error, _}, T:remove_user(<<"kim">>, ?HOST)),
+	?assertEqual(ok, T:tell(<<"kim">>, ?HOST, 0, 90, 100)),
+	%% the archives are trimmed all the same
+	archive(<<"joe">>, [{TS, 1000} || TS <- lists:seq(21, 25)]),
+	?assertMatch({ok, 1, 5, 5000}, ?M:cleanup_host(?HOST)),
+	%% nor can it be made
+	_ = sql(<<"drop index i_quota_told_sh_username">>),
+	_ = sql(<<"create view quota_told as select 1">>),
+	?assertMatch({error, _}, T:init(?HOST)),
+	?assertMatch({error, _}, T:all(?HOST)),
+	?assertEqual(ok, T:remove_user(<<"kim">>, ?HOST))
+    after
+	_ = sql(<<"drop view quota_told">>),
+	{updated, _} = sql(<<"alter table quota_told_away rename to quota_told">>)
+    end,
+    ?assertMatch({ok, _}, T:all(?HOST)).
 
 %% The provider's word, by the ad-hoc command: the component it is for sets a
 %% limit; for everybody else there is no such command, and no list has it.
@@ -116,6 +157,7 @@ store_down() ->
 	?assertMatch({error, _}, ?L:own(messages, <<"bob">>, ?HOST)),
 	?assertMatch({error, _}, ?M:cleanup_host(?HOST)),
 	?assertMatch({error, _}, ?M:cleanup_account(<<"bob">>, ?HOST)),
+	?assertEqual({0, 0, 0}, ?M:account(?HOST, <<"bob">>, 5000, true, 0, {0, 0, 0})),
 	?assertEqual(5000, mam(<<"bob">>)),
 	?assertEqual(2000, ?M:limit(<<"bob">>, ?HOST)),
 	?assertEqual(1000, ?U:limit(<<"bob">>, ?HOST)),

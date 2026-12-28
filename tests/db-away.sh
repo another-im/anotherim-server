@@ -15,7 +15,12 @@
 # and a wrong password is not-authorized. On Prosody PLAIN is tried too, and it
 # must run on, not crash, as PostgreSQL comes back. It does one thing at a time,
 # so it stands still with a PostgreSQL that is silent: there a login goes through
-# once PostgreSQL answers. KEEP=1 leaves the containers.
+# once PostgreSQL answers. And with PostgreSQL's host gone, its packets dropped, idle or in the
+# middle of an answer: on Prosody how long a login and a message wait until they are told to come later
+# (prosody.cfg.lua, `database`), on ejabberd how long its connections to nobody are held
+# (ejabberd/patches/p1_pgsql/01-bound-silence.patch), and that all goes through again by itself; ONLY=1 is this
+# alone, LONG=1200 waits as long for an image that knows no bound. Needs nft and nsenter on
+# the host. KEEP=1 leaves the containers.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -29,6 +34,7 @@ net=$NAME
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-pg, network $net"; return; fi
     "$ENGINE" unpause "$NAME-pg" >/dev/null 2>&1 || true
+    "$ENGINE" rm -fv "$NAME-waits" >/dev/null 2>&1 || true     # (it is in the other's network)
     "$ENGINE" rm -fv "$NAME" "$NAME-pg" >/dev/null 2>&1 || true
     "$ENGINE" network rm "$net" >/dev/null 2>&1 || true
 }
@@ -57,6 +63,7 @@ sed 's/^    access: FAIL2BAN_EXEMPT.*/    access: none/' "$root/ejabberd/ejabber
 server_up
 fi
 ctl register ann "$DOMAIN" secret-ann >/dev/null
+sleep 1.1   # (Prosody ends a token made in the second its password was set)
 token=$(client token localhost 5223 "ann@$DOMAIN" secret-ann phone | sed -n 's/^token //p')
 
 # ann signs in by password over SASL and SASL2, and by her token
@@ -85,6 +92,74 @@ back() {
 }
 ran() { "$ENGINE" inspect -f '{{.State.StartedAt}} {{.RestartCount}} {{.State.Running}}' "$NAME"; }
 since=$(ran)
+# --- the host of PostgreSQL gone: nothing comes back from there, no refusal either
+for u in bob eve; do ctl register $u "$DOMAIN" secret-$u >/dev/null; done
+wall() {    # wall [none]: PostgreSQL's network, whose every packet is dropped
+    local pid; pid=$("$ENGINE" inspect -f '{{.State.Pid}}' "$NAME-pg")
+    local in=(as_root nsenter -t "$pid" -n)
+    if [ "${1:-}" = none ]; then "${in[@]}" nft delete table inet gone; return; fi
+    "${in[@]}" nft 'add table inet gone; add chain inet gone in { type filter hook input priority 0; policy drop; }; add chain inet gone out { type filter hook output priority 0; policy drop; }'
+}
+rm -f "$state/ask"; mkfifo "$state/ask"
+"$ENGINE" run --rm -i --name "$NAME-waits" --network "container:$NAME" -v "$here/xmpp-client.py:/c.py:ro,z" -v "$here/db-away/dead.py:/d.py:ro,z" \
+    "$PYTHON_IMAGE" python3 /d.py "$DOMAIN" < "$state/ask" > "$state/waits" 2>&1 & waits=$!
+exec 7> "$state/ask"
+wait_for 60 grep -q '^ready' "$state/waits" || true
+ask() { echo "$1 $2" >&7; }
+said() { wait_for "$2" grep -q "^$1: done" "$state/waits" || true; grep "^$1: [lm]" "$state/waits" | sed 's/^/      /' || true; }
+most() {    # most NAME SECONDS WORDS: both ended with WORDS, within SECONDS
+    [ "$(awk -v n="$1:" -v m="$2" -v w="$3" '$1 == n && $0 ~ w && $(NF - 1) <= m' "$state/waits" | wc -l)" = 2 ]
+}
+ask there 60; said there 70
+check "the host there: a login and a message" most there 5 "accepted|delivered"
+if [ $SERVER = ejabberd ]; then
+    # (each of its connections, SQL_POOL of them, is on its own: how many are held for good though nobody is there)
+    held() { as_root nsenter -t "$("$ENGINE" inspect -f '{{.State.Pid}}' "$NAME")" -n ss -Htn state established '( dport = :5432 )' | wc -l; }
+    logs_in() { ctl clear_cache >/dev/null 2>&1 || true; PATIENCE=100 client atonce localhost 5223 "ann@$DOMAIN" secret-ann "$1" 2>&1 | sed 's/^at once: //' || true; }
+    look() {    # look SECONDS: twelve sign in, not from the memory of who signed in lately; how long until no dead connection is held
+        local t=$SECONDS asked
+        logs_in 12 > "$state/twelve" & asked=$!
+        until [ "$(held)" = 0 ] || [ $((SECONDS - t)) -ge "$1" ]; do sleep 1; done
+        took=$((SECONDS - t)); echo "      $(held) connections held $took s after"
+        wait $asked || true; echo "      twelve who signed in as it went: $(cat "$state/twelve"), after $((SECONDS - t)) s"
+    }
+    heals() {   # heals NAME: how long until twelve at once sign in
+        local t=$SECONDS; until out=$(logs_in 12); [[ $out = "12 accepted" ]] || [ $((SECONDS - t)) -gt "${LONG:-120}" ]; do echo "      $((SECONDS - t)) s after: $out"; sleep 2; done
+        took=$((SECONDS - t))
+        [[ $out = "12 accepted" ]] && echo "      $1: twelve at once sign in $took s after the host was back" || { echo "      $1: not after $took s"; took=99999; }
+    }
+    echo "      $(held) connections"
+    wall; look "${LONG:-120}"; check "the host gone: no dead connection is held after 40 s" [ $took -le 40 ]
+    wall none; heals "the host back"; check "  and it goes on by itself within 40 s" [ $took -le 40 ]
+    echo "      $(held) connections"
+    wall; sleep 45; n=$(held); check "gone for 45 s before anybody asks: none is held ($n)" [ "$n" = 0 ]
+    wall none; heals "the host back"
+    # (each connection has a question the host has taken and will never answer: nothing is under way that the kernel would send again)
+    "$ENGINE" pause "$NAME-pg" >/dev/null; logs_in 12 >/dev/null & asked=$!; sleep 4; wall; "$ENGINE" unpause "$NAME-pg" >/dev/null
+    "$ENGINE" kill -s KILL "$NAME-pg" >/dev/null; "$ENGINE" start "$NAME-pg" >/dev/null; wait $asked || true
+    heals "gone while it was answering, another machine in its place"; check "gone while it was answering, another machine in its place: it goes on by itself within 90 s" [ $took -le 90 ]
+    [ -z "${ONLY:-}" ] || exit "$fail"
+fi
+if [ $SERVER = prosody ]; then
+    wall; ask gone ${LONG:-120}; said gone $((${LONG:-120} + 20))
+    check "the host gone: whoever signs in or writes then is told to come later within 40 s" most gone 40 "refused"
+    ask still 60; said still 70
+    check "  and from then on within 15 s" most still 15 "refused"
+    wall none; t=$SECONDS
+    wait_for 60 eval 'grep "^sasl2 SCRAM-SHA-256: accepted" <<<"$(client mechs localhost 5223 "ann@$DOMAIN" secret-ann SCRAM-SHA-256 2>&1)" >/dev/null' || true
+    echo "      a login went through $((SECONDS - t)) s after the host was back"
+    ask again 60; said again 70; check "  the host back: both go through again, by itself" most again 5 "accepted|delivered"
+    wall; sleep 45; ask idle ${LONG:-120}; said idle $((${LONG:-120} + 20))
+    check "gone for 45 s before anybody asks: told within 15 s" most idle 15 "refused"
+    wall none; sleep 12; ask mended 60; said mended 70; check "  the host back" most mended 5 "accepted|delivered"
+    "$ENGINE" pause "$NAME-pg" >/dev/null; ask asked ${LONG:-120}; sleep 3; wall; "$ENGINE" unpause "$NAME-pg" >/dev/null; said asked $((${LONG:-120} + 20))
+    check "gone while it was answering: told within 40 s" most asked 40 "refused"
+    wall none; sleep 12
+    ask last 60; said last 70; check "  the host back: both go through, by itself" most last 5 "accepted|delivered"
+    exec 7>&-; wait $waits || true
+    check "Prosody ran on" [ "$(ran)" = "$since" ]
+    [ -z "${ONLY:-}" ] || exit "$fail"
+fi
 "$ENGINE" stop -t 5 "$NAME-pg" >/dev/null
 away "PostgreSQL stopped"
 "$ENGINE" start "$NAME-pg" >/dev/null
@@ -102,7 +177,6 @@ if [ $SERVER = prosody ]; then
         client atonce localhost 5223 "ann@$DOMAIN" secret-ann 25 >/dev/null 2>&1 || true
     done
     # --- messages while it goes and comes: kept, or the sender is told
-    for u in bob eve; do ctl register $u "$DOMAIN" secret-$u >/dev/null; done
     "$ENGINE" run --rm --network "container:$NAME" -v "$here/xmpp-client.py:/c.py:ro,z" -v "$here/db-away/messages.py:/m.py:ro,z" \
         "$PYTHON_IMAGE" python3 /m.py "$DOMAIN" 50 10 > "$state/messages" 2>&1 & messages=$!
     wait_for 60 grep -q '^ready' "$state/messages" || true

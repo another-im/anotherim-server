@@ -166,8 +166,9 @@ with the choice, take those.
 
 - **Who cannot see the picture** needs an invitation, or an account made by you. There is
   no version to listen to.
-- Capitals or small letters are the same. A picture is good for one answer, within five minutes;
-  after a wrong one the app asks for a new form. An address may have 60 pictures a minute.
+- Capitals or small letters are the same. A picture is good for one answer. At a
+  registration there are two minutes for it, counted from when the app connected: the server then closes a connection that has
+  not signed in, so that strangers cannot hold many. In a room it is five. After a wrong answer, or too late, the app asks for a new form. An address may have 60 pictures a minute.
 - With `image` there is no `CAPTCHA_DIFFICULTY`, and `make env` refuses one. Guests go on with
   a proof of work of their own ([guests.md](guests.md)): they have no form a picture could stand in.
 - An image of the server from before 2026.12-5 does not know `image`. `make up` does not start it.
@@ -405,6 +406,9 @@ scripts/quota.sh chat.example.org files ann 365 --delete   # ... and deleted
 - **Lowering `messages` deletes history for good.** When a limit is under what
   the account keeps, `set` and `reset` refuse and say so; `--yes` at the end
   does it. Lowering `files` deletes nothing.
+- **The person is told in the chat, once at 80 and once at 95 per cent**, by a message from the server's own
+  address, in English: what is used, and that the oldest messages go when it is full. It comes with the hourly run,
+  so up to an hour late, and again only after the use was five points below that mark.
 - On Prosody the archive alone is measured against `messages`, and by itself: no
   history goes to make room for personal data. `used` counts everything.
 - What goes first is the oldest message of the account, from whatever chat: who

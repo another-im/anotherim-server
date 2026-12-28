@@ -1,0 +1,8 @@
+# LiveKit (WITH_LIVEKIT=yes) with SERVER=prosody: compose/livekit.yaml's services, the certificate
+# where Prosody has it. Everything said there holds.
+services:
+  livekit-tls:
+    volumes: !override
+      - ./scripts/tls-sync.sh:/tls-sync.sh:ro,z
+      - ${CERTS_FROM:?}:/certs:ro,z
+      - livekit-tls:/tls

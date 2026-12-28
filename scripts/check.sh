@@ -204,7 +204,7 @@ up=
 if [ "${BEFORE:-}" != 1 ]; then
 echo "--- ports at $IP"
 { getall "$here/$SERVER/server" port
-  for c in $(components); do ! is_on "$c" || getall "$here/components/$c/component" port; done
+  for c in $(components); do ! is_on "$c" || lines_of "$c" port; done
 } > "$state/ports.tmp"
 while read -r p what; do
     proto=${p#*/} p=${p%/*}

@@ -1,7 +1,7 @@
 Subject: answers who publishes an avatar once the vCard has its photo, and handles his next vCard request after that
 Why: a client that set a picture and, at once or at the answer, a nickname read its card without the photo yet, and
   its own card then put the old photo back
-Upstream: not offered yet; no ticket found
+Upstream: not offered; no ticket found
 Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
 
 Avatar: have the vCard changed before a publisher is answered

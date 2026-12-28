@@ -68,6 +68,7 @@ class Leftovers {
         new Kept("properties", "ofUserProp", "username", false),
         new Kept("properties", "ofUserFlag", "username", false),
         new Kept("limits of its own", "anotherim_account_limit", "username", false),
+        new Kept("what it was told of its quota", "anotherim_quota_told", "username", false),
         new Kept("push registrations", "ofAnotherimPush", "username", false),
         new Kept("rooms it follows", "anotherim_followers", "jid", true));
 

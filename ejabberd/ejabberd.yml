@@ -93,6 +93,9 @@ define_macro:
   ## A message for somebody on another node (sm_confirm_delivery below): the
   ## entry point says true in a cluster.
   SM_CONFIRM_DELIVERY: false
+  ## Nodes that had lost each other (cluster_reunite below): the entry point
+  ## says true in a cluster, unless make env was given ENABLE_CLUSTER_REUNITE=no.
+  CLUSTER_REUNITE: false
   ## The names no client registers (the ACL role_names): the repository's
   ## file reserved-names, which tests/component.sh holds this list to. A
   ## deployment with a list of its own (state/<domain>/reserved-names)
@@ -165,6 +168,9 @@ default_ram_db: mnesia
 ## first: to another device, or to the archive and the push
 ## (22-sm-confirm-delivery.patch).
 sm_confirm_delivery: SM_CONFIRM_DELIVERY
+## Nodes that had lost each other and serve apart: the smaller side restarts,
+## one node after the other (31-cluster-reunite.patch).
+cluster_reunite: CLUSTER_REUNITE
 sql_type: pgsql
 sql_server: SQL_HOST
 sql_port: SQL_PORT

@@ -34,9 +34,9 @@ state/<domain>/compose.env exec openfire openfirectl ...`):
 | `api METHOD PATH [JSON]` | any call of the admin API |
 
 When PostgreSQL is stopped, whoever signs in is told to come back later. When it is there
-and does not answer, a sign-in can wait for minutes. An app that gives up and tries again
-ten times within a quarter of an hour is then refused for another quarter, though its
-password is right.
+and does not answer, a sign-in can wait for minutes; once it answers, all is as before.
+
+Accounts kept in an LDAP directory in place of Openfire's own: deleting one has not been tried.
 
 ## Its own rooms with other clients
 

@@ -301,6 +301,10 @@ and the archive, in bytes of XML; not uploads. PostgreSQL only.
 
 - Every `quota.interval` an account past `quota.limit` loses its oldest
   archived messages, no more than it takes. Nothing else is ever deleted.
+- At 80 and at 95 per cent of its limit the same run tells the account's person by
+  a chat message from the server's own address, once, and again only after the use was
+  five points below the mark (the table `anotherim_quota_told`). The archive does not
+  take it: it comes to the devices that are there, or else to the next one that signs in.
 - A publish of a session to its own personal node that would take the nodes and
   the vCard past the limit is refused `resource-constraint` (type `wait`); one
   that does not grow them passes.

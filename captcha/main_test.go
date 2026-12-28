@@ -24,7 +24,8 @@ func one(t *testing.T) (string, []byte) {
 }
 
 func TestPicture(t *testing.T) {
-	seen := map[string]bool{}
+	// 18^6 texts are possible, so of 300 two are the same about once in 760 runs, by chance; twice in one run, never
+	seen, again := map[string]bool{}, 0
 	for range 300 {
 		text, picture := one(t)
 		for _, c := range text {
@@ -33,7 +34,9 @@ func TestPicture(t *testing.T) {
 			}
 		}
 		if seen[text] {
-			t.Fatalf("%q twice", text)
+			if again++; again > 1 {
+				t.Fatalf("%q, the second text that came twice", text)
+			}
 		}
 		seen[text] = true
 		if len(picture) > 8<<10 {

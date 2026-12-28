@@ -9,6 +9,8 @@ import im.another.openfire.server.common.Settings;
 import im.another.openfire.server.common.Sql;
 import im.another.openfire.server.common.Worker;
 import org.dom4j.Element;
+import org.dom4j.Namespace;
+import org.dom4j.QName;
 import org.jivesoftware.openfire.XMPPServer;
 import org.jivesoftware.openfire.interceptor.InterceptorManager;
 import org.jivesoftware.openfire.interceptor.PacketInterceptor;
@@ -23,6 +25,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.xmpp.packet.IQ;
 import org.xmpp.packet.JID;
+import org.xmpp.packet.Message;
 import org.xmpp.packet.Packet;
 import org.xmpp.packet.PacketError;
 
@@ -34,10 +37,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TimerTask;
+import java.util.UUID;
 
 /**
  * One storage quota an account, as mod_account_quota has it on ejabberd: every quota.interval seconds an account past
- * quota.limit loses its oldest archived messages, nothing else is ever deleted, and a publish to a personal node that
+ * quota.limit loses its oldest archived messages, nothing else is ever deleted; at 80 and 95 per cent its person is told
+ * (Told). A publish to a personal node that
  * would take what cannot be trimmed past the limit is refused resource-constraint. An account's own limit (Limits) comes
  * before quota.limit. Uploads have a quota of their own (UploadsModule).
  */
@@ -118,7 +123,16 @@ public class QuotaModule implements Module, PacketInterceptor {
             return; // the accounts are not in ofUser: everybody would count as gone
         }
         String domain = domain();
-        for (String username : Quota.past(domain, limit())) {
+        boolean ours = Quota.ownAccounts();
+        for (Quota.Use a : Quota.near(domain, limit())) {
+            String username = a.username();
+            String news = ours ? Told.news(a, domain) : null;
+            if (news != null) {
+                tell(username, domain, news);
+            }
+            if (a.bytes() <= a.limit()) {
+                continue;
+            }
             Long own = Limits.own(Limits.MESSAGES, username);
             Quota.Trimmed t = Quota.trim(username, domain, own != null ? own : limit());
             if (t.messages() > 0) {
@@ -126,6 +140,19 @@ public class QuotaModule implements Module, PacketInterceptor {
             }
         }
         Quota.forget(domain);
+        Told.forget();
+    }
+
+    /** An ordinary message of the server's own address; it waits for whoever is offline. */
+    private static void tell(String username, String domain, String text) {
+        Message message = new Message();
+        message.setType(Message.Type.chat);
+        message.setID(UUID.randomUUID().toString());
+        message.setFrom(new JID(null, domain, null, true));
+        message.setTo(new JID(username, domain, null, true));
+        message.getElement().addAttribute(QName.get("lang", Namespace.XML_NAMESPACE), "en");
+        message.setBody(text);
+        XMPPServer.getInstance().getPacketRouter().route(message);
     }
 
     private static String domain() {

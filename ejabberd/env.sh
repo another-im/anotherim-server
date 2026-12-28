@@ -61,7 +61,8 @@ ejabberd_settings() {
     # a cluster's node: its name, the seed it joins, the distribution's port
     # (the image's ejabberdctl.cfg and entry point); no limit on failed
     # logins, since a balancer in front gives all clients one address
-    [ "$mode" != cluster ] || printf '%s\n' "NODE=$node" "SEED=$seed" "ERL_DIST_PORT=$dist_port" "EJABBERD_MACRO_FAIL2BAN_EXEMPT=all" >> "$state/settings.env.tmp"
+    [ "$mode" != cluster ] || printf '%s\n' "NODE=$node" "SEED=$seed" "ERL_DIST_PORT=$dist_port" "EJABBERD_MACRO_FAIL2BAN_EXEMPT=all" \
+        "EJABBERD_MACRO_CLUSTER_REUNITE=$([ "$reunite" = 1 ] && echo true || echo false)" >> "$state/settings.env.tmp"
     # what the parts that are on ask of the image's entry point
     for c in $(components); do
         ! is_on "$c" || getall "$here/components/$c/component" settings >> "$state/settings.env.tmp"

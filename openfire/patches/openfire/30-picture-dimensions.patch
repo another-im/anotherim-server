@@ -1,6 +1,6 @@
 Subject: takes the width and height of a picture from its header, and scales pictures up to 2048x2048, one at a time
 Why: a picture in a vCard was read whole to learn its width and height
-Upstream: not offered yet; no ticket found
+Upstream: not offered; no ticket found
 Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
 
 Avatar: read the dimensions of an image from its header

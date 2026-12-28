@@ -51,6 +51,15 @@ storage and the offline spool are never touched. Clients keep working as
 before; the server only stops promising that the oldest history of an
 account past its quota is still there.
 
+**The person is told at 80 and at 95 per cent.** The same run sends an
+ordinary message (type `chat`, English) from the host's own address when an
+account's total has come to 80 or 95 per cent of its limit, the one that
+holds for it: once for a mark, and again only after the total was five
+points below it. The mark is in the table `quota_told` (Mnesia without
+`default_db: sql`); it is changed from the value that was read, and the node
+that changed it sends, so in a cluster too one message comes
+(`mod_account_quota_told`).
+
 **What cannot be trimmed is bounded where it grows.** The kept part — PEP
 + vCard + private storage — is checked at a PEP publish, the one write
 that grows without a natural bound: a publish that would take the kept

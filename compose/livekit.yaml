@@ -1,0 +1,71 @@
+# LiveKit (https://livekit.io), the group calls' media server, as a service of its own
+# (WITH_LIVEKIT=yes at make env; docs/livekit.md), laid over compose/mux.yaml: MUX then
+# gives its voice channels' people a way into this one, and the LiveKit in its own image is
+# not started. MUX publishes no port any more, and these are this service's.
+#
+# It is in a network of its own with MUX alone: it parses what the whole internet sends to
+# its ports, and reaches neither the server nor the database, nor MUX's store. Everything it
+# is told is in state/<domain>/livekit/env (components/livekit/env.sh says what, and why).
+#
+# Its TURN over TLS shows the server's certificate, which livekit-tls copies as mux-tls does
+# for MUX; components/livekit/start.sh starts LiveKit again after a renewal.
+services:
+  livekit:
+    image: ${LIVEKIT_IMAGE:?}
+    entrypoint: ["/bin/sh", "/start.sh"]
+    env_file: ["state/${DOMAIN:?}/livekit/env"]
+    ports:
+      - "50000-50007:50000-50007/udp" # media, all of it
+      - "50100-50200:50100-50200/udp" # the TURN's relay
+      - "7881:7881"                   # media over TCP
+      - "3479:3479/udp"               # its TURN (3478 is the server's own)
+      - "5349:5349"                   # the same over TLS
+      - "127.0.0.1:7880:7880"         # signalling, for the host's TLS proxy (wss://sfu.<domain>) only
+    networks: [livekit]
+    volumes:
+      - ./components/livekit/start.sh:/start.sh:ro,z
+      - livekit-tls:/run/tls:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7880/"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+  livekit-tls:
+    image: ${IMAGE:?}
+    network_mode: none
+    user: "0"
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH]
+    read_only: true
+    tmpfs: [/tmp]
+    environment:
+      DOMAIN: ${DOMAIN:?}
+    entrypoint: ["/bin/sh", "/tls-sync.sh"]
+    volumes:
+      - ./scripts/tls-sync.sh:/tls-sync.sh:ro,z
+      - ./state/${DOMAIN:?}/certs:/certs:ro,z
+      - livekit-tls:/tls
+    restart: unless-stopped
+  mux:
+    ports: !override []
+    networks: [default, livekit]
+    environment:
+      MUX_LIVEKIT_URL: wss://sfu.${DOMAIN:?}
+      MUX_LIVEKIT_API: http://livekit:7880
+      MUX_VOICE_MAX: ${LIVEKIT_CALL_SIZE:?}
+    env_file: ["state/${DOMAIN:?}/livekit/mux.env"]
+    # compose/mux.yaml's, without what is its own LiveKit's. MUX_LOCAL (components/livekit/env.sh): with DOMAINS, whose
+    # accounts count as this one's; empty is MUX's own default
+    command: ["-data", "/var/lib/mux", "-voice", "external", "-turn", "off",
+              "-anonymous-users", "^[0-9]{16,}$$", "-policy-local", "${MUX_LOCAL:-}"]
+
+networks:
+  livekit:
+
+volumes:
+  livekit-tls:

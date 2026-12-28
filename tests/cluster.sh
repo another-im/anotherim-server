@@ -15,6 +15,7 @@
 #    device on ejabberd3 gets the carbon and bob's message; ann's archive,
 #    written through ejabberd1, paged through ejabberd2. A password changed
 #    on ejabberd1 ends the devices on the other two, a held one too.
+#    The quota measured on the three at once: one word to the person.
 # 3. a room made through ejabberd1, occupants on ejabberd2 and ejabberd3
 #    see each other's presence and messages; the node the room runs on
 #    stopped, the room's archive through another and the room back there
@@ -170,6 +171,21 @@ out=$(x pwends ejabberd1,ejabberd2,ejabberd3 5223 "zoe@$DOMAIN" secret-zoe new-z
 echo "$out" | sed 's/^/      /'
 check "a password changed on ejabberd1 ends the device on ejabberd2 within a second, and the held session on ejabberd3" \
     has "the change: result" "the tablet: stream error reset, within a second" "the phone's held session: gone" "the laptop: online"
+
+# the word on a space for messages that fills, whichever node looks
+for u in uma vic; do on 1 register "$u" "$DOMAIN" "secret-$u" >/dev/null; done
+on 1 account_quota_set uma "$DOMAIN" messages 1M no >/dev/null
+x mamfill ejabberd1 5223 "vic@$DOMAIN" secret-vic "uma@$DOMAIN" 9 95000 >/dev/null 2>&1 || true
+full() { [ "$(on 1 account_quota_usage uma "$DOMAIN" | awk '$1 == "mam" {print $2}')" -gt 855000 ]; }
+wait_for 60 full || true
+x recv ejabberd2 5223 "uma@$DOMAIN" secret-uma 2 >/dev/null 2>&1 || true     # (one that waits is counted beside the archive)
+looks=()
+for _ in 1 2 3; do for n in 1 2 3; do on $n account_quota_cleanup >/dev/null & looks+=($!); done; done
+wait "${looks[@]}" || true
+out=$(x recv ejabberd2 5223 "uma@$DOMAIN" secret-uma 3 2>&1 | cut -c1-200 | grep "^archived $DOMAIN " || true)
+echo "$out" | sed 's/^/      /'
+check "three nodes measure at once: uma is told once that 80 per cent of her space is used" \
+    eval '[ "$(grep -c "^archived $DOMAIN 8[0-9] % of your space" <<<"$out")" = 1 ] && [ "$(wc -l <<<"$out")" = 1 ]'
 
 echo "3. a room across nodes"
 room=room1@conference.$DOMAIN

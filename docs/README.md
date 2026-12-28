@@ -21,6 +21,7 @@ Start with the [README](../README.md).
 - [push.md](push.md): waking phones; which push service; keys for Apple and Google
 - [ntfy.md](ntfy.md): a UnifiedPush server for Android phones without Google
 - [rooms.md](rooms.md): the server's rooms, and MUX's with voice
+- [livekit.md](livekit.md): the voice channels' media server on its own
 - [web.md](web.md): the web client in the browser, and its proxy
 - [guests.md](guests.md): people without an account in a room
 - [sso.md](sso.md): one sign-on for chat, mail and files, by Keycloak, your company's provider or its LDAP

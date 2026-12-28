@@ -58,8 +58,9 @@ RUN set -eux; \
 COPY scripts/upstream.sh ejabberd/upstream.txt /build/upstream/
 COPY ejabberd/patches/ejabberd /build/patches
 COPY ejabberd/patches/xmpp /build/patches-xmpp
+COPY ejabberd/patches/p1_pgsql /build/patches-p1_pgsql
 # the source at the tag, ejabberd's patches applied, configured, its
-# dependencies fetched (rebar.lock's), the xmpp library's patches applied
+# dependencies fetched (rebar.lock's), the patches of the xmpp and p1_pgsql libraries applied
 RUN set -eux; \
     /build/upstream/upstream.sh fetch /build/upstream/upstream.txt ejabberd /build/src; \
     /build/upstream/upstream.sh patch /build/patches /build/src; \
@@ -70,7 +71,8 @@ RUN set -eux; \
         --enable-pam --enable-zlib --enable-stun --enable-sip --enable-lua; \
     grep -q "{vsn, \"$EJABBERD_VERSION\"}" vars.config; \
     make deps; \
-    /build/upstream/upstream.sh patch /build/patches-xmpp _build/default/lib/xmpp
+    /build/upstream/upstream.sh patch /build/patches-xmpp _build/default/lib/xmpp; \
+    /build/upstream/upstream.sh patch /build/patches-p1_pgsql _build/default/lib/p1_pgsql
 # the release (upstream's `make rel`)
 RUN set -eux; \
     cd /build/src; \
@@ -145,6 +147,7 @@ COPY ejabberd/modules/mod_account_quota /build/mod_account_quota
 COPY ejabberd/modules/mod_message_bounds /build/mod_message_bounds
 COPY ejabberd/modules/mod_registration /build/mod_registration
 COPY ejabberd/patches/ejabberd/test /build/patches/test
+COPY ejabberd/sql /build/sql
 COPY --from=release /build/patched /build/patched
 COPY --from=release /build/patched-test /build/patched-test
 COPY --from=release /build/patched.list /build/patched.list

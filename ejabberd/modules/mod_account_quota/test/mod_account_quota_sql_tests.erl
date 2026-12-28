@@ -97,7 +97,90 @@ mam() ->
     %% the account removed: its archive with it (mod_mam's), its ledger too
     ok = ejabberd_auth:try_register(<<"mia">>, ?HOST, <<"secret">>),
     ok = ejabberd_auth:remove_user(<<"mia">>, ?HOST),
-    ?assertEqual(0, mam_bytes(<<"mia">>)).
+    ?assertEqual(0, mam_bytes(<<"mia">>)),
+    told().
+
+%% What a run tells sue, of 1000 bytes, or of a limit of her own.
+told() ->
+    T = mod_account_quota_told, L = mod_account_quota_limits,
+    [?assertEqual({New, Old, P}, {T:mark(Old, P * 10, 1000), Old, P})
+     || {Old, P, New} <- [{0, 0, 0}, {0, 79, 0}, {0, 80, 80}, {0, 94, 80}, {0, 95, 95}, {0, 200, 95},
+			  {80, 75, 80}, {80, 74, 0}, {80, 94, 80}, {80, 95, 95},
+			  {95, 90, 95}, {95, 89, 80}, {95, 75, 80}, {95, 74, 0}]],
+    ?assertEqual(0, T:mark(95, 1 bsl 60, infinity)),
+    Me = self(),
+    Catch = fun(#message{type = chat, from = #jid{luser = <<>>, lserver = ?HOST}, to = #jid{luser = U, lresource = <<>>}, body = [#text{data = B}]}) ->
+		    Me ! {told, U, B}, drop;
+	       (P) -> P
+	    end,
+    ejabberd_hooks:add(filter_packet, Catch, 1),
+    Sue = <<"sue">>,
+    Said = fun F() -> receive {told, Sue, B} -> [B | F()]; {told, U, _} -> [U | F()] after 0 -> [] end end,
+    Mark = fun() -> {ok, Told} = T:all(?HOST), maps:get(Sue, Told, 0) end,
+    Run = fun() -> {ok, _, _, _} = ?M:cleanup_host(?HOST), Said() end,
+    %% her archive as so many bytes
+    Has = fun(N) ->
+		  {updated, _} = sql([<<"delete from archive where username = 'sue'">>]),
+		  [archive(Sue, [{TS, 10} || TS <- lists:seq(1, N div 10)]) || N > 0]
+	  end,
+    Full = <<" When it is full, your oldest messages are deleted from your history on the server; new ones still arrive.">>,
+    try
+	Has(990),
+	?assertEqual([], Run()),              %% (nobody of that name)
+	ok = ejabberd_auth:try_register(Sue, ?HOST, <<"secret">>),
+	_ = Run(),
+	Has(0), ?assertEqual([], Run()),      %% no archive: the mark is given up
+	?assertEqual(0, Mark()),
+	Has(790), ?assertEqual([], Run()),
+	Has(800),
+	?assertEqual([<<"80 % of your space for messages and personal data on example.com is used (800 bytes of 1000 bytes).", Full/binary>>], Run()),
+	?assertEqual([], Run()),
+	%% around the mark: nothing, until it is five points below
+	[begin Has(N), ?assertEqual({N, []}, {N, Run()}) end || N <- [790, 810, 750, 800, 940]],
+	Has(740), ?assertEqual([], Run()),
+	Has(810), ?assertMatch([<<"81 %", _/binary>>], Run()),
+	Has(950), ?assertMatch([<<"95 %", _/binary>>], Run()),
+	[begin Has(N), ?assertEqual({N, []}, {N, Run()}) end || N <- [940, 960, 900, 1000]],
+	%% trimmed at each run
+	[begin Has(N), ?assertEqual({N, []}, {N, Run()}), ?assertEqual(1000, mam_bytes(Sue)) end || N <- [1200, 1100, 1300]],
+	Has(890), ?assertEqual([], Run()),
+	Has(950), ?assertMatch([<<"95 %", _/binary>>], Run()),
+	%% from nothing past the limit: one word, and it is so
+	Has(100), ?assertEqual([], Run()),
+	Has(1500),
+	?assertEqual([<<"Your space for messages and personal data on example.com is full (1000 bytes)."
+			" Your oldest messages are deleted from your history on the server; new ones still arrive.">>], Run()),
+	%% her own limit counts, a larger one, none, a smaller one
+	ok = L:set(messages, Sue, ?HOST, 10000),
+	Has(1500), ?assertEqual([], Run()),
+	Has(8000), ?assertMatch([<<"80 %", _/binary>>], Run()),
+	ok = L:set(messages, Sue, ?HOST, infinity),
+	Has(20000), ?assertEqual([], Run()),
+	?assertEqual(0, Mark()),
+	ok = L:set(messages, Sue, ?HOST, 500),
+	Has(400), ?assertMatch([<<"80 %", _/binary>>], Run()),
+	%% one of her own that came while a run was going on: in the next
+	ok = L:set(messages, Sue, ?HOST, 100000),
+	{0, 0, 0} = ?M:account(?HOST, Sue, 960, false, 80, {0, 0, 0}),
+	?assertEqual([], Said()),
+	ok = L:reset(messages, Sue, ?HOST),
+	%% one on files alone says nothing of messages
+	ok = L:set(uploads, Sue, ?HOST, 5),
+	Has(950), ?assertMatch([<<"95 %", _/binary>>], Run()),
+	Has(890), ?assertEqual([], Run()),
+	%% of two nodes one tells her
+	?assertEqual([true, false], [T:change(Sue, ?HOST, 80, 95) || _ <- [1, 2]]),
+	ok = ejabberd_auth:remove_user(Sue, ?HOST),
+	?assertEqual(0, Mark()),
+	?assertEqual([], Said()),
+	%% a mark that cannot be written: an error, and nobody is told
+	{atomic, ok} = mnesia:change_table_access_mode(quota_told, read_only),
+	?assertMatch({error, _}, T:change(Sue, ?HOST, 0, 80)),
+	{atomic, ok} = mnesia:change_table_access_mode(quota_told, read_write),
+	?assertEqual(0, Mark())
+    after
+	ejabberd_hooks:delete(filter_packet, Catch, 1)
+    end.
 
 %% The archive's table gone, then its deletes refused: errors, nothing lost.
 mam_down() ->

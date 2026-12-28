@@ -1,0 +1,8 @@
+# The ejabberd forget_lost_tests starts.
+hosts:
+  - example.com
+loglevel: critical
+default_db: mnesia
+listen: []
+modules:
+  mod_muc: {}

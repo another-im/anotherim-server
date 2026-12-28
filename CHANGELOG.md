@@ -12,6 +12,51 @@ tags v2026.10.26 and v2026.11.07.
 newer release refuses it and leaves it as it is. A 0.1.x one that does nothing goes on working with the image it has.
 One of v2026.10.26 or v2026.11.07 does **not** go to 202612.1, which would start with no accounts: [ask first](docs/update-backup.md#coming-from-before-2026121).
 
+## 2026.12-6 — 2026-12-28
+
+### New
+
+- ejabberd in a cluster: nodes that had lost each other become one again by themselves, about a minute after they reach each
+  other. Before, they served apart until somebody restarted the right one. The smaller side restarts, one node after the other;
+  its people sign in again elsewhere. **Lost on that side: rooms that are not kept, and who was in which room.** It begins once
+  all nodes have this release. Not wanted: `make env ... ENABLE_CLUSTER_REUNITE=no` on every host (docs/cluster.md). Where your own
+  `ejabberd.yml` says `db_type: mnesia` nodes do not do this
+- people are told in the chat when 80 and 95 per cent of the space for their messages (`QUOTA_MESSAGES`, or an account's own limit)
+  are used, once each, before their oldest messages go. Where messages have a limit, everybody who already uses 80 per cent or more
+  of it gets one message about it from the server within the first hour after the update
+- `WITH_LIVEKIT=yes`: the media server of MUX's voice channels in a container of its own, where a fault in it reaches neither MUX's
+  rooms nor the server (docs/livekit.md). A call then has at most 10 people, or `LIVEKIT_CALL_SIZE`. Off by default, and nothing
+  changes for who does not ask for it. A deployment that has MUX already names the new MUX with it, else `make up` refuses:
+  `make env ... WITH_LIVEKIT=yes MUX_IMAGE=dev.another.im/another-im/mux:0.4-rc4`, after a backup of the volume `mux`
+- `make status` tells what a part says of itself: with `WITH_LIVEKIT=yes` the calls and the people in them
+
+### Changed
+
+- MUX is 0.4-rc4: calls no longer break off when many people are in calls at once ([its list](https://dev.another.im/another-im/mux/src/tag/v0.4-rc4/CHANGELOG.md)).
+  A deployment keeps the MUX it has until you name the new one: `MUX_IMAGE=dev.another.im/another-im/mux:0.4-rc4`
+- the web client is 1.5.0-beta2, whose changes are in [its own list](https://dev.another.im/another-im/anotherim-js/src/tag/v1.5.0-beta2/CHANGELOG.md).
+  A page that is left and opened again at once opens, where beta1 sometimes said "already open in another tab"
+- ejabberd: with PostgreSQL there and silent, a sign-in waits up to a minute before it is told to come later
+
+### Fixed
+
+- ejabberd: update; the history of rooms
+- ejabberd: update; deleting an account
+- ejabberd: when the host of a PostgreSQL elsewhere was gone without a word, ejabberd held on to its connections there for a
+  quarter of an hour, and to one that waited for an answer for longer still. Nobody could sign in meanwhile, also when the host was
+  long back. They end after 15 to 20 seconds now, and new ones are made as soon as the host is there, within half a minute
+- Prosody: update; deleting an account
+- Openfire: update; deleting an account
+- Prosody: when the host of a PostgreSQL elsewhere was gone without a word (a dead machine, a cut line), everybody waited for a
+  quarter of an hour or more. It is some 20 seconds now, then people are told to come later, and it goes on by itself when the host is back
+- ejabberd in a cluster: when one node was cut off, two healthy ones could lose sight of each other's people, rooms and routes, until
+  one of them was restarted
+- ejabberd in a cluster: a node that was back very soon after it had died could lose the people who had just signed in there again
+- ejabberd in a cluster: a node that started while it could not reach the others waited for them for ever, also when they were
+  back
+- Openfire: with PostgreSQL there and silent, ten sign-ins that the app gave up shut the person out for a quarter of an hour, though the
+  password was right
+
 ## 2026.12-5 — 2026-12-27
 
 ### What you must do or decide

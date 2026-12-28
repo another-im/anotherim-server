@@ -67,6 +67,8 @@ A list has commas or spaces (`ENV_VARS` spaces alone). Up to 2026.12-4 many sett
 | `WITH_NEXTCLOUD`, `NEXTCLOUD_...` | `yes`: files with Nextcloud, experimental ([nextcloud.md](nextcloud.md)) | `no` | free |
 | `WITH_SSO` | `yes`: one sign-on, and `REGISTRATION` is `closed`; its settings are in [sso.md](sso.md) | `no` | free |
 | `SSO_PROVIDER` | with it: `keycloak`, a Keycloak of the deployment's own, or `oidc`, your company's provider | `keycloak` | free; another provider makes strangers of everybody |
+| `WITH_LIVEKIT` | `yes`, with `WITH_MUX=yes`: the voice channels' media server in a container of its own ([livekit.md](livekit.md)) | `no` | free |
+| `LIVEKIT_CALL_SIZE` | with it: the most people in one call, 2 to 250 | 10 | free |
 | `WITH_NTFY` | `yes`: a UnifiedPush server ([ntfy.md](ntfy.md)) | `no` | free |
 | `NTFY_PORT` | its port on the host's loopback, for your proxy | 5451 | free |
 | `ENABLE_NTFY_ACCOUNTS` | `yes`: only people with an account of it receive; `no`: strangers can use it too | `yes` | free |
@@ -158,6 +160,7 @@ With `ENABLE_CLUSTER=yes`:
 | `CLUSTER_PORT` | the port the nodes talk on | 4370 | free |
 | `CLUSTER_NODES` | the private addresses of all nodes, for MUX and the gateways | those known here | free |
 | `ENABLE_CLUSTER_PARTS` | `yes`: MUX and the gateways run on this host | `yes` without `CLUSTER_SEED`, else `no` | free |
+| `ENABLE_CLUSTER_REUNITE` | `yes`: nodes that had lost each other join again by themselves, by a restart ([cluster.md](cluster.md#when-a-node-goes)); `no`: they only say so. The same on every host | `yes` | free |
 
 ## The size of a message
 

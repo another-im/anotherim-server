@@ -55,7 +55,8 @@ menv IMAGE="$OLD_IMAGE"
   echo "  postgres: {cpus: 0.4, command: [postgres, -c, fsync=off, -c, synchronous_commit=off]}"
   echo "networks:"
   echo "  default: {internal: true}"; } > "$state/rig.yaml"
-export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$state/rig.yaml
+files() { export COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env"):$state/rig.yaml; }     # (after every make env: they lie elsewhere since 2026.12-5)
+files
 mk certs-selfsigned >/dev/null
 start
 for u in ann app plain mixed many con; do
@@ -82,6 +83,7 @@ is "a person of both: nine in the archive, five waited" "$(kept mixed)" "9 5"
 echo "--- the update"
 place "$new_tree"
 menv IMAGE="$NEW_IMAGE"
+files
 start
 since=$SECONDS
 is "before the clean-up reached them: what waited comes to a program that does not ask, once" "$(c in plain plain)" "live: was-1 was-2 was-3"

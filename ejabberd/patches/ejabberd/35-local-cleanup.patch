@@ -1,0 +1,316 @@
+Subject: a node that loses another forgets its sessions, routes and rooms in its own tables alone, not in those of the nodes that still have it
+Why: when one node was cut off, two healthy ones could lose each other's sessions and routes, and stayed so until one was restarted
+Upstream: not offered
+Applies-to: ejabberd 26.12
+
+ejabberd_mnesia: forget the rows of a node that is gone here alone
+
+Told that a node is gone (mnesia_down), five modules delete the rows of its
+processes: ejabberd_sm_mnesia, ejabberd_router_mnesia,
+ejabberd_router_multicast, ejabberd_s2s and mod_muc_mnesia. They did it with
+Mnesia's own delete, which goes to every node that is connected. But that a
+node is gone is what one node sees. When C loses A and B one after the other,
+it deletes A's rows while it still reaches B, and so on B too, which has never
+lost A. Nothing writes them again: on B nobody finds A's users any more.
+
+Now ejabberd_mnesia:forget_lost/2 deletes them in this node's copy. Every node
+that has lost the other is told so by its own Mnesia and does the same. A node
+that starts may get its tables from one that has not forgotten yet, so each
+of the modules does it at its start too.
+
+A node can be there again before the others have forgotten it. Its new sessions
+were then deleted with the old ones, on every node. Which rows are of the life that ended is told by the pid: it carries its node's creation,
+another number after each start, as erlang:system_info(creation) says it.
+
+Mnesia has no delete that keeps to one node and minds the indexes; with
+mnesia:ets/1 the entries of `session' stay in both its indexes. So
+mnesia_index:del_object_index/5 is called, which is internal to OTP: the test
+counts the entries.
+
+It does not help where `global' disconnects the healthy nodes from each other
+as well (prevent_overlapping_partitions).
+
+diff --git a/src/ejabberd_mnesia.erl b/src/ejabberd_mnesia.erl
+index 52cbc9d..e03020d 100644
+--- a/src/ejabberd_mnesia.erl
++++ b/src/ejabberd_mnesia.erl
+@@ -33,7 +33,7 @@
+ 
+ -behaviour(gen_server).
+ 
+--export([start/0, create/3, update/2, transform/2, transform/3,
++-export([start/0, create/3, forget_lost/2, update/2, transform/2, transform/3,
+ 	 dump_schema/0]).
+ %% gen_server callbacks
+ -export([init/1, handle_call/3, handle_cast/2, handle_info/2,
+@@ -57,6 +57,59 @@
+ start() ->
+     gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
+ 
++%% Deletes the rows of processes that ended with their node: Row is a pattern of
++%% the table's rows with '$1' for the process, PidOf takes it out of one. In
++%% this node's copy of the table alone: every node is told by its own Mnesia
++%% that another is gone, and another node may well be connected still to one
++%% that is lost here. A node that is there again keeps what it has written
++%% since it started: a pid tells the life of its node.
++-spec forget_lost(tuple(), fun((tuple()) -> pid())) -> [tuple()].
++forget_lost(Row, PidOf) ->
++    Table = element(1, Row),
++    Nodes = lists:usort(ets:select(Table, [{Row, [{is_pid, '$1'}],
++					    [{node, '$1'}]}])),
++    lists:flatmap(
++      fun(Node) ->
++	      case life(Node) of
++		  unknown ->
++		      [];
++		  Life ->
++		      Rows = ets:select(Table, [{Row, [{is_pid, '$1'},
++						       {'==', {node, '$1'}, Node}],
++						 ['$_']}]),
++		      Lost = [R || R <- Rows,
++				   life_of(PidOf(R)) /= Life],
++		      lists:foreach(fun(R) -> delete_here(Table, R) end, Lost),
++		      Lost
++	      end
++      end, Nodes).
++
++%% The number that a node has from its start on, another one each time
++life(Node) when Node == node() ->
++    erlang:system_info(creation);
++life(Node) ->
++    case lists:member(Node, mnesia:system_info(running_db_nodes)) of
++	true ->
++	    try erpc:call(Node, erlang, system_info, [creation], 5000)
++	    catch _:_ -> unknown
++	    end;
++	false ->
++	    gone
++    end.
++
++%% (NEW_PID_EXT of the external term format: the node, 4 bytes each of ID,
++%% serial and creation)
++life_of(Pid) ->
++    Ext = term_to_binary(Pid),
++    binary:decode_unsigned(binary:part(Ext, byte_size(Ext), -4)).
++
++%% Mnesia has no delete that keeps to one node and minds the indexes. (The
++%% index first: it is looked up by the row.)
++delete_here(Table, Row) ->
++    mnesia_index:del_object_index(mnesia_lib:val({Table, index_info}),
++				  ram_copies, Table, element(2, Row), Row),
++    ets:delete_object(Table, Row).
++
+ -spec create(module(), atom(), list()) -> any().
+ create(Module, Name, TabDef) ->
+     gen_server:call(?MODULE, {create, Module, Name, TabDef},
+diff --git a/src/ejabberd_router_mnesia.erl b/src/ejabberd_router_mnesia.erl
+index 675d005..08fdcc3 100644
+--- a/src/ejabberd_router_mnesia.erl
++++ b/src/ejabberd_router_mnesia.erl
+@@ -154,6 +154,7 @@ init([]) ->
+ 			    {attributes, record_info(fields, route)}]),
+     mnesia:subscribe({table, route, simple}),
+     mnesia:subscribe(system),
++    forget_lost(),
+     lists:foreach(
+       fun (Pid) -> erlang:monitor(process, Pid) end,
+       mnesia:dirty_select(
+@@ -182,10 +183,8 @@ handle_info({mnesia_table_event, {delete_object, #route{pid = Pid} = R, {_, _, B
+     {noreply, State};
+ handle_info({mnesia_table_event, _}, State) ->
+     {noreply, State};
+-handle_info({mnesia_system_event, {mnesia_down, Node}}, State) ->
+-    delete_routes(
+-      ets:fun2ms(
+-	fun(#route{pid = P} = E) when node(P) == Node -> E end)),
++handle_info({mnesia_system_event, {mnesia_down, _Node}}, State) ->
++    forget_lost(),
+     {noreply, State};
+ handle_info({mnesia_system_event, _}, State) ->
+     {noreply, State};
+@@ -224,6 +223,15 @@ transaction(F) ->
+     end.
+ 
++%% The routes of nodes that are gone, here alone. The place of a balanced one
++%% stays, free for another process
++forget_lost() ->
++    Lost = ejabberd_mnesia:forget_lost(#route{pid = '$1', _ = '_'},
++				       fun(#route{pid = Pid}) -> Pid end),
++    ets:insert(route, [Route#route{pid = undefined}
++		       || #route{local_hint = I} = Route <- Lost,
++			  is_integer(I)]).
++
+ -spec delete_routes(pid() | ets:match_spec()) -> ok | {error, any()}.
+ delete_routes(Pid) when is_pid(Pid) ->
+     delete_routes(
+       ets:fun2ms(
+diff --git a/src/ejabberd_router_multicast.erl b/src/ejabberd_router_multicast.erl
+index 6010ef8..4fc0ff1 100644
+--- a/src/ejabberd_router_multicast.erl
++++ b/src/ejabberd_router_multicast.erl
+@@ -123,6 +123,7 @@ init([]) ->
+ 			  record_info(fields, route_multicast)}]),
+     mnesia:subscribe({table, route_multicast, simple}),
+     mnesia:subscribe(system),
++    forget_lost(),
+     lists:foreach(
+       fun(Pid) ->
+ 	      erlang:monitor(process, Pid)
+@@ -180,10 +181,8 @@ handle_info({mnesia_table_event, {delete_object, #route_multicast{pid = Pid} = R
+     {noreply, State};
+ handle_info({mnesia_table_event, _}, State) ->
+     {noreply, State};
+-handle_info({mnesia_system_event, {mnesia_down, Node}}, State) ->
+-    delete_routes([{#route_multicast{pid = '$1', _ = '_'},
+-		    [{'==', {node, '$1'}, Node}],
+-		    ['$_']}]),
++handle_info({mnesia_system_event, {mnesia_down, _Node}}, State) ->
++    forget_lost(),
+     {noreply, State};
+ handle_info({mnesia_system_event, _}, State) ->
+     {noreply, State};
+@@ -217,6 +216,10 @@ terminate(_Reason, _State) ->
+ code_change(_OldVsn, State, _Extra) ->
+     {ok, State}.
+ 
++forget_lost() ->
++    ejabberd_mnesia:forget_lost(#route_multicast{domain = '_', pid = '$1'},
++				fun(#route_multicast{pid = Pid}) -> Pid end).
++
+ -spec delete_routes(ets:match_spec()) -> any().
+ delete_routes(MatchSpec) ->
+     F = fun() ->
+diff --git a/src/ejabberd_s2s.erl b/src/ejabberd_s2s.erl
+index c0da04f..139e511 100644
+--- a/src/ejabberd_s2s.erl
++++ b/src/ejabberd_s2s.erl
+@@ -215,6 +215,7 @@ init([]) ->
+ 			    {attributes, record_info(fields, s2s)}]),
+     case mnesia:subscribe(system) of
+ 	{ok, _} ->
++	    forget_lost(),
+ 	    ejabberd_commands:register_commands(get_commands_spec()),
+ 	    ejabberd_mnesia:create(
+ 	      ?MODULE, temporarily_blocked,
+@@ -242,7 +243,7 @@ handle_cast(Msg, State) ->
+ 
+ handle_info({mnesia_system_event, {mnesia_down, Node}}, State) ->
+     ?INFO_MSG("Node ~p has left our Mnesia S2S tables", [Node]),
+-    clean_table_from_bad_node(Node),
++    forget_lost(),
+     {noreply, State};
+ handle_info({mnesia_system_event, {mnesia_up, Node}}, State) ->
+     ?INFO_MSG("Node ~p joined our Mnesia S2S tables", [Node]),
+@@ -311,18 +312,9 @@ host_down(Host) ->
+     ejabberd_s2s_in:host_down(Host),
+     ejabberd_s2s_out:host_down(Host).
+ 
+--spec clean_table_from_bad_node(node()) -> any().
+-clean_table_from_bad_node(Node) ->
+-    F = fun() ->
+-		Es = mnesia:select(
+-		       s2s,
+-		       ets:fun2ms(
+-			 fun(#s2s{pid = Pid} = E) when node(Pid) == Node ->
+-				 E
+-			 end)),
+-		lists:foreach(fun mnesia:delete_object/1, Es)
+-	end,
+-    mnesia:async_dirty(F).
++forget_lost() ->
++    ejabberd_mnesia:forget_lost(#s2s{fromto = '_', pid = '$1'},
++				fun(#s2s{pid = Pid}) -> Pid end).
+ 
+ -spec route(stanza()) -> ok.
+ route(Packet) ->
+diff --git a/src/ejabberd_sm_mnesia.erl b/src/ejabberd_sm_mnesia.erl
+index 96e90dd..da82276 100644
+--- a/src/ejabberd_sm_mnesia.erl
++++ b/src/ejabberd_sm_mnesia.erl
+@@ -98,6 +98,8 @@ init([]) ->
+ 			 {attributes, record_info(fields, session)},
+ 			 {index, [usr,us]}]),
+     mnesia:subscribe(system),
++    %% (the table may come from a node that has not forgotten yet)
++    forget_lost(),
+     {ok, #state{}}.
+ 
+ handle_call(Request, From, State) ->
+@@ -110,18 +112,7 @@ handle_cast(Msg, State) ->
+ 
+ handle_info({mnesia_system_event, {mnesia_down, Node}}, State) ->
+     ?INFO_MSG("Node ~p has left our Mnesia SM tables", [Node]),
+-    Sessions =
+-        ets:select(
+-          session,
+-          ets:fun2ms(
+-            fun(#session{sid = {_, Pid}} = S)
+-               when node(Pid) == Node ->
+-                    S
+-            end)),
+-    lists:foreach(
+-      fun(S) ->
+-              mnesia:dirty_delete_object(S)
+-      end, Sessions),
++    forget_lost(),
+     ejabberd_sm:node_left(Node),
+     {noreply, State};
+ handle_info({mnesia_system_event, {mnesia_up, Node}}, State) ->
+@@ -138,6 +129,10 @@ terminate(_Reason, _State) ->
+ code_change(_OldVsn, State, _Extra) ->
+     {ok, State}.
+ 
++forget_lost() ->
++    ejabberd_mnesia:forget_lost(#session{sid = {'_', '$1'}, _ = '_'},
++				fun(#session{sid = {_, Pid}}) -> Pid end).
++
+ %%%===================================================================
+ %%% Internal functions
+ %%%===================================================================
+diff --git a/src/mod_muc_mnesia.erl b/src/mod_muc_mnesia.erl
+index 62f72c4..2b34588 100644
+--- a/src/mod_muc_mnesia.erl
++++ b/src/mod_muc_mnesia.erl
+@@ -378,7 +378,8 @@ init([_Host, Opts]) ->
+ 	      fun(MyHost) ->
+ 		      clean_table_from_bad_node(node(), MyHost)
+ 	      end, MyHosts),
+-	    mnesia:subscribe(system);
++	    mnesia:subscribe(system),
++	    forget_lost();
+ 	_ ->
+ 	    ok
+     end,
+@@ -392,8 +393,8 @@ handle_cast(Msg, State) ->
+     ?WARNING_MSG("Unexpected cast: ~p", [Msg]),
+     {noreply, State}.
+ 
+-handle_info({mnesia_system_event, {mnesia_down, Node}}, State) ->
+-    clean_table_from_bad_node(Node),
++handle_info({mnesia_system_event, {mnesia_down, _Node}}, State) ->
++    forget_lost(),
+     {noreply, State};
+ handle_info({mnesia_system_event, {mnesia_up, _Node}}, State) ->
+     {noreply, State};
+@@ -410,18 +411,9 @@ code_change(_OldVsn, State, _Extra) ->
+ %%%===================================================================
+ %%% Internal functions
+ %%%===================================================================
+-clean_table_from_bad_node(Node) ->
+-    F = fun() ->
+-		Es = mnesia:select(
+-		       muc_online_room,
+-		       [{#muc_online_room{pid = '$1', _ = '_'},
+-			 [{'==', {node, '$1'}, Node}],
+-			 ['$_']}]),
+-		lists:foreach(fun(E) ->
+-				      mnesia:delete_object(E)
+-			      end, Es)
+-        end,
+-    mnesia:async_dirty(F).
++forget_lost() ->
++    ejabberd_mnesia:forget_lost(#muc_online_room{name_host = '_', pid = '$1'},
++				fun(#muc_online_room{pid = Pid}) -> Pid end).
+ 
+ clean_table_from_bad_node(Node, Host) ->
+     F = fun() ->

@@ -94,6 +94,8 @@
 #               of all the nodes (this host's CLUSTER_NODE among them), is where
 #               those parts connect, to one that runs; not given: those known
 #               here, CLUSTER_NODE and CLUSTER_SEED among them. (NODES of make dns are the public addresses.)
+#               ENABLE_CLUSTER_REUNITE (1): nodes that had lost each other join again
+#               by themselves, the smaller side restarts; 0: they only say so.
 #   the PostgreSQL   SQL_HOST given: the operator's, which make pg-schema
 #               prepares; not given or `postgres`: the bundled one. SQL_PORT
 #               5432, SQL_DATABASE and SQL_USER the server's name, SQL_POOL
@@ -471,6 +473,8 @@ if [ "$mode" = cluster ]; then
     [ -z "$seed" ] || parts_here=0
     parts_here=$(printenv ENABLE_CLUSTER_PARTS || { [ "$(saved compose.env CLUSTER_NODE)" = "$node" ] && saved compose.env ENABLE_CLUSTER_PARTS; } || echo $parts_here)
     case $parts_here in 0|1) ;; *) die "ENABLE_CLUSTER_PARTS is yes or no, not '$parts_here'" ;; esac
+    reunite=$(keep compose.env ENABLE_CLUSTER_REUNITE 1)
+    case $reunite in 0|1) ;; *) die "ENABLE_CLUSTER_REUNITE is yes or no, not '$reunite'" ;; esac
     # (the further domains' instances are not built for it: they connect to this host's node alone)
     [ "$rooms" = muc ] || for d in $more; do ! has_rooms "$d" ||
         die "ENABLE_CLUSTER=yes with $(cget "$rooms" switch)=yes and rooms on more domains ($d) is not built yet: ROOMS_DOMAINS=$DOMAIN gives the first domain rooms alone, or $(cget "$rooms" switch)=no"; done
@@ -483,6 +487,7 @@ if [ "$mode" = cluster ]; then
 else
     [ -z "${CLUSTER_NODES:-}" ] || die "CLUSTER_NODES is for ENABLE_CLUSTER=yes: the private addresses of its nodes"
     [ -z "${ENABLE_CLUSTER_PARTS:-}" ] || die "ENABLE_CLUSTER_PARTS is for ENABLE_CLUSTER=yes: one server alone runs its parts itself"
+    [ -z "${ENABLE_CLUSTER_REUNITE:-}" ] || die "ENABLE_CLUSTER_REUNITE is for ENABLE_CLUSTER=yes: one server alone has nobody to lose"
 fi
 # elsewhere PART: it runs once, and on another host of the cluster
 elsewhere() { [ "$parts_here" = 0 ] && runs_once "$1"; }
@@ -842,6 +847,7 @@ else rm -f "$state/compose.logs.yaml"; fi
         echo "CLUSTER_PORT=$dist_port"
         echo "UPLOAD_DIR=$upload_dir"
         echo "ENABLE_CLUSTER_PARTS=$parts_here"
+        echo "ENABLE_CLUSTER_REUNITE=$reunite"
         echo "CLUSTER_NODES=$cluster"
         away=$(for c in $(components); do ! is_on "$c" || ! elsewhere "$c" || echo "$c"; done | xargs)
         [ -z "$away" ] || echo "PARTS_ELSEWHERE=$away"

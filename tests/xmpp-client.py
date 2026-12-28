@@ -130,6 +130,7 @@ call each check the `<what>: <outcome>` lines it prints):
   roommembers HOST PORT OWNER PASSWORD ROOM
   wrongs HOST PORT JID PASSWORD COUNT
   atonce HOST PORT JID PASSWORD COUNT
+  hangup HOST PORT JID PASSWORD COUNT
   iqto HOST PORT JID PASSWORD TO get|set XML
   iqxml ...                                     the same, the answer printed as it is
   xguest PORT DOMAIN GUESTHOST ROOM MEMBER PASSWORD MEMBERHOST HOLD
@@ -280,8 +281,8 @@ class WebStream(Stream):
             data = "<%s xmlns='jabber:client'%s" % (name[1], data[1 + len(name[1]):])
         self.ws.send(data)
 
-    def read(self, timeout=30):
-        deadline = time.time() + timeout
+    def read(self, timeout=None):
+        deadline = time.time() + (PATIENCE if timeout is None else timeout)
         while True:
             left = deadline - time.time()
             if left <= 0:
@@ -306,8 +307,68 @@ class WebStream(Stream):
             pass
 
 
+class BoshStream(Stream):
+    """The same over BOSH (XEP-0124, XEP-0206), enough for a login: HOST is
+    bosh:PATH@HOST. A request at a time; closed without an answer, it is given
+    up as by a page that is left."""
+
+    def __init__(self, host, port, domain, from_=None):
+        self.path, self.host = host.split(":", 1)[1].split("@", 1)
+        self.port = port
+        self.pending = []
+        self.sid = self.http = None
+        self.rid = int.from_bytes(os.urandom(4), "big")
+        self.ask(" to=%s%s ver='1.6' wait='60' hold='1' xml:lang='en' xmpp:version='1.0' xmlns:xmpp='urn:xmpp:xbosh'"
+                 % (quoteattr(domain), " from=%s" % quoteattr(from_) if from_ else ""), "", PATIENCE)
+
+    def ask(self, attributes, data, timeout):
+        import http.client
+        self.rid += 1
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        self.http = http.client.HTTPSConnection(self.host, self.port, timeout=timeout, context=ctx)
+        try:
+            self.http.request("POST", self.path, "<body xmlns='http://jabber.org/protocol/httpbind' rid='%d'%s%s>%s</body>" % (
+                self.rid, " sid=%s" % quoteattr(self.sid) if self.sid else "", attributes, data),
+                {"Content-Type": "text/xml; charset=utf-8"})
+            answer = self.http.getresponse()
+            text = answer.read()
+        finally:
+            self.http.close()
+        if answer.status != 200:
+            raise EOFError("BOSH: %d" % answer.status)
+        body = ET.fromstring(text)
+        self.sid = self.sid or body.get("sid")
+        self.pending += list(body)
+        if body.get("type") == "terminate" and not self.pending:
+            raise EOFError("BOSH: ended, %s" % body.get("condition"))
+
+    def write(self, data):
+        self.ask("", data, PATIENCE)
+
+    def read(self, timeout=None):
+        deadline = time.time() + (PATIENCE if timeout is None else timeout)
+        while not self.pending:
+            left = deadline - time.time()
+            if left <= 0:
+                return None
+            try:
+                self.ask("", "", left)
+            except (socket.timeout, TimeoutError):
+                return None
+        return self.pending.pop(0)
+
+    def close(self):
+        try:
+            self.ask(" type='terminate'", "", 5)
+        except (OSError, EOFError):
+            pass
+
+
 def stream(host, port, domain, from_=None):
-    return (WebStream if host.startswith(("wss:", "ws:")) else Stream)(host, port, domain, from_)
+    kind = BoshStream if host.startswith("bosh:") else WebStream if host.startswith(("wss:", "ws:")) else Stream
+    return kind(host, port, domain, from_)
 
 
 def b64(s):
@@ -344,6 +405,8 @@ def sasl2(host, port, jid, mechanism, initial, respond, inline, user_agent, devi
         elif el.tag == q(NS_SASL2, "success"):
             s.bound = el.findtext(q(NS_SASL2, "authorization-identifier"))
             return s, el
+        elif el.tag == q(NS_CLIENT, "iq"):      # Openfire pings a WebSocket that waits for its answer
+            continue
         else:
             s.close()
             raise Refused(" ".join(c.tag.split("}")[1] for c in el if not c.tag.endswith("}text")) or ET.tostring(el).decode())
@@ -2469,6 +2532,16 @@ def unregister(host, port, jid, password):
     s, _ = sasl2_password(host, port, jid, password, str(uuid.uuid4()))
     print("remove: %s" % outcome(ask(s, "<query xmlns='%s'><remove/></query>" % NS_REGISTER, "rm", "set",
                                      jid.split("@", 1)[1])), flush=True)
+    end = "still open"
+    try:
+        el = s.read(5)
+        while el is not None:
+            if el.tag == q(NS_STREAMS, "error"):
+                end = "ended " + " ".join(c.tag.split("}")[1] for c in el if not c.tag.endswith("}text"))
+            el = s.read(5)
+    except (EOFError, OSError):
+        end = end if end.startswith("ended") else "ended"
+    print("session: %s" % end, flush=True)
     s.close()
 
 
@@ -5205,15 +5278,53 @@ def wrongs(host, port, jid, password, count):
     print("right password: %s" % attempt(password), flush=True)
 
 
+def hangup(host, port, jid, password, count):
+    """COUNT logins with PASSWORD over SASL2, one after another, each gone as
+    soon as it has sent its proof: it does not wait for the verdict."""
+    for _ in range(int(count)):
+        scram = Scram(jid.split("@", 1)[0], password)
+        s = stream(host, port, jid.split("@", 1)[1], jid)
+        s.expect("{http://etherx.jabber.org/streams}features")
+        s.write("<authenticate xmlns='%s' mechanism='SCRAM-SHA-256'><initial-response>%s</initial-response></authenticate>"
+                % (NS_SASL2, b64(scram.first)))
+        el = s.expect(q(NS_SASL2, "challenge"))
+        s.write("<response xmlns='%s'>%s</response>" % (NS_SASL2, b64(scram.final(base64.b64decode(el.text or "").decode()))))
+        s.sock.close()
+    print("hung up: %s" % count, flush=True)
+
+
+def sasl1_password(host, port, jid, password):
+    """A login over SASL (RFC 6120), as sasl2_password; nothing is bound."""
+    user, domain = jid.split("@", 1)
+    scram = Scram(user, password)
+    s = stream(host, port, domain)
+    s.expect("{http://etherx.jabber.org/streams}features")
+    s.write("<auth xmlns='%s' mechanism='SCRAM-SHA-256'>%s</auth>" % (NS_SASL, b64(scram.first)))
+    el = s.read()
+    if el is not None and el.tag == q(NS_SASL, "challenge"):
+        s.write("<response xmlns='%s'>%s</response>" % (NS_SASL, b64(scram.final(base64.b64decode(el.text or "").decode()))))
+        el = s.read()
+    if el is None:
+        raise RuntimeError("SASL: no answer")
+    if el.tag != q(NS_SASL, "success"):
+        s.close()
+        raise Refused(" ".join(c.tag.split("}")[1] for c in el if not c.tag.endswith("}text")))
+    return s
+
+
 def atonce(host, port, jid, password, count):
     """COUNT logins at once over SASL2, each a device of its own: how many
-    ended how (`accepted`, `refused CONDITION`, `no answer`)."""
+    ended how (`accepted`, `refused CONDITION`, `no answer`). BOSH: over SASL,
+    for Openfire offers SASL2 there and does not answer it."""
     import collections, threading
     ends = collections.Counter()
 
     def one():
         try:
-            sasl2_password(host, port, jid, password, str(uuid.uuid4()))[0].close()
+            if host.startswith("bosh:"):
+                sasl1_password(host, port, jid, password).close()
+            else:
+                sasl2_password(host, port, jid, password, str(uuid.uuid4()))[0].close()
             end = "accepted"
         except Refused as e:
             end = "refused %s" % e
@@ -5653,6 +5764,8 @@ if __name__ == "__main__":
         globals()[cmd](args[0], int(args[1]), *args[2:])
     elif cmd == "atonce" and len(args) == 5:
         atonce(args[0], int(args[1]), *args[2:])
+    elif cmd == "hangup" and len(args) == 5:
+        hangup(args[0], int(args[1]), *args[2:])
     elif cmd == "wrongs" and len(args) == 5:
         wrongs(args[0], int(args[1]), *args[2:])
     elif cmd == "roster" and len(args) in (4, 6):

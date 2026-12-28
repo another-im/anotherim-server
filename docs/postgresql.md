@@ -31,6 +31,7 @@ make up DOMAIN=<domain>
 - `SQL_HOST=postgres` goes back to the bundled one, until the first `make up`.
 - ejabberd opens `SQL_POOL` connections (10; take 32 past tens of thousands of
   users). `max_connections` must hold every node's. The bundled one has 200.
+- When PostgreSQL is there and does not answer, a sign-in on ejabberd waits up to a minute before it is told to come later.
 - Prosody opens one connection and waits for each query.
 - A pooler between Prosody and the database (PgBouncer) must keep a connection to one
   client, `pool_mode = session`: `mod_muc_sub` changes a setting of it (`synchronous_commit`) and

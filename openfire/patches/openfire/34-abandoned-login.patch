@@ -1,0 +1,619 @@
+Subject: a login that its client gave up before the password was judged does not count towards shutting anybody out
+Why: with PostgreSQL there and silent a login waits, the client gives up and tries again. Ten such tries, all with the right
+  password, shut the person out for a quarter of an hour, and an app can take that for a wrong password or token
+Upstream: not offered; no ticket found
+Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
+
+Login limits: do not count an attempt that was abandoned before its credentials were evaluated
+
+An authentication attempt is counted when it starts, and given back when it
+succeeds. Reading the user store can take long. A client that did not wait for
+it and tried again was counted each time, and could reach the limit without a
+wrong password. When the peer has disconnected before the attempt is counted, or
+before it can be challenged, its credentials are now not evaluated, and the
+attempt does not count.
+
+For WebSocket and BOSH it is not known that the peer has gone while its data is
+being processed. An attempt is therefore also given back when the connection
+closes before the peer answered its challenge. Whether the password is evaluated
+or the attempt is given back is decided once: a wrong password stays counted,
+also when the peer does not wait for the answer.
+
+An attempt that could not be evaluated because of a database failure was given
+back as if it had succeeded, which also cleared the earlier failures of the same
+user from the same address. Only the attempt itself is now given back.
+
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/SessionManager.java b/xmppserver/src/main/java/org/jivesoftware/openfire/SessionManager.java
+index dcff178..ac4b35a 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/SessionManager.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/SessionManager.java
+@@ -40,6 +40,7 @@ import org.jivesoftware.openfire.spi.BasicStreamIDFactory;
+ import org.jivesoftware.openfire.spi.ConnectionType;
+ import org.jivesoftware.openfire.handler.Bind2StreamManagementHandler;
+ import org.jivesoftware.openfire.net.Bind2Request;
++import org.jivesoftware.openfire.net.SASLAuthentication;
+ import org.jivesoftware.openfire.streammanagement.RequestingStreamManager;
+ import org.jivesoftware.openfire.streammanagement.StreamManager;
+ import org.jivesoftware.openfire.streammanagement.TerminationDelegate;
+@@ -1849,6 +1850,8 @@ public class SessionManager extends BasicModule implements ClusterEventListener
+             final LocalClientSession session = (LocalClientSession) handback;
+             Log.trace("onConnectionClosing invoked for session with address {} and streamID {}: isDetached={}, resume={}, currentConnection={}.", session.getAddress(), session.getStreamID(), session.isDetached(), session.getStreamManager().getResume(), session.getConnection());
+ 
++            SASLAuthentication.withdrawUnansweredPasswordAttempt(session);
++
+             // A close notification can arrive for a connection that has since been superseded by a resumed session
+             // (XEP-0198, traditional or inline SASL2): the old connection is closed deliberately as part of the
+             // handoff, but this listener callback is asynchronous and may run after the session has already been
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/auth/UserLoginLimitManager.java b/xmppserver/src/main/java/org/jivesoftware/openfire/auth/UserLoginLimitManager.java
+index 667dad5..56a53da 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/auth/UserLoginLimitManager.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/auth/UserLoginLimitManager.java
+@@ -66,6 +66,7 @@ import java.util.Set;
+ import java.util.concurrent.CompletableFuture;
+ import java.util.concurrent.atomic.AtomicBoolean;
+ import java.util.concurrent.locks.Lock;
++import java.util.function.BooleanSupplier;
+ import java.util.function.Predicate;
+ import java.util.function.Supplier;
+ 
+@@ -417,6 +418,21 @@ public class UserLoginLimitManager implements LockOutEventListener
+      */
+     @Nullable
+     public Reservation tryAcquireAttempt(@Nonnull final String username, @Nullable final String address)
++    {
++        return tryAcquireAttempt(username, address, () -> false);
++    }
++
++    /**
++     * Does what {@link #tryAcquireAttempt(String, String)} does, for an attempt that can be abandoned by its peer while the
++     * user store is being read. Such an attempt is admitted without being counted: the caller is not to evaluate it.
++     *
++     * @param username the username the attempt is for, as given by the peer.
++     * @param address the address the attempt comes from, or null if it is not known (then only tier 3 applies).
++     * @param isAbandoned whether the peer has gone, evaluated immediately before the attempt is counted.
++     * @return the reservation of the admitted attempt, or null if the attempt must be refused.
++     */
++    @Nullable
++    public Reservation tryAcquireAttempt(@Nonnull final String username, @Nullable final String address, @Nonnull final BooleanSupplier isAbandoned)
+     {
+         final String user = normalise(username);
+         final boolean accountName = isAccountName(user);
+@@ -428,7 +444,7 @@ public class UserLoginLimitManager implements LockOutEventListener
+         final String userKey = accountName ? usernameKey(user) : null;
+         if (!ENABLED.getValue() || isExempt(address)) {
+             // Nothing was counted, so a success has nothing to give back or clear.
+-            return new Reservation(null, addressKey, NOT_COUNTED, userKey, NOT_COUNTED, true);
++            return new Reservation(null, NOT_COUNTED, addressKey, NOT_COUNTED, userKey, NOT_COUNTED, true);
+         }
+         final String pairKey = userKey != null && addressKey != null ? pairKey(userKey, addressKey) : null;
+ 
+@@ -449,6 +465,9 @@ public class UserLoginLimitManager implements LockOutEventListener
+         // Looked up before any lock is taken, as it may read the user store. The answer only chooses the counts caches;
+         // the limits, blocks and answers are the same either way, so they do not reveal whether the account exists.
+         final boolean knownAccount = !(pairTier || usernameTier) || isKnownAccount(user);
++        if (isAbandoned.getAsBoolean()) {
++            return new Reservation(null, NOT_COUNTED, addressKey, NOT_COUNTED, userKey, NOT_COUNTED, knownAccount);
++        }
+         final Cache<String, FailureWindow> pairCounts = knownAccount ? pairFailures : unknownPairFailures;
+         final Cache<String, FailureWindow> usernameCounts = knownAccount ? usernameFailures : unknownUsernameFailures;
+ 
+@@ -517,6 +536,7 @@ public class UserLoginLimitManager implements LockOutEventListener
+             }
+ 
+             if (!refuse) {
++                long pairStart = NOT_COUNTED;
+                 long addressStart = NOT_COUNTED;
+                 long usernameStart = NOT_COUNTED;
+                 if (pairTier) {
+@@ -524,6 +544,7 @@ public class UserLoginLimitManager implements LockOutEventListener
+                     if (counted.count >= pairLimit) {
+                         pairFailuresAtLimit = counted.count;
+                     }
++                    pairStart = counted.start;
+                 }
+                 if (addressTier) {
+                     final FailureWindow counted = countAttempt(addressFailures, addressBlocks, Tier.ADDRESS, addressKey, addressKey, addressWindow, now, addressLimit, null, false);
+@@ -538,7 +559,7 @@ public class UserLoginLimitManager implements LockOutEventListener
+                 }
+                 // A success clears the pair's count only where tier 1 counted it, and in the counts caches it was
+                 // counted in.
+-                reservation = new Reservation(pairTier ? pairKey : null, addressKey, addressStart, userKey, usernameStart, knownAccount);
++                reservation = new Reservation(pairTier ? pairKey : null, pairStart, addressKey, addressStart, userKey, usernameStart, knownAccount);
+             }
+         } finally {
+             // Each lock is released on its own, so that a failure to release one leaves none of the others held.
+@@ -786,6 +807,26 @@ public class UserLoginLimitManager implements LockOutEventListener
+             removeUnderLock(pairFailures.getLock(reservation.pairKey), reservation.pairKey,
+                 reservation.knownAccount ? pairFailures : unknownPairFailures, pairBlocks);
+         }
++        giveBackToAddressAndUsername(reservation);
++    }
++
++    /**
++     * Records that the credentials of an attempt admitted by {@link #tryAcquireAttempt(String, String)} were not evaluated: the
++     * attempt is given back to each count that it was counted in. Unlike after a success, earlier failures remain.
++     *
++     * @param reservation the reservation returned when the attempt was admitted.
++     */
++    public void withdrawAttempt(@Nonnull final Reservation reservation)
++    {
++        if (reservation.pairKey != null && reservation.pairStart != NOT_COUNTED) {
++            giveBack(pairFailures.getLock(reservation.pairKey), reservation.knownAccount ? pairFailures : unknownPairFailures, pairBlocks,
++                reservation.pairKey, reservation.pairStart, MAX_ATTEMPTS_PER_PAIR.getValue(), PER_PAIR_INTERVAL.getValue(), PER_PAIR_BLOCK_DURATION.getValue(), clock.millis());
++        }
++        giveBackToAddressAndUsername(reservation);
++    }
++
++    private void giveBackToAddressAndUsername(@Nonnull final Reservation reservation)
++    {
+         final long now = clock.millis();
+         if (reservation.addressKey != null && reservation.addressStart != NOT_COUNTED) {
+             giveBack(addressFailures.getLock(reservation.addressKey), addressFailures, addressBlocks, reservation.addressKey, reservation.addressStart,
+@@ -1588,9 +1629,10 @@ public class UserLoginLimitManager implements LockOutEventListener
+      */
+     public static final class Reservation implements Serializable
+     {
+-        private static final long serialVersionUID = 2L;
++        private static final long serialVersionUID = 3L;
+ 
+         private final String pairKey;
++        private final long pairStart;
+         private final String addressKey;
+         private final long addressStart;
+         private final String usernameKey;
+@@ -1602,10 +1644,11 @@ public class UserLoginLimitManager implements LockOutEventListener
+          */
+         private final boolean knownAccount;
+ 
+-        Reservation(@Nullable final String pairKey, @Nullable final String addressKey, final long addressStart,
++        Reservation(@Nullable final String pairKey, final long pairStart, @Nullable final String addressKey, final long addressStart,
+                     @Nullable final String usernameKey, final long usernameStart, final boolean knownAccount)
+         {
+             this.pairKey = pairKey;
++            this.pairStart = pairStart;
+             this.addressKey = addressKey;
+             this.addressStart = addressStart;
+             this.usernameKey = usernameKey;
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/net/SASLAuthentication.java b/xmppserver/src/main/java/org/jivesoftware/openfire/net/SASLAuthentication.java
+index fdb0613..8c275c5 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/net/SASLAuthentication.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/net/SASLAuthentication.java
+@@ -29,9 +29,11 @@ import org.jivesoftware.openfire.fast.FastToken;
+ import org.jivesoftware.openfire.fast.FastTokenManager;
+ import org.jivesoftware.openfire.fast.FastSessionState;
+ import org.jivesoftware.openfire.lockout.LockOutManager;
++import org.jivesoftware.openfire.Connection;
+ import org.jivesoftware.openfire.SessionManager;
+ import org.jivesoftware.openfire.event.SessionEventDispatcher;
+ import org.jivesoftware.openfire.sasl.AnonymousSaslServer;
++import org.jivesoftware.openfire.nio.NettyConnection;
+ import org.jivesoftware.openfire.sasl.Failure;
+ import org.jivesoftware.openfire.sasl.MechanismName;
+ import org.jivesoftware.openfire.sasl.SaslFailureException;
+@@ -214,6 +216,13 @@ public class SASLAuthentication {
+      */
+     public static final String SASL_LOGIN_ATTEMPT = "Sasl.login-attempt";
+ 
++    /**
++     * Session Data property name used to store the {@link UserLoginLimitManager.Reservation} of an attempt for as long as
++     * its peer has a challenge to answer, which is before its password is evaluated. Whoever removes it decides what
++     * becomes of the attempt: the peer's next element (it goes on), or the closing of the connection (it is given back).
++     */
++    private static final String SASL_UNANSWERED_LOGIN_ATTEMPT = "Sasl.unanswered-login-attempt";
++
+     /**
+      * Session Data property name used to store which SASL mechanisms were advertised by the server to the peer as being
+      * available for the session that is performing SASL authentication. The value is expected to be a Set of Strings,
+@@ -572,6 +581,7 @@ public class SASLAuthentication {
+             Element data = doc;
+             boolean emptyNull = false; // This is only true for SASL1 "auth" and "success".
+             SaslServer saslServer = (SaslServer) session.getSessionData( "SaslServer" ); // This may be null at this point.
++            final boolean hadUnansweredAttempt = session.removeSessionData(SASL_UNANSWERED_LOGIN_ATTEMPT) != null;
+             switch (elementType)
+             {
+                 case ABORT:
+@@ -714,6 +724,12 @@ public class SASLAuthentication {
+                         throw new IllegalStateException( "A SaslServer instance was not initialized and/or stored on the session." );
+                     }
+ 
++                    if (!hadUnansweredAttempt && session.getSessionData(SASL_LOGIN_ATTEMPT) != null && isClosed(session)) {
++                        // The attempt was given back when the connection closed: its password must not be evaluated any more.
++                        session.removeSessionData(SASL_LOGIN_ATTEMPT);
++                        throw new SaslFailureException(Failure.TEMPORARY_AUTH_FAILURE, "The peer has disconnected.");
++                    }
++
+                     // Decode any data that is provided in the client response.
+                     byte[] decoded = decodeData( data, emptyNull );
+ 
+@@ -733,7 +749,19 @@ public class SASLAuthentication {
+                     if ( !saslServer.isComplete() )
+                     {
+                         // Not complete: client is challenged for additional steps.
++                        if (isDisconnected(session)) {
++                            // Reading the credentials can take long. The password was not evaluated, and will not be.
++                            throw new SaslFailureException(Failure.TEMPORARY_AUTH_FAILURE, "The peer has disconnected.");
++                        }
++                        final Object attempt = session.getSessionData(SASL_LOGIN_ATTEMPT);
++                        if (attempt != null) {
++                            session.setSessionData(SASL_UNANSWERED_LOGIN_ATTEMPT, attempt);
++                        }
+                         SaslOutcome.sendChallenge( session, challenge, usingSASL2 );
++                        if (isClosed(session)) {
++                            // It can have closed before there was an attempt to give back.
++                            withdrawUnansweredPasswordAttempt(session);
++                        }
+                         return Status.needResponse;
+                     }
+ 
+@@ -804,7 +832,7 @@ public class SASLAuthentication {
+ 
+             if (failure == Failure.TEMPORARY_AUTH_FAILURE) {
+                 // The password was not judged: the attempt is given back.
+-                recordSuccessfulPasswordAttempt(session);
++                withdrawPasswordAttempt(session);
+             }
+             // The attempt was counted when it was admitted, so a failure only clears its reservation.
+             session.removeSessionData(SASL_LOGIN_ATTEMPT);
+@@ -905,12 +933,62 @@ public class SASLAuthentication {
+             return;
+         }
+         session.removeSessionData(SASL_LOGIN_ATTEMPT);
+-        final UserLoginLimitManager.Reservation reservation = loginLimits.tryAcquireAttempt(username, getHostAddress(session));
++        final UserLoginLimitManager.Reservation reservation = session.getConnection() instanceof NettyConnection connection
++            ? loginLimits.tryAcquireAttempt(username, getHostAddress(session), connection::isDisconnected)
++            : loginLimits.tryAcquireAttempt(username, getHostAddress(session));
+         if (reservation == null) {
+             Log.debug("Refusing the authentication attempt for '{}' before evaluating its credentials, as the account is locked or a login limit applies. Session: {}", UserLoginLimitManager.forLog(username), session);
+             throw new SaslFailureException(refusalFailure(username), "The account is locked or a login limit applies.");
+         }
+         session.setSessionData(SASL_LOGIN_ATTEMPT, reservation);
++        if (isDisconnected(session)) {
++            // Reading the user store can take long. Nothing is evaluated for a peer that did not wait for it.
++            throw new SaslFailureException(Failure.TEMPORARY_AUTH_FAILURE, "The peer has disconnected.");
++        }
++    }
++
++    /**
++     * Returns whether the peer of a session has disconnected, also when the session was not closed yet.
++     */
++    private static boolean isDisconnected(@Nonnull final LocalSession session)
++    {
++        return session.getConnection() instanceof NettyConnection connection && connection.isDisconnected();
++    }
++
++    private static boolean isClosed(@Nonnull final LocalSession session)
++    {
++        final Connection connection = session.getConnection();
++        return connection != null && connection.isClosed();
++    }
++
++    /**
++     * Gives an attempt back to the user login limits when the connection of its peer closes before the peer answered the
++     * challenge: its password was not evaluated. An attempt of which the password is being, or was, evaluated is not
++     * affected. For some connections (WebSocket, BOSH) it is not known that the peer has gone until the data that it sent
++     * has been processed. This is to be invoked when the connection has been marked as closed.
++     *
++     * @param session the session of which the connection closed.
++     */
++    public static void withdrawUnansweredPasswordAttempt(@Nonnull final LocalSession session)
++    {
++        if (session.removeSessionData(SASL_UNANSWERED_LOGIN_ATTEMPT) instanceof UserLoginLimitManager.Reservation admitted) {
++            try {
++                UserLoginLimitManager.getInstance().withdrawAttempt(admitted);
++            } catch (final RuntimeException e) {
++                Log.warn("Unable to give back the login attempt of a session that closed: {}", session, e);
++            }
++        }
++    }
++
++    /**
++     * Gives an attempt back to the user login limits, of which the password was not evaluated.
++     */
++    private static void withdrawPasswordAttempt(@Nonnull final LocalSession session)
++    {
++        final Object reservation = session.removeSessionData(SASL_LOGIN_ATTEMPT);
++        if (reservation instanceof UserLoginLimitManager.Reservation admitted) {
++            UserLoginLimitManager.getInstance().withdrawAttempt(admitted);
++        }
+     }
+ 
+     /**
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/nio/NettyConnection.java b/xmppserver/src/main/java/org/jivesoftware/openfire/nio/NettyConnection.java
+index 2b3bf08..39ef9dc 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/nio/NettyConnection.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/nio/NettyConnection.java
+@@ -314,6 +314,16 @@ public class NettyConnection extends AbstractConnection
+         return state.get() == State.CLOSED;
+     }
+ 
++    /**
++     * Returns whether the peer has closed the channel. This can be known before {@link #isClosed()} says so: that is changed by the
++     * thread that handles the data of this connection, after it has finished what it is doing.
++     *
++     * @return true if the channel is no longer connected.
++     */
++    public boolean isDisconnected() {
++        return !channelHandlerContext.channel().isActive();
++    }
++
+     @Override
+     public boolean isEncrypted() {
+         return isEncrypted;
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/auth/UserLoginLimitManagerTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/auth/UserLoginLimitManagerTest.java
+index 0e3165f..49dc678 100644
+--- a/xmppserver/src/test/java/org/jivesoftware/openfire/auth/UserLoginLimitManagerTest.java
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/auth/UserLoginLimitManagerTest.java
+@@ -905,6 +905,79 @@ public class UserLoginLimitManagerTest
+         verify(lockOutManager, times(1).description("a success must not clear the failures already counted for the username")).disableAccount(eq(USER), any(), any());
+     }
+ 
++    /**
++     * Verifies that an attempt that was not evaluated is given back, while earlier failures remain: otherwise, one that keeps
++     * abandoning attempts could guess without limit.
++     */
++    @Test
++    public void testWithdrawnAttemptGivesBackItselfOnly()
++    {
++        // Setup test fixture.
++        UserLoginLimitManager.MAX_ATTEMPTS_PER_PAIR.setValue(3L);
++        UserLoginLimitManager.MAX_ATTEMPTS_PER_ADDRESS.setValue(4L);
++        fail(USER, ADDRESS, 2);
++
++        // Execute system under test.
++        for (int i = 0; i < 10; i++) {
++            final UserLoginLimitManager.Reservation reservation = manager.tryAcquireAttempt(USER, ADDRESS);
++            assertNotNull(reservation, "an attempt that was given back must not count");
++            manager.withdrawAttempt(reservation);
++        }
++
++        // Verify result.
++        assertTrue(manager.isLoginAllowed(USER, ADDRESS));
++        fail(USER, ADDRESS, 1);
++        assertFalse(manager.isLoginAllowed(USER, ADDRESS), "failures from before must still count");
++        fail(OTHER_USER, ADDRESS, 1);
++        assertFalse(manager.isLoginAllowed("someone", ADDRESS), "failures from before must still count for the address");
++    }
++
++    /**
++     * Verifies that a block that started with an attempt that was not evaluated is lifted when that is given back.
++     */
++    @Test
++    public void testWithdrawnAttemptLiftsTheBlockItStarted()
++    {
++        // Setup test fixture.
++        UserLoginLimitManager.MAX_ATTEMPTS_PER_PAIR.setValue(2L);
++        fail(USER, ADDRESS, 1);
++        final UserLoginLimitManager.Reservation reaching = manager.tryAcquireAttempt(USER, ADDRESS);
++        assertFalse(manager.isLoginAllowed(USER, ADDRESS));
++
++        // Execute system under test.
++        manager.withdrawAttempt(reaching);
++
++        // Verify result.
++        assertTrue(manager.isLoginAllowed(USER, ADDRESS));
++        fail(USER, ADDRESS, 1);
++        assertFalse(manager.isLoginAllowed(USER, ADDRESS));
++    }
++
++    /**
++     * Verifies that attempts of which the peer went away while the user store was read are not counted.
++     */
++    @Test
++    public void testAbandonedAttemptIsNotCounted()
++    {
++        // Setup test fixture.
++        UserLoginLimitManager.MAX_ATTEMPTS_PER_PAIR.setValue(2L);
++        UserLoginLimitManager.MAX_ATTEMPTS_PER_ADDRESS.setValue(2L);
++        UserLoginLimitManager.MAX_ATTEMPTS_PER_USERNAME.setValue(2L);
++
++        // Execute system under test.
++        for (int i = 0; i < 10; i++) {
++            final UserLoginLimitManager.Reservation reservation = manager.tryAcquireAttempt(USER, ADDRESS, () -> true);
++            assertNotNull(reservation);
++            manager.withdrawAttempt(reservation);
++        }
++
++        // Verify result.
++        fail(USER, ADDRESS, 1);
++        assertTrue(manager.isLoginAllowed(USER, ADDRESS), "neither counted, nor given back");
++        fail(USER, ADDRESS, 1);
++        assertFalse(manager.isLoginAllowed(USER, ADDRESS));
++    }
++
+     /**
+      * Verifies that a successful login gives back the attempt it reserved, so that a user who logs in often is not
+      * blocked by their own successes.
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/net/SASLAuthenticationLoginLimitTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/net/SASLAuthenticationLoginLimitTest.java
+index 7d2b290..f057737 100644
+--- a/xmppserver/src/test/java/org/jivesoftware/openfire/net/SASLAuthenticationLoginLimitTest.java
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/net/SASLAuthenticationLoginLimitTest.java
+@@ -21,6 +21,7 @@ import org.dom4j.Element;
+ import org.dom4j.Namespace;
+ import org.dom4j.QName;
+ import org.jivesoftware.Fixtures;
++import org.jivesoftware.openfire.nio.NettyConnection;
+ import org.jivesoftware.openfire.Connection;
+ import org.jivesoftware.openfire.StreamID;
+ import org.jivesoftware.openfire.XMPPServer;
+@@ -250,6 +251,181 @@ public class SASLAuthenticationLoginLimitTest
+         authFactory.verify(() -> AuthFactory.authenticate(anyString(), anyString()), never().description("the credentials of a locked-out attempt must not be evaluated"));
+     }
+ 
++    /**
++     * Verifies that nothing is evaluated for a peer that disconnected while the user store was read, and that its attempt is
++     * given back.
++     */
++    @Test
++    public void testAttemptOfDisconnectedPeerIsGivenBackWithoutCheckingCredentials()
++    {
++        // Setup test fixture.
++        final LocalClientSession abandoned = abandonedSession();
++
++        // Execute system under test.
++        final SASLAuthentication.Status status = SASLAuthentication.handle(abandoned, plainAuth(USER, PASSWORD), false);
++
++        // Verify result.
++        assertEquals(SASLAuthentication.Status.failed, status);
++        authFactory.verify(() -> AuthFactory.authenticate(anyString(), anyString()), never());
++        verify(loginLimits, times(1)).withdrawAttempt(reservation);
++        verify(loginLimits, never().description("failures from before must remain")).recordSuccessfulLogin(any());
++    }
++
++    /**
++     * Verifies that an attempt is given back when the peer disconnected before it could be challenged, and that it can not be
++     * continued.
++     */
++    @Test
++    public void testAttemptThatCannotBeChallengedIsGivenBack() throws Exception
++    {
++        // Setup test fixture.
++        final LocalClientSession abandoned = abandonedSession();
++        final SaslServer saslServer = mock(SaslServer.class);
++        when(saslServer.evaluateResponse(any())).thenReturn("challenge".getBytes(StandardCharsets.UTF_8));
++        abandoned.setSessionData("SaslServer", saslServer);
++        abandoned.setSessionData(SASLAuthentication.SASL_LOGIN_ATTEMPT, reservation);
++
++        // Execute system under test.
++        final SASLAuthentication.Status status = SASLAuthentication.handle(abandoned, DocumentHelper.createElement(QName.get("response", SASL_NAMESPACE)), false);
++
++        // Verify result.
++        assertEquals(SASLAuthentication.Status.failed, status);
++        assertNull(abandoned.getSessionData("SaslServer"));
++        verify(loginLimits, times(1)).withdrawAttempt(reservation);
++        verify(loginLimits, never()).recordSuccessfulLogin(any());
++    }
++
++    /**
++     * Verifies that a wrong password stays counted, also when the peer disconnects.
++     */
++    @Test
++    public void testWrongPasswordOfDisconnectedPeerIsCounted() throws Exception
++    {
++        // Setup test fixture.
++        final LocalClientSession abandoned = abandonedSession();
++        final SaslServer saslServer = mock(SaslServer.class);
++        when(saslServer.evaluateResponse(any())).thenThrow(new SaslException("Thrown by the test."));
++        abandoned.setSessionData("SaslServer", saslServer);
++        abandoned.setSessionData(SASLAuthentication.SASL_LOGIN_ATTEMPT, reservation);
++
++        // Execute system under test.
++        SASLAuthentication.handle(abandoned, DocumentHelper.createElement(QName.get("response", SASL_NAMESPACE)), false);
++
++        // Verify result.
++        verify(loginLimits, never()).withdrawAttempt(any());
++        verify(loginLimits, never()).recordSuccessfulLogin(any());
++    }
++
++    /**
++     * Verifies that an attempt is given back once when the connection closes before the peer answered its challenge.
++     */
++    @Test
++    public void testUnansweredChallengeIsGivenBackWhenTheConnectionCloses() throws Exception
++    {
++        // Setup test fixture.
++        challenge();
++
++        // Execute system under test.
++        when(connection.isClosed()).thenReturn(true);
++        SASLAuthentication.withdrawUnansweredPasswordAttempt(session);
++        SASLAuthentication.withdrawUnansweredPasswordAttempt(session);
++
++        // Verify result.
++        verify(loginLimits, times(1)).withdrawAttempt(reservation);
++        verify(loginLimits, never()).recordSuccessfulLogin(any());
++    }
++
++    /**
++     * Verifies that an attempt is given back when the connection had closed by the time its peer is challenged.
++     */
++    @Test
++    public void testAttemptIsGivenBackWhenTheConnectionClosedBeforeTheChallenge() throws Exception
++    {
++        // Setup test fixture.
++        when(connection.isClosed()).thenReturn(true);
++        SASLAuthentication.withdrawUnansweredPasswordAttempt(session);
++
++        // Execute system under test.
++        challenge();
++
++        // Verify result.
++        verify(loginLimits, times(1)).withdrawAttempt(reservation);
++    }
++
++    /**
++     * Verifies that a wrong password stays counted when the connection closes while it is evaluated, or after that.
++     */
++    @Test
++    public void testAnsweredChallengeIsNotGivenBackWhenTheConnectionCloses() throws Exception
++    {
++        // Setup test fixture.
++        final SaslServer saslServer = challenge();
++        when(saslServer.evaluateResponse(any())).thenAnswer(invocation -> {
++            when(connection.isClosed()).thenReturn(true);
++            SASLAuthentication.withdrawUnansweredPasswordAttempt(session);
++            throw new SaslException("Thrown by the test.");
++        });
++
++        // Execute system under test.
++        final SASLAuthentication.Status status = SASLAuthentication.handle(session, DocumentHelper.createElement(QName.get("response", SASL_NAMESPACE)), false);
++        SASLAuthentication.withdrawUnansweredPasswordAttempt(session);
++
++        // Verify result.
++        assertEquals(SASLAuthentication.Status.failed, status);
++        verify(loginLimits, never().description("a password that was evaluated must stay counted")).withdrawAttempt(any());
++    }
++
++    /**
++     * Verifies that a password is not evaluated any more once its attempt was given back: otherwise, one could guess without
++     * being counted.
++     */
++    @Test
++    public void testPasswordIsNotEvaluatedAfterItsAttemptWasGivenBack() throws Exception
++    {
++        // Setup test fixture.
++        final SaslServer saslServer = challenge();
++        when(connection.isClosed()).thenReturn(true);
++        SASLAuthentication.withdrawUnansweredPasswordAttempt(session);
++
++        // Execute system under test.
++        final SASLAuthentication.Status status = SASLAuthentication.handle(session, DocumentHelper.createElement(QName.get("response", SASL_NAMESPACE)), false);
++
++        // Verify result.
++        assertEquals(SASLAuthentication.Status.failed, status);
++        verify(saslServer, times(1).description("only the peer's first message is to be evaluated")).evaluateResponse(any());
++        verify(loginLimits, times(1).description("an attempt must be given back once")).withdrawAttempt(reservation);
++    }
++
++    /**
++     * Has the session's peer challenged in an attempt that is counted.
++     */
++    private SaslServer challenge() throws Exception
++    {
++        final SaslServer saslServer = mock(SaslServer.class);
++        when(saslServer.evaluateResponse(any())).thenAnswer(invocation -> {
++            session.setSessionData(SASLAuthentication.SASL_LOGIN_ATTEMPT, reservation);
++            return "challenge".getBytes(StandardCharsets.UTF_8);
++        });
++        session.setSessionData("SaslServer", saslServer);
++        assertEquals(SASLAuthentication.Status.needResponse, SASLAuthentication.handle(session, DocumentHelper.createElement(QName.get("response", SASL_NAMESPACE)), false));
++        return saslServer;
++    }
++
++    private LocalClientSession abandonedSession()
++    {
++        final NettyConnection disconnected = mock(NettyConnection.class);
++        when(disconnected.isDisconnected()).thenReturn(true);
++        try {
++            when(disconnected.getHostAddress()).thenReturn(ADDRESS);
++        } catch (Exception e) {
++            throw new IllegalStateException(e);
++        }
++        when(loginLimits.tryAcquireAttempt(anyString(), any(), any())).thenReturn(reservation);
++        final LocalClientSession result = new LocalClientSession(Fixtures.XMPP_DOMAIN, disconnected, new BasicStreamIDFactory().createStreamID(), Locale.ENGLISH);
++        SASLAuthentication.setAdvertisedSASLMechanisms(result, Set.of("PLAIN", "EXTERNAL"));
++        return result;
++    }
++
+     /**
+      * Verifies that a successful PLAIN login gives back the attempt it reserved, and clears the attempted username.
+      */

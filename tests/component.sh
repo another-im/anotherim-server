@@ -211,6 +211,7 @@ case $* in
     *"tombstones list"*) [ ! -e "$0.taken" ] || w=' has an account all the same'; printf "| ann@%s 2026-12-01T00:00:00Z ${w:-}\n| both@%s 2026-12-01T00:00:00Z has an account all the same\n" "$d" "$d" ;;
     *"openfirectl tombstones") printf 'ann\nboth\n' ;;
     *"quota files ann@"*|*"quota-files ann") echo '{"account":"ann","files":[{"older_than_days":0,"files":12,"bytes":5},{"older_than_days":30,"files":7,"bytes":3}]}' ;;
+    *remove_tombstone*|*"tombstones free"*|*"openfirectl free"*) [ ! -e "$0.refuses" ] || { echo "Not freed: the table archive"; exit 1; } ;;
     "mailhost adapter aside"*) [ ! -e "$0.old" ] && echo '{"since": 100}' || echo '{}' ;;
     "mailhost stat"*) [ ! -e "$0.down" ] && echo 101 || echo 100 ;;
     "tackygram "*) [ ! -e "$0.old" ] || { echo "usage: main.tcl ?-option value ...?"; exit 2; } ;;
@@ -233,6 +234,8 @@ for s in ejabberd prosody openfire; do
         COMPOSE="$tmp/fcompose" "$t/scripts/free-name.sh" $o ann > "$tmp/fasked" 2>&1 && rc=0 || rc=$?
     rm "$tmp/fcompose.taken"; did=$(grep -vE 'list|tombstones$|users|quota.files' "$tmp/fcompose.log" || true)
     check "  somebody gets the name while the question stands: nothing is done" eval '[ $rc = 1 ] && [ -z "$did" ] && grep -q "The name again.*ann@$o has an account" "$tmp/fasked"'
+    touch "$tmp/fcompose.refuses"; fn ann --yes; rm "$tmp/fcompose.refuses"
+    check "  the server does not free it: that is said, with its reason" eval '[ $rc = 1 ] && grep -q "the server did not free the name: Not freed: the table archive" <<<"$out"'
     fn zed --yes; check "  one that was nobody's: neither" eval '[ $rc = 1 ] && [ -z "$did" ] && grep -q "no deleted account had the name" <<<"$out"'
     fn ann; check "  not without the name typed again, and it says what goes" eval '[ $rc = 1 ] && [ -z "$did" ] && grep -q "the link to Telegram" <<<"$out"'
     [ $s = ejabberd ] || check "  how many files stay is said before the name is asked for, and what deletes them" \
@@ -1062,6 +1065,10 @@ check "ejabberd.yml limits failed logins: 20 an address, ten minutes, but for th
     eval 'sed -n "/^  mod_fail2ban:/,/^  mod_host_meta:/p" "$root/ejabberd/ejabberd.yml" | tr -s " \n" " " | grep "mod_fail2ban: access: FAIL2BAN_EXEMPT c2s_max_auth_failures: 20 c2s_auth_ban_lifetime: 600 " >/dev/null && line "$root/ejabberd/ejabberd.yml" "  FAIL2BAN_EXEMPT: never_banned"'
 check "in a cluster everybody is exempt (a balancer gives all clients one address), on a single server not" \
     eval 'line "$t/state/cs.$D/settings.env" EJABBERD_MACRO_FAIL2BAN_EXEMPT=all && ! grep -q FAIL2BAN_EXEMPT "$t/state/plain.$D/settings.env"'
+check "in a cluster nodes that lost each other join again by themselves; ENABLE_CLUSTER_REUNITE=no turns that off, and stays; a single server has no such setting" \
+    eval 'line "$t/state/cs.$D/settings.env" EJABBERD_MACRO_CLUSTER_REUNITE=true && mk env DOMAIN=cs.$D IP=192.0.2.8 ENABLE_CLUSTER_REUNITE=no >/dev/null && mk env DOMAIN=cs.$D IP=192.0.2.8 >/dev/null &&
+          line "$t/state/cs.$D/settings.env" EJABBERD_MACRO_CLUSTER_REUNITE=false && ! grep -q REUNITE "$t/state/plain.$D/settings.env" &&
+          grep -q "ENABLE_CLUSTER_REUNITE is for ENABLE_CLUSTER=yes" <<<"$(mk env DOMAIN=lone.$D IP=192.0.2.8 ENABLE_CLUSTER_REUNITE=no 2>&1 || true)"'
 check "the addresses never banned are the loopback and the private ranges; an IPv4 client seen as ::ffff:a.b.c.d falls under its IPv4 range, a public one under none" \
     python3 -c '
 import ipaddress, re, sys
@@ -1185,11 +1192,11 @@ out=$(mk env DOMAIN=old.$D IP=192.0.2.8)
 check "a deployment keeps the images of MUX, the Telegram gateway and apushd that it names" \
     eval 'line "$t/state/old.$D/compose.env" MUX_IMAGE=registry.example.org/im/mux:0.2 && line "$t/state/old.$D/compose.env" TACKYGRAM_IMAGE=registry.example.org/im/tackygram:0.6.4 && line "$t/state/old.$D/compose.env" APUSHD_IMAGE=registry.example.org/im/apushd:0.5.2'
 check "and make env says for each which image this tree would take, with the way to it (a newer one may be a security release)" \
-    eval 'grep -q "the group rooms (MUX): the deployment runs registry.example.org/im/mux:0.2, this tree would take registry.example.org/im/mux:0.4-rc3: make env DOMAIN=old.$D IP=... MUX_IMAGE=registry.example.org/im/mux:0.4-rc3 and make up DOMAIN=old.$D update it" <<<"$out" &&
+    eval 'grep -q "the group rooms (MUX): the deployment runs registry.example.org/im/mux:0.2, this tree would take registry.example.org/im/mux:0.4-rc4: make env DOMAIN=old.$D IP=... MUX_IMAGE=registry.example.org/im/mux:0.4-rc4 and make up DOMAIN=old.$D update it" <<<"$out" &&
           grep -q "the Telegram gateway: the deployment runs registry.example.org/im/tackygram:0.6.4, this tree would take registry.example.org/im/tackygram:0.7-rc3" <<<"$out" &&
           grep -q "apushd: the deployment runs registry.example.org/im/apushd:0.5.2, this tree would take registry.example.org/im/apushd:0.6-rc3" <<<"$out"'
 check "make show says the same three" eval 'out=$(mk show DOMAIN=old.$D); [ "$(grep -c "the deployment runs .*, this tree would take" <<<"$out")" = 3 ]'
-mk env DOMAIN=old.$D IP=192.0.2.8 MUX_IMAGE=registry.example.org/im/mux:0.4-rc3 >/dev/null
+mk env DOMAIN=old.$D IP=192.0.2.8 MUX_IMAGE=registry.example.org/im/mux:0.4-rc4 >/dev/null
 check "given the tree's image, the line for it is gone" eval '! grep -q "mux:0.2" <<<"$(mk env DOMAIN=old.$D IP=192.0.2.8)"'
 check "a deployment on the tree's own image is told nothing of it" eval '! grep -q "this tree is" <<<"$(mk env DOMAIN=im-prosody.$D IP=192.0.2.8 SERVER=prosody; mk show DOMAIN=im-prosody.$D)"'
 # Docker writes its containers' logs without a bound unless told otherwise
@@ -1351,7 +1358,7 @@ for w in "register ann pw" "password ann pw" "unregister ann" "users" "api GET s
     ok=1
     for code in 302 000; do octl $code moved $w; [ $rc != 0 ] && [ -z "$out" ] && grep -q "Openfire is still starting" <<<"$err" || ok=0; done
     check "openfirectl ${w%% *}: a redirection or no answer is an error, and nothing is said to be done" [ $ok = 1 ]
-    for code in 404 409; do octl $code '{"message":"no"}' $w; [ $rc = 22 ] && ! grep -q "is registered\|new password\|is deleted\|still starting" <<<"$out$err" || ok=0; done
+    for code in 404 409; do octl $code '{"message":"no"}' $w; [ $rc = $([ "${w%% *}" = unregister ] && echo 1 || echo 22) ] && ! grep -q "is registered\|new password\|is deleted\|still starting" <<<"$out$err" || ok=0; done
     [ "$w" = users ] || grep -qxF '{"message":"no"}' <<<"$out" || ok=0
     check "  refused: an error, with the answer" [ $ok = 1 ]
 done

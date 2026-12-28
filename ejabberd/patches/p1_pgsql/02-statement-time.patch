@@ -1,0 +1,35 @@
+Subject: a prepared statement has the time any other has, a minute
+Why: one time for every kind of query, ejabberd's `sql_query_timeout`
+Upstream: not offered
+Applies-to: p1_pgsql 1.1.41
+
+pgsql: 59 s for prepare and execute, as ejabberd gives a query
+
+diff --git a/src/pgsql.erl b/src/pgsql.erl
+--- a/src/pgsql.erl
++++ b/src/pgsql.erl
+@@ -8,6 +8,9 @@
+ %%
+ 
+ -module(pgsql).
++%% ejabberd's sql_query_timeout, less a second
++-define(TIMEOUT, 59000).
++
+ -export([connect/1, connect/4, connect/5, connect/6]).
+ 
+ -export([squery/2, squery/3,
+@@ -87,7 +90,7 @@ pquery(Db, Query, Params) ->
+ %%% ParamTypes = [atom()]
+ %%% ResultTypes = [{ColName, ColType}]
+ prepare(Db, Name, Query) ->
+-    gen_server:call(Db, {prepare, {Name, Query}}).
++    gen_server:call(Db, {prepare, {Name, Query}}, ?TIMEOUT).
+ 
+ %%% unprepare(Db, Name) -> ok | timeout | ...
+ %%% Name = atom()
+@@ -102,4 +105,4 @@ unprepare(Db, Name) ->
+ %%% ResultSet = [Row]
+ %%% Row = list()
+ execute(Db, Name, Params) when is_list(Params) ->
+-    gen_server:call(Db, {execute, {Name, Params}}).
++    gen_server:call(Db, {execute, {Name, Params}}, ?TIMEOUT).

@@ -1,0 +1,6 @@
+# With WITH_LIVEKIT=yes and TLS_CERTS=acme: the database volume, where ejabberd keeps its ACME
+# certificate, for livekit-tls; compose/mux-acme.yaml says why the whole volume.
+services:
+  livekit-tls:
+    volumes:
+      - database:/database:ro

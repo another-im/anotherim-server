@@ -23,7 +23,7 @@ class QuotaDatabaseTest extends DatabaseTest {
 
     @BeforeEach
     void tables() throws Exception {
-        Sql.define("DROP TABLE IF EXISTS anotherim_account_limit, anotherim_archive_floor, ofMessageArchive, ofConversation",
+        Sql.define("DROP TABLE IF EXISTS anotherim_account_limit, anotherim_quota_told, anotherim_archive_floor, ofMessageArchive, ofConversation",
             "CREATE TABLE ofConversation (conversationID INTEGER PRIMARY KEY, room VARCHAR(1024) NULL)",
             "CREATE TABLE ofMessageArchive (messageID BIGINT NULL, conversationID INTEGER NOT NULL, fromJID VARCHAR(1024) NOT NULL,"
                 + " toJID VARCHAR(1024) NOT NULL, stanza TEXT NULL, body TEXT NULL)",
@@ -99,6 +99,74 @@ class QuotaDatabaseTest extends DatabaseTest {
         assertEquals(new Quota.Trimmed(2, 200), Quota.trim("ann", D, 0));
         assertEquals(0, rows(), "a deleted account holds nothing");
         assertEquals(300, Quota.usage("ann", "ann@example.com").total(), "a personal node is never touched");
+    }
+
+    /** What the hourly run tells ann, who has an archive of BYTES, where everybody has LIMIT. */
+    private String told(int bytes, long limit) throws SQLException {
+        Sql.update("DELETE FROM ofMessageArchive WHERE fromJID LIKE 'eve@%'");
+        if (bytes > 0) {
+            message(1, "eve@elsewhere.example", "ann@example.com", bytes);
+        }
+        String news = null;
+        for (Quota.Use a : Quota.near(D, limit)) {
+            String text = Told.news(a, D);
+            if (text != null) {
+                assertEquals("ann", a.username());
+                assertNull(news);
+                news = text;
+            }
+        }
+        return news;
+    }
+
+    private void quiet(long limit, int... bytes) throws SQLException {
+        for (int n : bytes) {
+            assertNull(told(n, limit), "at " + n);
+        }
+    }
+
+    @Test
+    void onceAtEachMark() throws Exception {
+        String full = " When it is full, your oldest messages may be deleted from the server; new ones still arrive.";
+        quiet(1000, 0, 790);
+        assertEquals("80 % of your space for messages and personal data on example.com is used (800 bytes of 1000 bytes)." + full, told(800, 1000));
+        quiet(1000, 800, 790, 810, 750, 800, 940, 740);
+        assertTrue(told(810, 1000).startsWith("81 %"));
+        assertTrue(told(950, 1000).startsWith("95 %"));
+        quiet(1000, 940, 960, 900, 1000, 1200, 1100, 1300, 890);
+        assertTrue(told(950, 1000).startsWith("95 %"));
+        quiet(1000, 0);
+        assertEquals(0, count("SELECT count(*) FROM anotherim_quota_told"), "given up without an archive too");
+        assertEquals("Your space for messages and personal data on example.com is full (1000 bytes)."
+            + " Your oldest messages may be deleted from the server; new ones still arrive.", told(1500, 1000));
+    }
+
+    @Test
+    void byItsOwnLimitAndWithPersonalData() throws Exception {
+        quiet(Limits.NONE, 5000);
+        Limits.set(Limits.MESSAGES, "ann", 10_000);
+        quiet(1000, 5000);
+        assertTrue(told(8000, 1000).startsWith("80 %"));
+        Limits.set(Limits.MESSAGES, "ann", Limits.NONE);
+        quiet(1000, 90_000);
+        assertEquals(0, count("SELECT count(*) FROM anotherim_quota_told"));
+        Limits.set(Limits.MESSAGES, "ann", 500);
+        assertTrue(told(400, Limits.NONE).startsWith("80 %"));
+        Limits.reset(Limits.MESSAGES, "ann");
+        quiet(Limits.NONE, 400);
+        item("ann", "n", "1", 300, 1);
+        assertTrue(told(500, 1000).startsWith("80 %"));
+        remove("ann");
+        Told.forget();
+        assertEquals(0, count("SELECT count(*) FROM anotherim_quota_told"));
+    }
+
+    @Test
+    void ofTwoWhoChangeAMarkOneDoes() throws Exception {
+        for (int[] change : new int[][] {{0, 80}, {80, 95}, {95, 0}}) {
+            assertTrue(Told.change("ann", change[0], change[1]));
+            assertFalse(Told.change("ann", change[0], change[1]));
+        }
     }
 
     @Test

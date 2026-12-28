@@ -20,7 +20,7 @@
 #   make test                          the image's build, stopping at the test stage (eunit)
 #   make test-cluster                  live: three nodes of a cluster on one host (tests/cluster.sh)
 #   make test-cluster-hosts            live: three hosts of a cluster made by make env ENABLE_CLUSTER=yes (tests/cluster-hosts.sh)
-#   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-probe | test-push-ways | test-push-mux | test-offline | test-ping | test-client-access | test-db-away | test-stop | test-tombstones | test-admin-name | test-admin-api | test-account-quota | test-archive-partition
+#   make test-login | test-guests | test-tls-sync | test-acme | test-push | test-push-dead | test-probe | test-push-ways | test-push-mux | test-offline | test-ping | test-client-access | test-db-away | test-stop | test-tombstones | test-admin-name | test-admin-api | test-account-quota | test-quota-words | test-archive-partition
 #                                      live tests of the image (tests/)
 #   make test-load [CLIENTS=2000 RATE=100 DURATION=60 INTERVAL=10]
 #                                      bounded load smoke: logins/s, msgs/s, latency, RAM per session (tests/load.sh)
@@ -45,6 +45,7 @@
 #   make test-sip-cluster              live: the same beside three nodes, the one the gateway is at killed in a call (tests/sip-cluster.sh)
 #   make test-update [SERVER=] OLD_IMAGE=  live: a running deployment takes a newer image by make env and make up (tests/update.sh)
 #   make modules [SERVER=] [OUT=dir]   our modules of that server as files, for a server of your own (scripts/modules.sh)
+#   make test-livekit [SERVER=] [DRY=1]  live: WITH_LIVEKIT=yes beside MUX (tests/livekit.sh)
 #   make test-megolm                   live: Megolm MUX channels with libtacky's device (tests/megolm.sh)
 #   make env DOMAIN=chat.example IP=203.0.113.7 [TLS_CERTS=acme] [PUSH_FCM_KEY=firebase-key.json]
 #            [WITH_TELEGRAM=yes [TELEGRAM_API_ID=... TELEGRAM_API_HASH=...]]
@@ -103,7 +104,7 @@
 # scripts/env.sh and docs/settings.md; make env keeps every setting not
 # given (a part is turned off with WITH_TELEGRAM=no). The names of
 # 202612.1 and .2 are understood until 2027.02 (scripts/old-names).
-.PHONY: image publish test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-dead test-probe test-push-ways test-push-mux test-ping test-offline test-client-access test-db-away test-stop test-admin-api test-account-quota test-cluster test-cluster-hosts test-cluster-frozen test-megolm setup env dns certs-selfsigned pg-schema up down logs status leave forget test-archive-partition test-load image-name
+.PHONY: image publish test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-dead test-probe test-push-ways test-push-mux test-ping test-offline test-client-access test-db-away test-stop test-admin-api test-account-quota test-quota-words test-cluster test-cluster-hosts test-cluster-frozen test-megolm setup env dns certs-selfsigned pg-schema up down logs status leave forget test-archive-partition test-load image-name
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -134,7 +135,7 @@ DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:0.1-rc4
 MAILHOST_IMAGE ?= $(REGISTRY)/deltagram-mail:0.1-rc4
 WEBMAIL_IMAGE ?= $(REGISTRY)/deltagram-webmail:0.1-rc4
 # (the tests' default. A deployment's is its description's, components/mux/component)
-MUX_IMAGE ?= $(REGISTRY)/mux:0.4-rc3
+MUX_IMAGE ?= $(REGISTRY)/mux:0.4-rc4
 NEXTCLOUD_SIGNIN_IMAGE ?= $(REGISTRY)/nextcloud-signin:0.1
 # the bundled PostgreSQL (compose/postgres.yaml): 17.12
 POSTGRES_IMAGE ?= docker.io/library/postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
@@ -360,6 +361,10 @@ test-tombstones: image
 test-account-quota: image
 	ENGINE=$(ENGINE) tests/account-quota.sh $(IMAGE)
 
+# The word a person gets when 80 and 95 per cent of the space for messages are used, on the server SERVER= names. ~5 min.
+test-quota-words: image
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) tests/quota-words.sh $(server)
+
 # The archive partitioned by month (ejabberd/sql/): a plain archive of
 # prod's shape (ROWS=2000000, ~1.8 GB) migrated while a writer inserts, the
 # plans, the rollback, then the image on it, on a fresh database and on
@@ -463,6 +468,11 @@ test-compat:
 # certs-selfsigned and compose config with compose/mux.yaml (tests/mux.sh).
 test-mux:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) tests/mux.sh
+
+# LiveKit as a part of its own beside MUX (tests/livekit.sh); DRY=1 without starting anything, TACKY_SRC= two people in a call
+.PHONY: test-livekit
+test-livekit:
+	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) tests/livekit.sh $(server)
 
 # The UnifiedPush server's deployment, dry (tests/ntfy.sh). No image.
 .PHONY: test-ntfy test-setup
@@ -778,7 +788,7 @@ up:
 
 # The deployment's images fetched anew from their registries, then make up:
 # how a deployment gets a newer image of a tag that moves (a release line's:
-# mux:0.3, tackygram:0.6, apushd:0.5; an exact tag such as mux:0.4-rc3, and a date tag of the server's never
+# mux:0.3, tackygram:0.6, apushd:0.5; an exact tag such as mux:0.4-rc4, and a date tag of the server's never
 # moves: a newer release is a newer name, given to make env). make
 # up alone starts what is on this machine and fetches only what is missing.
 # An image that is on this machine alone (make image, a localhost/ name)
@@ -810,7 +820,8 @@ status:
 	    echo "--- the cluster, as this host's node sees it"; \
 	    $(compose) exec -T ejabberd ejabberdctl list_cluster_detailed | scripts/cluster.sh || rc=1; \
 	    scripts/once.sh $(STATE) $(compose) exec -T ejabberd || rc=1; \
-	fi; exit $$rc
+	fi; \
+	DOMAIN=$(DOMAIN) scripts/status.sh $(compose) || rc=1; exit $$rc
 
 # This host's node leaves its cluster: stopped first (a node leaving by
 # itself halts, and its restart policy starts it again into the cluster

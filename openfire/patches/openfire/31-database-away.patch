@@ -1,7 +1,7 @@
 Subject: a login that the database could not judge ends in `temporary-auth-failure`, not in `not-authorized`
 Why: with PostgreSQL away for a moment every client was told that its right password, or its device's token, is wrong. It
   asks the person for another then, or forgets the one it has
-Upstream: not offered yet; no ticket found
+Upstream: not offered; no ticket found
 Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
 
 SASL: do not answer a database failure as if the credentials are wrong

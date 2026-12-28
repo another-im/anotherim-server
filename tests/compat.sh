@@ -76,8 +76,9 @@ in_new_names() { (here=$root state=; . "$root/scripts/frame.sh"; new_names); }
 explained() {
     local file=$2
     case $1 in
-        # the settings' names (old-names); Openfire's HEAP is in ENV_VARS now, what goes with Apple's key is kept
-        compose.env) in_new_names | grep -v '^ENV_VARS=HEAP=\|^PUSH_APNS_\|^QUOTA_MESSAGES_GIVEN=' ;;
+        # the settings' names (old-names); Openfire's HEAP is in ENV_VARS now, what goes with Apple's key is kept;
+        # a cluster becomes whole again by itself, where nothing else is said
+        compose.env) in_new_names | grep -v '^ENV_VARS=HEAP=\|^PUSH_APNS_\|^QUOTA_MESSAGES_GIVEN=\|^ENABLE_CLUSTER_REUNITE=1$' ;;
         # the settings' names in comments; without an API id of the operator's there was none, and now it is ours
         tackygram/env) sed '/^#/{s/WITH_//g;s/=yes/=1/;s/ TACKYGRAM=1/ TELEGRAM=1/}' | if grep -q '^# the API id is the default of this tree, ' "$file"; then sed '/^# the API id is the default of this tree, /d; s/^\(TG_API_ID\|TG_API_HASH\)=.*/\1=/'; else cat; fi ;;
         deltagram/env) sed '/^#/{s/WITH_//g;s/=yes/=1/;s/ DELTAGRAM=1/ MAIL=1/}' ;;
@@ -88,7 +89,7 @@ explained() {
         # the registration's settings, by their new names, in no order: what a deployment had is kept, and the new words
         # beside it are checked on their own (registration, below)
         settings.env) sed -E 's/^(EJABBERD_MACRO_)?POW_DIFFICULTY=/CAPTCHA_DIFFICULTY=/; s/^(EJABBERD_MACRO_)?REGISTRATION_TIMEOUT=/REGISTRATION_INTERVAL=/; s/^USER_INVITES=/INVITES_ENABLED=/; s/^(EJABBERD_MACRO_)?ANONYMOUS_POW=/GUESTS_DIFFICULTY=/' |
-            grep -vE '^(EJABBERD_MACRO_)?(UPLOAD_QUOTA=1073741824|MESSAGE_QUOTA=134217728)$|^(REGISTRATION|REGISTRATION_VIA|CAPTCHA_ENABLED|GUESTS_ENABLED|EJABBERD_MACRO_BY_ADDRESS)=|^GUESTS_DIFFICULTY=(auto|6)$' | { if grep -q '^XMPP_DOMAIN=.*' "$file" && grep -q '^TURN_IP=' "$file" || grep -q '^EJABBERD' "$file"; then grep -v '^INVITES_ENABLED=1$'; else grep -v '^CAPTCHA_DIFFICULTY=6$'; fi; } | sort ;;
+            grep -vE '^(EJABBERD_MACRO_)?(UPLOAD_QUOTA=1073741824|MESSAGE_QUOTA=134217728)$|^(REGISTRATION|REGISTRATION_VIA|CAPTCHA_ENABLED|GUESTS_ENABLED|EJABBERD_MACRO_BY_ADDRESS)=|^GUESTS_DIFFICULTY=(auto|6)$|^EJABBERD_MACRO_CLUSTER_REUNITE=true$' | { if grep -q '^XMPP_DOMAIN=.*' "$file" && grep -q '^TURN_IP=' "$file" || grep -q '^EJABBERD' "$file"; then grep -v '^INVITES_ENABLED=1$'; else grep -v '^CAPTCHA_DIFFICULTY=6$'; fi; } | sort ;;
         mux/env) sed 's/^\(# .*rewritten by every make env\))$/\1 MUX=1)/' ;;    # a comment: ROOMS=mux alone turns it on
         *) cat ;;
     esac < "$file"

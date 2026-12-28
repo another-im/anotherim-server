@@ -78,7 +78,7 @@ Never add `_xmpps-server`: there is no direct TLS port for servers.
 | 25 tcp, in and out | mail with other servers, with `WITH_MAIL=yes`; some hosting providers block it | everybody |
 | 465, 993, 995 tcp | mail programs: sending, IMAP, POP3. These and 25 on IPv4 alone | everybody |
 | 5450 tcp (`WEBMAIL_PORT`) | web mail, with `WITH_WEBMAIL=yes`, on the host's loopback | your proxy |
-| 50000-50200 udp, 7881 tcp | voice, with `WITH_MUX=yes` | everybody |
+| 50000-50200 udp, 7881 tcp | voice, with `WITH_MUX=yes`; with `WITH_LIVEKIT=yes` of the udp ones only 50000-50007 and 50100-50200 | everybody |
 | 3479 udp, 5349 tcp | TURN for that voice | everybody |
 | 7880 tcp | its signalling, on the host's loopback | your proxy |
 | 4370, 5347, 5348, 5350-5354, 5432 tcp | a cluster, on the private address | the nodes alone |

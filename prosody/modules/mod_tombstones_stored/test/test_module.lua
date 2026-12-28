@@ -14,13 +14,16 @@ local st = require "prosody.util.stanza";
 local graves, accounts, broken, expiry = {}, { bob = "pw" }, false, nil;
 local provider = { name = "stand-in";
 	create_user = function (user, password) accounts[user] = password or ""; return true end;
-	delete_user = function (user) accounts[user] = nil; return true end;
+	delete_user = function (user) if user == "nan" then return nil, "read only" end accounts[user] = nil; return true end;
 	user_exists = function (user) return accounts[user] ~= nil end };
 local host = { type = "local", events = new_events(), sessions = {}, users = provider };
 prosody = { hosts = { [HOST] = host }, events = new_events(), bare_sessions = {}, full_sessions = {} };
 hosts = prosody.hosts;
 package.loaded["prosody.core.modulemanager"] = { load = function () end };
-package.loaded["prosody.core.storagemanager"] = { purge = function () return true end };
+local archive, stuck, down = {}, false, false;   -- what is stored of a name; it does not go; nothing is written
+local driver = { purge = function (_, user) if stuck then return false, "the archive is locked" end archive[user] = nil; return true end };
+local storagemanager = { purge = function (user) driver:purge(user); return true end, get_driver = function () return driver, "sql" end };
+package.loaded["prosody.core.storagemanager"] = storagemanager;
 package.loaded["prosody.core.configmanager"] = { get = function () end };
 local usermanager = require "prosody.core.usermanager";
 
@@ -35,10 +38,11 @@ local function load(name, path)
 	function module:get_option_string() return parts end
 	function module:log() end
 	function module:send(s) sent[#sent + 1] = s.attr.type .. " from " .. s.attr.from .. " to " .. s.attr.to end
-	function module:open_store(_, kind)
+	function module:open_store(store, kind)
+		if store == "accounts" then return { get = function (_, user) if broken then return nil, "down" end return accounts[user] end } end
 		if kind ~= "map" then return { get = function () if broken then return nil, "down" end return next(graves) and graves or nil end } end
 		return { get = function (_, _, key) if broken then return nil, "down" end return graves[key] end,
-			set = function (_, _, key, value) graves[key] = value; return true end };
+			set = function (_, _, key, value) if down then return nil, "read only" end graves[key] = value; return true end };
 	end
 	function module:hook(event, f, priority) host.events.add_handler(event, f, priority) end
 	function module:hook_global(event, f, priority) prosody.events.add_handler(event, f, priority) end
@@ -103,7 +107,38 @@ graves.both, accounts.both = 1700000000, "pw";   -- given away by adduser of 202
 eq("a name with an account and a tombstone: not called gone", gone "both", "");
 eq("... and is asked as any other", asks "both", "nothing sent, kept 1");
 eq("nothing of the account's is touched", shell("free", "both@home.test") .. "; asked " .. #asked, "refused: both@home.test has an account: nothing was done; asked 1");
+archive.both = "words";
+eq("nor by clearing after a deletion", shell("clear", "both@home.test") .. "; " .. archive.both, "refused: both@home.test: it has an account, nothing was done; words");
 eq("the list says so", shell("list", HOST) .. (printed[1] or ""):match "has an account.*", "1 nameshas an account all the same");
+
+-- deleting: the tombstone first, and what the storage says is said
+local function delete(user) local ok, err = usermanager.delete_user(user, HOST); return ok and "deleted" or err end
+accounts.kim, archive.kim, down = "pw", "words", true;
+eq("no tombstone, no deletion", delete "kim", "the account is not deleted, the storage does not answer: read only");
+eq("the account is whole", tostring(accounts.kim) .. " " .. tostring(archive.kim), "pw words");
+down = false;
+accounts.nan, archive.nan = "pw", "words";
+eq("the account does not go: it is said", delete "nan", "the account is not deleted: read only");
+eq("it is whole, without a tombstone", tostring(accounts.nan) .. " " .. tostring(archive.nan) .. " " .. tostring(graves.nan), "pw words nil");
+accounts.lee, archive.lee = "pw", "words";
+stuck = true;
+eq("what stays behind is said", delete "lee", "the account is deleted, but not all that belonged to it: the archive is locked. Its name stays shut. To clear the rest: prosodyctl shell tombstones clear lee@home.test");
+eq("the name is shut", registers "lee", "conflict");
+eq("and not given away with it", shell("free", "lee@home.test", "parts-done"), "refused: Not freed, what the old account left cannot be cleared now: the archive is locked");
+eq("still shut", registers "lee", "conflict");
+eq("nor cleared by itself", shell("clear", "lee@home.test"), "refused: Not cleared: the archive is locked");
+stuck = false;
+eq("cleared, the name shut", shell("clear", "lee@home.test") .. "; " .. tostring(archive.lee) .. ", " .. registers "lee", "nothing of lee@home.test is left, and its name stays shut; nil, conflict");
+eq("a living account is not", shell("clear", "bob@home.test"), "refused: No deleted account had the name bob@home.test");
+archive.lee = "words";
+stuck = false;
+eq("given away once it can be cleared", shell("free", "lee@home.test", "parts-done"):match "^%S+ can be registered again", "lee@home.test can be registered again");
+eq("and cleared", archive.lee, nil);
+eq("the same again brings a deletion to its end", delete "kim" .. " " .. tostring(archive.kim), "deleted nil");
+broken = true;
+eq("whether there is an account is not known: nothing is cleared", (shell("free", "kim@home.test", "parts-done"):match "^refused"), "refused");
+broken = false;
+eq("another host's purge is Prosody's own", storagemanager.purge("bob", "away.test"), true);
 
 graves.stuck = 1700000000;
 eq("what cannot be taken away keeps the name shut", shell("free", "stuck@home.test", "parts-done"), "refused: Not freed, what the old account left cannot be taken away now: the disk is full");

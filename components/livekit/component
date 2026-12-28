@@ -1,0 +1,26 @@
+# The group calls' media server, LiveKit (https://livekit.io, Apache-2.0), as a part of
+# its own: sfu.<domain>. Somebody else's image as it is. It hands nobody a way in
+# itself: MUX does, for its voice channels, and gives up the one inside its image.
+# docs/livekit.md; the keys: docs/components.md.
+title=the group calls' media server (LiveKit)
+switch=WITH_LIVEKIT
+# after MUX (30), over whose compose files its own are laid
+order=31
+only=LIVEKIT_CALL_SIZE
+image=LIVEKIT_IMAGE
+# v1.13.11, the one in MUX's image too
+image_default=docker.io/livekit/livekit-server@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20
+# it has nothing of the server's, and there is one for the deployment, beside MUX
+once=1
+takes=mux
+domains_note=its voice, like MUX's, is the first domain's
+name=sfu host the calls' signalling, your TLS proxy to 127.0.0.1:7880 (docs/livekit.md)
+port=50000-50007/udp the group calls' media, 50000-50007
+port=50100-50200/udp the group calls' TURN relay, 50100-50200
+port=3479/udp the group calls' TURN, 3479
+port=7881/tcp the group calls' media over TCP
+port=5349/tcp the group calls' TURN over TLS
+compose_ejabberd=compose/livekit.yaml
+compose_ejabberd_acme=compose/livekit-acme.yaml
+compose_prosody=compose/livekit.yaml:compose/prosody-livekit.yaml
+compose_openfire=compose/livekit.yaml:compose/openfire-livekit.yaml

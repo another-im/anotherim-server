@@ -10,7 +10,8 @@
 --   128 MiB) loses its oldest archived messages until the archive is within it,
 --   and the same for what waits in the offline store and is not archived. Each
 --   is held to the limit by itself: no history goes to make room for anything
---   else. Nothing else is deleted.
+--   else. Nothing else is deleted. When the archive takes 80 and 95 per
+--   cent of it, the person is told (told.lib.lua).
 -- * A PEP publish that would take what cannot be trimmed (PEP and private
 --   storage) past it is refused, resource-constraint, unless it does not
 --   grow the account.
@@ -52,6 +53,7 @@ local st = require "prosody.util.stanza";
 local json = require "prosody.util.json";
 local usermanager = require "prosody.core.usermanager";
 local human = module:require "human";
+local told = module:require "told";
 
 local host = module.host;
 local unlimited = math.huge;
@@ -273,14 +275,20 @@ local function trim_all()
 		local own = own_limits(user);
 		if own and own.messages and own.messages < least then least = own.messages end
 	end
-	if least == unlimited then return 0, 0, 0 end
-	-- who may be over
-	local big = rows([[SELECT DISTINCT "user" FROM (SELECT "user", "store" FROM "prosodyarchive" WHERE "host"=?
-		AND "store" IN ('archive', 'offline') AND "user"<>'' GROUP BY "user", "store"
-		HAVING SUM(OCTET_LENGTH("value"))>?) AS x]], host, least) or {};
+	-- who may be over, or has to be told, and who was
+	local users, seen = {}, {};
+	local function add(user) if not seen[user] then users[#users + 1] = user; seen[user] = true end end
+	if least ~= unlimited then
+		for _, row in ipairs(rows([[SELECT DISTINCT "user" FROM (SELECT "user", "store" FROM "prosodyarchive" WHERE "host"=?
+			AND "store" IN ('archive', 'offline') AND "user"<>'' GROUP BY "user", "store"
+			HAVING SUM(OCTET_LENGTH("value"))>=?) AS x]], host, least * 4 // 5) or {}) do add(row[1]) end
+	end
+	for _, user in ipairs(told.users()) do add(user) end
 	local accounts, messages, bytes = 0, 0, 0;
-	for _, row in ipairs(big) do
-		local m, b = trim(row[1]);
+	for _, user in ipairs(users) do
+		local own, u = own_limits(user), usage(user);
+		if own and u and usermanager.user_exists(user, host) then told.tell(user, u.mam, own.messages or defaults.messages) end
+		local m, b = trim(user);
 		if m > 0 then accounts, messages, bytes = accounts + 1, messages + m, bytes + b end
 	end
 	if accounts > 0 then

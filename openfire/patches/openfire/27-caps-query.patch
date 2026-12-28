@@ -1,6 +1,6 @@
 Subject: asks every client that announces an unknown version what it can do
 Why: while one client was being asked, or for a minute after its line was lost, another of the same version was not, and got no pins, drafts or read marks live
-Upstream: not offered yet; no ticket found
+Upstream: not offered; no ticket found
 Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
 
 Entity capabilities: query each entity that advertises capabilities that are not recognized

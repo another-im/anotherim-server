@@ -43,3 +43,11 @@ CREATE TABLE IF NOT EXISTS upload_owner (
     owner text NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS i_upload_owner_sh_dir
     ON upload_owner (server_host, dir);
+-- mod_account_quota_told: the mark (80 or 95 per cent of the limit on
+-- messages) an account's person was told of last.
+CREATE TABLE IF NOT EXISTS quota_told (
+    username text NOT NULL,
+    server_host text NOT NULL DEFAULT '',
+    mark integer NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS i_quota_told_sh_username
+    ON quota_told (server_host, username);

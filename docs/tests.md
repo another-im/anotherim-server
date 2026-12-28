@@ -96,6 +96,7 @@ Prosody's `f850bfc94952` and `cc039a003e74`, Openfire's `fb2ff27fa459` and
 | `test-guests`, `test-tombstones`, `test-client-access`, `test-account-quota` | our modules |
 | `test-upload-quota [SERVER=] [SLOW=1]` | the quota of files, an account's own limits by `scripts/quota.sh`; `SLOW=1`: also an upload of eleven minutes |
 | `test-upload-quota-cluster` | that quota on two nodes |
+| `test-quota-words [SERVER=]` | a person is told once when 80 and 95 per cent of the space for messages are used |
 | `test-db-away [SERVER=]` | PostgreSQL away for a while: what a login is told then, that nobody is shut out for it, and that Prosody runs on |
 | `test-stop` | ejabberd stopped under load: in its time, and nothing it had taken is lost, nor what waits for phones that are away |
 | `test-offline`, `test-ping`, `test-probe` | offline messages, silent clients, does an account exist |
@@ -108,6 +109,7 @@ Prosody's `f850bfc94952` and `cc039a003e74`, Openfire's `fb2ff27fa459` and
 
 | `make` | tests |
 |---|---|
+| `test-livekit [SERVER=]` | `WITH_LIVEKIT=yes`: LiveKit apart from MUX, strangers, its TURN, a new certificate during a call, a network without the internet; with `TACKY_SRC` two people hear and see each other |
 | `test-push-ntfy [SERVER=]` | `WITH_NTFY=yes`: a message and a call to a stand-in for the ntfy app, strangers, limits, a network without the internet |
 | `test-push`, `test-push-dead` | a push end to end; phones gone quiet, apushd away |
 | `test-push-ways`, `test-push-mux` | every kind of registration; MUX's rooms |
@@ -121,7 +123,11 @@ Prosody's `f850bfc94952` and `cc039a003e74`, Openfire's `fb2ff27fa459` and
 | `test-cluster`, `test-cluster-hosts` | three nodes; three simulated hosts |
 | `test-cluster-frozen` | a message on its way to somebody whose node is killed |
 | `tests/matrigram.sh`, `tests/cluster-matrigram.sh` (scripts) | the Matrix gateway beside a real Synapse: a deployment on one host; three nodes, its node killed and stopped |
+| `tests/delete-account.sh` (script) | deleting an account, on ejabberd or Prosody; `tests/delete-account-openfire.sh`: on Openfire |
+| `tests/cluster-delete.sh` (script) | the same on two nodes |
+| `tests/cluster-db-dead.sh` (script) | the host of the database gone without a word, for one node and for all three |
 | `tests/cluster-parted.sh` (script) | a node cut off for a moment, 5 and 90 seconds |
+| `tests/cluster-reunite.sh`, `tests/cluster-heal.sh` (scripts) | people write while nodes lose each other and join again; when they must not, and a node that starts alone |
 | `tests/cluster-loss.sh`, `tests/cluster-roll.sh` (scripts) | a node lost while people write; 26.09 to 26.12, node by node |
 
 What has passed on which server, and what was never run: [results.md](results.md).

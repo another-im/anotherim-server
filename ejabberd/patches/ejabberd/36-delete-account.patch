@@ -1,0 +1,248 @@
+Subject: update; deleting an account
+Why: update; deleting an account
+Upstream: not offered
+Applies-to: ejabberd 26.12
+
+ejabberd_auth: update; deleting an account
+
+diff --git a/src/ejabberd_admin.erl b/src/ejabberd_admin.erl
+--- a/src/ejabberd_admin.erl
++++ b/src/ejabberd_admin.erl
+@@ -932,8 +932,18 @@ register(User, Host, Password) ->
+ unregister(User, Host) ->
+     case is_my_host(Host) of
+ 	true ->
+-	    ejabberd_auth:remove_user(User, Host),
+-	    {ok, ""};
++	    case ejabberd_auth:remove_user(User, Host) of
++		{error, {leftovers, Where}} ->
++		    {error, leftovers, 1,
++		     <<"The account is deleted, but not all that belonged to it: ", Where/binary,
++		       ". Its name stays shut. Give the command again">>};
++		{error, _} ->
++		    {error, db_failure, 1,
++		     <<"The account is not deleted: the database did not take it, or a deletion "
++		       "of it is still going on. Give the command again">>};
++		_ ->
++		    {ok, ""}
++	    end;
+ 	false ->
+ 	    {error, "Unknown virtual host"}
+     end.
+diff --git a/src/ejabberd_auth.erl b/src/ejabberd_auth.erl
+--- a/src/ejabberd_auth.erl
++++ b/src/ejabberd_auth.erl
+@@ -42,7 +42,7 @@
+ 	 get_password_s/2, get_password_with_authmodule/2, db_failure/0,
+ 	 user_exists/2, user_exists_in_other_modules/3,
+ 	 user_exists_hook/2,
+-	 remove_user/2, remove_user/3, plain_password_required/1,
++	 remove_user/2, remove_user/3, remove_user_then/3, plain_password_required/1,
+ 	 store_type/1, entropy/1, backend_type/1, password_format/1,
+ 	 which_users_exists/1]).
+ %% gen_server callbacks
+@@ -620,44 +620,65 @@ which_users_exists(USPairs) ->
+ 	end, gb_sets:empty(), gb_trees:to_list(ByServer)),
+     gb_sets:to_list(Set).
+ 
+--spec remove_user(binary(), binary()) -> ok.
++-spec remove_user(binary(), binary()) -> ok | {error, db_failure | {leftovers, binary()}}.
+ remove_user(User, Server) ->
++    remove_user_then(User, Server, fun() -> ok end).
++
++%% Done is called once the account itself is deleted, before what belongs to
++%% it is: whoever deletes his own is told while he is still connected.
++%% {error, db_failure}: the account was not deleted, and nothing of it was
++%% cleared. {error, {leftovers, Where}}: it is deleted, and not all of what
++%% belonged to it is cleared yet.
++-spec remove_user_then(binary(), binary(), fun(() -> any())) ->
++	  ok | {error, db_failure | {leftovers, binary()}}.
++remove_user_then(User, Server, Done) ->
+     case validate_credentials(User, Server) of
+ 	{ok, LUser, LServer} ->
+-	    lists:foreach(
+-	      fun(Mod) -> db_remove_user(LUser, LServer, Mod) end,
+-	      auth_modules(LServer)),
+-	    ejabberd_hooks:run(remove_user, LServer, [LUser, LServer]);
++	    remove_account(LUser, LServer, auth_modules(LServer), Done);
+ 	_Err ->
+ 	    ok
+     end.
+ 
++%% First whoever has to know of it before (the hook remove_user_prepare):
++%% if one cannot, nothing is touched
++remove_account(LUser, LServer, Mods, Done) ->
++    case ejabberd_hooks:run_fold(remove_user_prepare, LServer, ok, [LUser, LServer]) of
++	ok ->
++	    Results = [db_remove_user(LUser, LServer, Mod) || Mod <- Mods],
++	    case lists:member({error, db_failure}, Results) of
++		true ->
++		    ejabberd_hooks:run(remove_user_failed, LServer, [LUser, LServer]),
++		    {error, db_failure};
++		false ->
++		    Done(),
++		    ejabberd_hooks:run(remove_user, LServer, [LUser, LServer]),
++		    ejabberd_hooks:run_fold(remove_user_finish, LServer, ok, [LUser, LServer])
++	    end;
++	{error, _} ->
++	    {error, db_failure}
++    end.
++
+ -spec remove_user(binary(), binary(), password()) -> ok | {error, atom()}.
+ remove_user(User, Server, Password) ->
+     case validate_credentials(User, Server, Password) of
+ 	{ok, LUser, LServer} ->
+-	    case lists:foldl(
+-		   fun (_, ok) ->
+-			   ok;
+-		       (Mod, _) ->
+-			   case db_check_password(
+-				  LUser, <<"">>, LServer, Password,
+-				  <<"">>, undefined, Mod) of
+-			       true ->
+-				   db_remove_user(LUser, LServer, Mod);
+-			       {stop, true} ->
+-				   db_remove_user(LUser, LServer, Mod);
+-			       false ->
+-				   {error, not_allowed};
+-			       {stop, false} ->
+-				   {error, not_allowed}
+-			   end
+-		   end, {error, not_allowed}, auth_modules(Server)) of
+-		ok ->
+-		    ejabberd_hooks:run(
+-		      remove_user, LServer, [LUser, LServer]);
+-		Err ->
+-		    Err
++	    Right = fun(Mod) ->
++			    case db_check_password(
++				   LUser, <<"">>, LServer, Password,
++				   <<"">>, undefined, Mod) of
++				true -> true;
++				{stop, true} -> erlang:function_exported(Mod, remove_user, 2);
++				_ -> false
++			    end
++		    end,
++	    case lists:search(Right, auth_modules(Server)) of
++		{value, Mod} ->
++		    case remove_account(LUser, LServer, [Mod], fun() -> ok end) of
++			{error, {leftovers, _}} -> ok;
++			Res -> Res
++		    end;
++		false ->
++		    {error, not_allowed}
+ 	    end;
+ 	Err ->
+ 	    Err
+@@ -919,6 +940,10 @@ db_remove_user(User, Server, Mod) ->
+ 			    ok
+ 		    end;
+ 		{error, _} = Err ->
++		    %% (the cache asks the database again)
++		    use_cache(Mod, Server) andalso
++			ets_cache:delete(cache_tab(Mod), {User, Server},
++					 cache_nodes(Mod, Server)),
+ 		    Err
+ 	    end;
+ 	false ->
+diff --git a/src/mod_admin_extra.erl b/src/mod_admin_extra.erl
+--- a/src/mod_admin_extra.erl
++++ b/src/mod_admin_extra.erl
+@@ -1185,8 +1185,7 @@ delete_old_users(Days, Users) ->
+     F = fun({LUser, LServer}) ->
+ 	    case catch delete_or_not(LUser, LServer, TimeStamp_oldest) of
+ 		true ->
+-		    ejabberd_auth:remove_user(LUser, LServer),
+-		    true;
++		    ejabberd_auth:remove_user(LUser, LServer) /= {error, db_failure};
+ 		_ ->
+ 		    false
+ 	    end
+diff --git a/src/mod_configure.erl b/src/mod_configure.erl
+--- a/src/mod_configure.erl
++++ b/src/mod_configure.erl
+@@ -1490,9 +1490,12 @@ set_form(From, Host, ?NS_ADMINL(<<"delete-user">>),
+ 			     {User, Server}
+ 		     end,
+ 		     AccountStringList),
+-    [ejabberd_auth:remove_user(User, Server)
+-     || {User, Server} <- ASL2],
+-    {result, undefined};
++    case lists:member({error, db_failure},
++		      [ejabberd_auth:remove_user(User, Server)
++		       || {User, Server} <- ASL2]) of
++	true -> {error, xmpp:err_internal_server_error()};
++	false -> {result, undefined}
++    end;
+ set_form(From, Host, ?NS_ADMINL(<<"disable-user">>),
+ 	 _Lang, XData) ->
+     AccountStringList = get_values(<<"accountjids">>,
+@@ -1787,8 +1790,10 @@ set_sm_form(User, Server, <<"config">>,
+ 		    {error, xmpp:err_not_acceptable(Txt, Lang)}
+ 	    end;
+ 	[<<"remove">>] ->
+-	    ejabberd_auth:remove_user(User, Server),
+-	    xmpp_util:make_adhoc_response(Response);
++	    case ejabberd_auth:remove_user(User, Server) of
++		{error, db_failure} -> {error, xmpp:err_internal_server_error()};
++		_ -> xmpp_util:make_adhoc_response(Response)
++	    end;
+ 	_ ->
+ 	    Txt = ?T("Incorrect value of 'action' in data form"),
+ 	    {error, xmpp:err_not_acceptable(Txt, Lang)}
+diff --git a/src/mod_register.erl b/src/mod_register.erl
+--- a/src/mod_register.erl
++++ b/src/mod_register.erl
+@@ -189,19 +189,13 @@ process_iq(#iq{type = set, lang = Lang, to = To, from = From,
+     if is_binary(User) ->
+ 	    case From of
+ 		#jid{user = User, lserver = Server} ->
+-                    ResIQ = xmpp:make_iq_result(IQ),
+-                    ejabberd_router:route(ResIQ),
+-		    ejabberd_auth:remove_user(User, Server),
+-                    ignore;
++		    remove_account(IQ, User, Server, xmpp:make_iq_result(IQ));
+ 		_ ->
+ 		    if is_binary(Password) ->
+                             case ejabberd_auth:check_password(
+                                    User, <<"">>, Server, Password) of
+                                 true ->
+-                                    ResIQ = xmpp:make_iq_result(IQ),
+-                                    ejabberd_router:route(ResIQ),
+-                                    ejabberd_auth:remove_user(User, Server),
+-                                    ignore;
++                                    remove_account(IQ, User, Server, xmpp:make_iq_result(IQ));
+                                 false ->
+                                     Txt = ?T("Incorrect password"),
+                                     make_stripped_error(
+@@ -215,10 +209,8 @@ process_iq(#iq{type = set, lang = Lang, to = To, from = From,
+        true ->
+ 	    case From of
+ 		#jid{luser = LUser, lserver = Server} ->
+-		    ResIQ = xmpp:make_iq_result(IQ),
+-		    ejabberd_router:route(xmpp:set_from_to(ResIQ, From, From)),
+-		    ejabberd_auth:remove_user(LUser, Server),
+-		    ignore;
++		    remove_account(IQ, LUser, Server,
++				   xmpp:set_from_to(xmpp:make_iq_result(IQ), From, From));
+ 		_ ->
+ 		    Txt = ?T("The query is only allowed from local users"),
+ 		    make_stripped_error(IQ, xmpp:err_not_allowed(Txt, Lang))
+@@ -672,6 +664,17 @@ is_strong_password2(Server, Password) ->
+             ejabberd_auth:entropy(Password) >= Entropy
+     end.
+ 
++%% The result goes once the account is deleted; an error when it is not
++remove_account(#iq{lang = Lang} = IQ, User, Server, Result) ->
++    case ejabberd_auth:remove_user_then(
++	   User, Server, fun() -> ejabberd_router:route(Result) end) of
++	{error, db_failure} ->
++	    Txt = ?T("Database failure"),
++	    make_stripped_error(IQ, xmpp:err_internal_server_error(Txt, Lang));
++	_ ->
++	    ignore
++    end.
++
+ make_stripped_error(IQ, Err) ->
+     xmpp:make_error(xmpp:remove_subtag(IQ, #register{}), Err).
+ 

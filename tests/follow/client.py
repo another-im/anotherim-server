@@ -252,6 +252,16 @@ def senders(person, room):
                     "ofrom" for a in line.iter("{http://jabber.org/protocol/address}address") if a.get("type") == "ofrom"]
 
 
+def history(person, room):
+    """The lines of the room's history as PERSON, who joins and leaves, is given it."""
+    person.s.write("<presence to='%s/%s'><x xmlns='%s'><history maxstanzas='20'/></x></presence>" % (room, person.name, MUC))
+    lines = {body: " ".join(sorted({a.split("@")[0] for a in re.findall(r"[\w.-]+@[\w.-]+", ET.tostring(el).decode())} & {"ann", "bob"}))
+             for body, how, el in person.hears(3) if how == "room"}
+    person.s.write("<presence type='unavailable' to='%s/%s'/>" % (room, person.name))
+    person.hears(1)
+    return lines
+
+
 def addresses():
     """Bob writes from outside, ann inside; both claim to be mallory."""
     claim = "<x xmlns='http://jabber.org/protocol/muc#user'><item jid='mallory@example.org' affiliation='owner'/></x>"
@@ -277,6 +287,8 @@ def addresses():
     asks(carol, stranger, "a stranger is not told (ejabberd: is)")
     config(owner, glass, persistentroom="1", whois="moderators")
     asks(ann, hidden, "the room hides addresses now: the old lines too")
+    found = history(carol, glass)
+    say(found == {"outside": "", "inside": ""}, "the history at a join says what the archive says", found)
     asks(owner, moderator, "but to a moderator (Prosody: to nobody)")
     admin(owner, glass, nick="ann", role="moderator")
     ann.hears(1)

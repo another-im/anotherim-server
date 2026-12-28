@@ -98,7 +98,11 @@ sql = {
 	driver = "PostgreSQL";
 	host = ENV_SQL_HOST;
 	port = Lua.tonumber(ENV_SQL_PORT);
-	database = ENV_SQL_DATABASE;
+	-- LuaDBI hands this to libpq as the database's name, and libpq takes a whole connection string there. Prosody waits for
+	-- each query and does nothing else meanwhile: when PostgreSQL's host is gone without a word, that was a quarter of an
+	-- hour, by the kernel's own patience. What is sent and not taken for 15 s, or a connection that is silent and does not
+	-- answer the kernel's question, ends it now; mod_sql_away has the rest
+	database = "dbname="..ENV_SQL_DATABASE.." tcp_user_timeout=15000 keepalives_idle=10 keepalives_interval=5 keepalives_count=3";
 	username = ENV_SQL_USER;
 	password = ENV_SQL_PASSWORD;
 }

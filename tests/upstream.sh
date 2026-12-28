@@ -69,7 +69,7 @@ case ${1:-} in
         done; exit ;;
 esac
 check "every patch is patches/<project>/NN-name.patch ($(wc -l <<<"$files"))" \
-    "$(grep -vE '^(ejabberd|prosody|openfire)/patches/[a-z-]+/[0-9][0-9]-[a-z0-9-]+\.patch$' <<<"$files")"
+    "$(grep -vE '^(ejabberd|prosody|openfire)/patches/[a-z0-9_-]+/[0-9][0-9]-[a-z0-9-]+\.patch$' <<<"$files")"
 check "no number twice in a project" "$(sed -E 's|/([0-9]+)-[^/]*$|/\1|' <<<"$files" | uniq -d)"
 check "every header has Subject, Why, Upstream and Applies-to" "$(for p in $files; do
     for h in Subject Why Upstream Applies-to; do [ -n "$(header "$p" $h)" ] || echo "$p: no $h"; done

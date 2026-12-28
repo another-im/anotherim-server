@@ -95,7 +95,7 @@ zone() {
     echo "; push.$DOMAIN needs no record: only this server's accounts push there"
     for c in $(components); do
         is_on "$c" || continue
-        getall "$here/components/$c/component" name | while read -r label kind note; do
+        lines_of "$c" name | while read -r label kind note; do
             echo "; $label.$DOMAIN: $note"
             [ "$kind" != federated ] || echo "; its A record is for the certificate's HTTP-01 with TLS_CERTS=acme"
             a "$label"

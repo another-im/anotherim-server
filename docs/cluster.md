@@ -177,7 +177,7 @@ CLUSTER_SEED=<a host that runs> CLUSTER_NODES="<new> ..." ENABLE_CLUSTER_PARTS=y
 | stopped or replaced | nothing is lost. Its people are on another node after half a second; a room on it is silent up to 7 seconds; MUX and the Telegram gateway up to 33 seconds |
 | killed, or it crashes | its people are elsewhere as fast. A message to them from another node is not lost: that node keeps it until it is dealt with, and gives it again, so that it may come twice. **What two people on the killed node were writing each other at that moment can be missing**, on a busy node also the last seconds before, though the sender was told "received". A message on its way into a room of that node arrives only if the app sends it again |
 | the host vanishes (power, cable) | the others notice after about a minute, and what they sent to people on it meanwhile arrives then. What two people on that host were writing each other can be missing. Rooms that ran on it are silent for a minute and a quarter |
-| the bundled PostgreSQL is away | nobody can log in, and who writes is disconnected; ten seconds after it is back all are in again |
+| PostgreSQL is away, or its host gone | nobody can log in, and who writes is disconnected; after some minutes others too. Ten seconds after it is back all are in again, half a minute where its host was gone. No node restarts for it |
 
 Measured with three nodes under load, between people on different nodes: in six
 stops 0 of 13,801 messages were missing, in ten kills 0 of 16,464. A host cut
@@ -199,45 +199,62 @@ A message an app sends again may be there twice. `net_ticktime` in
 nodes at once and with all of them stopped. A short one takes a busy node for a
 dead one.
 
-**Hosts that lose sight of each other do not find each other again by
-themselves.** A break of a few seconds without a lost connection does no harm;
-one that is reset, or a minute and more without a packet, does. Each side then
-serves alone, also when the network is well again: people on different sides
-get each other's messages only from the history, a room open on both sides is
-two rooms, and MUX and the gateways are there for one side alone. No side wins
-and nothing is merged.
+**Hosts that lose sight of each other serve apart, each side alone**, also when
+the network is well again. A break of a few seconds without a lost connection
+does no harm; one that is reset, or a minute and more without a packet, does.
+People on different sides then get each other's messages only from the history,
+a room open on both sides is two rooms, and MUX and the gateways are there for
+one side alone.
 
-**What is written to a room in the seconds before anybody can know of the break
-can be gone without an error.** In our test it was 20 messages of one writer, in
-the first 13 seconds. The server had acknowledged them, but they did not come
-back from the room as a message does that has arrived. An app that waits for
-that can show them as not sent, or send them again. Chats between two people
-lost none.
+Each node looks for this every ten seconds. It writes an error into its log,
+`make status` and `make check` say `serves apart` and fail, and the container
+counts as unhealthy (compose asks once a minute). So does a node that has no
+route to its own domain.
 
-Each node looks for this every ten seconds. It then writes an error into its
-log, `make status` and `make check` say `serves apart` and fail, and the
-container counts as unhealthy (compose asks once a minute). So does a node that
-has no route to its own domain. Nothing restarts it for that.
+**They become one again by themselves**, about a minute after they reach each
+other. The smaller side restarts, one node after the other, and takes the
+tables that say who is where from the larger one; of equal sides the one whose
+node comes first by name stays. Every node's log says who restarts, why, and
+which nodes agreed.
 
-What to do: if one host alone says so, `make down` and `make up` there. If
-several do, `make down` on all of them but one, and only then `make up` on
-them. **The one that stays is the first host, if it has the bundled
-PostgreSQL**: its `make down` stops the database, and nobody could sign in
-anywhere. With a PostgreSQL of your own it is best the host that runs MUX and
-the gateways. One after the other is not enough: a node that starts among nodes
-that are apart takes one table from one of them and the next from another, and
-says `serves apart` again. The tables that say who is where are then those of
-the node that stayed. Accounts, messages, rosters, bookmarks and the settings
-of rooms are in PostgreSQL and were never apart.
+- What people on the side that restarts notice: they are disconnected and sign
+  in again on another node. Their messages, contacts, bookmarks and files are
+  in PostgreSQL and lose nothing.
+- **What is lost on that side: rooms that are not kept, and who was in which
+  room.**
+- **What is written to a room in the seconds before anybody can know of the
+  break can be gone without an error.** That is the broken line's doing, with or
+  without a restart: in our test 20 messages of one writer, in the first 13
+  seconds. The server had acknowledged them, but they did not come back from the
+  room as a message does that has arrived. An app that waits for that can
+  show them as not sent, or send them again. Chats between two people lost none.
+- A node does this once in ten minutes and three times in six hours at most,
+  not while PostgreSQL does not answer, and only when every node it reaches
+  agrees. After the third they serve apart until the six hours are over, or
+  until you act. During an update nobody does it until all nodes have 2026.12-6.
+  Until then, or with a network that keeps breaking, they serve apart and say so.
+- A node that starts while it reaches none of the others starts alone after a
+  minute, and becomes part of the cluster in the same way once it reaches them.
+- **Does your own `ejabberd.yml` keep data in Mnesia (`db_type: mnesia`)?** Then
+  no node restarts by itself and none starts alone: each side has written on
+  its own disk, and what one of them wrote would be lost. The log says so, and
+  you decide which side stays. A node that waits for the others is started again
+  by you when they are back.
 
-**Start a node only when the hosts reach each other again.** One that starts
-while the others are out of reach waits for their tables and does not serve,
-and it goes on waiting when they are back: `make status` says that ejabberd is
-not running in that node. `make down` and `make up` there once more.
+To turn it off: `make env ... ENABLE_CLUSTER_REUNITE=no` and `make up`, on every host.
+The nodes then say that they serve apart, and wait for you.
 
-If the first host with the bundled PostgreSQL is itself the only one that says
-so, restart ejabberd alone there: `docker compose --env-file
-state/<domain>/compose.env restart ejabberd`.
+By hand: if one host alone says so, `make down` and `make up` there. If several
+do, `make down` on all of them but one, and only then `make up` on them. **The
+one that stays is the first host, if it has the bundled PostgreSQL**: its `make
+down` stops the database, and nobody could sign in anywhere. If that host is
+itself the only one that says so, restart ejabberd alone there: `docker compose
+--env-file state/<domain>/compose.env restart ejabberd`. With a PostgreSQL of
+your own it is best the host that runs MUX and the gateways. One after the other
+is not enough: a node that starts among nodes that are apart takes one table
+from one of them and the next from another, and says `serves apart` again. With
+`ENABLE_CLUSTER_REUNITE=no` start a node only when the hosts reach each other again:
+one that starts before that waits for the others' tables and goes on waiting.
 
 ## Sizes
 

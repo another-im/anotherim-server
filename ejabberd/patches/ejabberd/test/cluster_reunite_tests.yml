@@ -1,0 +1,8 @@
+# The ejabberd cluster_reunite_tests starts.
+hosts:
+  - example.com
+loglevel: critical
+default_db: mnesia
+cluster_reunite: true
+listen: []
+modules: {}

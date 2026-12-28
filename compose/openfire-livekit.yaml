@@ -1,0 +1,12 @@
+# LiveKit (WITH_LIVEKIT=yes) with SERVER=openfire: compose/livekit.yaml's services, the certificate
+# where Openfire has it. Everything said there holds.
+services:
+  mux:
+    # that file's command again, for the names Openfire gives to guests (compose/openfire-mux.yaml)
+    command: ["-data", "/var/lib/mux", "-voice", "external", "-turn", "off",
+              "-anonymous-users", "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$$", "-policy-local", "${MUX_LOCAL:-}"]
+  livekit-tls:
+    volumes: !override
+      - ./scripts/tls-sync.sh:/tls-sync.sh:ro,z
+      - ${CERTS_FROM:?}:/certs:ro,z
+      - livekit-tls:/tls

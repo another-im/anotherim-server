@@ -41,7 +41,7 @@ class LeftoversDatabaseTest extends DatabaseTest {
     @BeforeEach
     void setUp() throws Exception {
         // the Monitoring plugin's, as far as they are asked
-        Sql.define("DROP TABLE IF EXISTS anotherim_account_limit, anotherim_archive_floor, anotherim_archive_start, ofMessageArchive, ofConversation",
+        Sql.define("DROP TABLE IF EXISTS anotherim_account_limit, anotherim_quota_told, anotherim_archive_floor, anotherim_archive_start, ofMessageArchive, ofConversation",
             "CREATE TABLE ofConversation (conversationID INTEGER PRIMARY KEY, room VARCHAR(1024) NULL)",
             "CREATE TABLE ofMessageArchive (messageID BIGINT NULL, conversationID INTEGER NOT NULL, fromJID VARCHAR(1024) NOT NULL,"
                 + " toJID VARCHAR(1024) NOT NULL, sentDate BIGINT NOT NULL, stanza TEXT NULL, body TEXT NULL, isPMforJID VARCHAR(1024) NULL)",
@@ -59,6 +59,7 @@ class LeftoversDatabaseTest extends DatabaseTest {
             Sql.update("INSERT INTO ofOffline (username, messageID, creationDate, messageSize, stanza) VALUES (?, 1, '0', 1, 'x')", name);
             Sql.update("INSERT INTO ofRoster (rosterID, username, jid, sub, ask, recv) VALUES (?, ?, 'x@example.org', 3, -1, -1)", name.hashCode(), name);
             Sql.update("INSERT INTO ofVCard (username, vcard) VALUES (?, '<v/>')", name);
+            Sql.update("INSERT INTO anotherim_quota_told (username, mark) VALUES (?, 80)", name);
         }
         Sql.update("INSERT INTO ofPubsubAffiliation (serviceID, nodeID, jid, affiliation) VALUES ('bob@example.com', 'keys', 'zoe@example.com', 'member')");
         message(1, 1, "bob", "zoe@example.com", null);
@@ -83,6 +84,7 @@ class LeftoversDatabaseTest extends DatabaseTest {
         assertEquals(List.of("zoe"), Leftovers.waiting(0));
         assertEquals(List.of(), Leftovers.waiting(60), "its last sessions still write");
         assertEquals(Set.of("personal nodes", "rights in others' nodes", "block lists", "messages that waited", "the vCard", "contacts",
+            "what it was told of its quota",
             "archived messages nobody else can see"), Leftovers.left("zoe", DOMAIN).keySet());
 
         Leftovers.rows("zoe", DOMAIN);
@@ -93,6 +95,7 @@ class LeftoversDatabaseTest extends DatabaseTest {
         assertEquals(1, count("SELECT count(*) FROM ofPrivacyList WHERE username = 'bob'"));
         assertEquals(1, count("SELECT count(*) FROM ofRoster WHERE username = 'bob'"));
         assertEquals(1, count("SELECT count(*) FROM ofPubsubAffiliation"));
+        assertEquals(1, count("SELECT count(*) FROM anotherim_quota_told"));
 
         Leftovers.rows("zoe", DOMAIN);
         assertEquals(List.of(1, 3, 4), archive(), "again");

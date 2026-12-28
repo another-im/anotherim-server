@@ -230,6 +230,13 @@ get() {     # get FILE KEY: KEY's value in a description (the first); fails when
 getall() {  # getall FILE KEY: every value of KEY, a line each
     sed -n "s/^$2=//p" "$1" 2>/dev/null
 }
+lines_of() {    # lines_of NAME KEY: a part's port= or name= lines; none while another part that is on has them (takes=NAME there)
+    for _t in $(grep -ls '^takes=' "$here"/components/*/component); do
+        _t=${_t%/component}; _t=${_t##*/}
+        ! has_word "$1" $(cget "$_t" takes) || ! is_on "$_t" || return 0
+    done
+    getall "$here/components/$1/component" "$2"
+}
 sget() { get "$here/$SERVER/server" "$1"; }                 # the server's
 cget() { get "$here/components/$1/component" "$2"; }        # a part's
 servers() { # the servers this release offers (the file `offered`; SERVERS in the environment instead)
@@ -598,7 +605,7 @@ cert_names() {
 # setting (port=NAME/udp) is its part's own to check
 taken() {
     { getall "$here/$SERVER/server" port
-      for _c in $(components); do ! is_on "$_c" || getall "$here/components/$_c/component" port; done
+      for _c in $(components); do ! is_on "$_c" || lines_of "$_c" port; done
     } | while read -r _p _what; do
         case $_p in [0-9]*/$1) ;; *) continue ;; esac
         _p=${_p%/*}

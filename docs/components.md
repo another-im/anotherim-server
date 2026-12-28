@@ -38,9 +38,10 @@ the descriptions say; run it after adding one.
 | `stores` | the part keeps files in S3: its bucket's name, three small letters or more. The store comes with it, [RustFS](store.md) or the operator's; its hooks and compose file read `state/<domain>/s3/<bucket>.env` (`S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_KEY`, `S3_SECRET`). `components/<name>/rustfs.yaml`, taken with RustFS alone, puts `rustfs` and the part on an internal network `s3-<bucket>` and lets the part wait for it. RustFS makes the bucket at every start when it is missing, so a part that must notice a lost store leaves a mark of its own in it | |
 | `servers`, `servers_why` | for a part that is inside one server: that server's name, and the reason in a line | `ejabberd` |
 | `image` | the variable that names its image; written into `compose.env` | `MUX_IMAGE` |
-| `image_default` | the image under `REGISTRY` when none is given and the deployment names none. A name with its registry is somebody else's image, taken as it is, by digest | `mux:0.4-rc3` |
+| `image_default` | the image under `REGISTRY` when none is given and the deployment names none. A name with its registry is somebody else's image, taken as it is, by digest | `mux:0.4-rc4` |
 | `image_more` | one more image the part needs, once per image: `VARIABLE DEFAULT [SWITCH]`; with `SWITCH` only when that setting of the part's is 1. Taken, kept and shown as `image` is | `WEBMAIL_IMAGE deltagram-webmail:0.1-rc4 WITH_WEBMAIL` |
 | `image_has` | `FILE WORD WHY`: `make up` refuses an image whose `FILE` has no `WORD`, being `WHY` | |
+| `takes` | another part's name: while this one is on, it does what that part's `port=` and `name=` lines are for, and has its own; that part's are left out of `make dns`, `make check` and the look for a port asked for twice | `mux` (livekit) |
 | `once` | `1`: it has no `secret` and still runs once in a cluster, on the host with `ENABLE_CLUSTER_PARTS=yes` | `1` (ntfy) |
 | `image_note` | with `rooms_as`: a few words `make env` says of that default | `a pre-release of MUX` |
 | `secret` | `MACRO LETTER NAME`: a component secret made once in `secrets.env` as ejabberd's hosts map `MACRO` for `NAME.<domain>`, beginning with `LETTER`; the hooks get it as `$secret_NAME` | `MUX_COMPONENT m mux` |
@@ -104,6 +105,9 @@ variables; there is no `local` in POSIX sh.
 `components/<name>/quota.sh` may define `<name>_quota ADDRESS JSON`, run by
 `scripts/quota.sh` with the server's answer after a limit was set or taken back, for a
 part whose own store the limit holds for.
+
+`components/<name>/status.sh` defines `<name>_status COMPOSE...`, run by `scripts/status.sh` for `make status`: a line
+about the part as it runs, beginning with `ok`, `WRONG` or `--`; it fails when it is `WRONG`.
 
 `components/<name>/free.sh` defines `<name>_ties` (a line: what goes) and `<name>_free ADDRESS`, run by
 `scripts/free-name.sh` before the name of a deleted account is free: a part that keeps anything by a person's

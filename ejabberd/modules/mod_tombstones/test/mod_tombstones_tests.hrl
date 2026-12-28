@@ -285,9 +285,7 @@ expire() ->
     Now = erlang:system_time(second),
     ok = ?BACKEND:store(<<"old">>, ?EXPIRE, Now - 3601),
     ok = ?BACKEND:store(<<"new">>, ?EXPIRE, Now - 3500),
-    ?assertEqual([<<"new">>], names(?EXPIRE)),		% the old one not listed, and dropped
-    ?assertEqual(none, ?BACKEND:lookup(<<"old">>, ?EXPIRE)),
-    ok = ?BACKEND:store(<<"old">>, ?EXPIRE, Now - 3601),
+    ?assertEqual([<<"new">>], names(?EXPIRE)),		% the old one not listed
     ?assertEqual(ok, register(<<"old">>, ?EXPIRE)),
     ?assertEqual(none, ?BACKEND:lookup(<<"old">>, ?EXPIRE)),
     ?assertEqual({error, not_allowed}, register(<<"new">>, ?EXPIRE)),
@@ -295,6 +293,7 @@ expire() ->
     ?assertEqual({error, not_allowed}, register(<<"ancient">>)).
 
 commands() ->
+    ?assertEqual(notfound, ?BACKEND:delete(<<"nobody">>, ?HOST)),
     ok = ?BACKEND:store(<<"ann">>, ?HOST, 1793620800),
     ?assertEqual([{<<"ann">>, <<"2026-11-02T12:00:00Z">>}], mod_tombstones:list_tombstones(<<"Example.com">>)),
     ?assertEqual({error, not_allowed}, register(<<"ann">>)),

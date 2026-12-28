@@ -1,0 +1,620 @@
+Subject: an option, `cluster_reunite`: nodes that serve apart join by themselves, the smaller side restarts, one node after the other
+Why: hosts that had lost each other for a minute served apart until somebody noticed and restarted the right one
+Upstream: not offered; `29-cluster-check` first
+Applies-to: ejabberd 26.12
+
+ejabberd_cluster_check: restart the smaller side of a parted cluster
+
+Mnesia cannot join tables that were written on both sides. What it can is to
+load them from others at its start, and what ejabberd has there, who is
+connected where, is right on neither side alone and grows anew when the users
+connect again. So one side has to start again.
+
+With cluster_reunite, off by default, every node asks those it reaches, every
+ten seconds, whom they serve apart from (ejabberd_cluster_check). It does so
+also when it sees nothing wrong itself: the others may miss a node that knows
+them all, and then it is that one which has to go. If anybody misses anybody
+each node asks for the votes: whom a node is apart from, whether it may
+restart, whether its databases answer, whether it has the routes to its
+domains. From the same votes each node comes to the same
+result: the larger side stays, of equal ones that of the first node by name;
+of the others the first by name that may restart goes. When that has come out
+in three looks, half a minute, it asks every node for leave, itself among
+them, all in the same order. A node gives leave to one at a time, until that
+one is up again or five minutes are over; a node that has started since asks
+the others what leave they have given, and gives none before it knows. With all leave in its hand it asks
+for the votes once more and decides anew: two nodes that heard different
+answers may both choose themselves, and only one gets through. A node that
+does not answer, or is of a version without this, gives no vote and no leave:
+that counts neither for a restart nor against it, and nobody restarts.
+Each node logs who restarts, whom it joins and who gave leave.
+
+It names the staying side as Mnesia's master nodes for this start, else it
+would take one table from one side and the next from another. A node does this
+once in ten minutes and three times in six hours at most; when it did is
+written beside Mnesia's tables, and if that cannot be read it does not
+restart. A stop or a restart by an operator is no part of this.
+
+Who asks another node does so in a process of its own. The server that answers
+never waits for another: two that ask each other at the same moment would
+wait for each other.
+
+Mnesia connects to other nodes when it starts and not again. A node that
+starts while the others are out of reach waits for their tables, and waited on
+when they were long back. So with this option a starting node looks for them
+every five seconds until it is up; after a minute in which it reaches none it
+starts without them. If the others lived on, the nodes serve apart then, which
+is what this is for.
+
+All this is for tables in memory alone, as with SQL. Where the nodes have
+tables together on their disks (db_type: mnesia), what one side wrote while
+apart would be lost with the restart. There a node neither restarts by itself
+nor starts alone: it says so, and that is left to the operator.
+
+diff --git a/src/ejabberd_app.erl b/src/ejabberd_app.erl
+index 887eb84..1df8986 100644
+--- a/src/ejabberd_app.erl
++++ b/src/ejabberd_app.erl
+@@ -49,6 +49,7 @@ start(normal, _Args) ->
+ 	setup_if_elixir_conf_used(),
+ 	case ejabberd_config:load() of
+ 	    ok ->
++		ejabberd_cluster_check:starting(),
+ 		ejabberd_mnesia:start(),
+ 		delete_unused_tables(),
+ 		file_queue_init(),
+diff --git a/src/ejabberd_cluster_check.erl b/src/ejabberd_cluster_check.erl
+index fb51868..7d38a78 100644
+--- a/src/ejabberd_cluster_check.erl
++++ b/src/ejabberd_cluster_check.erl
+@@ -34,6 +34,8 @@
+ 
+ %% API
+ -export([start_link/0, problems/0, own/0]).
++%% (cluster_reunite)
++-export([starting/0, apart/0, vote/0, leave/0, lock/1, unlock/1, decided/3, decide/2, may_go/2]).
+ %% gen_server callbacks
+ -export([init/1, handle_call/3, handle_cast/2, handle_info/2,
+ 	 terminate/2, code_change/3]).
+@@ -47,12 +49,35 @@
+ -define(INTERVAL, timer:seconds(10)).
+ -define(TIMEOUT, timer:seconds(5)).
+ -define(SAMPLE, 20).
++%% With cluster_reunite: in how many looks the nodes must come to the same
++%% before one restarts; how long the others wait for it before another one
++%% may; how long a node waits after a restart for the next, and how many it
++%% makes in what time at most (in seconds)
++-define(LOOKS, 3).
++-define(LOCK, 300).
++-define(PAUSE, 600).
++-define(RESTARTS, 3).
++-define(WITHIN, 21600).
++%% How long a starting node waits for the tables of others when it reaches
++%% none of them, and when it does (in seconds)
++-define(ALONE, 60).
++-define(NOT_LOADED, 180).
+ 
+ -type problem() :: {no_route, binary()} | {parted, node()}.
+ %% A process of a node, by its key in a table
+ -type own() :: {Table :: atom(), Key :: any(), pid()}.
++-type decision() :: stay | wait | {restart, [node()]}.
++%% What a node says of itself: whom it is apart from, whether it may restart,
++%% whether its databases answer, whether it has the routes to its domains
++-type vote() :: #{apart := [node()], may_go := boolean(),
++		  database := boolean(), routes := boolean()}.
+ -record(state, {seen = [] :: [problem()],
+-		problems = [] :: [problem()]}).
++		problems = [] :: [problem()],
++		%% (cluster_reunite) has told the others that this node is up,
++		%% and knows what leave they have given
++		back = false :: boolean() | asking,
++		judge :: undefined | pid(),
++		decision = {stay, 0} :: {decision(), non_neg_integer()} | on_disk}).
+ 
+ %%%===================================================================
+ %%% API
+@@ -88,10 +113,31 @@ init([]) ->
+ 
+ handle_call(problems, _From, #state{problems = Problems} = State) ->
+     {reply, Problems, State};
++handle_call(apart, _From, State) ->
++    {reply, apart(State), State};
++handle_call({lock, _}, _From, #state{back = Back} = State) when Back /= true ->
++    {reply, false, State};
++handle_call({lock, Node}, _From, State) ->
++    case held() of
++	{Other, _} when Other /= Node ->
++	    {reply, false, State};
++	_ ->
++	    hold({Node, erlang:monotonic_time(second)}),
++	    {reply, true, State}
++    end;
+ handle_call(Request, From, State) ->
+     ?WARNING_MSG("Unexpected call from ~p: ~p", [From, Request]),
+     {noreply, State}.
+ 
++handle_cast({unlock, Node}, State) ->
++    case held() of
++	{Node, _} -> hold(undefined);
++	_ -> ok
++    end,
++    {noreply, State};
++handle_cast({back, Held}, State) ->
++    held() == undefined andalso hold(Held),
++    {noreply, State#state{back = true}};
+ handle_cast(Msg, State) ->
+     ?WARNING_MSG("Unexpected cast: ~p", [Msg]),
+     {noreply, State}.
+@@ -117,7 +163,9 @@ handle_info({'DOWN', _, process, _, {looked, {Found, Silent, Away}}},
+ 	    ok
+     end,
+     erlang:send_after(?INTERVAL, self(), check),
+-    {noreply, State#state{seen = Now, problems = New}};
++    {noreply, reunite(State#state{seen = Now, problems = New})};
++handle_info({'DOWN', _, process, Pid, Verdict}, #state{judge = Pid} = State) ->
++    {noreply, judged(Verdict, State#state{judge = undefined})};
+ handle_info({'DOWN', _, process, _, Reason}, State) ->
+     ?WARNING_MSG("Failed to look at the cluster: ~p", [Reason]),
+     erlang:send_after(?INTERVAL, self(), check),
+@@ -159,7 +207,11 @@ has_route(Host) ->
+ %% version without this is not judged
+ -spec ask(node()) -> {ok, [own()]} | silent | error.
+ ask(Node) ->
+-    try {ok, erpc:call(Node, ?MODULE, own, [], ?TIMEOUT)}
++    ask(Node, own, []).
++
++-spec ask(node(), atom(), [any()]) -> {ok, any()} | silent | error.
++ask(Node, Function, Args) ->
++    try {ok, erpc:call(Node, ?MODULE, Function, Args, ?TIMEOUT)}
+     catch error:{erpc, timeout} -> silent;
+ 	  _:_ -> error
+     end.
+@@ -191,6 +243,372 @@ pattern(route_multicast, Key, Pid) -> {route_multicast, Key, Pid};
+ pattern(session, Key, Pid) -> #session{sid = {Key, Pid}, _ = '_'};
+ pattern(muc_online_room, Key, Pid) -> #muc_online_room{name_host = Key, pid = Pid, _ = '_'}.
+ 
++%%%===================================================================
++%%% Joining again (cluster_reunite)
++%%%
++%%% Whoever asks another node does so in a process of its own: the server
++%%% must always be free to answer, or two nodes that ask each other at the
++%%% same moment wait for each other.
++%%%===================================================================
++apart(#state{problems = Problems}) ->
++    [Node || {parted, Node} <- Problems].
++
++-spec reunite(#state{}) -> #state{}.
++reunite(#state{back = false} = State) ->
++    %% The first look after the start: another node may go now. What leave the
++    %% others have given is asked for, as this node had given it too, and has
++    %% forgotten; until that is known it gives none
++    spawn(fun() ->
++		  Nodes = reached(),
++		  [ask(Node, unlock, [node()]) || Node <- [node() | Nodes]],
++		  Now = erlang:monotonic_time(second),
++		  Held = lists:sort([{Now - Age, Other}
++				     || Node <- Nodes,
++					{ok, {Other, Age}} <- [ask(Node, leave, [])],
++					Other /= node()]),
++		  gen_server:cast(?MODULE,
++				  {back, case Held of
++					     [] -> undefined;
++					     _ -> {Since, Other} = lists:last(Held),
++						  {Other, Since}
++					 end})
++	  end),
++    State#state{back = asking};
++reunite(#state{back = asking} = State) ->
++    State;
++reunite(#state{judge = Pid} = State) when is_pid(Pid) ->
++    State;
++reunite(#state{problems = Problems, decision = Decision} = State) ->
++    case ejabberd_option:cluster_reunite() andalso on_disk() of
++	false ->
++	    State;
++	[] ->
++	    %% (Also when nothing wrong is seen here: the others may not know
++	    %% this node, and then it is the one to go)
++	    {Pid, _} = spawn_monitor(fun() -> exit(judge(Decision)) end),
++	    State#state{judge = Pid};
++	_ when Problems == [] ->
++	    State#state{decision = {stay, 0}};
++	_ when Decision == on_disk ->
++	    State;
++	Tables ->
++	    ?WARNING_MSG("This node does not restart by itself to join "
++			 "others: that would take the place of what it "
++			 "has written on its disk, in ~p", [Tables]),
++	    State#state{decision = on_disk}
++    end.
++
++%% In a process of its own
++judge(on_disk) ->
++    judge({stay, 0});
++judge({Last, N}) ->
++    Nodes = [node() | reached()],
++    case lists:all(fun(Node) -> ask(Node, apart, []) == {ok, []} end, Nodes) of
++	true ->
++	    clear_masters(),
++	    {decision, stay};
++	false ->
++	    case decide(node(), votes(Nodes)) of
++		{restart, Winners} = Last when N + 1 >= ?LOOKS ->
++		    {went, go(Nodes, Winners)};
++		Decision ->
++		    {decision, Decision}
++	    end
++    end.
++
++judged({decision, unknown}, State) ->
++    %% (a node did not answer: neither for nor against)
++    State;
++judged({decision, Decision}, #state{decision = {Decision, N}} = State) ->
++    State#state{decision = {Decision, N + 1}};
++judged({decision, Decision}, State) ->
++    State#state{decision = {Decision, 1}};
++judged({went, _}, State) ->
++    State#state{decision = {stay, 0}};
++judged(Reason, State) ->
++    ?WARNING_MSG("Failed to judge the parted cluster: ~p", [Reason]),
++    State.
++
++%% With leave from every node that is reached, and from this one itself. All
++%% ask in the same order, so that of two only one gets it. A node that does
++%% not answer, or whose version knows nothing of this, gives none
++go(Nodes, Winners) ->
++    Order = lists:sort(Nodes),
++    Given = lists:takewhile(
++	      fun(Node) -> ask(Node, lock, [node()]) == {ok, true} end, Order),
++    %% (the facts may have changed meanwhile)
++    case Given == Order andalso
++	decide(node(), votes(Nodes)) == {restart, Winners} andalso
++	remember_restart() andalso
++	mnesia:set_master_nodes(Winners) == ok of
++	true ->
++	    [ask(Node, decided, [node(), Winners, Given]) || Node <- Order],
++	    ejabberd_admin:restart(),
++	    true;
++	false ->
++	    [ask(Node, unlock, [node()]) || Node <- Given],
++	    ?WARNING_MSG("This node serves apart from others, and does not "
++			 "restart now: ~ts",
++			 [case Order -- Given of
++			      [Node | _] ->
++				  ["no leave from ", atom_to_list(Node)];
++			      [] ->
++				  "the facts have changed, or it could not be "
++				  "written down"
++			  end]),
++	    false
++    end.
++
++reached() ->
++    [Node || Node <- ejabberd_cluster:get_known_nodes(),
++	     Node /= node(), lists:member(Node, nodes())].
++
++votes(Nodes) ->
++    lists:foldl(
++      fun(_, unknown) -> unknown;
++	 (Node, Votes) ->
++	      case ask(Node, vote, []) of
++		  {ok, Vote} -> Votes#{Node => Vote};
++		  _ -> unknown
++	      end
++      end, #{}, Nodes).
++
++%%% What the nodes call from each other
++
++%% The nodes that this one serves apart from, by what it sees
++-spec apart() -> [node()].
++apart() ->
++    gen_server:call(?MODULE, apart, ?TIMEOUT).
++
++-spec vote() -> vote().
++vote() ->
++    Hosts = ejabberd_option:hosts(),
++    #{apart => apart(),
++      may_go => ejabberd_option:cluster_reunite() andalso
++	  on_disk() == [] andalso
++	  may_go(erlang:system_time(second), restarts()),
++      database => lists:all(fun database/1, Hosts),
++      routes => lists:all(fun has_route/1, Hosts)}.
++
++-spec lock(node()) -> boolean().
++lock(Node) ->
++    gen_server:call(?MODULE, {lock, Node}, ?TIMEOUT).
++
++%% To whom this node has given leave, and how many seconds ago
++-spec leave() -> {node(), non_neg_integer()} | undefined.
++leave() ->
++    case held() of
++	{Node, Since} -> {Node, erlang:monotonic_time(second) - Since};
++	undefined -> undefined
++    end.
++
++%% (not in the server's state: it is to outlive the server)
++held() ->
++    case persistent_term:get(?MODULE, undefined) of
++	{_, Since} = Held ->
++	    case erlang:monotonic_time(second) - Since < ?LOCK of
++		true -> Held;
++		false -> undefined
++	    end;
++	undefined ->
++	    undefined
++    end.
++
++hold(Held) ->
++    persistent_term:put(?MODULE, Held).
++
++-spec unlock(node()) -> ok.
++unlock(Node) ->
++    gen_server:cast(?MODULE, {unlock, Node}).
++
++%% A line in the log of every node
++-spec decided(node(), [node()], [node()]) -> ok.
++decided(Node, Winners, Given) ->
++    %% (else it is logged on the node that calls)
++    group_leader(whereis(init), self()),
++    ?WARNING_MSG("~p restarts, to join ~p again, from which it serves apart "
++		 "since they lost their connection; with leave from ~p",
++		 [Node, Winners, Given]).
++
++%% Does the database answer? One that is not used does
++database(Host) ->
++    not ejabberd_sql_sup:is_started(Host) orelse
++	case ejabberd_sql:sql_query(Host, [<<"SELECT 1;">>], ?TIMEOUT) of
++	    {selected, _, _} -> true;
++	    {selected, _} -> true;
++	    _ -> false
++	end.
++
++%%% Whose turn it is
++
++%% The larger side stays, of equal ones that of the first node by name; of
++%% the others the first by name that may restart goes. Each node comes to the
++%% same from the same votes. Nobody goes while a database does not answer, for
++%% a node could not start then, nor for a side that cannot serve
++-spec decide(node(), #{node() => vote()} | unknown) -> decision() | unknown.
++decide(_, unknown) ->
++    unknown;
++decide(Me, Votes) ->
++    Nodes = lists:sort(maps:keys(Votes)),
++    Apart = fun(A, B) ->
++		    lists:member(B, maps:get(apart, maps:get(A, Votes)))
++	    end,
++    Together = fun(A, B) -> not Apart(A, B) andalso not Apart(B, A) end,
++    All = fun(Key, Of) ->
++		  lists:all(fun(N) -> maps:get(Key, maps:get(N, Votes)) end, Of)
++	  end,
++    Winners = case lists:sort([{-length(Side), Side}
++			       || Side <- group(Nodes, Together)]) of
++		  [_] ->
++		      %% One side, yet some do not know all: who does stays
++		      case [N || N <- Nodes,
++				 maps:get(apart, maps:get(N, Votes)) == []] of
++			  [] -> [hd(Nodes)];
++			  Whole -> Whole
++		      end;
++		  [{_, Largest} | _] ->
++		      Largest
++	      end,
++    case All(database, Nodes) andalso All(routes, Winners) of
++	true ->
++	    case {lists:member(Me, Winners),
++		  [N || N <- Nodes -- Winners, All(may_go, [N])]} of
++		{true, _} -> stay;
++		{false, [Me | _]} -> {restart, Winners};
++		{false, _} -> wait
++	    end;
++	false ->
++	    wait
++    end.
++
++group([], _) ->
++    [];
++group([Node | Nodes], Together) ->
++    Side = grow([Node], Nodes, Together),
++    [Side | group(Nodes -- Side, Together)].
++
++grow(Side, Nodes, Together) ->
++    case [N || N <- Nodes -- Side,
++	       lists:any(fun(S) -> Together(N, S) end, Side)] of
++	[] -> lists:sort(Side);
++	More -> grow(Side ++ More, Nodes, Together)
++    end.
++
++%%% How often a node restarts. Its own restarts for this are written down,
++%%% beside Mnesia's tables, so that they are known after the restart
++
++-spec may_go(integer(), [integer()] | unknown) -> boolean().
++may_go(_, unknown) ->
++    false;
++may_go(Now, Restarts) ->
++    lists:all(fun(T) -> Now - T >= ?PAUSE end, Restarts) andalso
++	length([T || T <- Restarts, Now - T < ?WITHIN]) < ?RESTARTS.
++
++restarts_file() ->
++    filename:join(mnesia:system_info(directory), "cluster_check.restarts").
++
++restarts() ->
++    case file:consult(restarts_file()) of
++	{error, enoent} ->
++	    [];
++	{ok, [Restarts]} when is_list(Restarts) ->
++	    case lists:all(fun is_integer/1, Restarts) of
++		true -> Restarts;
++		false -> unknown
++	    end;
++	_ ->
++	    unknown
++    end.
++
++remember_restart() ->
++    Now = erlang:system_time(second),
++    case restarts() of
++	unknown ->
++	    false;
++	Restarts ->
++	    Kept = [Now | [T || T <- Restarts, Now - T < ?WITHIN]],
++	    file:write_file(restarts_file(), io_lib:format("~w.~n", [Kept])) == ok
++		andalso restarts() == Kept
++    end.
++
++%% The next start may take its tables from any node again
++clear_masters() ->
++    lists:any(fun(Tab) -> mnesia:table_info(Tab, master_nodes) /= [] end,
++	      [T || T <- [route, session],
++		    lists:member(T, mnesia:system_info(tables))])
++	andalso mnesia:set_master_nodes([]).
++
++%%% The start
++
++%% Mnesia connects to the other nodes when it starts and not again. If they
++%% are out of reach just then, ejabberd waits for their tables, also when they
++%% are long back. So they are looked for until ejabberd is up; and if there is
++%% nobody to wait for, it starts alone.
++-spec starting() -> ok.
++starting() ->
++    ejabberd_option:cluster_reunite() andalso
++	spawn(fun() -> starting(erlang:monotonic_time(second), 0) end),
++    ok.
++
++%% By the clock: a node behind a dead wire takes seconds to be not reached.
++%% Told: how many times it was logged that this node waits
++starting(Since, Told) ->
++    timer:sleep(timer:seconds(5)),
++    case whereis(?MODULE) of
++	undefined ->
++	    Waited = erlang:monotonic_time(second) - Since,
++	    starting(Since, try find_others(Waited, Told)
++			    catch _:_ -> Told	% Mnesia is not there yet
++			    end);
++	_ ->
++	    ok
++    end.
++
++find_others(Waited, Told) ->
++    Others = mnesia:system_info(db_nodes) -- [node()],
++    Reached = [Node || Node <- Others, net_kernel:connect_node(Node) == true],
++    case Reached -- mnesia:system_info(running_db_nodes) of
++	[_ | _] = Missing ->
++	    %% (not with tables on the disk: those in memory are loaded by then,
++	    %% and would stay this node's own)
++	    on_disk() == [] andalso
++		mnesia:change_config(extra_db_nodes, Missing);
++	[] ->
++	    ok
++    end,
++    Limit = case Reached of [] -> ?ALONE; _ -> ?NOT_LOADED end,
++    case {not_loaded(), on_disk()} of
++	{[_ | _] = Tables, []} when Waited >= Limit, Others /= [] ->
++	    ?WARNING_MSG("This node starts without the tables of ~p, for which "
++			 "it has waited ~B seconds: ~p", [Others, Waited, Tables]),
++	    [mnesia:force_load_table(Table) || Table <- Tables],
++	    Told;
++	{[_ | _], [_ | _] = Tables} when Waited >= ?ALONE * (Told + 1),
++					 Others /= [] ->
++	    ?ERROR_MSG("This node waits for ~p and does not serve: it has "
++		       "tables on its disk that may be newer there: ~p. When "
++		       "they are there, start this node again",
++		       [Others, Tables]),
++	    Told + 1;
++	_ ->
++	    Told
++    end.
++
++%% The tables that are nowhere
++not_loaded() ->
++    [Table || Table <- mnesia:system_info(local_tables), Table /= schema,
++	      mnesia:table_info(Table, where_to_read) == nowhere].
++
++%% The tables that nodes have together on their disks (db_type: mnesia). Of
++%% what was written on both sides the one would be lost, and nobody can say
++%% which: with these a node neither restarts by itself nor starts alone
++on_disk() ->
++    [Table || Table <- mnesia:system_info(local_tables), Table /= schema,
++	      mnesia:table_info(Table, storage_type) /= ram_copies,
++	      lists:append([mnesia:table_info(Table, Kind)
++			    || Kind <- [ram_copies, disc_copies, disc_only_copies]])
++		  /= [node()]].
++
+ -spec format(problem()) -> iodata().
+ format({no_route, Host}) ->
+     ["This node has no route to its own domain ", Host,
+diff --git a/src/ejabberd_option.erl b/src/ejabberd_option.erl
+index 44ca207..dfb4376 100644
+--- a/src/ejabberd_option.erl
++++ b/src/ejabberd_option.erl
+@@ -40,6 +40,7 @@
+ -export([certfiles/0]).
+ -export([cluster_backend/0]).
+ -export([cluster_nodes/0]).
++-export([cluster_reunite/0]).
+ -export([default_db/0, default_db/1]).
+ -export([default_ram_db/0, default_ram_db/1]).
+ -export([define_keyword/0, define_keyword/1]).
+@@ -395,6 +396,10 @@ cluster_backend() ->
+ cluster_nodes() ->
+     ejabberd_config:get_option({cluster_nodes, global}).
+ 
++-spec cluster_reunite() -> boolean().
++cluster_reunite() ->
++    ejabberd_config:get_option({cluster_reunite, global}).
++
+ -spec default_db() -> 'mnesia' | 'sql'.
+ default_db() ->
+     default_db(global).
+diff --git a/src/ejabberd_options.erl b/src/ejabberd_options.erl
+index 8ddb01a..b751051 100644
+--- a/src/ejabberd_options.erl
++++ b/src/ejabberd_options.erl
+@@ -136,6 +136,8 @@ opt_type(certfiles) ->
+     econf:list(econf:binary());
+ opt_type(cluster_backend) ->
+     econf:db_type(ejabberd_cluster);
++opt_type(cluster_reunite) ->
++    econf:bool();
+ opt_type(cluster_nodes) ->
+     econf:list(econf:atom(), [unique]);
+ opt_type(default_db) ->
+@@ -597,6 +599,7 @@ options() ->
+      {certfiles, undefined},
+      {cluster_backend, mnesia},
+      {cluster_nodes, []},
++     {cluster_reunite, false},
+      {define_keyword, []},
+      {define_macro, []},
+      {disable_sasl_scram_downgrade_protection, false},
+@@ -789,6 +792,7 @@ globals() ->
+      certfiles,
+      cluster_backend,
+      cluster_nodes,
++     cluster_reunite,
+      define_macro,
+      domain_balancing,
+      ext_api_path_oauth,
+diff --git a/src/ejabberd_options_doc.erl b/src/ejabberd_options_doc.erl
+index 9794938..f52b172 100644
+--- a/src/ejabberd_options_doc.erl
++++ b/src/ejabberd_options_doc.erl
+@@ -590,6 +590,19 @@ doc() ->
+             ?T("A list of Erlang nodes to connect on ejabberd startup. "
+                "This option is mostly intended for ejabberd customization "
+                "and sophisticated setups. The default value is an empty list.")}},
++     {cluster_reunite,
++      #{value => "true | false",
++        note => "added in 27.01",
++        desc =>
++            ?T("Whether nodes that had lost their connection, and serve apart "
++               "although they have it again, join by themselves: the nodes of "
++               "the smaller side restart, one after the other, and take the "
++               "tables of the larger one. Of equal sides the one with the node "
++               "that is first by name stays. The users of a node that restarts "
++               "are disconnected; rooms that are not persistent are lost. A "
++               "node does this once in ten minutes and three times in six "
++               "hours at most, and not while a database does not answer. The "
++               "default value is 'false'.")}},
+      {define_keyword,
+       #{value => "{NAME: Value}",
+         note => "added in 25.03",

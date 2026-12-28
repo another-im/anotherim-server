@@ -100,8 +100,8 @@ check "bob's vCard photo and PEP item read back" has "vcard photo: 20000" "pep k
 admin_mam=$(part admin mam) admin_pep=$(part admin pep)
 check "the admin's archive is there (the timer runs hourly)" [ "${admin_mam:-0}" -gt 6000000 ]
 set_opt cleanup_interval 3
-check "the timer's cleanup empties the admin's archive, his PEP near the limit" \
-    wait_for 30 sh -c "[ \"\$($ENGINE exec $NAME ejabberdctl account_quota_usage admin $DOMAIN | awk '\$1 == \"mam\" { print \$2 }')\" = 0 ]"
+check "the timer's cleanup empties the admin's archive (but for the word that it is full), his PEP near the limit" \
+    wait_for 30 sh -c "[ \"\$($ENGINE exec $NAME ejabberdctl account_quota_usage admin $DOMAIN | awk '\$1 == \"mam\" { print \$2 }')\" -lt 2000 ]"
 check "his PEP untouched" [ "$(part admin pep)" = "$admin_pep" ]
 client publish1 localhost 5223 "admin@$DOMAIN" secret-admin urn:test:more $((LIMIT - admin_pep + 100))
 check "the admin's archive empty: a publish past the limit by PEP alone refused" has "publish: error resource-constraint wait"

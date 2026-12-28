@@ -29,6 +29,10 @@ public final class Quota {
         }
     }
 
+    /** What an account uses of its limit, and the mark it was told of (Told). */
+    record Use(String username, long bytes, long limit, int told) {
+    }
+
     record Trimmed(int messages, long bytes) {
         static final Trimmed NOTHING = new Trimmed(0, 0);
     }
@@ -45,6 +49,7 @@ public final class Quota {
 
     static void define() throws SQLException {
         Limits.define();
+        Told.define();
         Sql.define("CREATE TABLE IF NOT EXISTS anotherim_archive_floor (jid text PRIMARY KEY, messageID bigint NOT NULL)");
     }
 
@@ -92,6 +97,11 @@ public final class Quota {
 
     /** The accounts with an archive whose total is past their own limit, or without one past LIMIT. */
     static List<String> past(String domain, long limit) throws SQLException {
+        return near(domain, limit).stream().filter(a -> a.bytes() > a.limit()).map(Use::username).toList();
+    }
+
+    /** The accounts with an archive that use 80 per cent of that or more, and all that were told of a mark. */
+    static List<Use> near(String domain, long limit) throws SQLException {
         if (!archived()) {
             return List.of();
         }
@@ -106,14 +116,19 @@ public final class Quota {
                 LEFT JOIN anotherim_archive_floor f ON f.jid = e.jid
                WHERE e.messageID > coalesce(f.messageID, -1) GROUP BY e.jid),
             pep AS (SELECT serviceID AS jid, sum(octet_length(payload)) AS bytes FROM ofPubsubItem GROUP BY serviceID),
-            offline AS (SELECT username, sum(octet_length(stanza)) AS bytes FROM ofOffline GROUP BY username)
-            SELECT u.username FROM ofUser u JOIN mam ON mam.jid = u.username || '@' || ?
-              LEFT JOIN pep ON pep.jid = mam.jid LEFT JOIN offline o ON o.username = u.username
-              LEFT JOIN ofVCard v ON v.username = u.username
-              LEFT JOIN anotherim_account_limit l ON l.username = u.username AND l.what = 'messages'
-             WHERE mam.bytes + coalesce(pep.bytes, 0) + coalesce(o.bytes, 0) + coalesce(octet_length(v.vcard), 0) > coalesce(l.bytes, ?)
-               AND coalesce(l.bytes, 0) >= 0
-             ORDER BY u.username""", rs -> rs.getString(1), domain, limit);
+            offline AS (SELECT username, sum(octet_length(stanza)) AS bytes FROM ofOffline GROUP BY username),
+            account AS (
+              SELECT u.username, mam.jid IS NOT NULL AS archive, coalesce(l.bytes, ?) AS most, coalesce(t.mark, 0) AS mark,
+                     coalesce(mam.bytes, 0) + coalesce(pep.bytes, 0) + coalesce(o.bytes, 0) + coalesce(octet_length(v.vcard), 0) AS bytes
+                FROM ofUser u LEFT JOIN mam ON mam.jid = u.username || '@' || ?
+                LEFT JOIN pep ON pep.jid = u.username || '@' || ? LEFT JOIN offline o ON o.username = u.username
+                LEFT JOIN ofVCard v ON v.username = u.username
+                LEFT JOIN anotherim_quota_told t ON t.username = u.username
+                LEFT JOIN anotherim_account_limit l ON l.username = u.username AND l.what = 'messages')
+            SELECT username, bytes, most, mark FROM account
+             WHERE archive AND most >= 0 AND bytes >= most * 0.8 OR mark > 0
+             ORDER BY username""", rs -> new Use(rs.getString(1), rs.getLong(2), rs.getLong(3) < 0 ? Limits.NONE : rs.getLong(3), rs.getInt(4)),
+            limit, domain, domain);
     }
 
     /** Lets the oldest messages of an account go until it is within LIMIT, or has no archive. */
