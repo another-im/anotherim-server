@@ -1,0 +1,33 @@
+Subject: `mod_privilege` tells a gateway when a message it sent as a user is refused
+Why: the session it sends with had no `send`, so a refusal (a blocked contact, a message too large, an archive that is away) raised an error in the server's log and the gateway heard nothing
+Upstream: not offered
+Applies-to: prosody-modules ab902813457ccbe7b691f156cb0b7b509dcff8ef
+
+mod_privilege: give the session of a message sent as a user a send()
+
+Prosody's modules answer who sends a stanza by origin.send(). The session made
+for a message in a user's name had none, so "attempt to call a nil value" was
+raised where a client would be told that its message is refused. What the
+client would be told goes to the entity now, as the error of its own message.
+
+--- a/mod_privilege/mod_privilege.lua
++++ b/mod_privilege/mod_privilege.lua
+@@ -440,11 +440,18 @@ module:hook("message/host", function(event)
+                 local username, from_host, from_resource = jid.split(message_elt.attr.from)
+                 if from_resource == nil and hosts[from_host] then -- we only accept bare jids from one of the server hosts
+                     clean_xmlns(message_elt);  -- needed do to proper routing
++                    local entity = session
+                     local session = {
+                         username = username;
+                         host = from_host;
+                         type = "c2s";
+                         log = module._log;
++                        -- what a client would be told: that its message is refused
++                        send = function (answer)
++                            if answer.attr.type ~= "error" then return true; end
++                            local err_type, condition, text = answer:get_error()
++                            return entity.send(st.error_reply(stanza, err_type or "cancel", condition or "undefined-condition", text))
++                        end;
+                     }
+                     -- at this point everything should be alright, we can send the message
+                     prosody.core_post_stanza(session, message_elt, true)

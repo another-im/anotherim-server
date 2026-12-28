@@ -12,6 +12,32 @@ tags v2026.10.26 and v2026.11.07.
 newer release refuses it and leaves it as it is. A 0.1.x one that does nothing goes on working with the image it has.
 One of v2026.10.26 or v2026.11.07 does **not** go to 202612.1, which would start with no accounts: [ask first](docs/update-backup.md#coming-from-before-2026121).
 
+## 2026.12-7 — 2026-12-28
+
+A deployment keeps the images it has until you name the new ones; `make env` prints the commands.
+
+### Changed
+
+- the web client is 1.5.0-beta3, whose changes are in [its own list](https://dev.another.im/another-im/anotherim-js/src/tag/v1.5.0-beta3/CHANGELOG.md):
+  `make env ... WEB_IMAGE=dev.another.im/another-im/anotherim-js-web:1.5.0-beta3`. People should update their other devices too
+- mail and Delta Chat: deltagram 0.1-rc5; the mail server's health says what is wrong ([its list](https://dev.another.im/another-im/deltagram/src/tag/v0.1-rc5/CHANGELOG.md)).
+  The three images go together:
+  `make env ... DELTAGRAM_IMAGE=dev.another.im/another-im/deltagram:0.1-rc5 MAILHOST_IMAGE=dev.another.im/another-im/deltagram-mail:0.1-rc5`,
+  and with web mail `WEBMAIL_IMAGE=dev.another.im/another-im/deltagram-webmail:0.1-rc5`
+
+### Fixed
+
+- Prosody: what one writes in Telegram's own app shows up in the XMPP apps again, and in their archive; so do files, read marks and
+  reactions. It has been missing since 2026.12-3, and what was lost is not brought back
+- Prosody: a gateway is told when a message it sends in somebody's name is refused, as on Openfire
+- Prosody: a login token that an app took in the same second the password was set was refused at its next login, and it asked for the
+  password again: an app that signs somebody up and takes its token at once met it about every second time. A token from before a
+  password change is refused as ever, also one of the same second
+- ejabberd: with PostgreSQL's host gone, somebody who was signed in and did nothing could be disconnected, though the server ran on: its
+  ping waited a minute for that person's privacy list, which no such ping is checked against
+- ejabberd: when a listener in your own `ejabberd.yml` was changed and `ejabberdctl reload_config` run, its port could stay shut until the
+  next reload or restart, seldom, and more likely on a busy machine
+
 ## 2026.12-6 — 2026-12-28
 
 ### New

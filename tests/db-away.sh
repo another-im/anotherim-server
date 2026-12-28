@@ -18,7 +18,8 @@
 # once PostgreSQL answers. And with PostgreSQL's host gone, its packets dropped, idle or in the
 # middle of an answer: on Prosody how long a login and a message wait until they are told to come later
 # (prosody.cfg.lua, `database`), on ejabberd how long its connections to nobody are held
-# (ejabberd/patches/p1_pgsql/01-bound-silence.patch), and that all goes through again by itself; ONLY=1 is this
+# (ejabberd/patches/p1_pgsql/01-bound-silence.patch), that who is signed in and does nothing stays in
+# (ejabberd/patches/ejabberd/37-privacy-own-server.patch), and that all goes through again by itself; ONLY=1 is this
 # alone, LONG=1200 waits as long for an image that knows no bound. Needs nft and nsenter on
 # the host. KEEP=1 leaves the containers.
 set -euo pipefail
@@ -34,7 +35,7 @@ net=$NAME
 cleanup() {
     if [ "${KEEP:-0}" = 1 ]; then echo "kept: containers $NAME $NAME-pg, network $net"; return; fi
     "$ENGINE" unpause "$NAME-pg" >/dev/null 2>&1 || true
-    "$ENGINE" rm -fv "$NAME-waits" >/dev/null 2>&1 || true     # (it is in the other's network)
+    "$ENGINE" rm -fv "$NAME-waits" "$NAME-idle" >/dev/null 2>&1 || true     # (they are in the other's network)
     "$ENGINE" rm -fv "$NAME" "$NAME-pg" >/dev/null 2>&1 || true
     "$ENGINE" network rm "$net" >/dev/null 2>&1 || true
 }
@@ -63,7 +64,6 @@ sed 's/^    access: FAIL2BAN_EXEMPT.*/    access: none/' "$root/ejabberd/ejabber
 server_up
 fi
 ctl register ann "$DOMAIN" secret-ann >/dev/null
-sleep 1.1   # (Prosody ends a token made in the second its password was set)
 token=$(client token localhost 5223 "ann@$DOMAIN" secret-ann phone | sed -n 's/^token //p')
 
 # ann signs in by password over SASL and SASL2, and by her token
@@ -133,6 +133,15 @@ if [ $SERVER = ejabberd ]; then
     wall none; heals "the host back"; check "  and it goes on by itself within 40 s" [ $took -le 40 ]
     echo "      $(held) connections"
     wall; sleep 45; n=$(held); check "gone for 45 s before anybody asks: none is held ($n)" [ "$n" = 0 ]
+    wall none; heals "the host back"
+    # (who is signed in and in nobody's memory: the server's ping must not wait for his privacy list, 37-privacy-own-server.patch)
+    "$ENGINE" run --rm --name "$NAME-idle" --network "container:$NAME" -v "$here/xmpp-client.py:/c.py:ro,z" -v "$here/db-away/idle.py:/i.py:ro,z" \
+        "$PYTHON_IMAGE" python3 /i.py "$DOMAIN" bob 330 > "$state/idle" 2>&1 &    # (not by its log: a busy host's journald leaves lines out)
+    wait_for 60 grep -q "^in" "$state/idle" || true
+    sleep 5; ctl clear_cache >/dev/null; wall
+    wait_for 360 grep -qE "^(still in|out) " "$state/idle" || true
+    out=$(cat "$state/idle"); sed 's/^/      /' <<<"$out"
+    check "the host gone for five minutes: who is signed in and does nothing stays in" eval 'grep "^still in" <<<"$out" >/dev/null && [ "$(grep -c "^answered a ping" <<<"$out")" -ge 2 ]'
     wall none; heals "the host back"
     # (each connection has a question the host has taken and will never answer: nothing is under way that the kernel would send again)
     "$ENGINE" pause "$NAME-pg" >/dev/null; logs_in 12 >/dev/null & asked=$!; sleep 4; wall; "$ENGINE" unpause "$NAME-pg" >/dev/null

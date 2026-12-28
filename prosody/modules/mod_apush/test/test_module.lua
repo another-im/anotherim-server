@@ -52,8 +52,11 @@ end
 module.get_option_number, module.get_option_boolean = option, option;
 function module:get_option_inherited_set() return require "prosody.util.set".new { "smacks" } end
 function module:depends() end
-local logged = {};
-function module:log(_, text, ...) table.insert(logged, (text:format(...))) end
+local logged, errors = {}, {};   -- errors: a hook that failed, which the module logs and goes on from
+function module:log(level, text, ...)
+	table.insert(logged, (text:format(...)));
+	if level == "error" then table.insert(errors, logged[#logged]) end
+end
 function module:add_feature() end
 function module:require() return seal_lib end
 function module:open_store(name)
@@ -276,6 +279,46 @@ local function read_push_after(chat)
 	return #pings;
 end
 eq("a chat read elsewhere is a read push", read_push_after("e1@x.test"), 1);
+
+---------------------------------------------------------------------------
+-- What a gateway sends in ann's name (XEP-0356): mod_privilege's session has
+-- no resource, no full JID and is in no list of sessions
+---------------------------------------------------------------------------
+do
+	local gateway = { username = "ann", host = HOST, type = "c2s", log = function () end };
+	local function says(inner, to, name)
+		return pcall(fire, name or "pre-message/bare", { origin = gateway, stanza = msg(ME, inner, { to = to }) });
+	end
+	local FILE = "<body>https://up.test/a.jpg</body><x xmlns='jabber:x:oob'><url>https://up.test/a.jpg</url></x>";
+	local READ = "<displayed xmlns='urn:xmpp:chat-markers:0' id='x'/>";
+	local LIKES = "<reactions xmlns='urn:xmpp:reactions:0' id='x'><reaction>+</reaction></reactions>";
+	for what, c in pairs { ["a text"] = { nil, 1 }, ["a file"] = { FILE, 1 }, ["a marker"] = { READ, 1 }, ["a reaction"] = { LIKES, 0 } } do
+		local chat = what:gsub("%W", "") .. "@tg.test";
+		push(info, msg(chat .. "/r"));
+		pings = {};
+		local ok, ret = says(c[1], chat);
+		eq(what .. " in her name goes on its way", ok and ret == nil or ret, true);
+		eq("  " .. (c[2] == 1 and "read there: her phone's notice goes" or "says nothing of having read"), #pings, c[2]);
+		pass(21); clock = clock + 1;   -- past the window, not the grace period
+		local s, why = push(info, msg(chat .. "/r"));
+		eq("  and the next message is told at once, she may be gone from there", s and s.kind or why, "message");
+		eq("  counted " .. (c[2] == 1 and "anew" or "on"), s and s.count, 2 - c[2]);
+	end
+	for _, name in ipairs { "pre-message/full", "pre-message/host" } do eq(name .. " too", (says(nil, "x@tg.test/r", name)), true) end
+	local ok = pcall(fire, "pre-iq/bare", { origin = gateway, stanza = st.iq { type = "set", id = "i", from = ME, to = ME } });
+	eq("an iq in her name goes on", ok, true);
+	eq("none of it failed in a hook", table.concat(errors, "; "), "");
+	-- a fault of ours costs no message
+	local odd = { username = {}, host = HOST, type = "c2s", log = function () end };
+	local passed, ret = pcall(fire, "pre-message/bare", { origin = odd, stanza = msg(ME, nil, { to = "x@tg.test" }) });
+	eq("a hook that fails lets the message go on", passed and ret == nil or ret, true);
+	eq("  and says so in the log", #errors == 1 and errors[1]:match("^apush: pre%-message/bare failed") or #errors, "apush: pre-message/bare failed");
+	passed, ret = pcall(fire, "cloud_notify/push", { username = "ann", push_info = info, original_stanza = msg "x@tg.test/r" });
+	eq("a push that fails is none, not mod_cloud_notify's own", passed and ret or ret, true);
+	eq("  and logged", #errors, 2);
+	errors = {};
+end
+
 stores.cloud_notify.ann = {};   -- as push_max_errors leaves it: a new table, no event
 eq("none to a registration mod_cloud_notify dropped", read_push_after("e2@x.test"), 0);
 
@@ -2024,7 +2067,9 @@ do
 	local tried = 0;
 	local function try(way, f, ...)
 		tried = tried + 1;
+		errors = {};
 		local ok, err = pcall(f, ...);
+		if errors[1] then ok, err = false, errors[1] end
 		if not ok and #broken < 3 then broken[#broken + 1] = way .. ": " .. tostring(err) end
 	end
 	local all = odd();
@@ -2035,6 +2080,7 @@ do
 				for _, s in ipairs(all) do
 					if s.name == to then
 						try(name, f, { origin = desktop, stanza = s });
+						try(name, f, { origin = { username = "ann", host = HOST, type = "c2s", log = function () end }, stanza = s });
 						try(name, f, { origin = { type = "s2sin", send = function () end }, stanza = s });
 					end
 				end
@@ -2058,5 +2104,6 @@ do
 	eq("and the message behind a presence is told", table.concat(told, ","), "after");
 end
 
+eq("no hook has failed in all this", table.concat(errors, "; ", 1, math.min(#errors, 3)), "");
 print(string.format("%d of %d", ran - failed, ran));
 os.exit(failed == 0 and 0 or 1);

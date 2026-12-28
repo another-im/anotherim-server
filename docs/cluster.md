@@ -177,7 +177,7 @@ CLUSTER_SEED=<a host that runs> CLUSTER_NODES="<new> ..." ENABLE_CLUSTER_PARTS=y
 | stopped or replaced | nothing is lost. Its people are on another node after half a second; a room on it is silent up to 7 seconds; MUX and the Telegram gateway up to 33 seconds |
 | killed, or it crashes | its people are elsewhere as fast. A message to them from another node is not lost: that node keeps it until it is dealt with, and gives it again, so that it may come twice. **What two people on the killed node were writing each other at that moment can be missing**, on a busy node also the last seconds before, though the sender was told "received". A message on its way into a room of that node arrives only if the app sends it again |
 | the host vanishes (power, cable) | the others notice after about a minute, and what they sent to people on it meanwhile arrives then. What two people on that host were writing each other can be missing. Rooms that ran on it are silent for a minute and a quarter |
-| PostgreSQL is away, or its host gone | nobody can log in, and who writes is disconnected; after some minutes others too. Ten seconds after it is back all are in again, half a minute where its host was gone. No node restarts for it |
+| PostgreSQL is away, or its host gone | nobody can log in, and who writes is disconnected; who does nothing stays in. Ten seconds after it is back all are in again, half a minute where its host was gone. No node restarts for it |
 
 Measured with three nodes under load, between people on different nodes: in six
 stops 0 of 13,801 messages were missing, in ten kills 0 of 16,464. A host cut

@@ -1,0 +1,12 @@
+# The ejabberd listener_reload_tests starts: one listener.
+hosts:
+  - example.com
+loglevel: critical
+default_db: mnesia
+listen:
+  -
+    port: 15299
+    ip: "127.0.0.1"
+    module: ejabberd_http
+    request_handlers: {}
+modules: {}

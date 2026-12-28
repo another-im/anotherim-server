@@ -1,7 +1,7 @@
 -- mod_privilege, the community module as patches/mod_privilege-nodes.patch
 -- leaves it, on Prosody's own util libraries, the server around it a stub:
 -- what a component with permission for single pubsub nodes may send as a
--- user, by iq and by message. The cases are openfire/modules/privilege's GrantTest's and
+-- user, by iq and by message, and what it is told when a message is refused. The cases are openfire/modules/privilege's GrantTest's and
 -- ejabberd/patches/ejabberd/test/mod_privilege_tests.erl's. No network
 -- (tests/prosody.sh asks a live server).
 --   lua5.4 test_privilege.lua DIR (in the Prosody image; the image's build runs it)
@@ -208,6 +208,25 @@ do
 	eq("refused: a message, a notification by a prefix of the stream's", routed == nil and by_nodes.sent[1].attr.type, "error");
 end
 eq("the whole namespace: notifications too, as before", message(whole, event), "passes");
+
+-- refused on its way, as a module refuses a client's: the component is told, by the error of its own message
+do
+	local as_ever, by = prosody.core_post_stanza, nil;
+	local st = require "prosody.util.stanza";
+	local function refused(answer)
+		prosody.core_post_stanza = function (origin, stanza) by = origin; origin.send(answer(stanza)) end;
+		return pcall(message, by_nodes, "<body>hi</body>");
+	end
+	eq("a message a module refuses raises nothing", (refused(function (m) return st.error_reply(m, "cancel", "not-acceptable", "You have blocked this JID") end)), true);
+	local told = by_nodes.sent[1];
+	local kind, condition, text = told:get_error();
+	eq("  the component is told why", table.concat({ told.attr.type, told.attr.id, told.attr.to, kind, condition, text }, " "),
+		"error m " .. by_nodes.host .. " cancel not-acceptable You have blocked this JID");
+	eq("  once", #by_nodes.sent, 1);
+	eq("  the session is the user's, without a resource", by.username .. " " .. by.type .. " " .. tostring(by.resource), "ann c2s nil");
+	eq("what is no refusal is not told", refused(function (m) return st.reply(m) end) and #by_nodes.sent, 0);
+	prosody.core_post_stanza = as_ever;
+end
 
 eq("the component is told the namespace", by_nodes.told:find("<namespace[^>]*type='both'[^>]*/>") and by_nodes.told:find(PUBSUB, 1, true) and true, true);
 

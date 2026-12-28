@@ -4,10 +4,11 @@ The tests behind each row are in [tests.md](tests.md).
 
 ## The runs
 
-Checks passed / failed, with Podman, on 28 December 2026, on this release's images. Bold: the whole suite of that part;
-plain: a part of it. (1): ran on 2026.12-5 or on its images of the days before, and not again on this release. (2): on an
-earlier release still. What changed since is in [CHANGELOG.md](../CHANGELOG.md). (3): with a stand-in for the phone, not
-the ntfy app. (4): MUX's own tests, on 27 December.
+Checks passed / failed, with Podman, on 28 December 2026. Bold: the whole suite of that part; plain: a part of it. Rows
+without a mark ran on this release's images. Openfire's image is 2026.12-6's own, as nothing in it has changed: most of
+its rows ran on it for that release, in the night before. (1): ran on 2026.12-5 or on its images of the days before, and
+not again since. (2): on an earlier release still. What changed since is in [CHANGELOG.md](../CHANGELOG.md). (3): with a
+stand-in for the phone, not the ntfy app. (4): MUX's own tests, on 27 December.
 
 | | ejabberd 26.12 | Prosody 13 | Openfire |
 |---|---|---|---|
@@ -15,6 +16,8 @@ the ntfy app. (4): MUX's own tests, on 27 December.
 | the proof of work before a registration, an invitation and a room | **64/0** | **62/0** | **62/0** |
 | a picture in place of the proof (`CAPTCHA_TYPE=image`) | **30/0** | **30/0** | **30/0** |
 | who may register, by each way | **37/0** | **38/0** | **35/0** |
+| a login token given in the second the password was set | **3/0** | **3/0** | **3/0** |
+| what a gateway sends in somebody's name: on their devices and in the archive | **5/0** | **6/0** | - |
 | an account deleted, by the person and by the operator | **19/0** | **19/0** | **17/0** |
 | a deleted account's name given to somebody else | **34/0** | **42/0** | **37/0** |
 | the space for messages, and what people are told about it | **14/0** | **14/0** | **14/0** |
@@ -28,20 +31,20 @@ the ntfy app. (4): MUX's own tests, on 27 December.
 | the limit on files, deleting them | **70/0** | **66/0** | **64/0** |
 | files in an S3 store (`UPLOAD_STORE=s3`) | **67/0** | **65/0** | **65/0** |
 | the limit on a message's size: the server's rooms, MUX's | **69/0**, **75/0** | **67/0**, **73/0** | **66/0**, **72/0** |
-| the web client 1.5.0-beta2 in Chromium | **24/0** | **24/0** | **22/0** |
+| the web client 1.5.0-beta3 in Chromium | **24/0** | **24/0** | **22/0** |
 | each container killed, every part comes back (without mail) | **50/0** | **54/0** | **54/0** |
-| update from 2026.12-5, and back | **33/0** | **34/0** | **38/0** |
+| update from 2026.12-6, and back | **33/0** | **34/0** | **38/0** |
 | parts turned on and off on a running server | **35/0** | **36/0** | **35/0** |
-| PostgreSQL goes away, falls silent, and comes back | **14/0** | **21/0** | **12/0** |
+| PostgreSQL goes away, falls silent, and comes back | **15/0** | **21/0** | **12/0** |
 | messages to and from another server, an ejabberd | - | **15/0** | - |
 | `TLS_CERTS=acme`, against a test authority | **9/0** | - | - |
 | several domains | **66/0** | - | - |
 | a cluster: three nodes, three hosts | **114/0**, **52/0** (2) | - | - |
 | a cluster whose nodes lose each other: the healthy ones, joining again | 18/0, **16/0** | - | - |
-| a cluster, and the host of its PostgreSQL goes away | **18/0** | - | - |
+| a cluster, and the host of its PostgreSQL goes away | **19/0** | - | - |
 | an account deleted in a cluster | **8/0** | - | - |
 | nodes of a cluster stopped, killed and replaced while people write | **22/0** | - | - |
-| a rolling upgrade of a cluster from 2026.12-5 | **52/0** | - | - |
+| a rolling upgrade of a cluster from 2026.12-6 | **52/0** | - | - |
 | moving here from an ejabberd on Mnesia, 26.09 and 26.12, stopped with and without an orderly end: every table counted | **35/0** (1) | - | - |
 | moving here from an ejabberd on Mnesia stopped without an orderly end, ten times | **47/0** (1) | - | - |
 | moving here: an ejabberd 26.09, a Prosody 13 on PostgreSQL and one on its files with two domains, then two nodes more beside it | **239/0** (1) | - | - |
@@ -50,7 +53,7 @@ the ntfy app. (4): MUX's own tests, on 27 December.
 | moving here: four other sets of servers | **135/0**, **144/0**, **83/0**, **43/0** (1) | - | - |
 | moving here: the old PostgreSQL's and Prosody's own counts against the dump | **41/0** (1) | - | - |
 | moving here: dumps made to harm | **183/0** (1) | - | - |
-| mail and Delta Chat (`WITH_MAIL=yes`) | **91/0** (1) | **91/0** (1) | **90/0** (1) |
+| mail and Delta Chat (`WITH_MAIL=yes`) | **91/0** | **91/0** | **90/0** |
 | Nextcloud | **287/0** (2) | 65/0 (2) | **284/0** (2) |
 | one sign-on, with our Keycloak | **85/0** (1) | **70/0** (1) | **70/0** (1) |
 | one sign-on beside the mail server | **21/0** (1) | **20/0** (1) | **20/0** (1) |
@@ -62,11 +65,9 @@ the ntfy app. (4): MUX's own tests, on 27 December.
 
 The telephone's failed checks were the test's own and an image's health check; each was run again after its mend.
 tackygram's was the test's own: its scripted Telegram gave two messages out of order; that part was run again.
-Three rows of this release were run a second time after a mend of the test: Prosody's picture and PostgreSQL, and
-Openfire's LiveKit; the second run is shown.
 
 The same with Docker: Engine 29.10 and Compose 5.8, on Debian 13 in a virtual machine. Without a mark: on this
-release. (a): on 2026.12-5; (b): on images from 26 December or before; these were not run again. (c): on a build of 27 December.
+release. (a): on 2026.12-5; (b): on images from 26 December or before; these were not run again. (c): on a build of 2026.12-6, 27 December.
 
 | | ejabberd 26.12 | Prosody 13 | Openfire |
 |---|---|---|---|
@@ -102,9 +103,9 @@ part of our lines that the unit tests in the image's build run.
 | | code | its unit tests | covered |
 |---|---|---|---|
 | modules for ejabberd, Erlang | 6,480 | 7,920 | 99.4 % |
-| modules for Prosody, Lua | 5,210 | 5,350 | not measured |
+| modules for Prosody, Lua | 5,220 | 5,390 | not measured |
 | plugins for Openfire, Java | 13,110 | 9,300 | not measured |
 | the parts' own programs (sign-on, Nextcloud's, S3, the CAPTCHA's picture), Go and PHP; the telephone's module is [a repository of its own](https://dev.another.im/another-im/mod_jingle) | 7,340 | 4,540 | not measured |
 | the import from other servers, shell, Erlang, Lua and SQL | 3,630 | live tests | - |
-| the commands, compose files and images' build | 8,490 | live tests of all: 31,800 | - |
-| our changes in others' code, with their tests, lines of the patches | 14,400 | in them | - |
+| the commands, compose files and images' build | 8,490 | live tests of all: 32,100 | - |
+| our changes in others' code, with their tests, lines of the patches | 14,600 | in them | - |

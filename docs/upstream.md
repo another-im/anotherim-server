@@ -134,7 +134,7 @@ States of 2026-12-25.
 ### ejabberd
 
 <!-- made patches ejabberd/patches/ejabberd -->
-36 patches, applied in the order of the numbers.
+38 patches, applied in the order of the numbers.
 
 | patch | what it does | why | upstream |
 |---|---|---|---|
@@ -174,6 +174,8 @@ States of 2026-12-25.
 | [`34-captcha-image`](../ejabberd/patches/ejabberd/34-captcha-image.patch) | a CAPTCHA by a picture: capitals or small letters, five minutes, one picture for each challenge | who typed the text of the picture in small letters was refused; two minutes are short for a name, a password and a picture; the web page drew the same text anew at each load, which helps a program that reads pictures, and an answer sent from the page of a registration used up the one the client was to send | not offered yet |
 | [`35-local-cleanup`](../ejabberd/patches/ejabberd/35-local-cleanup.patch) | a node that loses another forgets its sessions, routes and rooms in its own tables alone, not in those of the nodes that still have it | when one node was cut off, two healthy ones could lose each other's sessions and routes, and stayed so until one was restarted | not offered yet |
 | [`36-delete-account`](../ejabberd/patches/ejabberd/36-delete-account.patch) | update; deleting an account | update; deleting an account | not offered yet |
+| [`37-privacy-own-server`](../ejabberd/patches/ejabberd/37-privacy-own-server.patch) | mod_privacy: what no privacy list can block does not wait for the list | with PostgreSQL gone, the server's own ping to an idle person waited a minute for a list it was never to be checked against, and the session was closed for not answering | offered, [#4725](https://github.com/processone/ejabberd/pull/4725) |
+| [`38-listener-reload`](../ejabberd/patches/ejabberd/38-listener-reload.patch) | ejabberd_listener: a listener that is changed comes back at a reload | ejabberdctl reload_config could leave a port shut until the next reload or restart, when the old listener's socket was not closed yet as the new one started | offered, [#4726](https://github.com/processone/ejabberd/pull/4726) |
 <!-- end -->
 
 Its library [xmpp](https://github.com/processone/xmpp), Apache-2.0, at the version `rebar.lock` names
@@ -215,13 +217,15 @@ splits ejabberd's message archive by month ([postgresql.md](postgresql.md)).
 Prosody itself is unchanged.
 
 <!-- made patches prosody/patches/prosody-modules -->
-3 patches, applied in the order of the numbers.
+5 patches, applied in the order of the numbers.
 
 | patch | what it does | why | upstream |
 |---|---|---|---|
 | [`01-client-management-revoke`](../prosody/patches/prosody-modules/01-client-management-revoke.patch) | taking a device's access away also ends its sign-in token | the token stayed valid | not offered yet |
 | [`02-privilege-nodes`](../prosody/patches/prosody-modules/02-privilege-nodes.patch) | `mod_privilege` can name the personal nodes (PEP) a gateway may use | before, it was all of them or none | not offered yet |
 | [`03-disabled-tokens`](../prosody/patches/prosody-modules/03-disabled-tokens.patch) | a disabled account's login tokens end with it | they go the way of its password, which is refused then | not offered yet |
+| [`04-token-second`](../prosody/patches/prosody-modules/04-token-second.patch) | a login token given in the second the password was set, and after it, is good | an app that signs somebody up takes its token at once, and was asked for the password at its next login | not offered yet |
+| [`05-privilege-refusals`](../prosody/patches/prosody-modules/05-privilege-refusals.patch) | `mod_privilege` tells a gateway when a message it sent as a user is refused | the session it sends with had no `send`, so a refusal (a blocked contact, a message too large, an archive that is away) raised an error in the server's log and the gateway heard nothing | not offered yet |
 <!-- end -->
 
 **Ours, new code** (`prosody/`):

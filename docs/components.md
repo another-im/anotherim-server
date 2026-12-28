@@ -39,7 +39,7 @@ the descriptions say; run it after adding one.
 | `servers`, `servers_why` | for a part that is inside one server: that server's name, and the reason in a line | `ejabberd` |
 | `image` | the variable that names its image; written into `compose.env` | `MUX_IMAGE` |
 | `image_default` | the image under `REGISTRY` when none is given and the deployment names none. A name with its registry is somebody else's image, taken as it is, by digest | `mux:0.4-rc4` |
-| `image_more` | one more image the part needs, once per image: `VARIABLE DEFAULT [SWITCH]`; with `SWITCH` only when that setting of the part's is 1. Taken, kept and shown as `image` is | `WEBMAIL_IMAGE deltagram-webmail:0.1-rc4 WITH_WEBMAIL` |
+| `image_more` | one more image the part needs, once per image: `VARIABLE DEFAULT [SWITCH]`; with `SWITCH` only when that setting of the part's is 1. Taken, kept and shown as `image` is | `WEBMAIL_IMAGE deltagram-webmail:0.1-rc5 WITH_WEBMAIL` |
 | `image_has` | `FILE WORD WHY`: `make up` refuses an image whose `FILE` has no `WORD`, being `WHY` | |
 | `takes` | another part's name: while this one is on, it does what that part's `port=` and `name=` lines are for, and has its own; that part's are left out of `make dns`, `make check` and the look for a port asked for twice | `mux` (livekit) |
 | `once` | `1`: it has no `secret` and still runs once in a cluster, on the host with `ENABLE_CLUSTER_PARTS=yes` | `1` (ntfy) |

@@ -6,7 +6,7 @@ the two and never both, made **before the first `make up`**:
 | `WITH_MUX` | what you have | what you give up |
 |---|---|---|
 | `no` (the default) | the server's own rooms (XEP-0045), which every client knows | channels, voice and invite links; guests |
-| `yes` | [MUX](https://dev.another.im/another-im/mux): text, voice and feed channels in one room, members, roles, invite links, [guests](guests.md) | see below |
+| `yes` | [MUX](https://dev.another.im/another-im/mux): text and voice channels in one room, members, roles, invite links, [guests](guests.md) | see below |
 
 With either, an ordinary client joins rooms, talks in them and makes new ones.
 
@@ -181,8 +181,8 @@ COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' state/<domain>/compose.env):mux-opti
 ```
 
 `make up` alone does not know your file and would take the option away again, so
-give it `COMPOSE_FILE` like this from then on. MUX's own README and the
-head of its `component/main.tcl` list the options.
+give it `COMPOSE_FILE` like this from then on. MUX's
+[docs/operations.md](https://dev.another.im/another-im/mux/src/branch/main/docs/operations.md) lists the options.
 
 **Run one MUX for a name, never two**: the server would split the messages
 between them. MUX can run a waiting second one with a lease; how is written at

@@ -8,7 +8,7 @@
 # Checked: no node takes itself for cut off or restarts for it, by cluster_check's
 # judgement (ejabberd/patches/ejabberd/29, 31) or otherwise; the three go on listing each
 # other; the connections to the dead host are not held (patches/p1_pgsql/01); the
-# host back, each node signs people in again by itself.
+# host back, each node signs people in again by itself; and who is signed in and does nothing stays in.
 # Needs nft, ss and nsenter on the host.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -74,8 +74,8 @@ asked=; for n in $nodes; do x atonce ejabberd$n 5223 "w$n@$DOMAIN" secret-w$n 12
 check "the host of the database gone: no node holds a dead connection after 60 s" wait_for 60 none_held "$nodes"
 sleep $((${MINUTES:-4} * 60))
 whole "gone for ${MINUTES:-4} minutes"
-# (not a check: in two runs 1 and 0 of the three were left. Why is not known: on a single server an idle one stays)
-echo "      of three signed in, who neither write nor sign out, $(together) are still in"
+# (signs_in has emptied the servers' memory: the server's ping must not wait for a privacy list, 37-privacy-own-server.patch)
+n=$(together); check "  who is signed in and does nothing stays in: $n of three" [ "$n" = 3 ]
 no_wall "$pg"; t=$SECONDS
 for n in $nodes; do check "  back: node $n signs people in by itself" wait_for 60 signs_in $n; done
 echo "      after $((SECONDS - t)) s"

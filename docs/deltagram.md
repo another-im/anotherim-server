@@ -3,7 +3,7 @@
 [deltagram](https://dev.another.im/another-im/deltagram) makes every account of
 your domain a mail address, `name@<domain>`, with a mailbox. People chat with
 [Delta Chat](https://delta.chat) users from their XMPP app, and read and write
-ordinary mail in a mail program or in the app. The version is 0.1-rc4,
+ordinary mail in a mail program or in the app. The version is 0.1-rc5,
 a pre-release.
 
 **Turned on, this host is the mail server of your domain.** All mail for
@@ -251,7 +251,7 @@ it.
 - Names with other letters than ASCII have no mail.
 - Calls between the two: ringing was tried, sound was not.
 - It was never run on a real domain on the internet yet. The rest is in
-  deltagram's README, "Known limits".
+  deltagram's [Known limits](https://dev.another.im/another-im/deltagram/src/branch/main/docs/features.md#known-limits).
 
 ## What the logs hold
 

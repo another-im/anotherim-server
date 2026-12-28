@@ -97,7 +97,7 @@ Prosody's `f850bfc94952` and `cc039a003e74`, Openfire's `fb2ff27fa459` and
 | `test-upload-quota [SERVER=] [SLOW=1]` | the quota of files, an account's own limits by `scripts/quota.sh`; `SLOW=1`: also an upload of eleven minutes |
 | `test-upload-quota-cluster` | that quota on two nodes |
 | `test-quota-words [SERVER=]` | a person is told once when 80 and 95 per cent of the space for messages are used |
-| `test-db-away [SERVER=]` | PostgreSQL away for a while: what a login is told then, that nobody is shut out for it, and that Prosody runs on |
+| `test-db-away [SERVER=]` | PostgreSQL away for a while: what a login is told then, that nobody is shut out for it, that who does nothing stays signed in, and that Prosody runs on |
 | `test-stop` | ejabberd stopped under load: in its time, and nothing it had taken is lost, nor what waits for phones that are away |
 | `test-offline`, `test-ping`, `test-probe` | offline messages, silent clients, does an account exist |
 | `test-tls-sync` | the parts' copy of the certificate |
@@ -123,6 +123,8 @@ Prosody's `f850bfc94952` and `cc039a003e74`, Openfire's `fb2ff27fa459` and
 | `test-cluster`, `test-cluster-hosts` | three nodes; three simulated hosts |
 | `test-cluster-frozen` | a message on its way to somebody whose node is killed |
 | `tests/matrigram.sh`, `tests/cluster-matrigram.sh` (scripts) | the Matrix gateway beside a real Synapse: a deployment on one host; three nodes, its node killed and stopped |
+| `tests/gateway-says.sh` (script) | what a gateway sends in somebody's name, a text, a file, a read mark, a reaction: on both their devices and in the archive; on each server |
+| `tests/token-second.sh` (script) | a login token given within the second of a password change, before and after it, or of signing up; on each server |
 | `tests/delete-account.sh` (script) | deleting an account, on ejabberd or Prosody; `tests/delete-account-openfire.sh`: on Openfire |
 | `tests/cluster-delete.sh` (script) | the same on two nodes |
 | `tests/cluster-db-dead.sh` (script) | the host of the database gone without a word, for one node and for all three |

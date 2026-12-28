@@ -1,0 +1,57 @@
+Subject: ejabberd_listener: a listener that is changed comes back at a reload
+Why: ejabberdctl reload_config could leave a port shut until the next reload or restart, when the old listener's socket was not closed yet as the new one started
+Upstream: offered https://github.com/processone/ejabberd/pull/4726
+Applies-to: ejabberd 26.12
+
+ejabberd_listener: try again when the port is still in use at a reload
+
+config_reloaded/0 kills a listener whose options have changed and starts the
+new one at once. The socket of a killed process is closed on its own, a little
+later, and listen/2 answers eaddrinuse until then: seldom, and more likely on
+a busy machine. The error was dropped, and the port stayed shut. Connections
+that were accepted before do not hold it.
+
+diff --git a/src/ejabberd_listener.erl b/src/ejabberd_listener.erl
+--- a/src/ejabberd_listener.erl
++++ b/src/ejabberd_listener.erl
+@@ -589,22 +589,28 @@
+ 		      ok;
+ 		  {_, OldModule, OldOpts} ->
+ 		      _ = stop_listener(EndPoint, OldModule, OldOpts),
+-		      case start_listener(EndPoint, Module, Opts) of
+-			  {ok, _} ->
+-			      ets:insert(?MODULE, {EndPoint, Module, Opts});
+-			  _ ->
+-			      ok
+-		      end;
++		      start_reloaded(EndPoint, Module, Opts, 10);
+ 		  false ->
+-		      case start_listener(EndPoint, Module, Opts) of
+-			  {ok, _} ->
+-			      ets:insert(?MODULE, {EndPoint, Module, Opts});
+-			  _ ->
+-			      ok
+-		      end
++		      start_reloaded(EndPoint, Module, Opts, 10)
+ 	      end
+       end, New).
+ 
++%% The socket of a listener that was just stopped is closed a moment after its
++%% process has ended, and the port is in use until then. So it is tried again,
++%% for some five seconds: nobody else would start this listener.
++-spec start_reloaded(endpoint(), module(), opts(), pos_integer()) -> ok.
++start_reloaded(EndPoint, Module, Opts, Wait) ->
++    case start_listener(EndPoint, Module, Opts) of
++	{ok, _} ->
++	    ets:insert(?MODULE, {EndPoint, Module, Opts}),
++	    ok;
++	{error, {eaddrinuse, _}} when Wait < 5000 ->
++	    timer:sleep(Wait),
++	    start_reloaded(EndPoint, Module, Opts, Wait * 2);
++	_ ->
++	    ok
++    end.
++
+ -spec return_socket_error(inet:posix(), endpoint(), module()) -> no_return().
+ return_socket_error(Reason, EndPoint, Module) ->
+     ?ERROR_MSG("Failed to open socket at ~ts for ~ts: ~ts",

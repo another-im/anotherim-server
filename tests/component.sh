@@ -150,7 +150,7 @@ for s in ejabberd prosody openfire; do
     out=$(mk env DOMAIN=dg-$s.$D IP=192.0.2.8 SERVER=$s WITH_MAIL=1 MAIL_ADMIN=ann 2>&1)
     f=compose/deltagram.yaml:compose/$s-deltagram.yaml
     check "WITH_MAIL=1 with SERVER=$s: this tree's two images, its compose file, no web mail" \
-        eval 'line "$dg/compose.env" DELTAGRAM_IMAGE=registry.example.org/im/deltagram:0.1-rc4 && line "$dg/compose.env" MAILHOST_IMAGE=registry.example.org/im/deltagram-mail:0.1-rc4 && grep -q "^COMPOSE_FILE=.*:$f\$" "$dg/compose.env" && ! grep -q WITH_WEBMAIL "$dg/compose.env"'
+        eval 'line "$dg/compose.env" DELTAGRAM_IMAGE=registry.example.org/im/deltagram:0.1-rc5 && line "$dg/compose.env" MAILHOST_IMAGE=registry.example.org/im/deltagram-mail:0.1-rc5 && grep -q "^COMPOSE_FILE=.*:$f\$" "$dg/compose.env" && ! grep -q WITH_WEBMAIL "$dg/compose.env"'
     check "  make env says what it means: port 25, a public certificate, records, providers that block it; and the keys to back up" \
         eval 'grep -q "port 25 has to be open to the world, in and out (some hosting providers block it" <<<"$out" && grep -q "a certificate from a public CA" <<<"$out" && grep -q "make dns" <<<"$out" && grep -q "Back up state/dg-$s.$D/deltagram" <<<"$out"'
     check "  no block list is asked about anybody, and nothing is said of it" eval '! grep -qiE "MAIL_BLOCKLISTS|spamhaus" <<<"$out" && ! grep -riqE "MAIL_BLOCKLISTS|spamhaus" "$t/state/dg-$s.$D"'
@@ -275,7 +275,7 @@ check "a block list turned on: make env says who learns what, and the way back" 
 check "  as Postfix writes them, kept by the next make env; none turns them off, and that is kept" \
     eval 'line "$dg/mailhost/env" "MAIL_BLOCKLISTS=zen.spamhaus.org=127.0.0.[2..11],bl.example.net" && mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 MAIL_BLOCKLISTS=none >/dev/null 2>&1 && mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 >/dev/null 2>&1 && ! grep -q MAIL_BLOCKLISTS "$dg/mailhost/env"'
 check "WITH_WEBMAIL=1: its image, its compose file and its record; the mail server knows its address" \
-    eval 'line "$dg/compose.env" WEBMAIL_IMAGE=registry.example.org/im/deltagram-webmail:0.1-rc4 && grep -q "^COMPOSE_FILE=.*:compose/webmail.yaml" "$dg/compose.env" && line "$dg/mailhost/env" WEBMAIL_ADDRESS=10.254.25.3 && mk dns DOMAIN=dg-ejabberd.$D IP=192.0.2.8 WITH_MAIL=1 | grep -E "^webmail +IN A " >/dev/null'
+    eval 'line "$dg/compose.env" WEBMAIL_IMAGE=registry.example.org/im/deltagram-webmail:0.1-rc5 && grep -q "^COMPOSE_FILE=.*:compose/webmail.yaml" "$dg/compose.env" && line "$dg/mailhost/env" WEBMAIL_ADDRESS=10.254.25.3 && mk dns DOMAIN=dg-ejabberd.$D IP=192.0.2.8 WITH_MAIL=1 | grep -E "^webmail +IN A " >/dev/null'
 out=$(mk show DOMAIN=dg-ejabberd.$D)
 check "make show: who gets postmaster's mail, web mail, the three images" \
     eval 'grep -q "MAIL_ADMIN=ann" <<<"$out" && grep -q "WITH_WEBMAIL=yes" <<<"$out" && [ "$(grep -o "deltagram[a-z-]*:0.1" <<<"$out" | sort -u | wc -l)" = 3 ]'
@@ -323,7 +323,7 @@ sed -i 's|^COMPOSE_FILE=.*|&:compose/deltagram.yaml:compose/ejabberd-deltagram.y
 check "a deployment on 0.0.6: MAIL_ADMIN is asked for first" grep -q 'needs MAIL_ADMIN' <<<"$(mk env DOMAIN=dgold.$D IP=192.0.2.8 ENABLE_MAIL_FOR_STRANGERS=1 2>&1 || true)"
 out=$(mk env DOMAIN=dgold.$D IP=192.0.2.8 MAIL_ADMIN=ann ENABLE_MAIL_FOR_STRANGERS=1 2>&1)
 check "  it is taken over: this tree's image, its keys as they were, the old settings gone, the old queue marked to be looked at once more" \
-    eval 'line "$old/compose.env" DELTAGRAM_IMAGE=registry.example.org/im/deltagram:0.1-rc4 && line "$old/deltagram/key" 0123 && line "$old/deltagram/dkim.pem" pem && ! grep -q "LEGACY_MX\|SMARTHOST" "$old/deltagram/env" && line "$old/deltagram/old-queue" registry.example.org/im/deltagram:0.0.6'
+    eval 'line "$old/compose.env" DELTAGRAM_IMAGE=registry.example.org/im/deltagram:0.1-rc5 && line "$old/deltagram/key" 0123 && line "$old/deltagram/dkim.pem" pem && ! grep -q "LEGACY_MX\|SMARTHOST" "$old/deltagram/env" && line "$old/deltagram/old-queue" registry.example.org/im/deltagram:0.0.6'
 check "  make env says so: what ran, what is taken over, whose the MX, the certificate and the PTR are, and where the forwarded mail now stays" \
     eval 'grep -q "ran registry.example.org/im/deltagram:0.0.6, which was its own mail server" <<<"$out" && grep -q "are taken over" <<<"$out" && grep -q "The MX record, the certificate and the PTR stay dgold.$D.s" <<<"$out" && grep -q "mx.old.example now stays in mailboxes here" <<<"$out"'
 check "  its smarthost goes on, with user and password" \

@@ -1,0 +1,96 @@
+Subject: a login token given in the second the password was set, and after it, is good
+Why: an app that signs somebody up takes its token at once, and was asked for the password at its next login
+Upstream: not offered
+Applies-to: prosody-modules ab902813457ccbe7b691f156cb0b7b509dcff8ef
+
+mod_sasl2_fast: tell a token's age from a password change by the millisecond
+
+The account keeps the second of its last change alone, so a token of that
+second was refused, whether it was given before the change or after. A token
+has always had the fraction. Now the moment of a change is kept too, in a
+store of the module's own, and asked for a token of the very second only.
+Where it is not known, as for a change from before this patch, all of the
+second is refused as it was; but not when the account was made then.
+
+--- a/mod_sasl2_fast/mod_sasl2_fast.lua
++++ b/mod_sasl2_fast/mod_sasl2_fast.lua
+@@ -24,9 +24,39 @@
+ local xmlns_sasl2 = "urn:xmpp:sasl:2";
+ 
+ local token_store = module:open_store("fast_tokens", "map");
++-- When an account's password was changed, or it was enabled or disabled, to
++-- the millisecond: the account itself has the second alone
++local change_store = module:open_store("fast_password_change");
++local unsaved = {}; -- username -> the same, where it could not be stored
+ 
+ local log = module._log;
+ 
++local function changed(event)
++	if event.host ~= module.host then return; end
++	local change = { at = now() };
++	unsaved[event.username] = not change_store:set(event.username, change) and change or nil;
++end
++module:hook_global("user-password-changed", changed);
++module:hook_global("user-enabled", changed);
++module:hook_global("user-disabled", changed);
++
++-- Whether a token was issued before the account's last change
++local function is_outdated(username, issued_at, account_info)
++	local updated = account_info and account_info.password_updated;
++	if not updated then return false; end
++	local second = math.floor(issued_at);
++	if second ~= updated then return second < updated; end
++	-- The very second. When it cannot be told, it was before
++	local change, err = unsaved[username], nil;
++	if not change then change, err = change_store:get(username); end
++	if change then
++		-- (the stores keep a tenth of a millisecond)
++		return change.at < updated or issued_at <= change.at + 0.001;
++	end
++	-- No change since the account was made: nor is there an older token
++	return err ~= nil or account_info.created ~= updated;
++end
++
+ local function make_token(username, client_id, mechanism)
+ 	local new_token = "secret-token:fast-"..id.long();
+ 	local key = hash.sha256(client_id, true).."-new";
+@@ -49,7 +79,6 @@
+ 		if account_info and account_info.enabled == false then
+ 			return nil, "account-disabled";
+ 		end
+-		local last_password_change = account_info and account_info.password_updated;
+ 		local tried_current_token = false;
+ 		local key = hash.sha256(client_id, true).."-new";
+ 		local token;
+@@ -64,9 +93,9 @@
+ 						log("debug", "Token found, but it has expired (%ds ago). Cleaning up...", current_time - token.expires_at);
+ 						token_store:set(username, key, nil);
+ 						return nil, "credentials-expired";
+-					elseif last_password_change and math.floor(token.issued_at) <= last_password_change then
++					elseif is_outdated(username, token.issued_at, account_info) then
+ 						log("debug", "Token found, but issued prior to password change (%ds ago). Cleaning up...",
+-							current_time - last_password_change
++							current_time - account_info.password_updated
+ 						);
+ 						token_store:set(username, key, nil);
+ 						return nil, "credentials-expired";
+@@ -260,15 +289,16 @@
+ -- Public API
+ 
+ --luacheck: ignore 131
+-function is_client_fast(username, client_id, last_password_change)
++function is_client_fast(username, client_id)
++	local account_info = usermanager.get_account_info(username, module.host);
+ 	local client_id_hash = hash.sha256(client_id, true);
+ 	local curr_time = now();
+ 	local cur = token_store:get(username, client_id_hash.."-cur");
+-	if cur and cur.expires_at >= curr_time and (not last_password_change or last_password_change < math.floor(cur.issued_at)) then
++	if cur and cur.expires_at >= curr_time and not is_outdated(username, cur.issued_at, account_info) then
+ 		return true;
+ 	end
+ 	local new = token_store:get(username, client_id_hash.."-new");
+-	if new and new.expires_at >= curr_time and (not last_password_change or last_password_change < math.floor(new.issued_at)) then
++	if new and new.expires_at >= curr_time and not is_outdated(username, new.issued_at, account_info) then
+ 		return true;
+ 	end
+ 	return false;

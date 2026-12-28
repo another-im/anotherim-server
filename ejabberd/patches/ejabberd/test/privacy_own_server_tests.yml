@@ -1,0 +1,17 @@
+# The ejabberd privacy_own_server_tests starts: the privacy lists in SQLite,
+# read anew each time, and a second domain of its own.
+hosts:
+  - example.com
+  - other.example
+loglevel: warning
+default_db: mnesia
+listen: []
+modules: {}
+host_config:
+  example.com:
+    sql_type: sqlite
+    sql_database: "@DIR@/ejabberd.sqlite"
+    modules:
+      mod_privacy:
+        db_type: sql
+        use_cache: false

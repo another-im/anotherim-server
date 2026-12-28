@@ -37,7 +37,9 @@ With this module beside mod_cloud_notify, an another.im registration gets:
   another device as a call-end push;
 - a read push when the user reads or writes the chat on another device (a
   `<displayed/>` marker, a XEP-0490 position, a message), so the phone
-  withdraws its notification;
+  withdraws its notification; what a gateway sends in the user's name
+  (XEP-0356: written or read in the other network's own app) counts too,
+  but starts no grace period;
 - no push for a chat the user is in on another device (the grace period;
   held, sent at its end if the chat stayed unread);
 - where the push service is a component of the same server (apushd as

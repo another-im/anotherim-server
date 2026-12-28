@@ -33,6 +33,18 @@ local seal_lib = module:require "apush_seal";
 
 local jid_bare, jid_split, jid_prep = jid_util.bare, jid_util.split, jid_util.prep;
 
+-- A hook on the way of a stanza. An error in it is ours: raised, it would end
+-- the event, and the message would reach nobody and no archive. So it is
+-- logged, and the stanza goes on; OTHERWISE is what the hook answers then.
+local function hook(name, f, priority, otherwise)
+	module:hook(name, function (event)
+		local ok, ret = pcall(f, event);
+		if ok then return ret end
+		module:log("error", "apush: %s failed, the stanza goes on without it: %s", name, tostring(ret));
+		return otherwise;
+	end, priority);
+end
+
 local xmlns_push = "urn:xmpp:push:0";
 local xmlns_data = "jabber:x:data";
 local xmlns_pubsub = "http://jabber.org/protocol/pubsub";
@@ -1616,7 +1628,7 @@ end
 local published = cache.new(5000); -- a publish's id -> { username, push_info }
 local REFUSED = { ["forbidden"] = true, ["item-not-found"] = true, ["not-acceptable"] = true, ["policy-violation"] = true };
 
-module:hook("iq/host", function (event)
+hook("iq/host", function (event)
 	local iq = event.stanza;
 	local p = iq.attr.type == "error" and published:get(iq.attr.id);
 	if not p or iq.attr.from ~= p.push_info.jid or not p.push_info.node then return end
@@ -1626,7 +1638,7 @@ module:hook("iq/host", function (event)
 	drop_registration(p.username, p.push_info);
 end, 10);
 
-module:hook("cloud_notify/push", function (event)
+hook("cloud_notify/push", function (event)
 	local push_info = event.push_info;
 	local reg = push_info and push_info.apush;
 	if not reg then return end -- not ours: mod_cloud_notify's as it is
@@ -1661,7 +1673,7 @@ module:hook("cloud_notify/push", function (event)
 	payload:add_child(notification_form(reg, summary));
 	module:log("info", "apush: %s push to %s (%s)", summary.kind, push_info.jid,
 		summary.chat and summary.kind ~= "sealed" and ("count " .. tostring(summary.count or "-")) or "");
-end, -10);
+end, -10, true); -- (failed: no push, not mod_cloud_notify's own, which may say more)
 
 -- mod_cloud_notify holds a hibernated session with push for
 -- push_max_hibernation_timeout (72 h) until its first push of something
@@ -1710,10 +1722,10 @@ local function on_queue(session, stanzas)
 		end
 	end
 end
-module:hook("smacks-hibernation-start", function (event) on_queue(event.origin, event.queue) end, -10);
+hook("smacks-hibernation-start", function (event) on_queue(event.origin, event.queue) end, -10);
 module:wrap_event("smacks-hibernation-start", one_wake); -- mod_cloud_notify's look at the queue and ours
-module:hook("smacks-hibernation-stanza-queued", function (event) on_queue(event.origin, { event.stanza }) end, 10);
-module:hook("smacks-ack-delayed", function (event)
+hook("smacks-hibernation-stanza-queued", function (event) on_queue(event.origin, { event.stanza }) end, 10);
+hook("smacks-ack-delayed", function (event)
 	one_wake(on_queue, event.origin, event.stanza and { event.stanza } or event.queue);
 end, 10);
 
@@ -1764,7 +1776,7 @@ end
 
 -- After mod_blocklist and mod_mam, before the delivery. With no session at
 -- all the message goes the offline way.
-module:hook("message/bare", function (event)
+hook("message/bare", function (event)
 	local msg = event.stanza;
 	local username = jid_split(msg.attr.to);
 	if username and host_sessions[username] and room_event(msg) then tell_phones(username, msg) end
@@ -1777,7 +1789,7 @@ end, -0.7);
 -- session.apush_rooms: room -> { entering = its subject has not come, as =
 -- the address the room says is the session's (status 110): what a session
 -- asked for may be refused, and somebody else's.
-module:hook("pre-presence/full", function (event)
+hook("pre-presence/full", function (event)
 	local origin, room, t = event.origin, key(event.stanza.attr.to), event.stanza.attr.type;
 	if not room or origin.type ~= "c2s" then return end
 	local rooms = origin.apush_rooms or {};
@@ -1788,7 +1800,7 @@ module:hook("pre-presence/full", function (event)
 		origin.apush_rooms = rooms;
 	end
 end, 100);
-module:hook("presence/full", function (event)
+hook("presence/full", function (event)
 	local p = event.stanza;
 	local username, _, resource = jid_split(p.attr.to);
 	local session = username and sessions_of(username)[resource];
@@ -1819,7 +1831,7 @@ local function is_known_room(username, reg, room)
 	return bookmark(username, room) ~= nil;
 end
 
-module:hook("message/full", function (event)
+hook("message/full", function (event)
 	local msg = event.stanza;
 	if msg.attr.type ~= "groupchat" then return end
 	local username, _, resource = jid_split(msg.attr.to);
@@ -1843,6 +1855,8 @@ end
 -- What the user does: reads, writes, typing, answers to calls
 ---------------------------------------------------------------------------
 
+do -- a block of its own: Lua allows a file 200 local names at a time
+
 -- One read push per chat to each registration that asked for it, was
 -- pushed a message of the chat since its last read push, is another
 -- resource's, and whose session is not active.
@@ -1862,13 +1876,18 @@ end
 
 -- The user read or wrote chat on resource: its count starts over, its
 -- grace period starts there, the windows' trailing pushes go, and the
--- other devices' notices are withdrawn.
+-- other devices' notices are withdrawn. A session without a resource is a
+-- gateway's, in the user's name (XEP-0356: written or read in the other
+-- network's own app): read is read, so all their devices' notices go, but
+-- whether they are still at it is not known here, so no grace period starts.
 local function note_activity(session, chat, read)
 	local account = key(session.username .. "@" .. session.host);
 	local k = ck(account, chat);
-	local a = activity:get(k) or {};
-	a[session.resource] = now_ms();
-	activity:set(k, a);
+	if session.resource then
+		local a = activity:get(k) or {};
+		a[session.resource] = now_ms();
+		activity:set(k, a);
+	end
 	session.apush_chat = chat;
 	if not read then return end
 	local had = counts:get(k) ~= nil;
@@ -1927,12 +1946,12 @@ local function on_user_message(event)
 		note_activity(origin, chat, false);
 	end
 end
-module:hook("pre-message/bare", on_user_message, 100);
-module:hook("pre-message/full", on_user_message, 100);
-module:hook("pre-message/host", on_user_message, 100);
+hook("pre-message/bare", on_user_message, 100);
+hook("pre-message/full", on_user_message, 100);
+hook("pre-message/host", on_user_message, 100);
 
 -- A XEP-0490 read position: the chat its item names.
-module:hook("pre-iq/bare", function (event)
+hook("pre-iq/bare", function (event)
 	local origin, iq = event.origin, event.stanza;
 	if origin.type ~= "c2s" or iq.attr.type ~= "set" then return end
 	if iq.attr.to and jid_bare(iq.attr.to) ~= jid_bare(origin.full_jid) then return end
@@ -1946,7 +1965,7 @@ end, 100);
 
 -- XEP-0352: an <active/> after <inactive/> is the user back in the chat
 -- the session was last in.
-module:hook("csi-client-active", function (event)
+hook("csi-client-active", function (event)
 	local session = event.origin;
 	if session.push_settings and session.push_settings.apush then
 		sealed_seen(session.push_settings.apush.account, session.push_identifier, true);
@@ -1971,8 +1990,10 @@ local function on_incoming(event)
 		end
 	end
 end
-module:hook("message/bare", on_incoming, 100);
-module:hook("message/full", on_incoming, 100);
+hook("message/bare", on_incoming, 100);
+hook("message/full", on_incoming, 100);
+
+end
 
 ---------------------------------------------------------------------------
 -- A session that does not acknowledge (XEP-0198)
@@ -1984,7 +2005,7 @@ module:hook("message/full", on_incoming, 100);
 -- the client has not acknowledged unacked_message (unacked_call) seconds
 -- later is pushed, the session marked away until it acknowledges.
 
-local function unacked_filter(stanza, session)
+local function watch_unacked(stanza, session)
 	if not (session.smacks and session.push_identifier and session.push_settings
 		and session.push_settings.apush and st.is_stanza(stanza) and stanza.name == "message"
 		and not session.hibernating) then
@@ -2011,6 +2032,13 @@ local function unacked_filter(stanza, session)
 		end
 		if kind == "call" then call_siblings(session, copy, at) end
 	end);
+	return stanza;
+end
+
+local function unacked_filter(stanza, session)
+	local ok, ret = pcall(watch_unacked, stanza, session);
+	if ok then return ret end
+	module:log("error", "apush: a stanza sent is not watched: %s", tostring(ret));
 	return stanza;
 end
 

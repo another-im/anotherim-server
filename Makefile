@@ -131,9 +131,9 @@ IMAGE        ?= $(REGISTRY)/$(IMAGE_NAME):$(or $(VERSION),dev)
 # that a tree with a newer line says so to a deployment on the older one
 APUSHD_IMAGE ?= $(REGISTRY)/apushd:0.6-rc3
 TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:0.7-rc3
-DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:0.1-rc4
-MAILHOST_IMAGE ?= $(REGISTRY)/deltagram-mail:0.1-rc4
-WEBMAIL_IMAGE ?= $(REGISTRY)/deltagram-webmail:0.1-rc4
+DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:0.1-rc5
+MAILHOST_IMAGE ?= $(REGISTRY)/deltagram-mail:0.1-rc5
+WEBMAIL_IMAGE ?= $(REGISTRY)/deltagram-webmail:0.1-rc5
 # (the tests' default. A deployment's is its description's, components/mux/component)
 MUX_IMAGE ?= $(REGISTRY)/mux:0.4-rc4
 NEXTCLOUD_SIGNIN_IMAGE ?= $(REGISTRY)/nextcloud-signin:0.1
@@ -411,7 +411,7 @@ test-client-access: image
 
 # PostgreSQL stopped, and silent, under a running ejabberd or, with SERVER=prosody
 # or openfire, another: what a login is told, that nobody is shut out for it and that
-# Prosody runs on (tests/db-away.sh, tests/db-away-openfire.sh). ~8 min, Prosody ~2.
+# Prosody runs on (tests/db-away.sh, tests/db-away-openfire.sh). ~14 min, Prosody ~2.
 test-db-away: image
 	ENGINE=$(ENGINE) $(if $(filter openfire,$(SERVER)),IMAGE=$(IMAGE) tests/db-away-openfire.sh,tests/db-away.sh $(if $(filter prosody,$(SERVER)),prosody,ejabberd) $(IMAGE))
 
