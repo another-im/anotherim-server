@@ -56,7 +56,8 @@ A room's owner can ask for a CAPTCHA before somebody joins:
   device lists are not among it. On a Prosody of your own the community's module
   has no such choice; there, after any change of a gateway's rights, restart
   Prosody: after a reload the old ones can stay in force.
-- Ours: `mod_apush`, `mod_account_quota`, `mod_token_session`, `mod_password_fence`,
+- Ours: `mod_apush`, `mod_account_quota` for messages, `mod_upload_quota` for files,
+  `mod_upload_delete`, by which people delete files they sent, `mod_upload_content`; `mod_token_session`, `mod_password_fence`,
   `mod_sql_away`, by which PostgreSQL may be restarted under a running Prosody;
   `mod_tombstones_stored`, `mod_proxy65_flush`, `mod_offline_archived`,
   `mod_message_bounds`; the CAPTCHA and its page `mod_captcha_pow`,
@@ -80,8 +81,10 @@ happens, restart PostgreSQL.
 ## Our modules on a Prosody of your own
 
 `make modules SERVER=prosody OUT=<folder>` lays them out, with a README: which
-Prosody they are made for and where they go. You are on your own there: we run
-them in our image alone.
+Prosody they are made for and where they go. No patch is needed: each is tested by
+itself on Prosody 13.0 as prosody.im releases it, on files, SQLite and PostgreSQL
+(`make test-prosody-alone`), and has a README with its options and what it needs.
+We run them in our image alone, and give no support elsewhere.
 
 ## A stock Prosody without them
 

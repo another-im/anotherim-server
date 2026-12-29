@@ -80,7 +80,7 @@ local function new_module(host, name)
 	end
 	function module:depends(other) return loaded(host, other) end
 	local env = setmetatable({ module = module, prosody = prosody }, { __index = _G });
-	function module:require(lib) return assert(loadfile(dir .. "/" .. lib .. ".lib.lua", "t", env))() end
+	function module:require(lib) return assert(loadfile(dir .. "/mod_" .. name .. "/" .. lib .. ".lib.lua", "t", env))() end
 	return module, env;
 end
 local stubs = {
@@ -102,7 +102,7 @@ function loaded(host, name)
 end
 local function tick() for _, f in ipairs(prosody.hosts[HOST].modules.captcha_pow.module.timers) do f() end end
 
-local hashcash = new_module(HOST, "t"):require("mod_captcha_pow/hashcash");
+local hashcash = new_module(HOST, "captcha_pow"):require("hashcash");
 local function solve(prefix, label, wrong)
 	local n = 0;
 	while (hashes.sha256(prefix .. n, true):sub(-#label) == label) == (wrong or false) do n = n + 1 end

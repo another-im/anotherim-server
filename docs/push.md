@@ -54,7 +54,7 @@ how to take the newer one.
   person can make a real mention that much late.
 - It is turned off by `sealed_window: 0` under `mod_apush` in `ejabberd.yml`,
   `apush_sealed_window = 0` in `prosody.cfg.lua`, or 0 in Openfire's property
-  `plugin.anotherim.push.sealedWindow`.
+  `plugin.devicepush.sealedWindow`.
 
 **A desktop left on in a room** does not silence the phone. Only one that is
 used does: writing, typing or reading there holds the push for two
@@ -72,9 +72,9 @@ else's client**, on any server.
 
 Rooms and push differ between the servers: [servers.md](servers.md). Every rule
 and option is in the modules' own pages:
-[ejabberd](../ejabberd/modules/mod_apush/README.md),
+[ejabberd](../ejabberd/modules/mod_apush/DESIGN.md),
 [Prosody](../prosody/modules/mod_apush/README.md),
-[Openfire](../openfire/modules/anotherim/README.md).
+[Openfire](../openfire/modules/devicepush/README.md).
 
 ## Which push service
 

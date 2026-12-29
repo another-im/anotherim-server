@@ -801,7 +801,7 @@ modules:
   mod_push_keepalive:
     resume_timeout: 24h
     wake_on_timeout: true
-  ## Each option: ejabberd/modules/mod_apush/README.md. enabled: false with
+  ## Each option: ejabberd/modules/mod_apush/DESIGN.md. enabled: false with
   ## APUSHD=0 (the entry point): push is mod_push's alone then, and no
   ## registration is lost by it.
   mod_apush:

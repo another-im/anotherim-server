@@ -611,7 +611,7 @@ do
 		n = n + 1;
 		return msg(a.from or room, "<mentions xmlns='urn:xmpp:mmn:0'><forwarded xmlns='urn:xmpp:forward:0'>"
 			.. "<delay xmlns='urn:xmpp:delay' stamp='2027-01-15T08:00:00Z'/>"
-			.. "<message xmlns='jabber:client' type='" .. (a.inner_type or "groupchat") .. "' from='" .. (a.inner_from or room .. "/bob")
+			.. "<message" .. (a.inner_ns or " xmlns='jabber:client'") .. " type='" .. (a.inner_type or "groupchat") .. "' from='" .. (a.inner_from or room .. "/bob")
 			.. "' to='" .. room .. "' id='n" .. n .. "'>" .. (inner or "<body>look here</body>")
 			.. "</message></forwarded></mentions>" .. (a.extra or ""), { type = a.type or "normal" });
 	end
@@ -620,6 +620,14 @@ do
 	end
 	local NOTHING = "apush: nothing to wake for";
 	eq("a forwarded mention in a mentions-only room is a push, flagged", flags(push(only, mmn(ROOM))), "message " .. ROOM .. " bob mention");
+	-- as prosody-modules' mod_muc_mention_notifications writes it, from another server (parsed) and from a room of this one (built)
+	eq("one whose message names no namespace, too", flags(push(only, mmn(ROOM, nil, { inner_ns = "" }))), "message " .. ROOM .. " bob mention");
+	local built = mmn(ROOM, nil, { inner_ns = "" });
+	local inside = built:find("{urn:xmpp:mmn:0}mentions/{urn:xmpp:forward:0}forwarded").tags[2];
+	eq("(it is in the wrapper's)", inside.attr.xmlns, "urn:xmpp:forward:0");
+	inside.attr.xmlns, inside.tags[1].attr.xmlns = nil, nil;
+	eq("and in none, from a room of this server", flags(push(only, built)), "message " .. ROOM .. " bob mention");
+	eq("one in a namespace of another kind is none", flags(push(only, mmn(ROOM, nil, { inner_ns = " xmlns='urn:example'" }))), NOTHING);
 	eq("in a room the account does not know: a room's message as any", flags(push(info, mmn("strange@mux.test"))), "message strange@mux.test bob");
 	prosody.hosts[HOST].modules.pep = { get_pep_service = function (user)
 		return { get_items = function (_, node, _, id)

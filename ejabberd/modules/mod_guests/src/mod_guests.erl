@@ -31,7 +31,7 @@
 %%%   (checked as ejabberd_captcha checks the registration's), else <failure><not-authorized/>
 %%%   <text>proof of work required</text></failure> and the stream ends;
 %%% * at most `max_logins_per_ip` anonymous logins per address (an IPv6
-%%%   address's /64) in each `login_window` seconds, and at most
+%%%   address's /64) in any `login_window` seconds, and at most
 %%%   `max_sessions` anonymous sessions on the node at once; past either,
 %%%   temporary-auth-failure (both per node: N nodes take N times as many);
 %%% * no account of a guest's name: on a host that takes anonymous logins
@@ -124,7 +124,7 @@ mod_doc() ->
 	       "address and a cap; guests a restart left behind removed "
 	       "(ejabberd/modules/mod_guests)."],
       opts => [{services, #{value => "[Domain]", desc => "Where a guest may write besides its own JIDs and the domain: the rooms. The default is none."}},
-	       {max_logins_per_ip, #{value => "Number", desc => "Anonymous logins per address (an IPv6 /64) in each login_window; 0 is no limit. The default is '20'."}},
+	       {max_logins_per_ip, #{value => "Number", desc => "Anonymous logins per address (an IPv6 /64) in any login_window; 0 is no limit. The default is '20'."}},
 	       {login_window, #{value => "Seconds", desc => "The window of max_logins_per_ip. The default is '60'."}},
 	       {max_sessions, #{value => "Number", desc => "Anonymous sessions on this node at once; 0 is no limit. The default is '1000'."}},
 	       {anonymous_pow, #{value => "auto | Number", desc => "The proof of work's difficulty in hex digits, as captcha_pow's; 0 asks none; auto (the default) is captcha_pow's, none without captcha_pow."}},
@@ -429,9 +429,17 @@ rate(#{ip := {IP, _}}, Host) ->
 	0 ->
 	    ok;
 	Max ->
-	    Key = {ip_key(IP), bucket(Host)},
-	    case ets:update_counter(logins_tab(Host), Key, 1, {Key, 0}) > Max of
-		true -> {refuse, 'temporary-auth-failure', <<"too many guests from this address, try again later">>};
+	    %% written down before it is counted, so that logins at once are never more than Max; one that is refused goes again
+	    Tab = logins_tab(Host),
+	    IPKey = ip_key(IP),
+	    Now = now_ms(),
+	    Login = {IPKey, Now, make_ref()},
+	    ets:insert(Tab, {Login}),
+	    Since = Now - opt(Host, login_window) * 1000,
+	    case ets:select_count(Tab, [{{{IPKey, '$1', '_'}}, [{'>', '$1', Since}], [true]}]) > Max of
+		true ->
+		    ets:delete(Tab, Login),
+		    {refuse, 'temporary-auth-failure', <<"too many guests from this address, try again later">>};
 		false -> ok
 	    end
     end;
@@ -449,8 +457,7 @@ ip_key(IP) ->
 unmap({0, 0, 0, 0, 0, 16#ffff, AB, CD}) -> {AB bsr 8, AB band 255, CD bsr 8, CD band 255};
 unmap(IP) -> IP.
 
-bucket(Host) ->
-    erlang:system_time(second) div opt(Host, login_window).
+now_ms() -> erlang:monotonic_time(millisecond).
 
 ip_text(#{ip := {IP, _}}) -> misc:ip_to_list(unmap(IP));
 ip_text(_) -> <<"?">>.
@@ -543,7 +550,8 @@ sessions_tab(Host) -> gen_mod:get_module_proc(Host, mod_guests_sessions).
 opt(Host, Name) -> gen_mod:get_module_opt(Host, ?MODULE, Name).
 
 init([Host, _Opts]) ->
-    ets:new(logins_tab(Host), [named_table, public, {write_concurrency, true}]),
+    %% {Address, When, Ref} of each login of the last login_window
+    ets:new(logins_tab(Host), [named_table, public, ordered_set, {write_concurrency, true}]),
     ets:new(sessions_tab(Host), [named_table, public]),
     erlang:send_after(opt(Host, login_window) * 1000, self(), prune),
     self() ! startup,
@@ -559,8 +567,8 @@ handle_info(startup, Host) ->
     is_running() andalso do_sweep(Host),
     {noreply, Host};
 handle_info(prune, Host) ->
-    Current = bucket(Host),
-    ets:select_delete(logins_tab(Host), [{{{'_', '$1'}, '_'}, [{'<', '$1', Current}], [true]}]),
+    Since = now_ms() - opt(Host, login_window) * 1000,
+    ets:select_delete(logins_tab(Host), [{{{'_', '$1', '_'}}, [{'=<', '$1', Since}], [true]}]),
     erlang:send_after(opt(Host, login_window) * 1000, self(), prune),
     {noreply, Host};
 handle_info(_Info, Host) ->

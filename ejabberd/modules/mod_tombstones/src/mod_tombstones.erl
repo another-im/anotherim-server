@@ -84,6 +84,8 @@ start(Host, Opts) ->
 	true ->
 	    case Mod:init(Host, Opts) of
 		ok ->
+		    _ = code:ensure_loaded(ejabberd_auth),
+		    says_which(Host, erlang:function_exported(ejabberd_auth, remove_user_then, 3)),
 		    catch ets:new(?REFUSED, [named_table, public, set, {heir, erlang:group_leader(), none}]),
 		    {ok, [{commands, commands()},
 			  {hook, remove_user_prepare, remove_user_prepare, 50},
@@ -101,6 +103,16 @@ start(Host, Opts) ->
 		       [Host, ejabberd_option:sql_type(Host)]),
 	    {error, sql_type}
     end.
+
+%% remove_user_prepare, remove_user_failed and remove_user_finish are hooks of
+%% anotherim-server's ejabberd (ejabberd/patches/ejabberd/36), and so is this
+%% function; elsewhere remove_user keeps the tombstone.
+says_which(_Host, true) ->
+    ok;
+says_which(Host, false) ->
+    ?INFO_MSG("mod_tombstones on ~ts: this ejabberd has no hooks before and after an account's removal, "
+	      "so a name is kept during it and what the account leaves behind is not looked at "
+	      "(ejabberd/modules/mod_tombstones/README.md)", [Host]).
 
 stop(_Host) ->
     ok.

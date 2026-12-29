@@ -33,7 +33,7 @@ list|status|check|believe|off|on|link|forget|limits) shift; sso "$@" ;;
 logs) compose logs sso ;;
 new-key)
     # one that was broken off goes on, unless it ended before there was another key
-    ! cmp -s "$state/sso/key" "$state/sso/key.old" || rm -f "$state/sso/key.old"
+    [ "$(cat "$state/sso/key")" != "$(cat "$state/sso/key.old" 2>/dev/null)" ] || rm -f "$state/sso/key.old"
     if [ ! -s "$state/sso/key.old" ]; then
         if [ "${YES:-}" != 1 ]; then
             printf 'Everybody gets a new password and is signed out of every device; each finds it on https://sso.%s. yes to go on: ' "$DOMAIN"

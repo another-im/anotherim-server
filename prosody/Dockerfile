@@ -5,8 +5,9 @@
 # (prosody.cfg.lua), and lego for TLS_CERTS=acme (acme.sh, a container of its
 # own from this image). The build context is the repository root (Makefile).
 #
-# Stock Prosody plus modules: nothing of Prosody's own is changed. Two
-# community modules have a patch of ours (patches/), meant for their repository.
+# Stock Prosody plus modules: nothing of Prosody's own is changed. Three
+# community modules have patches of ours, five in all (patches/), meant for
+# their repository.
 #
 # Pinned: the base image by digest, Prosody's package and each community
 # module by SHA-256; what Debian provides comes from trixie as of the build.
@@ -55,19 +56,22 @@ COPY prosody/modules/mod_proxy65_flush /usr/local/lib/prosody/modules/mod_proxy6
 COPY prosody/modules/mod_push_fence/mod_push_fence.lua /usr/local/lib/prosody/modules/mod_push_fence/
 COPY prosody/modules/mod_password_fence/mod_password_fence.lua /usr/local/lib/prosody/modules/mod_password_fence/
 COPY prosody/modules/mod_sql_away/mod_sql_away.lua /usr/local/lib/prosody/modules/mod_sql_away/
-COPY prosody/modules/mod_guests/mod_guests.lua /usr/local/lib/prosody/modules/mod_guests/
+COPY prosody/modules/mod_guests/*.lua /usr/local/lib/prosody/modules/mod_guests/
 COPY prosody/modules/mod_captcha_pow/*.lua /usr/local/lib/prosody/modules/mod_captcha_pow/
-COPY prosody/modules/mod_registration/mod_registration.lua /usr/local/lib/prosody/modules/mod_registration/
+COPY prosody/modules/mod_registration/*.lua /usr/local/lib/prosody/modules/mod_registration/
 COPY prosody/modules/mod_muc_captcha/mod_muc_captcha.lua /usr/local/lib/prosody/modules/mod_muc_captcha/
 COPY prosody/modules/mod_offline_archived/mod_offline_archived.lua /usr/local/lib/prosody/modules/mod_offline_archived/
 COPY prosody/modules/mod_muc_sub/mod_muc_sub.lua /usr/local/lib/prosody/modules/mod_muc_sub/
 COPY prosody/modules/mod_muc_account_gone/mod_muc_account_gone.lua /usr/local/lib/prosody/modules/mod_muc_account_gone/
 COPY prosody/modules/mod_account_quota/*.lua /usr/local/lib/prosody/modules/mod_account_quota/
+COPY prosody/modules/mod_upload_quota/*.lua /usr/local/lib/prosody/modules/mod_upload_quota/
+COPY prosody/modules/mod_upload_delete/*.lua /usr/local/lib/prosody/modules/mod_upload_delete/
+COPY prosody/modules/mod_upload_content/*.lua /usr/local/lib/prosody/modules/mod_upload_content/
 COPY prosody/modules/mod_message_bounds/mod_message_bounds.lua /usr/local/lib/prosody/modules/mod_message_bounds/
 COPY prosody/prosody.cfg.lua /etc/prosody/prosody.cfg.lua
 COPY --from=captcha /captcha-image /usr/local/bin/
 COPY --chmod=0755 scripts/own-networks.sh prosody/entrypoint.sh prosody/acme.sh prosody/prosodyctl /usr/local/bin/
-# mod_apush's, mod_guests', the proof of work's (mod_captcha_pow/test), mod_muc_sub's, mod_muc_account_gone's, mod_tombstones_stored's, mod_offline_archived's, mod_account_quota's, mod_message_bounds' mod_push_fence's, mod_password_fence's and mod_sql_away's own tests and patched mod_privilege's, on the libraries of this very image
+# mod_apush's, mod_guests', the proof of work's (mod_captcha_pow/test), mod_muc_sub's, mod_muc_account_gone's, mod_tombstones_stored's, mod_offline_archived's, mod_account_quota's, mod_upload_quota's, mod_message_bounds' mod_push_fence's, mod_password_fence's and mod_sql_away's own tests and patched mod_privilege's, on the libraries of this very image
 COPY prosody/modules/mod_apush /tmp/mod_apush
 COPY prosody/modules/mod_guests /tmp/mod_guests
 COPY prosody/modules/mod_captcha_pow /tmp/mod_captcha_pow
@@ -78,6 +82,9 @@ COPY prosody/modules/mod_muc_sub /tmp/mod_muc_sub
 COPY prosody/modules/mod_muc_account_gone /tmp/mod_muc_account_gone
 COPY prosody/modules/mod_tombstones_stored /tmp/mod_tombstones_stored
 COPY prosody/modules/mod_account_quota /tmp/mod_account_quota
+COPY prosody/modules/mod_upload_quota /tmp/mod_upload_quota
+COPY prosody/modules/mod_upload_delete /tmp/mod_upload_delete
+COPY prosody/modules/mod_upload_content /tmp/mod_upload_content
 COPY prosody/modules/mod_message_bounds /tmp/mod_message_bounds
 COPY prosody/modules/mod_push_fence /tmp/mod_push_fence
 COPY prosody/modules/mod_password_fence /tmp/mod_password_fence
@@ -90,7 +97,8 @@ RUN cd /tmp/mod_apush/test && lua5.4 test_seal.lua .. && lua5.4 test_module.lua 
     cd /tmp/mod_muc_sub/test && lua5.4 test_muc_sub.lua .. && rm -rf /tmp/mod_muc_sub && \
     cd /tmp/mod_muc_account_gone/test && lua5.4 test_module.lua .. && rm -rf /tmp/mod_muc_account_gone && \
     cd /tmp/mod_tombstones_stored/test && lua5.4 test_module.lua .. && rm -rf /tmp/mod_tombstones_stored && \
-    cd /tmp/mod_account_quota/test && lua5.4 test_uploads.lua .. && lua5.4 test_told.lua .. && rm -rf /tmp/mod_account_quota && \
+    cd /tmp/mod_account_quota/test && lua5.4 test_told.lua .. && cd /tmp/mod_upload_quota/test && lua5.4 test_uploads.lua ../.. && \
+    rm -rf /tmp/mod_account_quota /tmp/mod_upload_* && \
     cd /tmp/mod_message_bounds/test && lua5.4 test_message_bounds.lua .. && rm -rf /tmp/mod_message_bounds && \
     cd /tmp/mod_push_fence/test && lua5.4 test_module.lua .. && rm -rf /tmp/mod_push_fence && \
     cd /tmp/mod_password_fence/test && lua5.4 test_module.lua .. && rm -rf /tmp/mod_password_fence && \

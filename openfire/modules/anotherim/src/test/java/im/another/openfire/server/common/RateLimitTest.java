@@ -21,6 +21,18 @@ class RateLimitTest {
     }
 
     @Test
+    void neverMoreThanThreeInAnyStretchAsLongAsTheWindow() {
+        RateLimit rate = new RateLimit(10);
+        assertTrue(rate.acquire("a", 3, 1000, 0));
+        assertTrue(rate.acquire("a", 3, 1000, 990));
+        assertTrue(rate.acquire("a", 3, 1000, 990));
+        assertTrue(rate.acquire("a", 3, 1000, 1000), "the first is out");
+        assertFalse(rate.acquire("a", 3, 1000, 1000), "the two of a moment ago are not");
+        assertFalse(rate.acquire("a", 3, 1000, 1989));
+        assertTrue(rate.acquire("a", 3, 1000, 1990), "one that was refused did not count");
+    }
+
+    @Test
     void noLimitCountsNothing() {
         RateLimit rate = new RateLimit(1);
         for (int i = 0; i < 100; i++) {
@@ -45,7 +57,7 @@ class RateLimitTest {
         RateLimit rate = new RateLimit(1);
         rate.note("a", 1000, 0);
         rate.note("a", 1000, 500);
-        assertFalse(rate.acquire("a", 1, 1000, 1499), "the window began anew");
+        assertFalse(rate.acquire("a", 1, 1000, 1499), "the second holds longer");
         assertTrue(rate.acquire("a", 1, 1000, 1500));
         rate.note("a", 1000, 1600);
         rate.release("a");

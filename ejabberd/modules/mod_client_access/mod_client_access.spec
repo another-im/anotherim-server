@@ -1,0 +1,5 @@
+author: "Another Foundation MTU <pd at narayana.im>"
+category: "accounts"
+summary: "XEP-0494: the devices signed in to an account, listed and ended"
+home: "https://dev.another.im/another-im/anotherim-server"
+url: "https://dev.another.im/another-im/anotherim-server.git"

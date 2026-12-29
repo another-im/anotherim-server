@@ -1,157 +1,16 @@
 # The Openfire plugin
 
 What anotherim-server adds to Openfire, one plugin of several modules
-(`im.another.openfire.server.*`), loaded as `plugins/anotherim.jar` on
-Openfire main at the commit the image pins, on PostgreSQL; it needs no patched
-Openfire.
+(`im.another.openfire.server.*`), `plugins/anotherim.jar` in our image. It is
+made for that image: Openfire main (5.2.0 to be) at the commit pinned there, on
+PostgreSQL. Openfire 5.1.2 and older refuse it, for they lack classes it uses,
+and it has tables for no other database. Without our patches of Openfire it
+runs, less what the sections below say needs one.
 MPL 2.0 (`LICENSE`); nothing is bundled.
 
 `M2=<a Maven repository with that Openfire's artifacts> build.sh [OUT]`
 builds it and runs its unit tests in a container. A module that does not
 start is logged, and the others run.
-
-## push
-
-Push notifications (XEP-0357) for every client, with what
-[mod_apush](../../../ejabberd/modules/mod_apush/README.md) decides for
-another.im's apps: that README has the fields, the rules and the summary's
-format. The official `pushnotification` plugin cannot run beside it, since
-Openfire gives a namespace one handler: with it installed push stays off
-and the log says so.
-
-An enable with one of the fields only another.im's apps set is an apush
-registration:
-
-- a push for a new message, a call, a subscription request, a read
-  elsewhere and a call's end, and for nothing else; muted chats, mentions-only
-  rooms and quiet chats are the registration's own;
-- the summary sealed to the device's key (`apush-v2`, byte for byte as the
-  ejabberd and Prosody modules seal it). The App Server sees the kind of a
-  push that is no message, a message's collapse tag, "New message" and the
-  client's own `pushModule`, `secret` and `apushTag`: never who, where, what
-  or how many;
-- one push at once per chat and one more after 20 s with the count; none for
-  the chat the user is in on another device, until its grace period ends;
-- a device with no session, one held for resumption, and one that has not
-  acknowledged a message for 5 s (a call 2 s) are pushed;
-- a session with push is held a day for resumption, then its device is woken
-  and has two minutes; after a push that told something it has Openfire's own
-  time to come back. A silent wake, or a message that pushes nothing, does not
-  shorten the day;
-- while `push.<domain>` is not connected, the latest message of a chat waits
-  up to two minutes, a call up to one;
-- a desktop that merely stands in a room keeps nothing from the phone; one that
-  is used there does, for the grace period.
-
-A registration that also says `apushSealed` = 1 is woken for the encrypted
-messages of its mentions-only rooms, as mod_apush does it (its README, "The
-sealed wake"): whom they mention the server cannot read, the app decrypts and
-rings if it is named. One whose sender says that somebody is mentioned wakes
-it at once, others at once and then once per window. A device gets ten such
-wakes and one more in six minutes, at another server's App Server five and one
-in twelve; what is over that waits and is one wake. While `push.<domain>` is not
-connected such a message waits up to an hour, and what waited goes a few at a
-time once it is back. It takes apushd 0.6: an older one lets one wake in 15
-seconds through and drops the rest.
-
-Any other client's registration gets a push for each message its own session
-did not take. For one with a body that is what Ignite Realtime's
-pushnotification plugin sends by its defaults: a count of 1 and the words "New
-Message", for an App Server that shows only what has a body; never the text or
-the sender. For a call and anything else it says nothing. At
-`push.<domain>` such a registration is refused.
-
-A registration goes when the App Server refuses it for good (`forbidden`,
-`item-not-found`, `not-acceptable`, `policy-violation`, never on `wait`),
-when the same install enables a new token, after 30 days without an enable,
-with the account, and when the account has more than 20 (the oldest).
-
-Run in a server by `make test-openfire`: a message and a call pushed to a
-session that is away, sealed, on PostgreSQL. The windows, the held session, the
-read push and a dead registration ran against a stand-in App Server on the
-embedded database, not in that suite.
-
-### Properties
-
-All `plugin.anotherim.push.*`, times in seconds, read as they are now.
-
-| | default | |
-|---|---|---|
-| `grace` | 120 | the grace period; 0 off |
-| `deferredMax` | 120 | a held message older than this is dropped |
-| `window` | 20 | a chat's window; 0 off |
-| `sealedWindow` | 60 | the sealed wake's window; 0 turns it off |
-| `unackedMessage`, `unackedCall` | 5, 2 | wait for an acknowledgement; 0 off |
-| `readPush` | true | read pushes |
-| `hold` | 86400 | how long a session with push is held |
-| `staleAfter` | 30 | days; 0 for ever |
-| `maxRegistrations` | 20 | of one account |
-| `collapseSecret` | made once | the collapse tags' key, encrypted |
-
-`stream.management.requestFrequency` must be 1: Openfire asks for an
-acknowledgement at every fifth stanza otherwise, and a healthy client that
-answers only when asked would be pushed. The check for messages not
-acknowledged is off while it is not, and the log says so at start.
-
-### What differs from mod_apush
-
-- One node only. Counts, windows and what is held are in memory; a restart
-  starts them over.
-- Openfire shows no plugin the stanzas a client has not acknowledged:
-  `UnackedQueue` reads them by reflection. Where that does not work the check is off, the log says so at start, and a frozen
-  device is pushed once its connection ends.
-- Openfire's own rooms write to those who sit in them alone, and Openfire ends
-  the session of a phone that has fallen silent after `xmpp.client.idle` (six
-  minutes; four in our image). From then on it is rung for the rooms the account
-  follows (`mucsub`, below), as our apps do. MUX tells its members' accounts
-  itself, and this plugin reads its wrappers and other servers'.
-- While another device of the account stands in a room, a phone is rung for it if
-  the room is among the bookmarks, with `autojoin` or not, or on one of the
-  registration's lists: a phone with no session, and in a room of this server's
-  also one whose session sleeps and that has not come into it again.
-- Who the user is in a room elsewhere the plugin learns from what the room tells
-  their session (status 110, and the occupant id beside it); where it has heard nothing, as
-  after a restart, from the nick on the registration's lists.
-- An old message a room sends at a join is known by the room's own delay, and in
-  the minute after the account entered the room by any delay: some servers' rooms
-  name the author there, or nobody. Later such a one is new: a client may date
-  what was written offline.
-- Stays different: a phone whose session sleeps and that has not come into its
-  rooms again hears nothing of a room elsewhere, or of a MUX, while a desktop
-  stands in it. That can last as long as the session is held, a day.
-- Other clients' registrations hear of a room as they did: through a session
-  that is in it.
-- A client that says it is active again (XEP-0352) does not start the grace
-  period by that: a plugin does not see it. A look each second finds the change
-  from inactive to active, and that ends a sealed wake's window; an app that
-  was started at the front and never said it was inactive is not noticed, its
-  window ends by itself.
-- Whether a room's message says anything to a device is decided before any
-  database is asked; that an account blocks nobody is kept a minute.
-- Several signed messages that waited for one session are one sealed wake, the
-  first one's; ejabberd takes the newest one's.
-- A read position (XEP-0490) or a marker is compared by the order the
-  messages were pushed: Openfire's archive ids are UUIDs.
-- A one-to-one message has its archive id in the summary only with the
-  monitoring plugin and archiving on: it stamps the id and removes a forged one.
-- A summary past the App Server's limit loses its claimed name, name, nick and ids, as
-  Prosody's does, before it is given up; a key of low order is refused.
-- Added: a limit on each registration's pushes (60 at once, then one a
-  second; calls 20, then one in 5 s), and an App Server under this server's
-  domain must be `push.<domain>` or a connected component.
-
-## What push needs of Openfire's settings
-
-Our image sets them (`openfire/openfire.properties`). What is not so is said at the
-start, a line in the log each, with the value found.
-
-- The `pushnotification` plugin is not there: beside it push stays off.
-- `xmpp.component.idle` = -1. Openfire disconnects a component that says
-  nothing for six minutes, and an App Server with nothing to push says nothing.
-- `stream.management.requestFrequency` = 1. Else a frozen phone is pushed only
-  once its connection ends.
-- `route.all-resources` = true. Else a message reaches one of a person's
-  sessions, not all.
 
 ## tombstones, register, guests, access
 
@@ -295,7 +154,7 @@ they are in the table `anotherim_account_limit`. One for messages holds within
 some seconds, one for uploads at the next file.
 
 **Messages.** One storage quota per account, as
-[mod_account_quota](../../../ejabberd/modules/mod_account_quota/README.md) has it:
+[mod_account_quota](../../../ejabberd/modules/mod_account_quota/DESIGN.md) has it:
 personal nodes (private storage is one of them), the vCard, the offline messages
 and the archive, in bytes of XML; not uploads. PostgreSQL only.
 

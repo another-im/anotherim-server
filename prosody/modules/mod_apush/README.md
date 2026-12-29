@@ -63,8 +63,8 @@ anotherim-server's own Prosody (`make env SERVER=prosody`, officially
 supported beside its ejabberd) has the module in its image, enabled, and an
 apushd beside it: nothing to do there. On any other Prosody:
 
-Prosody 13.0 or later on Lua 5.4, as our image and Debian 13 have it. On
-Lua 5.2 the module does not load. 5.3 should do; we have not run it there.
+Prosody 13.0 or later on Lua 5.4 or 5.3 (prosody.im's packages bring 5.4). On
+Lua 5.2 the module does not load, and says so in the log.
 Nothing else to install.
 
 1. Copy this directory, `mod_apush/` with `mod_apush.lua` and
@@ -122,7 +122,7 @@ Switched on again, the module finds them all.
 
 ## The sealed wake
 
-As the [ejabberd module's](../../../ejabberd/modules/mod_apush/README.md), with
+As the [ejabberd module's](../../../ejabberd/modules/mod_apush/DESIGN.md), with
 the same rules and the same names. The app sends `apushSealed` `1` with its
 key and has the room on `apushMentionsOnly`; the account's disco#info names
 `https://ns.another.im/push/sealed/0`.

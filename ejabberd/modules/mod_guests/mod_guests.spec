@@ -1,0 +1,5 @@
+author: "Another Foundation MTU <pd at narayana.im>"
+category: "accounts"
+summary: "Anonymous logins that reach the rooms and nothing else"
+home: "https://dev.another.im/another-im/anotherim-server"
+url: "https://dev.another.im/another-im/anotherim-server.git"

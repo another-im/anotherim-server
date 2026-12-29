@@ -1,0 +1,5 @@
+author: "Another Foundation MTU <pd at narayana.im>"
+category: "accounts"
+summary: "Who may register an account in an app"
+home: "https://dev.another.im/another-im/anotherim-server"
+url: "https://dev.another.im/another-im/anotherim-server.git"

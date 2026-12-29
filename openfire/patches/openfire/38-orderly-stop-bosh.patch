@@ -1,0 +1,261 @@
+Subject: the same for BOSH: a request that comes while the server stops is not answered as received
+Why: 36-orderly-stop is where stanzas of streams and WebSockets come in; those of BOSH requests come another way
+Upstream: not offered; goes with 36-orderly-stop
+Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
+
+BOSH: do not process requests after the plugins have been stopped
+
+The data of BOSH requests is routed without a StanzaHandler. It is now processed
+under the same condition: not from the moment that the server starts to stop,
+while the server waits for the requests that were accepted before. As any BOSH
+response tells the client that its request was received, a request that is not
+processed is answered with HTTP status 503.
+
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/http/HttpConnection.java b/xmppserver/src/main/java/org/jivesoftware/openfire/http/HttpConnection.java
+index 181c220..1bafa12 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/http/HttpConnection.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/http/HttpConnection.java
+@@ -25,6 +25,7 @@ import javax.annotation.Nonnull;
+ import javax.annotation.Nullable;
+ import javax.annotation.concurrent.GuardedBy;
+ import javax.servlet.AsyncContext;
++import javax.servlet.http.HttpServletResponse;
+ import java.io.IOException;
+ import java.net.InetAddress;
+ import java.net.UnknownHostException;
+@@ -154,6 +155,22 @@ public class HttpConnection {
+         HttpBindServlet.respond(getSession(), this.context, body != null ? body : session.createEmptyBody(false), async);
+     }
+ 
++    /**
++     * Ends the request with an HTTP error, for data that will not be processed as the server is stopping. Any BOSH response
++     * would tell the client that its request was received.
++     */
++    void refuse()
++    {
++        synchronized (this) {
++            if (isClosed) {
++                return;
++            }
++            isClosed = true;
++        }
++        ((HttpServletResponse) context.getResponse()).setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
++        context.complete();
++    }
++
+     /**
+      * The list of stanzas that was sent by the client to the server over this connection. Possibly empty.
+      *
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/http/HttpSession.java b/xmppserver/src/main/java/org/jivesoftware/openfire/http/HttpSession.java
+index e15d4ac..05c895b 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/http/HttpSession.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/http/HttpSession.java
+@@ -25,6 +25,7 @@ import org.dom4j.io.XMPPPacketReader;
+ import org.jivesoftware.openfire.*;
+ import org.jivesoftware.openfire.auth.UnauthorizedException;
+ import org.jivesoftware.openfire.multiplex.UnknownStanzaException;
++import org.jivesoftware.openfire.net.InboundStanzas;
+ import org.jivesoftware.openfire.net.MXParser;
+ import org.jivesoftware.openfire.net.SaslStreamFeatures;
+ import org.jivesoftware.openfire.net.StreamFeatureProviders;
+@@ -554,34 +555,54 @@ public class HttpSession extends LocalClientSession {
+      * threads try to run this method simultaneously, the first one will trigger
+      * the pending packets to be sent, while the second one will simply return
+      * (as there are no packets left to send).
++     *
++     * @return false if the packets will not be processed, as the server is stopping.
+      */
+-    protected void sendPendingPackets(final List<Element> packetsToSend) {
++    protected boolean sendPendingPackets(final List<Element> packetsToSend) {
+         if (packetsToSend == null || packetsToSend.isEmpty()) {
+-            return;
++            return true;
++        }
++
++        // To be left when all packets of the request have been processed.
++        if (!InboundStanzas.getInstance().enter()) {
++            return false;
+         }
+ 
+         // Schedule in-order.
+-        synchronized (router) {
+-            HttpBindManager.getInstance().getSessionManager().execute(this, () -> {
+-                Log.trace("Stream {}: sending {} packet(s)", streamID, packetsToSend.size());
+-                // The amount and size of the packets is controlled by the (possibly unauthenticated) client. To prevent it
+-                // from also controlling the amount of data that is logged, only the first unknown packet of a request is
+-                // logged, in a limited amount of detail (and without a stack trace, which is always the same).
+-                int unknownPackets = 0;
+-                for (Element packet : packetsToSend) {
++        boolean scheduled = false;
++        try {
++            synchronized (router) {
++                HttpBindManager.getInstance().getSessionManager().execute(this, () -> {
+                     try {
+-                        router.route(packet);
+-                    } catch (UnknownStanzaException e) {
+-                        if (unknownPackets++ == 0) {
+-                            Log.warn("On session {} client provided unknown packet type: {}", getStreamID(), StringUtils.abbreviate(packet.asXML(), 256));
++                        Log.trace("Stream {}: sending {} packet(s)", streamID, packetsToSend.size());
++                        // The amount and size of the packets is controlled by the (possibly unauthenticated) client. To prevent it
++                        // from also controlling the amount of data that is logged, only the first unknown packet of a request is
++                        // logged, in a limited amount of detail (and without a stack trace, which is always the same).
++                        int unknownPackets = 0;
++                        for (Element packet : packetsToSend) {
++                            try {
++                                router.route(packet);
++                            } catch (UnknownStanzaException e) {
++                                if (unknownPackets++ == 0) {
++                                    Log.warn("On session {} client provided unknown packet type: {}", getStreamID(), StringUtils.abbreviate(packet.asXML(), 256));
++                                }
++                            }
+                         }
++                        if (unknownPackets > 1) {
++                            Log.warn("On session {} client provided {} more unknown packet(s) in the same request.", getStreamID(), unknownPackets - 1);
++                        }
++                    } finally {
++                        InboundStanzas.getInstance().leave();
+                     }
+-                }
+-                if (unknownPackets > 1) {
+-                    Log.warn("On session {} client provided {} more unknown packet(s) in the same request.", getStreamID(), unknownPackets - 1);
+-                }
+-            });
++                });
++                scheduled = true;
++            }
++        } finally {
++            if (!scheduled) {
++                InboundStanzas.getInstance().leave();
++            }
+         }
++        return true;
+     }
+ 
+     /**
+@@ -729,7 +750,12 @@ public class HttpSession extends LocalClientSession {
+                     Log.debug("Detected a queued connection (for session {}) with request ID ({}) that is exactly one higher than the last sequential request ID ({}). This inbound data on this connection will now be processed, after which the connection can be used to send outbound data back to the client.", streamid, queuedRequestID, lastSequentialRequestID);
+                     // The data that was provided by the client can now be processed by the server.
+                     // The below sends this data asynchronously.
+-                    sendPendingPackets(queuedConnection.getInboundDataQueue());
++                    if (!sendPendingPackets(queuedConnection.getInboundDataQueue())) {
++                        Log.debug("Not processing the data of a request (for session {}) with request ID ({}), as the server is stopping.", streamid, queuedRequestID);
++                        iter.remove();
++                        queuedConnection.refuse();
++                        break;
++                    }
+ 
+                     // Evaluate edge-cases.
+                     if (queuedConnection.isTerminate()) {
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/net/InboundStanzas.java b/xmppserver/src/main/java/org/jivesoftware/openfire/net/InboundStanzas.java
+index 37e6e9a..62253b4 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/net/InboundStanzas.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/net/InboundStanzas.java
+@@ -46,7 +46,7 @@ public final class InboundStanzas
+      *
+      * @return false if the stanza is not to be processed. If true, {@link #leave()} is to be invoked afterwards.
+      */
+-    synchronized boolean enter() {
++    public synchronized boolean enter() {
+         if (refused) {
+             return false;
+         }
+@@ -54,7 +54,7 @@ public final class InboundStanzas
+         return true;
+     }
+ 
+-    synchronized void leave() {
++    public synchronized void leave() {
+         processing--;
+         notifyAll();
+     }
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/http/HttpSessionStopTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/http/HttpSessionStopTest.java
+new file mode 100644
+index 0000000..d9b6082
+--- /dev/null
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/http/HttpSessionStopTest.java
+@@ -0,0 +1,85 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package org.jivesoftware.openfire.http;
++
++import org.jivesoftware.Fixtures;
++import org.jivesoftware.openfire.XMPPServer;
++import org.jivesoftware.openfire.net.InboundStanzas;
++import org.jivesoftware.openfire.spi.BasicStreamIDFactory;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.BeforeAll;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++
++import javax.servlet.AsyncContext;
++import javax.servlet.http.HttpServletRequest;
++import javax.servlet.http.HttpServletResponse;
++import java.time.Duration;
++import java.util.Locale;
++
++import static org.junit.jupiter.api.Assertions.assertTrue;
++import static org.mockito.Mockito.*;
++
++/**
++ * Verifies that a BOSH request is not answered as if it was received, when its data is not processed because the server stops.
++ */
++public class HttpSessionStopTest
++{
++    private HttpSession session;
++
++    @BeforeAll
++    public static void setUpClass() throws Exception
++    {
++        Fixtures.reconfigureOpenfireHome();
++        Fixtures.disableDatabasePersistence();
++    }
++
++    @BeforeEach
++    public void setUp() throws Exception
++    {
++        //noinspection deprecation
++        XMPPServer.setInstance(Fixtures.mockXMPPServer());
++        session = new HttpSession(mock(HttpSession.HttpVirtualConnection.class), Fixtures.XMPP_DOMAIN, BasicStreamIDFactory.createStreamID("stopping"), 1,
++            null, Locale.ENGLISH, Duration.ofSeconds(60), 1, false, Duration.ofSeconds(5), 2, Duration.ofSeconds(60), Duration.ofSeconds(30), 1, 6);
++    }
++
++    @AfterEach
++    public void tearDown()
++    {
++        InboundStanzas.getInstance().accept();
++        Fixtures.clearExistingProperties();
++        //noinspection deprecation
++        XMPPServer.setInstance(null);
++    }
++
++    @Test
++    public void requestIsRefusedWhenTheServerStops() throws Exception
++    {
++        final HttpServletResponse response = mock(HttpServletResponse.class);
++        final AsyncContext context = mock(AsyncContext.class);
++        when(context.getRequest()).thenReturn(mock(HttpServletRequest.class));
++        when(context.getResponse()).thenReturn(response);
++        assertTrue(InboundStanzas.getInstance().refuse(Duration.ofSeconds(5)));
++
++        session.forwardRequest(HttpBindBody.from("<body xmlns='http://jabber.org/protocol/httpbind' rid='2' sid='stopping'>"
++            + "<message xmlns='jabber:client' to='jane@" + Fixtures.XMPP_DOMAIN + "'><body>hello</body></message></body>"), context);
++
++        verify(response).setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
++        verify(response, never()).getOutputStream();
++        verify(context).complete();
++    }
++}

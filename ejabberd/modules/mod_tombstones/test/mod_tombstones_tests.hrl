@@ -45,6 +45,7 @@ ejabberd_test_() ->
      fun(_) ->
 	     [{timeout, 30, {Name, fun() -> fresh(), F() end}}
 	      || {Name, F} <- [{"the module's options", fun options/0},
+			       {"an ejabberd without the hooks around a removal", fun() -> ok = mod_tombstones:says_which(?HOST, false) end},
 			       {"a removed account's name is refused", fun removed/0},
 			       {"every removal keeps one", fun removals/0},
 			       {"not a guest's: access", fun guests/0},

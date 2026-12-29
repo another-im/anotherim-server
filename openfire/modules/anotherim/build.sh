@@ -8,7 +8,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 out=${1:-$here/target}
 : "${M2:?M2: a Maven repository with Openfire's artifacts}"
-version=${VERSION:-0.1.0} date=${DATE:-$(git -C "$here" log -1 --format=%cs)}
+version=${VERSION:-0.2.0} date=${DATE:-$(git -C "$here" log -1 --format=%cs)}
 mkdir -p "$out"
 podman run --rm --cpus "${CPUS:-2}" --memory "${MEMORY:-3g}" \
     -v "$here:/src:ro,z" -v "$M2:/m2:z" -v "$out:/out:z" \

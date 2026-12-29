@@ -135,10 +135,12 @@ ps_event(Node, Payload) ->
 mmn(#message{} = Inner, Extra) ->
     mmn(?MUX_ROOM, Inner, Extra).
 mmn(Room, #message{} = Inner, Extra) ->
+    mmn_el(Room, xmpp:encode(Inner, ?NS_CLIENT), Extra).
+mmn_el(Room, #xmlel{} = Inner, Extra) ->
     arrived(Room, [el(<<"mentions">>, <<"urn:xmpp:mmn:0">>, [],
 		       [el(<<"forwarded">>, <<"urn:xmpp:forward:0">>, [],
 			   [el(<<"delay">>, <<"urn:xmpp:delay">>, [{<<"stamp">>, <<"2026-11-21T10:00:00Z">>}], []),
-			    xmpp:encode(Inner, ?NS_CLIENT)])])
+			    Inner])])
 		    | Extra]).
 
 arrived(Room, Children) ->
@@ -302,6 +304,11 @@ forwarded_mentions() ->
     ?assertEqual(j(?PHONE), Got#message.to),
     Only = reg([{<<"apushMentionsOnly">>, [<<?MUX_ROOM/binary, " Ann">>]}]),
     ?assertEqual(mention, mod_apush:filter(Only, Got, ?NOW)),
+    %% prosody-modules' mod_muc_mention_notifications: the message names no namespace
+    El = xmpp:encode(Inner, ?NS_CLIENT),
+    {message, Bare} = mod_apush:event(mmn_el(?MUX_ROOM, El#xmlel{attrs = lists:keydelete(<<"xmlns">>, 1, El#xmlel.attrs)}, []), Me),
+    ?assertMatch(#message{type = groupchat, body = [#text{data = <<"look">>}], meta = #{apush_mention := true}}, Bare),
+    ?assertEqual(mention, mod_apush:filter(Only, Bare, ?NOW)),
     %% a room the user neither bookmarked nor listed: a room's message as
     %% any, its mentions found as ever
     ?assertEqual(push, mod_apush:filter(reg([]), Got, ?NOW)),

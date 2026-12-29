@@ -220,7 +220,7 @@ modules_enabled = {
 	-- per account; the bytestreams proxy's last block; a limit on a message;
 	-- what waits for somebody kept in the archive alone
 	-- (each file says why)
-	"token_session"; "password_fence"; "sql_away"; "account_quota"; "proxy65_flush"; "message_bounds"; "offline_archived";
+	"token_session"; "password_fence"; "sql_away"; "account_quota"; "upload_quota"; "proxy65_flush"; "message_bounds"; "offline_archived";
 }
 
 ---- Registration (mod_registration, ours): closed, open, or by the ways of
@@ -277,7 +277,7 @@ turn_external_secret = ENV_TURN_SECRET
 -- this domain's users, by its name alone: read and write their rosters, and
 -- send iqs of pubsub as them (bookmarks); the Telegram one messages and iqs of the
 -- blocklist too. Of pubsub each gets the nodes it needs, by name
--- (patches/mod_privilege-nodes.patch), never all of it: that would be
+-- (patches/prosody-modules/02-privilege-nodes.patch), never all of it: that would be
 -- everybody's OMEMO device lists too. The Delta Chat one also publishes the
 -- OpenPGP public key it holds for a user (XEP-0373): the list of keys, and
 -- each key in a node named after its fingerprint. Loaded only with a gateway.
@@ -346,10 +346,10 @@ Component ("upload."..domain) "http_file_share"
 	-- what an account may store (upload_quota above): a slot past it is
 	-- refused, no file is deleted. In place of Prosody's quota of a day, which
 	-- would stop an account whose own limit is larger, and so is out of reach
-	modules_enabled = { "account_quota" }
-	-- people delete files they uploaded, as proposed for XEP-0363 (xsf/xeps 1584)
-	upload_delete = ENV_UPLOAD_DELETE ~= "0"
-	-- with UPLOAD_STORE=s3 another program gives the files out, and Prosody none
+	-- (mod_upload_quota). mod_upload_delete: people delete files they uploaded,
+	-- as proposed for XEP-0363 (xsf/xeps 1584)
+	modules_enabled = { "upload_quota", "upload_content", ENV_UPLOAD_DELETE ~= "0" and "upload_delete" or nil }
+	-- with UPLOAD_STORE=s3 another program gives the files out, and Prosody none (mod_upload_content)
 	upload_downloads = ENV_UPLOAD_STORE ~= "s3"
 	http_file_share_daily_quota = 9007199254740991
 	http_file_share_expires_after = "never"

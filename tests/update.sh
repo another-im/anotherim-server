@@ -27,7 +27,9 @@
 # does not exist: make env or make up ends with an error, nothing is taken
 # down for it, the server runs on and the day passes; then the new image
 # under a name that is on this machine alone, tagged :latest: it starts.
-# Openfire: over the way back and forward a deleted name stays refused, and one
+# Limits: from 2026.12-5 on, the deployment's quotas, accounts' own limits and files that were sent are the same after the
+# update, the way back and the way forward, those set in between too, and each holds to the byte on the next image.
+# Openfire: a phone registered for push and a changed setting of push are there each time; over the way back and forward a deleted name stays refused, and one
 # deleted on the older release is cleared: whoever is given it finds nothing.
 # Last, with OLD_TREE=e51ab2411681 (202612.1) given and MUX_IMAGE on this machine: that release could
 # run MUX beside the server's rooms. This tree stops there and touches nothing;
@@ -124,7 +126,28 @@ day() {
     out=$(c recv ann@$DOMAIN secret-ann 1; c mammuc bob@$DOMAIN secret-bob room@conference.$DOMAIN bob; c roster ann@$DOMAIN secret-ann)
     check "$1: the first day's message, the room's history and her contact are there" \
         eval 'matches "^archived bob@.*the first day" && matches "^archived room@.*hello room" && has "contact bob@$DOMAIN Bob"'
+    [ -z "${pushes:-}" ] || check "$1: push has the phone and its settings" eval \
+        'grep "Push is on" <<<"$(compose logs openfire 2>&1)" | tail -1 | grep -q "graceMs=77000.* 1 accounts registered"'
 }
+octl() { compose exec -T openfire openfirectl "$@" 2>&1 </dev/null || true; }
+
+# --- limits and files over the images (a tree older than 2026.12-5 has other words for them)
+quotas=; [ -z "$work" ] || ! git -C "$root" cat-file -e "$OLD_TREE:compose" 2>/dev/null || quotas=1
+[ -z "$quotas" ] || settings+=(QUOTA_FILES=3M QUOTA_MESSAGES=128M)
+M=1048576 uploads=upload.$DOMAIN; [ $SERVER != openfire ] || uploads=httpfileupload.$DOMAIN
+quota() { "$PWD/scripts/quota.sh" $DOMAIN "$@" 2>&1; }
+slots() { local u=$1; shift; out=$(client slots localhost 5223 "$u@$DOMAIN" "secret-$u" $uploads http://localhost:5445 "$@" 2>&1 || true); show; }
+to_the_byte() { slots "$1" $(($2 + 1)) "$2"; grep -q "^$(($2 + 1)): error resource-constraint" <<<"$out" && has "$2: put 201"; }     # USER SIZE: that much has room, a byte more has not
+# all that is kept: each one's limits and use, whose are their own, the files by age; and Prosody's rows as they lie
+kept() {
+    local w; for w in "get ann" "get bob" "get cat" list "files ann" "files bob"; do quota $w || true; done | sed "${late:-}"
+    [ $SERVER != prosody ] || compose exec -T postgres sh -c 'psql -qAt -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<<"select store, \"user\", key, value from prosody where store like 'account_quota%' order by 1, 2, 3;
+        select \"user\", key, \"when\", \"with\", value from prosodyarchive where store = 'uploads' order by key"
+}
+# (Openfire writes an item of pubsub after some minutes or at its stop, so what the messages use may still grow there)
+late=
+keep_look() { [ -z "$quotas" ] || { was=$(kept); sed 's/^/      /' <<<"$was" | cut -c1-230; }; }
+same_kept() { [ -z "$quotas" ] || { now=$(kept); check "$1" [ "$now" = "$was" ]; [ "$now" = "$was" ] || diff <(echo "$was") <(echo "$now") | sed 's/^/      /' | cut -c1-230 || true; }; }
 
 [ ! -f "$state/compose.env" ] || { COMPOSE_FILE=$(sed -n 's/^COMPOSE_FILE=//p' "$state/compose.env") compose down -v --remove-orphans >/dev/null 2>&1 || true; }
 wipe
@@ -138,8 +161,24 @@ c send bob@$DOMAIN secret-bob ann@$DOMAIN "the first day" >/dev/null
 c mucroom ann@$DOMAIN secret-ann room@conference.$DOMAIN ann >/dev/null
 c groupchat ann@$DOMAIN secret-ann room@conference.$DOMAIN ann "hello room" >/dev/null
 day "on the older image"
+if [ -n "$quotas" ]; then
+    account cat
+    slots ann $((2 * M)) $M; slots bob $M
+    quota set ann files 4M >/dev/null; quota set bob messages 64M --yes >/dev/null; quota set cat files unlimited >/dev/null
+    out=$(quota get ann; quota get bob; quota get cat)
+    check "on the older image: three accounts with a limit of their own, and files" \
+        eval '[ "$(grep -o "\"own\":true" <<<"$out" | wc -l)" -ge 3 ] && matches "\"files\":{\"limit\":4194304,\"own\":true,\"used\":3145728}" && matches "\"messages\":{\"limit\":67108864,\"own\":true"'
+fi
+if [ $SERVER = openfire ]; then     # a phone, and a setting of push somebody changed. Its owner gets no message: the push service knows no such phone, and what it refuses is dropped
+    account pia
+    F="apushEncryptionPublicKey=B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw= pushModule=demo"
+    out=$(c fenable pia@$DOMAIN secret-pia push.$DOMAIN tok-pia offline $F); check "a phone is registered for push" has "push: result"
+    octl api POST system/properties '{"key":"plugin.anotherim.push.grace","value":"77"}' >/dev/null
+    pushes=1
+fi
 
 before=$(started) before_push=$(started apushd)
+keep_look
 [ -z "$work" ] || { as_root cp -a "$state" "$work.copy"; place "$new_tree"; }
 check "the new image ($NEW_IMAGE): make env, make up, and the server answers again, no hand needed" apply "$NEW_IMAGE"
 sed 's/^/      /' <<<"$upout" | grep 'make up:' | cut -c1-240 || true
@@ -148,6 +187,11 @@ check "the server alone is made anew: nothing is taken down, the push service's 
 check "the server runs the new image, its container started anew" \
     eval '[ "$(started)" != "$before" ] && [ "$(image)" = "$NEW_IMAGE" ]'
 echo "      from make up to the server answering again: $took s (the time it was away is within that)"
+same_kept "limits, what is used and the files are the same on the new image"
+if [ -n "$quotas" ]; then
+    check "her own limit from the older image holds to the byte" to_the_byte ann $M
+    quota set bob files 5M >/dev/null; quota reset ann files >/dev/null; quota set cat messages 32M --yes >/dev/null
+fi
 day "on the new image"
 
 # an account made on the older image: its password's hashes are that image's
@@ -187,11 +231,11 @@ before=$(started)
 check "an image that is on this machine alone and called :latest: make up starts it" apply "$own"
 check "the server runs it, its container started anew" eval '[ "$(started)" != "$before" ] && [ "$(image)" = "$own" ]'
 day "on the image of this machine alone"
-octl() { compose exec -T openfire openfirectl "$@" 2>&1 </dev/null || true; }
 if [ -n "$work" ]; then
     if [ $SERVER = openfire ]; then     # one deleted here, one on the older release below
         account xena; octl unregister xena >/dev/null
     fi
+    keep_look
     place "$OLD_TREE"
     # (a tree from 2026.12-5 on has compose's files where ours are, and takes the state as it is; one before it refuses)
     if ! git -C "$root" cat-file -e "$OLD_TREE:compose" 2>/dev/null; then
@@ -202,6 +246,8 @@ if [ -n "$work" ]; then
         as_root rm -r "$state"; as_root cp -a "$work.copy" "$state"
     fi
     check "and back: that tree ($OLD_TREE) and its image, make env, make up: the server answers" apply "$OLD_IMAGE"
+    same_kept "back on the older tree: limits, use and files are the same, those set on the new image too"
+    [ -z "$quotas" ] || check "and a limit set on the new image holds to the byte" to_the_byte bob $((4 * M))
     day "back on the older tree"
     if [ $SERVER = openfire ]; then
         out=$(octl register xena secret-xena; echo; octl tombstones); show     # (the refusal may end without a line break)
@@ -211,8 +257,11 @@ if [ -n "$work" ]; then
         check "back on the older tree: (zoe has an archive and data of her own, and is deleted)" \
             eval 'matches "^archive: .*between zoe and bob" && [ "$(octl unregister zoe)" = "zoe is deleted" ]'
     fi
+    [ $SERVER != openfire ] || late='s/\("messages":{[^}]*"used":\)[0-9]*/\1-/'
+    keep_look
     place "$new_tree"
     check "and forward once more" apply "$NEW_IMAGE"
+    same_kept "forward once more: the same again"
     day "forward once more"
     if [ $SERVER = openfire ]; then
         out=$(octl free zoe; octl free xena); show
@@ -225,7 +274,7 @@ if [ -n "$work" ]; then
         check "and bob has what they wrote" matches "^archive: .*between zoe and bob"
     fi
 fi
-MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc5}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc6}
 if [ -n "$OLD_TREE" ] && [ "$(git -C "$root" rev-parse "$OLD_TREE^{commit}")" = e51ab2411681150aa3e9f09e25b588955921346a ] && [ -z "${SETTINGS:-}" ] && "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1; then
     place "$OLD_TREE"
     alone=("${settings[@]}") settings+=(MUX=1 MUX_IMAGE="$MUX_IMAGE") parts=2

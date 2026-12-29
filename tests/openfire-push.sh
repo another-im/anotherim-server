@@ -115,7 +115,7 @@ sealed_line() { echo "<message to='$R' type='groupchat' id='$1'><body>[encrypted
 sign() { echo "<mention xmlns='https://ns.another.im/hints/0' any='$1'/>"; }
 says() { c roomraw dave@$DOMAIN secret-dave $R dave "$@"; }
 sealed_round() {  # the sealed wake: a phone on "mentions only", its session held in the room, and an encrypted room
-    octl api POST system/properties '{"key":"plugin.anotherim.push.sealedWindow","value":"12"}' >/dev/null
+    octl api POST system/properties '{"key":"plugin.devicepush.sealedWindow","value":"12"}' >/dev/null
     xmpp_client "container:$(compose ps -q openfire)" hold localhost 5223 bob@$DOMAIN secret-bob 90 \
         "<presence to='$R/maker'><x xmlns='http://jabber.org/protocol/muc'/></presence>" > "$state/maker.log" 2>&1 & maker=$!
     sleep 5

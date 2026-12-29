@@ -15,6 +15,10 @@
 die() { printf '%s\n' "${0##*/}: $*" >&2; exit 1; }     # (printf: a value in it is said as it was given, by dash too)
 [ "${0##*/}" != env.sh ] || die() { printf '%s\n' "make env: $*" >&2; exit 1; }
 
+# a program that is missing is said here, before one of them is asked anything (scripts/tools.sh)
+. "$here/scripts/tools.sh"
+_no=$(no_tool $host_tools); [ -z "$_no" ] || die "$_no"
+
 # --- the settings' old names, understood until 2027.02 (the file old-names)
 _olds=$(grep '^[A-Z]' "$here/scripts/old-names")
 new_names() {   # stdin, a compose.env in old names, in the new ones (printf and no echo: dash's makes a line's end of \n, and more of \1)
@@ -47,7 +51,7 @@ new_places() {
 # every one off; but as the server's name they read this too, and stop before they write anything
 no_way_back='(nothing is written: this state directory is of 2026.12-5 or later. First put back your copy of it from before the update, docs/update-backup.md)'
 # old_state: the deployment's compose.env is in old names
-old_state() { [ -f "$state/compose.env" ] && ! new_names < "$state/compose.env" | cmp -s - "$state/compose.env"; }
+old_state() { [ -f "$state/compose.env" ] && [ "$(new_names < "$state/compose.env")" != "$(cat "$state/compose.env")" ]; }
 _old_state=
 look_old() { ! old_state || _old_state=1; }     # once `state` is set
 [ -z "${state:-}" ] || look_old

@@ -117,6 +117,7 @@ class User(threading.Thread):
         super().__init__(daemon=True)
         self.jid, self.password = "%s@%s" % (name, DOMAIN), "secret-" + name
         self.got, self.s, self.up, self.n, self.answers = [], None, False, 0, {}
+        self.since = 0      # when this client was last signed in
         self.start()
 
     def run(self):
@@ -124,7 +125,7 @@ class User(threading.Thread):
             try:
                 self.s, _ = x.sasl2_password(SERVER, 5223, self.jid, self.password, "%032x" % id(self))
                 self.s.write("<presence/>")
-                self.up = True
+                self.up, self.since = True, time.time()
                 quiet = 0
                 while True:
                     el = self.s.read(20)
@@ -192,10 +193,16 @@ class User(threading.Thread):
         r = self.ask("<pubsub xmlns='http://jabber.org/protocol/pubsub'><items node='urn:xmpp:bookmarks:1'/></pubsub>")
         return [i.get("id") for i in r.iter("{http://jabber.org/protocol/pubsub}item")]
 
-    def archived(self, text):
+    def came(self, text):
+        """How often a message with TEXT came. One that was there before this client had signed in again comes from the
+        archive, as a server that offers Bind 2 has it: there it is looked for."""
+        return self.has(text) or self.archived(text, "<field var='end'><value>%s</value></field>" %
+                                               time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.since + 1)))
+
+    def archived(self, text, form=""):
         """How often TEXT is in the account's archive."""
         s = x.Session(SERVER, 5223, self.jid, self.password)
-        bodies, _ = x.mam_bodies(s, self.jid, page=100)
+        bodies, _ = x.mam_bodies(s, self.jid, form, page=100)
         s.s.close()
         return sum(1 for b in bodies if text in b)
 

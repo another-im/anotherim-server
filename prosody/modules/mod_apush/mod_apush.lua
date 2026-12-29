@@ -436,7 +436,10 @@ end
 -- name before the @, no resource, and a service that is neither one of this
 -- server's account hosts nor a pubsub service of its, whose items anyone
 -- may write) and holds a message of that very room; the message's `to` is
--- the wrapper's. What the room said of it stays with the message:
+-- the wrapper's. It should name its namespace, jabber:client; the one of
+-- prosody-modules' mod_muc_mention_notifications names none, so it comes in
+-- the wrapper's from another server and in no namespace from a room here,
+-- and is taken as well. What the room said of it stays with the message:
 -- apush_mention, XEP-0452's (filter takes it for a room the user knows).
 -- Second: the wrapper is the sender's own copy (the push hint of kind own),
 -- for which nothing is pushed.
@@ -454,14 +457,15 @@ local function room_event(msg)
 	if notice then holder = notice:get_child("forwarded", NS.forward) end
 	if not holder then return nil end
 	for _, el in ipairs(holder.tags) do
-		if el.name == "message" and el.attr.xmlns == "jabber:client" then
+		local ns = el.attr.xmlns;
+		if el.name == "message" and (ns == nil or ns == "jabber:client" or ns == holder.attr.xmlns) then
 			if el.attr.type ~= "groupchat" or key(el.attr.from) ~= key(msg.attr.from) then return nil end
 			if notice and not select(3, jid_split(el.attr.from)) then return nil end
 			-- as a stanza of the stream is: its namespace the default one
 			local inner = st.clone(el);
 			inner.attr.xmlns, inner.attr.to = nil, msg.attr.to;
 			for _, c in ipairs(inner.tags) do
-				if c.attr.xmlns == "jabber:client" then c.attr.xmlns = nil end
+				if c.attr.xmlns == ns and c.name ~= "forwarded" then c.attr.xmlns = nil end
 			end
 			inner.apush_mention = notice and true or nil;
 			local hint = msg:get_child("no-push", NS.hints);
@@ -1309,7 +1313,7 @@ end
 -- unknown one leaves the last half of them to the signed ones.
 local function brake(push_info, signed)
 	local burst, every = brake_measure(push_info.jid);
-	return math.max(0, wakes_back_at(push_info) - now_ms() - ((signed and burst or burst // 2) - 1) * every);
+	return math.max(0, wakes_back_at(push_info) - now_ms() - ((signed and burst or math.floor(burst / 2)) - 1) * every);
 end
 
 local function send_sealed(row, push_info, msg)

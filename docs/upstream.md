@@ -228,7 +228,10 @@ Prosody itself is unchanged.
 **Ours, new code** (`prosody/`):
 
 - [mod_apush](../prosody/modules/mod_apush): what a phone is rung for, sealed to it
-- [mod_account_quota](../prosody/modules/mod_account_quota): the quotas of messages and files
+- [mod_account_quota](../prosody/modules/mod_account_quota): the quota of messages
+- [mod_upload_quota](../prosody/modules/mod_upload_quota): the quota of files
+- [mod_upload_delete](../prosody/modules/mod_upload_delete): people delete files they uploaded, as proposed for XEP-0363
+- [mod_upload_content](../prosody/modules/mod_upload_content): a file whose content is in S3 is not given out by Prosody
 - [mod_offline_archived](../prosody/modules/mod_offline_archived): what waits for somebody signed out is kept in the archive alone, not twice
 - [mod_message_bounds](../prosody/modules/mod_message_bounds): a limit on the size and structure of a message
 - [mod_guests](../prosody/modules/mod_guests): anonymous logins for the guests of rooms
@@ -251,7 +254,7 @@ Also ours: the configuration, `prosody/prosody.cfg.lua`.
 ### Openfire
 
 <!-- made patches openfire/patches/openfire -->
-35 patches, applied in the order of the numbers.
+38 patches, applied in the order of the numbers.
 
 | patch | what it does | why | upstream |
 |---|---|---|---|
@@ -290,6 +293,9 @@ Also ours: the configuration, `prosody/prosody.cfg.lua`.
 | [`33-photo-namespace`](../openfire/patches/openfire/33-photo-namespace.patch) | puts the picture into the vCard where clients look for it, whatever way the vCard is written | a vCard that a client wrote with a namespace prefix got the picture outside its namespace, and every later picture went to that same place: none was ever seen again by who looks at the vCard | not offered yet; no ticket found |
 | [`34-abandoned-login`](../openfire/patches/openfire/34-abandoned-login.patch) | a login that its client gave up before the password was judged does not count towards shutting anybody out | with PostgreSQL there and silent a login waits, the client gives up and tries again. Ten such tries, all with the right password, shut the person out for a quarter of an hour, and an app can take that for a wrong password or token | not offered yet; no ticket found |
 | [`35-account-deletion`](../openfire/patches/openfire/35-account-deletion.patch) | update; deleting an account | update; deleting an account | not offered yet; no ticket found |
+| [`36-orderly-stop`](../openfire/patches/openfire/36-orderly-stop.patch) | an orderly stop loses no message that the server had confirmed | at a stop the archive and the other plugins went first, while components and clients were served, and answered, until the end: what was sent in those tenths of a second was confirmed and not archived, and at times delivered to nobody | not offered yet; no ticket found |
+| [`37-unacknowledged-stanzas`](../openfire/patches/openfire/37-unacknowledged-stanzas.patch) | a plugin can ask which stanzas a client has not acknowledged | a phone frozen by its system keeps its connection and reads nothing: only what it has not acknowledged shows that it has to be pushed. Openfire has their number for a plugin, not the stanzas | not offered yet; no ticket found |
+| [`38-orderly-stop-bosh`](../openfire/patches/openfire/38-orderly-stop-bosh.patch) | the same for BOSH: a request that comes while the server stops is not answered as received | 36-orderly-stop is where stanzas of streams and WebSockets come in; those of BOSH requests come another way | not offered yet; goes with 36-orderly-stop |
 <!-- end -->
 
 ### Openfire's plugins
@@ -340,7 +346,8 @@ External Service Discovery, which tells clients the TURN server
 
 **Ours, new code**:
 
-- [openfire/modules/anotherim](../openfire/modules/anotherim/README.md): push, registration, rooms behind a CAPTCHA, following a room (MUC/Sub), moderation, quotas, guests, deleted names, a limit on the size and structure of a message
+- [openfire/modules/devicepush](../openfire/modules/devicepush/README.md): push (XEP-0357), for a released Openfire too
+- [openfire/modules/anotherim](../openfire/modules/anotherim/README.md): registration, rooms behind a CAPTCHA, following a room (MUC/Sub), moderation, quotas, guests, deleted names, a limit on the size and structure of a message
 - [openfire/modules/privilege](../openfire/modules/privilege/README.md): what a gateway may do for people (XEP-0356). GPL-3.0, after tackygram's plugin
 
 Also ours: `openfire/Setup.java`, which prepares the database and the settings,

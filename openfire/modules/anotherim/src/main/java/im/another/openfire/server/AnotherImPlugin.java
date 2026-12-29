@@ -15,7 +15,6 @@ import im.another.openfire.server.common.Hashcash;
 import im.another.openfire.server.guests.GuestsModule;
 import im.another.openfire.server.moderation.ModerationModule;
 import im.another.openfire.server.mucsub.MucSubModule;
-import im.another.openfire.server.push.PushModule;
 import im.another.openfire.server.quota.QuotaModule;
 import im.another.openfire.server.quota.UploadsModule;
 import im.another.openfire.server.register.RegisterModule;
@@ -37,7 +36,6 @@ public class AnotherImPlugin implements Plugin {
     private final Deque<Module> started = new ArrayDeque<>();
 
     private static List<Module> modules() {
-        PushModule push = new PushModule();
         Challenges challenges = new Challenges();
         Page page = new Page(challenges);
         Asker asker = new Asker(Hashcash::now);
@@ -47,13 +45,12 @@ public class AnotherImPlugin implements Plugin {
         MucSubModule mucsub = new MucSubModule(captcha);
         return List.of(
             new BoundsModule(), // a message's size and structure
-            new TombstonesModule(List.of(push::forgetNow, mucsub::forget, register::forgetNow, uploads::forget)), // accounts
+            new TombstonesModule(List.of(PushRegistrations::forget, mucsub::forget, register::forgetNow, uploads::forget)), // accounts
             register, // accounts
             captcha, // accounts
             new GuestsModule(), // accounts
-            push, // push
             mucsub, // rooms
-            new AccessModule(PushRegistrations.of(push)), // accounts
+            new AccessModule(PushRegistrations.DEVICEPUSH), // accounts
             new ModerationModule(), // archive
             new QuotaModule(), // accounts
             uploads // accounts

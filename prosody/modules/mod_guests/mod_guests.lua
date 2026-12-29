@@ -8,7 +8,7 @@
 --   <pow xmlns='https://ns.another.im/pow/0' algo='sha-256' prefix='P'>S</pow>,
 --   P random for the stream, once, for 120 seconds, S guests_pow hex digits;
 --   the ANONYMOUS trace is pow:P:S:C with SHA-256(P C) ending in S;
--- * at most guests_max_per_ip (20) logins an address (an IPv6 /64) in
+-- * at most guests_max_per_ip (20) logins an address (an IPv6 /64) in any
 --   guests_window (60) seconds, and guests_max (1000) at once; a login that
 --   has not bound a resource within a minute is closed;
 -- * the fence: it writes to its own JIDs, asks the domain a few things
@@ -27,7 +27,7 @@ local st = require "prosody.util.stanza";
 local timer = require "prosody.util.timer";
 local storagemanager = require "prosody.core.storagemanager";
 local now = require "prosody.util.time".now;
-local hashcash = module:require "mod_captcha_pow/hashcash";
+local hashcash = module:require "hashcash";
 
 local host = module.host;
 local xmlns_pow = "https://ns.another.im/pow/0";
@@ -53,7 +53,7 @@ local DOMAIN_NS = set.new {
 local provider = prosody.hosts[host].users;
 local made = module:open_store("guests");   -- the names this module made, while anything may be stored for them
 local guests, count = {}, 0;   -- the guests there are, name -> { session, bound }; how many of them are bound
-local logins = {};             -- address -> { since, count }
+local logins = {};             -- address -> when each was, the oldest first; none older than the window counts
 
 local address = hashcash.address;
 
@@ -62,15 +62,16 @@ local function over(ip)
 	if max_guests > 0 and count >= max_guests then return "too many guests, try again later" end
 	if max_per_ip == 0 then return end
 	local a, t = address(ip), now();
-	local l = logins[a];
-	if not l or t - l.since >= window then l = { since = t, count = 0 }; logins[a] = l end
-	l.count = l.count + 1;
-	if l.count > max_per_ip then return "too many guests from this address, try again later" end
+	local l = logins[a] or {};
+	while l[1] and t - l[1] >= window do table.remove(l, 1) end
+	if #l >= max_per_ip then return "too many guests from this address, try again later" end
+	l[#l + 1] = t;
+	logins[a] = l;
 end
 module:add_timer(window, function ()
 	local t = now();
 	for a, l in pairs(logins) do
-		if t - l.since >= window then logins[a] = nil end
+		if t - l[#l] >= window then logins[a] = nil end
 	end
 	return window;
 end);

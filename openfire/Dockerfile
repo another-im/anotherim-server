@@ -2,7 +2,7 @@
 # from its source at a pinned commit of its main branch with the patches of
 # openfire/patches/openfire/, four of Ignite Realtime's own plugins (three of them
 # from their source with patches, openfire/patches/<name>/; all by upstream.txt), our
-# two plugins (openfire/modules/anotherim/, openfire/modules/privilege/) and one configuration for every deployment
+# plugins (openfire/modules/) and one configuration for every deployment
 # (openfire.properties). The build context is the
 # repository root (Makefile).
 #
@@ -12,7 +12,7 @@
 # Pinned: the base images by digest, the source and the plugins by SHA-256;
 # what Maven fetches is pinned by version alone, in Openfire's own POMs.
 # PATCHES=0 builds the image without any patch, the official plugins as they
-# were released; PLUGIN=0 without our two.
+# were released; PLUGIN=0 without ours.
 #
 # Openfire runs as the user openfire, uid and gid 9000 (as ejabberd in the
 # other image: state/<domain>/certs is readable to it, 0644), never as root.
@@ -75,15 +75,18 @@ RUN set -eu; mkdir /plugins; [ "$PATCHES" = 1 ] || exit 0; \
         cp "target/$name-openfire-plugin-assembly.jar" "/plugins/$name.jar"; \
     done
 
-# Our plugins, against the Openfire just built; and Setup, the entry point's
+# Our plugins, against the Openfire just built, but devicepush: that is for a released one too, and against it; and Setup, the entry point's
 # program, against its libraries.
 FROM build AS ours
 ARG PLUGIN=1
-ARG PLUGIN_VERSION=0.1.0
+ARG PLUGIN_VERSION=0.2.0
 ARG PLUGIN_DATE=2026-12-24
 COPY openfire /ours
 RUN set -eu; mkdir /out /setup; \
     if [ "$PLUGIN" = 1 ] && [ -f /ours/modules/anotherim/pom.xml ]; then \
+        cd /ours/modules/devicepush; \
+        mvn -B --no-transfer-progress -Dmaven.repo.local=/m2 -Dplugin.date="$PLUGIN_DATE" package; \
+        cp target/devicepush-openfire-plugin-assembly.jar /out/devicepush.jar; \
         cd /ours/modules/anotherim; \
         mvn -B --no-transfer-progress -Dmaven.repo.local=/m2 -Drevision="$PLUGIN_VERSION" -Dplugin.date="$PLUGIN_DATE" package; \
         cp target/*-openfire-plugin-assembly.jar /out/anotherim.jar; \

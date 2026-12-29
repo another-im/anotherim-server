@@ -226,18 +226,19 @@ start_server() {
 }
 
 # pep_nodes OUT GATEWAY: the answers of xmpp-client.py's pepnodes for telegram
-# or delta: each has its nodes of pubsub, and nothing else of it.
+# or delta: each has its nodes of pubsub, and nothing else of it; telegram
+# alone sends messages as the user.
 pep_nodes() {
     local line label own='openpgp key|openpgp list'
-    [ "$2" = delta ] || own='-'
+    [ "$2" = delta ] || own=message
     while IFS= read -r line; do
         label=${line%: *}
         case $line in
             *": result" | *": yes" | "its own get of "*": answered, "*) ;;
-            "bookmarks items before: allowed"* | "message: allowed") ;;
+            "bookmarks items before: allowed"*) ;;
             "bookmarks publish with options: allowed" | "bookmarks items: allowed" | "bookmarks one item: allowed" | "bookmarks retract: allowed") ;;
             *": allowed") [[ $label =~ ^($own)$ ]] || { echo "      not to be allowed: $line"; return 1; } ;;
-            *": refused") ! [[ $label =~ ^($own|message|bookmarks items before|bookmarks publish with options|bookmarks items|bookmarks one item|bookmarks retract)$ ]] ||
+            *": refused") ! [[ $label =~ ^($own|bookmarks items before|bookmarks publish with options|bookmarks items|bookmarks one item|bookmarks retract)$ ]] ||
                 { echo "      not to be refused: $line"; return 1; } ;;
             *) echo "      $line"; return 1 ;;
         esac

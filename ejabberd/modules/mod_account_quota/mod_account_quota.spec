@@ -1,0 +1,5 @@
+author: "Another Foundation MTU <pd at narayana.im>"
+category: "storage"
+summary: "A limit on what an account stores: messages and files"
+home: "https://dev.another.im/another-im/anotherim-server"
+url: "https://dev.another.im/another-im/anotherim-server.git"

@@ -6,7 +6,14 @@ host needs, what `make setup` and `make up` do, and how to throw a trial away.
 ## What the host needs
 
 - Linux with a public IPv4 address, and a domain whose DNS you can change.
-- `git`, `make` and `openssl`.
+- `git`, `make` and `openssl`, and the common tools: `sh`, `awk`, `grep`, `sed`, `xargs` (findutils), and of
+  GNU's coreutils `base64`, `cat`, `chgrp`, `chmod`, `chown`, `cksum`, `cp`, `cut`, `date`, `dirname`, `fold`, `head`,
+  `id`, `ls`, `mkdir`, `mktemp`, `mv`, `paste`, `printenv`, `rm`, `rmdir`, `seq`, `sleep`, `sort`, `stat`, `tail`,
+  `timeout`, `tr` and `uniq`. Debian, Fedora and their like have all of these but `git`, `make` and `openssl` from the start; on
+  NixOS look first. When one is missing, every command says which, and does nothing.
+- To [move here from another server](migrate.md) also `bash`, `cmp` (diffutils), `find` (findutils), `tar`, and
+  `basename`, `comm`, `ln`, `mkfifo`, `realpath`, `sha1sum`, `sha256sum` and `wc` (coreutils).
+- For the DNS part of `make check` one of `dig`, `drill` and `host`; without them it asks out of the server's container.
 - Docker or Podman, with Docker Compose v2 or later. Podman runs it as the
   provider of `podman compose`. The Makefile takes Podman when it is there, else
   Docker; `ENGINE=docker` on every `make` says otherwise. For Docker read

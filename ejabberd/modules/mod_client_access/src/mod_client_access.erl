@@ -41,7 +41,7 @@
 %%% a client that signed in with the password `password-reset-required`
 %%% instead (only a password change keeps it out); this module ends its
 %%% session all the same and answers success, which is what an "End
-%%% session" button means. The README says so.
+%%% session" button means. DESIGN.md says so.
 %%%
 %%% A new password (the hook set_password, run once it is stored) ends
 %%% every other client of the account the same way, whoever changed it;

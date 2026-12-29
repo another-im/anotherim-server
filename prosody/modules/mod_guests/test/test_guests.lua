@@ -43,7 +43,7 @@ end
 function module:get_option_integer(name, default) return options[name] == nil and default or options[name] end
 function module:log() end
 local env;
-function module:require(lib) return assert(loadfile(dir .. "/../" .. lib .. ".lib.lua", "t", env))() end
+function module:require(lib) return assert(loadfile(dir .. "/" .. lib .. ".lib.lua", "t", env))() end
 function module:add_timer(delay, f) timers[#timers + 1] = { delay = delay, f = f } end
 local function pass(seconds)   -- SECONDS go by: what is due by then runs once
 	local all = timers; timers = {};
@@ -185,6 +185,34 @@ unbind(second);
 guest, why = login();
 eq("and one that left makes room", guest and "let in" or why, "let in");
 eq("what the one that left kept is removed", purged[#purged], second.username);
+
+---------------------------------------------------------------------------
+-- The limit of an address: so many in any minute, not in each of the clock's or of its first login's
+---------------------------------------------------------------------------
+local time = require "prosody.util.time";
+local real_now, clock = time.now, 1000;
+time.now = function () return clock end;
+module.unload();
+options.guests_max, options.guests_max_per_ip = 0, 3;
+stores.guests = {};
+load_guests();
+local function logins_at(t, n)     -- how many of N at T are let in
+	clock = t;
+	local let_in = 0;
+	for _ = 1, n do if login() then let_in = let_in + 1 end end
+	return let_in;
+end
+eq("three logins of one address: one, and two 59 seconds later", logins_at(1000, 1) + logins_at(1059, 2), 3);
+eq("a minute after the first there is room for one more, not for three", logins_at(1060, 3), 1);
+eq("none before the next two are a minute old", logins_at(1118, 1), 0);
+eq("then for two; those refused did not count", logins_at(1119, 3), 2);
+pass(60);
+eq("the timer drops none that still counts", logins_at(1119, 1), 0);
+module.unload();
+time.now = real_now;
+options.guests_max, options.guests_max_per_ip = 3, 0;
+stores.guests = {}; purged = {};
+load_guests();
 
 ---------------------------------------------------------------------------
 -- Unloaded

@@ -79,7 +79,7 @@ case $SERVER in
         # the module keeps a sum by the entries' times, which nothing but this changes: it begins anew
         old() {
             echo "update prosodyarchive set \"when\" = \"when\" - 400*86400 where store = 'uploads'" | psql_
-            inside prosodyctl shell module reload account_quota "upload.$DOMAIN" >/dev/null
+            inside prosodyctl shell module reload upload_quota "upload.$DOMAIN" >/dev/null
         }
         archive() { echo "insert into prosodyarchive (host, \"user\", store, key, \"when\", \"with\", type, value)
             select '$DOMAIN', 'bob', 'archive', 'k' || g, g, 'p@x.test', 'xml', repeat('x', 100000) from generate_series(1, 20) g" | psql_; }

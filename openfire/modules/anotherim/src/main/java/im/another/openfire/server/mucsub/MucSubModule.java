@@ -13,6 +13,8 @@ import im.another.openfire.server.common.Worker;
 import org.jivesoftware.openfire.IQHandlerInfo;
 import org.jivesoftware.openfire.RoutingTable;
 import org.jivesoftware.openfire.XMPPServer;
+import org.jivesoftware.openfire.container.Plugin;
+import org.jivesoftware.openfire.container.PluginListener;
 import org.jivesoftware.openfire.event.UserEventDispatcher;
 import org.jivesoftware.openfire.event.UserEventListener;
 import org.jivesoftware.openfire.handler.IQHandler;
@@ -43,7 +45,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.locks.Lock;
 
-/** MUC/Sub for Openfire's own rooms (Following). Started after push, which has to see a line from outside before it is taken here. */
+/** MUC/Sub for Openfire's own rooms (Following). */
 public final class MucSubModule implements Module, MUCEventListener, PacketInterceptor, UserEventListener {
     private static final Logger Log = LoggerFactory.getLogger(MucSubModule.class);
     /** Lines that wait for one of the threads; each may go to many. */
@@ -61,6 +63,20 @@ public final class MucSubModule implements Module, MUCEventListener, PacketInter
     private final List<Waiting> waiting = new ArrayList<>();
     private final Lost lost = new Lost(Log, "Too much to send at once: {} lines did not go to the rooms' followers; the rooms' archives have them");
     private Worker seats;
+    /** A line it takes is seen by no plugin behind it, and push has to see one from outside: the last is this one again. */
+    private final PluginListener later = new PluginListener() {
+        @Override
+        public void pluginCreated(String name, Plugin plugin) {
+            if (name.equals("devicepush")) {
+                InterceptorManager.getInstance().removeInterceptor(MucSubModule.this);
+                InterceptorManager.getInstance().addInterceptor(MucSubModule.this);
+            }
+        }
+
+        @Override
+        public void pluginDestroyed(String name, Plugin plugin) {
+        }
+    };
 
     public MucSubModule(CaptchaModule captcha) {
         this.captcha = captcha;
@@ -97,6 +113,7 @@ public final class MucSubModule implements Module, MUCEventListener, PacketInter
         MUCEventDispatcher.addListener(this);
         UserEventDispatcher.addListener(this);
         InterceptorManager.getInstance().addInterceptor(this);
+        xmpp.getPluginManager().addPluginListener(later);
         if (FormerSeats.any()) {
             followers.seatsAreThere(domain);
             seats = new Worker("mucsub-seats", 1);
@@ -110,6 +127,7 @@ public final class MucSubModule implements Module, MUCEventListener, PacketInter
         if (following == null) {
             return;
         }
+        XMPPServer.getInstance().getPluginManager().removePluginListener(later);
         InterceptorManager.getInstance().removeInterceptor(this);
         UserEventDispatcher.removeListener(this);
         MUCEventDispatcher.removeListener(this);

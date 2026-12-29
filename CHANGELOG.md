@@ -12,6 +12,48 @@ tags v2026.10.26 and v2026.11.07.
 newer release refuses it and leaves it as it is. A 0.1.x one that does nothing goes on working with the image it has.
 One of v2026.10.26 or v2026.11.07 does **not** go to 202612.1, which would start with no accounts: [ask first](docs/update-backup.md#coming-from-before-2026121).
 
+## 2026.12-9 — 2026-12-29
+
+A deployment keeps the images it has until you name the new ones; `make env` prints the commands.
+
+### Changed
+
+- MUX is 0.4-rc6 ([its list](https://dev.another.im/another-im/mux/src/tag/v0.4-rc6/CHANGELOG.md)): it answers a version query. From 0.4-rc5
+  there is nothing to do, and that one can be put back: `make env ... MUX_IMAGE=dev.another.im/another-im/mux:0.4-rc6`
+- the Telegram gateway is tackygram 0.7-rc5 ([its list](https://dev.another.im/another-im/tackygram/releases/tag/v0.7-rc5)): it answers a version
+  query, and no setting changes: `make env ... TACKYGRAM_IMAGE=dev.another.im/another-im/tackygram:0.7-rc5`
+- the web client is 1.5.0-beta4 ([its list](https://dev.another.im/another-im/anotherim-js/src/tag/v1.5.0-beta4/CHANGELOG.md)): apps in chats (webxdc) are off
+  until a person switches them on: `make env ... WEB_IMAGE=dev.another.im/another-im/anotherim-js-web:1.5.0-beta4`
+- push: apushd is 0.6-rc4, which answers a version query: `make env ... APUSHD_IMAGE=dev.another.im/another-im/apushd:0.6-rc4`
+- Openfire: push is a plugin of its own now, [devicepush](openfire/modules/devicepush/README.md). It installs by itself on a released
+  Openfire 5.1.2 too, on each of its four databases, and wakes the phones of any app: ours, Conversations, Monal. Our image has it in it. Phones and
+  settings stay as they are, and the release before can be put back. Its settings are called `plugin.devicepush.*`; what
+  is set under `plugin.anotherim.push.*` is copied at the first start
+- Prosody: `mod_account_quota` had the files' quota in it too. That is a module of its own now, `mod_upload_quota`; people
+  deleting their files is `mod_upload_delete`, and what S3 needs is `mod_upload_content`. Settings, commands, everybody's limits and what
+  is counted stay as they are, and the release before can be put back. An upload service in a configuration of your own that names
+  `account_quota` goes on working and says what to write instead
+- each of our Prosody modules runs by itself on Prosody 13.0 as prosody.im releases it, without a patch, and has a README:
+  mod_guests, mod_registration and mod_muc_captcha did not load without mod_captcha_pow's files beside them. `make test-prosody-alone` tries each
+- each of our ejabberd modules is built by `ejabberdctl module_install` and runs by itself on ejabberd 26.12 as ProcessOne
+  releases it, without a patch, and has a README. `make test-ejabberd-alone` tries each. `make modules` hands out their
+  source now, no compiled files
+
+### Fixed
+
+- Openfire: a message sent while the server is being stopped or restarted is no longer lost after its sender was told that it had
+  arrived. This goes for gateways, for apps and for clients over BOSH
+- Prosody: another server's Prosody that tells people of mentions with the community module mod_muc_mention_notifications
+  rings an app that is closed: `mod_apush` did not take its form of the notice, and nor did it from a room of the same server
+- the files' quota on an upload service whose domain had no mod_account_quota said that files are counted, and limited nothing: it loads itself on the domain now
+- guests: 20 logins from one address in any minute. The count began anew at a minute's turn, so up to 40 could come within
+  moments. On all three servers
+- on a host without the program `cmp` (NixOS among them) every command took the deployment for one with settings of the old names, and
+  wrote its `compose.env` once more. That did no harm, but said "cmp: command not found" each time. It needs no `cmp` now
+- when a program that our commands call is missing on the host, each command says which at the start, in one line, and does nothing.
+  Before, it was silence, or a wrong answer such as "SERVER is , not 'ejabberd'". What a host needs is on [the page](docs/install.md#what-the-host-needs)
+- `make up`: an image that cannot be asked what it knows, because the registry does not answer, is no longer called too old
+
 ## 2026.12-8 — 2026-12-28
 
 A deployment keeps the images it has until you name the new ones; `make env` prints the commands.

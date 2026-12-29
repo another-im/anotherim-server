@@ -1,0 +1,85 @@
+Subject: a plugin can ask which stanzas a client has not acknowledged
+Why: a phone frozen by its system keeps its connection and reads nothing: only what it has not acknowledged shows that it has to be pushed.
+  Openfire has their number for a plugin, not the stanzas
+Upstream: not offered; no ticket found
+Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
+
+StreamManager: expose the stanzas that are not acknowledged
+
+A plugin that sends push notifications (XEP-0357) must know which stanzas a
+client has not acknowledged (XEP-0198): the session of a device that is
+suspended by its operating system can remain connected for minutes, without
+anything being received. The new method returns a snapshot of these stanzas, in
+the order in which they were sent. It has no effect on stream management.
+
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/streammanagement/StreamManager.java b/xmppserver/src/main/java/org/jivesoftware/openfire/streammanagement/StreamManager.java
+index 5465320..b04f887 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/streammanagement/StreamManager.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/streammanagement/StreamManager.java
+@@ -857,6 +857,21 @@ public abstract class StreamManager {
+         return unacknowledgedOutboundStanzas.size();
+     }
+ 
++    /**
++     * Returns the outbound stanzas that were sent to the peer, and that the peer has not acknowledged yet, in the order
++     * in which they were sent.
++     *
++     * The result is a snapshot, which does not reflect later changes. A stanza is represented by the same instance for
++     * as long as it is unacknowledged, also when the session is resumed. The stanzas must not be modified: they are sent
++     * again when the session is resumed.
++     *
++     * @return the unacknowledged outbound stanzas.
++     */
++    @Nonnull
++    public List<Packet> getUnacknowledgedStanzas() {
++        return getUnacknowledgedEntries().stream().map(UnacknowledgedStanzaQueue.Entry::getPacket).toList();
++    }
++
+     /**
+      * Increments the count of inbound stanzas that Openfire has handled since
+      * Stream Management was enabled.
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/streammanagement/StreamManagerTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/streammanagement/StreamManagerTest.java
+index 4f1a037..33b88d9 100644
+--- a/xmppserver/src/test/java/org/jivesoftware/openfire/streammanagement/StreamManagerTest.java
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/streammanagement/StreamManagerTest.java
+@@ -32,6 +32,7 @@ import org.junit.jupiter.params.provider.Arguments;
+ import org.junit.jupiter.params.provider.EnumSource;
+ import org.junit.jupiter.params.provider.MethodSource;
+ import org.mockito.ArgumentCaptor;
++import org.xmpp.packet.Packet;
+ import org.xmpp.packet.StreamError;
+ 
+ import java.lang.reflect.Field;
+@@ -559,6 +560,32 @@ public class StreamManagerTest extends AbstractStreamManagerTest
+         assertEquals(1, sm.getUnacknowledgedStanzaCount(), "Only the stanza that the peer did not acknowledge must be counted.");
+     }
+ 
++    /**
++     * Verifies that the unacknowledged stanzas are those that were sent, in that order, without those that the peer
++     * acknowledged, and that a stanza is the same instance each time.
++     */
++    @ParameterizedTest
++    @EnumSource(End.class)
++    void unacknowledgedStanzasExcludeAcknowledgedStanzas(final End end) throws Exception
++    {
++        // Setup test fixture.
++        final LocalSession session = end.newSession();
++        final StreamManager sm = end.enabledStreamManager(session, StreamManager.NAMESPACE_V3);
++        sm.sentStanza(message("1"));
++        sm.sentStanza(message("2"));
++        sm.sentStanza(message("3"));
++        final List<Packet> before = sm.getUnacknowledgedStanzas();
++
++        // Execute system under test.
++        sm.process(ack(StreamManager.NAMESPACE_V3, "1"));
++        final List<Packet> after = sm.getUnacknowledgedStanzas();
++
++        // Verify result.
++        assertEquals(List.of("1", "2", "3"), before.stream().map(Packet::getID).toList(), "All stanzas that were sent must be returned before the peer acknowledges any.");
++        assertEquals(List.of("2", "3"), after.stream().map(Packet::getID).toList(), "Stanzas that the peer acknowledged must not be returned.");
++        assertSame(before.get(2), after.get(1), "A stanza must be the same instance for as long as it is unacknowledged.");
++    }
++
+     /**
+      * Verifies that an {@code <a/>} with a value of zero does not remove any stanzas.
+      */

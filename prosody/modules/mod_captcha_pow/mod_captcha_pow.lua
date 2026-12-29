@@ -22,9 +22,9 @@ local hex = require "prosody.util.hex";
 local random = require "prosody.util.random";
 local now = require "prosody.util.time".monotonic;
 local urldecode = require "prosody.util.http".urldecode;
-local hashcash = module:require "mod_captcha_pow/hashcash";
-local page = module:require "mod_captcha_pow/page";
-local image = module:get_option_boolean("captcha_image", false) and module:require "mod_captcha_pow/image" or nil;
+local hashcash = module:require "hashcash";
+local page = module:require "page";
+local image = module:get_option_boolean("captcha_image", false) and module:require "image" or nil;
 local lifetime = image and image.LIFETIME or hashcash.LIFETIME;
 
 module:depends("http");
@@ -35,6 +35,8 @@ local max_per_key = module:get_option_integer("captcha_pow_max_per_key", 100, 1)
 
 local open = {};    -- id -> challenge
 local lists = {};   -- a kind's or a key's name -> its own of them, id -> challenge, the oldest at the tail
+
+address = hashcash.address;   -- what a limit counts by, for mod_muc_captcha
 
 local function names(challenge) return challenge.kind, challenge.kind .. " " .. challenge.key end
 

@@ -1,5 +1,6 @@
 # compose.nextcloud.yaml's for SERVER=ejabberd: nothing published
 services:
   ejabberd:
+    logging: {driver: "${RIG_LOG:?}"}    # (its log is read: a busy journal drops lines)
     cpus: 0.3
     ports: !reset []

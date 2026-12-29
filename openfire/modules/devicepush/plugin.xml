@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plugin>
+    <class>im.another.openfire.devicepush.DevicePushPlugin</class>
+    <name>${project.name}</name>
+    <description>${project.description}</description>
+    <author>Another Foundation MTÜ</author>
+    <licenseType>other</licenseType>
+    <version>${project.version}</version>
+    <date>${plugin.date}</date>
+    <url>${project.url}</url>
+    <minServerVersion>5.1.2</minServerVersion>
+    <databaseKey>${project.artifactId}</databaseKey>
+    <databaseVersion>0</databaseVersion>
+</plugin>

@@ -36,6 +36,7 @@ The head of `tests/docker.sh` says the rest.
 | `tests/upstream.sh` (script; also in `test-component`) | every patch and every pinned version stands in [upstream.md](upstream.md) |
 | `test-component`, `test-compat` | the frame of `make env`, and `make setup` up to where a server is needed; state directories of older trees |
 | `test-debian` | the tests that need no container, on a bare Debian: dash as `/bin/sh`, mawk, and nothing but git, make and openssl |
+| `test-tools` | what the scripts call of the host is what [install.md](install.md#what-the-host-needs) names, and one that is missing is said before anything is done |
 | `test-old-names` | every old name of a setting says and does what the new one does, in `make env`, `setup`, the import and `dns` |
 | `test-offered` | the servers this release has; a deployment on another is refused and left as it is; what a plain `make env` starts |
 | `test-setup [ADMIN_USERNAME=admin]` | live: `make setup` from nothing to its end, broken off twice on the way, and the administrator it makes |
@@ -79,6 +80,8 @@ The head of `tests/docker.sh` says the rest.
 | `OLD_IMAGE= IMAGE= tests/offline-copies.sh` | Prosody: what waits for somebody signed out is kept once and comes once, over the update from 202612.2 |
 | `test-heir [SERVER=]` | an account deleted, its name given to somebody else, who finds nothing of it |
 | `test-follow [SERVER=]` | following a room (MUC/Sub), over a restart too |
+| `test-ejabberd-alone [STORAGE=] [MODULES=]` | each module of `ejabberd/modules` by itself, on ProcessOne's own image: ejabberd builds it, loads it, it does its work, is taken out and put back; with Mnesia, SQLite and PostgreSQL. `DRY=1`: their `.spec` files and READMEs alone |
+| `test-prosody-alone [STORAGE=] [MODULES=]` | each module of `prosody/modules` by itself, on Prosody as prosody.im releases it: loads, does its work, unloads and reloads; on files, SQLite and PostgreSQL |
 | `test-prosody-mux [WITH_MUX=no]`, `test-prosody-combos [PUSH=] [OURS=]` | Prosody with MUX as its rooms; by combination of modules |
 
 The older images that `test-update` and `offline-copies.sh` begin with (`OLD_IMAGE=`):
@@ -126,6 +129,8 @@ Prosody's `f850bfc94952` and `cc039a003e74`, Openfire's `fb2ff27fa459` and
 | `tests/gateway-says.sh` (script) | what a gateway sends in somebody's name, a text, a file, a read mark, a reaction: on both their devices and in the archive; on each server |
 | `tests/token-second.sh` (script) | a login token given within the second of a password change, before and after it, or of signing up; on each server |
 | `tests/delete-account.sh` (script) | deleting an account, on ejabberd or Prosody; `tests/delete-account-openfire.sh`: on Openfire |
+| `tests/devicepush.sh` (script) | Openfire's push plugin alone, on the released Openfire's own image, on each of its four databases |
+| `tests/orderly-stop.sh` (script) | Openfire stopped while others write, over BOSH too: what it confirmed is in the archive |
 | `tests/cluster-delete.sh` (script) | the same on two nodes |
 | `tests/cluster-db-dead.sh` (script) | the host of the database gone without a word, for one node and for all three |
 | `tests/cluster-parted.sh` (script) | a node cut off for a moment, 5 and 90 seconds |

@@ -532,7 +532,7 @@ function is_there(room, bare)
 	local r = refused:get(key(room.jid, bare));
 	if not r then return true end
 	if os.time() - r.from >= DAY then
-		if r.failed == 0 or r.sent - r.failed > math.max(1, r.sent // 10) then
+		if r.failed == 0 or r.sent - r.failed > math.max(1, r.sent / 10) then
 			refused:set(key(room.jid, bare), nil);
 			return true;
 		end

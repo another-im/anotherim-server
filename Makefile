@@ -35,6 +35,8 @@
 #   make test-prosody                  live: a deployment made by make env SERVER=prosody (tests/prosody.sh)
 #   make test-prosody-mux [ROOMS=muc]  live: MUX as the rooms of a Prosody deployment; muc (the test's own word): pushes in its own (tests/prosody-mux.sh)
 #   make test-prosody-combos [PUSH=both|cloud_notify|none] [OURS=...]  live: Prosody by combination of push modules and ours (tests/prosody-combos.sh)
+#   make test-prosody-alone [BASE=debian:12|ubuntu:24.04] [STORAGE=] [MODULES=]  each of our Prosody modules by itself on prosody.im's own release (tests/prosody-alone.sh)
+#   make test-ejabberd-alone [STORAGE=] [MODULES=] [DRY=1]  each of our ejabberd modules by itself on ProcessOne's own image (tests/ejabberd-alone.sh)
 #   make test-openfire                 live: a deployment made by make env SERVER=openfire (tests/openfire.sh)
 #   make test-fail2ban [WAIT=0]        live: the limit on failed logins, from a private address and from another (tests/fail2ban.sh)
 #   make test-upload-quota [SERVER=] [SLOW=1]  live: the quota of files and an account's own limits by scripts/quota.sh (tests/upload-quota.sh)
@@ -85,6 +87,7 @@
 #   make test-nextcloud-web            live: the same without the internet, behind the page's nginx, in a real browser (tests/nextcloud-web.sh)
 #   make test-component                a part added as a directory and nothing else (tests/component.sh; no image needed)
 #   make test-debian [TESTS=...]       the dry tests on a bare Debian: dash, mawk, and what the README asks for (tests/debian.sh)
+#   make test-tools                    a host with what our scripts need and nothing else, and with one of it missing (tests/tools.sh)
 #   make test-old-names                every old name of a setting, at every goal that takes settings (tests/old-names.sh)
 #   make test-offered                  the servers of this release, the others refused and left alone (tests/offered.sh)
 #   make test-compat                   state directories made by master's make env, taken on by this one's:
@@ -105,6 +108,9 @@
 # given (a part is turned off with WITH_TELEGRAM=no). The names of
 # 202612.1 and .2 are understood until 2027.02 (scripts/old-names).
 .PHONY: image publish test test-login test-guests test-tombstones test-tls-sync test-deltagram test-mux test-acme test-push test-push-dead test-probe test-push-ways test-push-mux test-ping test-offline test-client-access test-db-away test-stop test-admin-api test-account-quota test-quota-words test-cluster test-cluster-hosts test-cluster-frozen test-megolm setup env dns certs-selfsigned pg-schema up down logs status leave forget test-archive-partition test-load image-name
+# a program these commands call and this host has not (scripts/tools.sh): said before one of them is asked anything
+no_tool := $(shell scripts/tools.sh)
+$(if $(no_tool),$(error $(no_tool)))
 ENGINE   ?= $(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker)
 COMPOSE  ?= $(ENGINE) compose
 REGISTRY ?= dev.another.im/another-im
@@ -129,13 +135,13 @@ IMAGE        ?= $(REGISTRY)/$(IMAGE_NAME):$(or $(VERSION),dev)
 # apushd's and the parts' defaults name their release lines (tags that
 # follow the line's patches: make update brings those), never :latest, so
 # that a tree with a newer line says so to a deployment on the older one
-APUSHD_IMAGE ?= $(REGISTRY)/apushd:0.6-rc3
-TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:0.7-rc4
+APUSHD_IMAGE ?= $(REGISTRY)/apushd:0.6-rc4
+TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:0.7-rc5
 DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:0.1-rc5
 MAILHOST_IMAGE ?= $(REGISTRY)/deltagram-mail:0.1-rc5
 WEBMAIL_IMAGE ?= $(REGISTRY)/deltagram-webmail:0.1-rc5
 # (the tests' default. A deployment's is its description's, components/mux/component)
-MUX_IMAGE ?= $(REGISTRY)/mux:0.4-rc5
+MUX_IMAGE ?= $(REGISTRY)/mux:0.4-rc6
 NEXTCLOUD_SIGNIN_IMAGE ?= $(REGISTRY)/nextcloud-signin:0.1
 # the bundled PostgreSQL (compose/postgres.yaml): 17.12
 POSTGRES_IMAGE ?= docker.io/library/postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
@@ -157,7 +163,7 @@ WITH_SIP ?=
 SIP_IMAGE ?= $(REGISTRY)/anotherim-server-sip:0.2
 need_domain = $(if $(DOMAIN),,$(error DOMAIN=<the XMPP domain> is required))$(if $(word 2,$(DOMAIN)),$(error DOMAIN is a domain in small letters (letters, digits, dots and dashes), not '$(DOMAIN)'))
 # the servers this release offers (the file scripts/offered)
-need_server = $(if $(filter $(server),$(or $(SERVERS),$(shell awk '!/^\#/ && $$2 == "here" { print $$1 }' scripts/offered))),,$(error SERVER=$(server) is not in this release$(shell awk -v s=$(server) '$$1 == s { print ": it comes with", $$2 }' scripts/offered)))
+need_server = $(if $(filter $(server),$(or $(SERVERS),$(shell awk '$$2 == "here" { print $$1 }' scripts/offered))),,$(error SERVER=$(server) is not in this release$(shell awk -v s=$(server) '$$1 == s { print ": it comes with", $$2 }' scripts/offered)))
 need_ip     = $(if $(IP),,$(error IP=<the server's public IPv4 address> is required))
 need_env    = $(if $(wildcard $(STATE)/compose.env),@DOMAIN=$(DOMAIN) scripts/gone.sh,$(error no $(STATE)/compose.env: make env DOMAIN=$(DOMAIN) IP=... first))
 compose     = $(COMPOSE) --env-file $(STATE)/compose.env
@@ -268,7 +274,12 @@ test-prosody:
 # client meets them (tests/prosody-mux.sh). And
 # Prosody by combination: which push modules, which of ours, one run each
 # (tests/prosody-combos.sh).
-.PHONY: test-prosody-mux test-prosody-combos
+.PHONY: test-prosody-mux test-prosody-combos test-prosody-alone test-ejabberd-alone
+# Each of ejabberd/modules by itself on ProcessOne's own image; DRY=1: their .spec files and READMEs alone
+test-ejabberd-alone:
+	ENGINE=$(ENGINE) BASE=$(BASE) STORAGE="$(STORAGE)" DRY=$(DRY) tests/ejabberd-alone.sh $(MODULES)
+test-prosody-alone:
+	ENGINE=$(ENGINE) BASE=$(BASE) STORAGE="$(STORAGE)" tests/prosody-alone.sh $(MODULES)
 test-prosody-mux:
 	ENGINE=$(ENGINE) COMPOSE="$(COMPOSE)" IMAGE=$(IMAGE) APUSHD_IMAGE=$(APUSHD_IMAGE) MUX_IMAGE=$(MUX_IMAGE) tests/prosody-mux.sh $(ROOMS)
 test-prosody-combos:
@@ -457,6 +468,8 @@ test-debian:
 	ENGINE=$(ENGINE) tests/debian.sh $(TESTS)
 test-old-names:
 	tests/old-names.sh
+test-tools:
+	tests/tools.sh
 test-offered:
 	tests/offered.sh
 
@@ -788,7 +801,7 @@ up:
 
 # The deployment's images fetched anew from their registries, then make up:
 # how a deployment gets a newer image of a tag that moves (a release line's:
-# mux:0.3, tackygram:0.6, apushd:0.5; an exact tag such as mux:0.4-rc5, and a date tag of the server's never
+# mux:0.3, tackygram:0.6, apushd:0.5; an exact tag such as mux:0.4-rc6, and a date tag of the server's never
 # moves: a newer release is a newer name, given to make env). make
 # up alone starts what is on this machine and fetches only what is missing.
 # An image that is on this machine alone (make image, a localhost/ name)

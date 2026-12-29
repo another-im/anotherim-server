@@ -87,8 +87,15 @@ fi
 
 if wants push; then
     echo "a plain push registration"
+    # (the gateway has the same name: with both connected the server gives each push to one of the two)
+    if [ -n "${TACKYGRAM_IMAGE:-}" ]; then
+        compose stop tackygram >/dev/null 2>&1
+        wait_for 60 eval '[ -z "$(part_on "telegram.$DOMAIN" 2)" ]' || true
+    fi
     x appserver ejabberd3 5350 "telegram.$DOMAIN" "$(own TELEGRAM_COMPONENT)" 60 >"$work/app" 2>&1 & bg_pids+=($!)
     wait_for 20 grep -qxF ready "$work/app" || true
+    check "the App Server is connected to ejabberd3, and nothing else by that name" \
+        eval 'grep -qxF ready "$work/app" && [ "$(part_on "telegram.$DOMAIN" 2)" = 3 ]'
     out=$(x push ejabberd1 5223 "carol@$DOMAIN" secret-carol "bob@$DOMAIN" Bob "telegram.$DOMAIN" plain-1 - 2>&1 || true)
     check "carol registers through ejabberd1, no form" has enabled
     x send ejabberd2 5223 "bob@$DOMAIN" secret-bob "carol@$DOMAIN" "hello" >/dev/null
@@ -97,6 +104,7 @@ if wants push; then
     check "bob's message through ejabberd2, the App Server on ejabberd3: one push ($(grep -c '^publish plain-1 ' "$work/app" || true))" \
         [ "$(grep -c '^publish plain-1 ' "$work/app")" = 1 ]
     wait_for 60 eval '[ -z "$(part_on "telegram.$DOMAIN")" ]' || true
+    [ -z "${TACKYGRAM_IMAGE:-}" ] || compose start tackygram >/dev/null 2>&1
 fi
 
 if wants rooms && [ -n "${MUX_IMAGE:-}" ]; then

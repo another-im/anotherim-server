@@ -75,7 +75,7 @@ chk() {
 }
 # the tools dns.sh and check.sh use, and no dig, drill, host or engine
 mkdir "$tmp/bin"
-for t in sh sed awk grep sort tr cat rm mkdir rmdir printf head cut paste dirname basename openssl timeout env printenv ls fold; do
+for t in $("$root/scripts/tools.sh" list); do
     ln -s "$(command -v $t)" "$tmp/bin/$t"
 done
 

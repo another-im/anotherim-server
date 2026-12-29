@@ -1,0 +1,5 @@
+author: "Another Foundation MTU <pd at narayana.im>"
+category: "push"
+summary: "What a phone is woken for, sealed to it"
+home: "https://dev.another.im/another-im/anotherim-server"
+url: "https://dev.another.im/another-im/anotherim-server.git"

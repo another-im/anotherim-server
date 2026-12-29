@@ -1,0 +1,16 @@
+# Prosody as prosody.im releases it, by the words of its own page
+# (https://prosody.im/download/package_repository), and what the test needs
+# beside it. Nothing of ours is in here.
+ARG BASE=docker.io/library/debian:13
+FROM ${BASE} AS prosody
+RUN set -eux; export DEBIAN_FRONTEND=noninteractive; \
+    apt-get update -q; apt-get install -y -q ca-certificates curl; \
+    curl -fsS https://prosody.im/files/prosody-debian-packages.key -o /etc/apt/trusted.gpg.d/prosody.asc; \
+    . /etc/os-release; \
+    echo "deb [signed-by=/etc/apt/trusted.gpg.d/prosody.asc] https://packages.prosody.im/debian $VERSION_CODENAME main" > /etc/apt/sources.list.d/prosody.list; \
+    apt-get update -q; \
+    apt-get install -y -q prosody lua-dbi-postgresql lua-dbi-sqlite3 lua-unbound python3 openssl patch
+
+# the community modules as they are there, for the two of ours that stand on SASL2
+COPY scripts/upstream.sh prosody/upstream.txt /upstream/
+RUN /upstream/upstream.sh fetch /upstream/upstream.txt prosody-modules /community

@@ -14,7 +14,7 @@ make up  DOMAIN=<domain>
 ```
 
 **A deployment that had MUX before 2026.12-6** keeps its older MUX, and `make up` refuses the two together. Back up the volume
-`mux`, then name the new one in the same command: `make env ... WITH_LIVEKIT=yes MUX_IMAGE=dev.another.im/another-im/mux:0.4-rc5`.
+`mux`, then name the new one in the same command: `make env ... WITH_LIVEKIT=yes MUX_IMAGE=dev.another.im/another-im/mux:0.4-rc6`.
 
 A call has **at most 10 people**, whatever a channel's owner allows; `LIVEKIT_CALL_SIZE=25` at `make env` lets in 25.
 MUX's own LiveKit has no such limit for the whole server.

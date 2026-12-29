@@ -30,7 +30,7 @@ local jid = require "prosody.util.jid";
 local now = require "prosody.util.time".monotonic;
 local st = require "prosody.util.stanza";
 local usermanager = require "prosody.core.usermanager";
-local hashcash = module:require "mod_captcha_pow/hashcash";
+local hashcash = module:require "hashcash";
 
 local host = module.host;
 local xmlns_register, xmlns_data = "jabber:iq:register", "jabber:x:data";

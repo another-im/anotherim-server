@@ -33,6 +33,8 @@ root=$(cd "$here/.." && pwd)
 plain() { LC_ALL=C tr -d '\000-\010\013-\037\177'; }
 errs() { local e rc=0; e=$(mktemp "$work/errs.XXXXXX"); "$@" 2>"$e" || rc=$?; [ ! -s "$e" ] || plain < "$e" >&2; rm -f "$e"; return "$rc"; }
 die() { printf 'import: %s\n' "$*" | plain >&2; exit 1; }
+. "$root/scripts/tools.sh"
+no=$(no_tool $host_tools $import_tools); [ -z "$no" ] || die "$no"
 # (a database that goes away while it is asked is an error like any other: bash by itself would die of the
 # pipe, without a word and without taking back what is there. The commands it starts are not touched by this)
 trap : PIPE
@@ -1068,7 +1070,7 @@ draft() {
     echo "the list to begin with, $(grep -c '^?' "$to" || true) lines to decide: IMPORT_LIST=$to"
 }
 
-# exempt BYTES: counted as mod_account_quota counts (its README). Who has a
+# exempt BYTES: counted as mod_account_quota counts (its DESIGN.md). Who has a
 # limit of his own already keeps it.
 exempt() {
     dst <<<"WITH used AS (

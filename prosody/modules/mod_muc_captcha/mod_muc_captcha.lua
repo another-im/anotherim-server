@@ -18,7 +18,6 @@ local jid = require "prosody.util.jid";
 local now = require "prosody.util.time".monotonic;
 local st = require "prosody.util.stanza";
 local parse = require "prosody.util.xml".parse;
-local hashcash = module:require "mod_captcha_pow/hashcash";
 
 local xmlns_captcha, xmlns_data = "urn:xmpp:captcha", "jabber:x:data";
 local option = "captcha_protected";
@@ -105,7 +104,7 @@ end
 -- each login of theirs is a new name), or another server
 local function counts_for(from)
 	local domain, session = jid.host(from), prosody.full_sessions[from];
-	if session and session.guest then return "join", hashcash.address(session.ip) end
+	if session and session.guest then return "join", captcha().address(session.ip) end
 	if prosody.hosts[domain] then return "join", jid.bare(from) end
 	return "join from elsewhere", domain;
 end
@@ -190,9 +189,8 @@ function module.unload()
 	end
 end
 
-module:hook_global("server-started", function ()
-	if not captcha() then
-		module:log("error", "%s has no mod_captcha_pow: nobody can join a room behind a CAPTCHA (muc_captcha_host)", captcha_host);
-	end
-end);
-module:log("info", "ready: a room may ask a proof of work of who joins");
+local function ready()
+	if captcha() then return module:log("info", "ready: a room may ask a proof of work of who joins") end
+	module:log("error", "%s has no mod_captcha_pow: nobody can join a room behind a CAPTCHA (muc_captcha_host)", captcha_host);
+end
+if prosody.start_time then ready() else module:hook_global("server-started", ready) end

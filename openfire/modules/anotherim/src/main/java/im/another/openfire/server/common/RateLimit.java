@@ -4,18 +4,32 @@
  */
 package im.another.openfire.server.common;
 
+import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.Map;
 
 /**
- * At most so many events per key in a window that starts with the key's first one. At most {@code capacity} keys are
+ * At most so many events per key within any stretch of time as long as the window. At most {@code capacity} keys are
  * kept: past it a new key is refused until windows end, so that a flood of addresses neither grows memory nor frees
  * the addresses already counted.
  */
 public final class RateLimit {
     private static final class Window {
+        /** When each event was, the oldest first. */
+        final ArrayDeque<Long> events = new ArrayDeque<>();
+        /** When the last of them is out of the window. */
         long ends;
-        int count;
+
+        void add(long windowMs, long now) {
+            events.add(now);
+            ends = now + windowMs;
+        }
+
+        void forget(long windowMs, long now) {
+            while (!events.isEmpty() && now - events.peek() >= windowMs) {
+                events.remove();
+            }
+        }
     }
 
     private final int capacity;
@@ -40,18 +54,18 @@ public final class RateLimit {
                 }
             }
             w = new Window();
-            w.ends = now + windowMs;
             windows.put(key, w);
         }
-        if (w.count >= max) {
+        w.forget(windowMs, now);
+        if (w.events.size() >= max) {
             return false;
         }
-        w.count++;
+        w.add(windowMs, now);
         return true;
     }
 
     /**
-     * Counts an event of KEY that no limit held back, and begins its window anew. WINDOW 0: no limit, nothing is kept; and
+     * Counts an event of KEY that no limit held back. WINDOW 0: no limit, nothing is kept; and
      * nothing for a new key when there is no room.
      */
     public synchronized void note(String key, long windowMs, long now) {
@@ -69,15 +83,18 @@ public final class RateLimit {
             w = new Window();
             windows.put(key, w);
         }
-        w.ends = now + windowMs;
-        w.count++;
+        w.forget(windowMs, now);
+        w.add(windowMs, now);
     }
 
     /** Takes back an event that came to nothing. */
     public synchronized void release(String key) {
         Window w = windows.get(key);
-        if (w != null && --w.count <= 0) {
-            windows.remove(key);
+        if (w != null) {
+            w.events.pollLast();
+            if (w.events.isEmpty()) {
+                windows.remove(key);
+            }
         }
     }
 

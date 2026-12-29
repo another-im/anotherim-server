@@ -196,7 +196,8 @@ again() {   # again LABEL SERVICE: three messages to ann while it is away, three
     compose start "$s" >/dev/null 2>&1
     check "$l: the server answers" wait_for 240 ready
     check "$l: the mail server and the gateway are healthy again" wait_for 180 mailup
-    is "$l: what dora wrote meanwhile comes to ann once" "[1, 1, 1]" "until(lambda: ann.up and all(ann.has('$l-in-%d.' % i) for i in range(3)), 420); time.sleep(5); [ann.has('$l-in-%d.' % i) for i in range(3)]"
+    is "$l: what dora wrote meanwhile comes to ann once" "[1, 1, 1]" "until(lambda: ann.up and all(ann.came('$l-in-%d.' % i) for i in range(3)), 420); time.sleep(5); [ann.came('$l-in-%d.' % i) for i in range(3)]"
+    echo "      of these, before her client was back, so out of the archive: $(people "sum(1 for i in range(3) if not ann.has('$l-in-%d.' % i))")"
     # (Openfire takes the gateways' connections before its archive's plugin is loaded: what comes in those seconds is
     # delivered and not archived)
     if [ "$s" = openfire ]; then echo "      in the archive: $(people "[ann.archived('$l-in-%d.' % i) for i in range(3)]") (Openfire may miss those of its first seconds)"

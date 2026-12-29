@@ -57,7 +57,9 @@ getall "$here/$SERVER/server" knows | while read -r setting file word; do
     [ -z "$only" ] || [ "$value" = "$only" ] || continue
     case $setting in SIP) setting=WITH_SIP ;; MATRIGRAM) setting=WITH_MATRIX ;; esac      # (as they are asked for)
     [ ${#value} -le 40 ] || value="$(printf %.40s "$value")..."
-    "$ENGINE" run --rm --entrypoint grep "$image" -q -e "$word" "$file" ||
+    rc=0; "$ENGINE" run --rm --entrypoint grep "$image" -q -e "$word" "$file" || rc=$?
+    [ $rc -le 2 ] || die "the image $image cannot be asked whether it knows $setting (see above: is it here, does the registry answer?). Nothing was stopped"
+    [ $rc = 0 ] ||
         die "$setting=$(in_words "$setting" "$value") is set, and the image $image does not know that setting (its $file has no $word): it would run as if it were not set. Use an image made from this tree or a later one (make image${SERVER:+ SERVER=$SERVER}, or a newer one from the registry), or take the setting back ($([ "$setting" = RESERVED_NAMES ] && echo "move $state/reserved-names away, then make env" || echo "make env DOMAIN=$DOMAIN IP=... $(back "$setting")"))"
 done
 for c in $(components); do      # what a part has to look at before a start, on or not

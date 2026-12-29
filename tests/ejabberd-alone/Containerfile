@@ -1,0 +1,7 @@
+# ejabberd as ProcessOne releases it, and what the test needs beside it.
+# Nothing of ours is in here.
+ARG BASE=ghcr.io/processone/ejabberd:26.12
+FROM ${BASE}
+USER root
+RUN apk add --no-cache python3 openssl
+ENTRYPOINT []

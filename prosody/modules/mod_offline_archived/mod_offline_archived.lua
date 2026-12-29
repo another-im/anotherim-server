@@ -58,7 +58,11 @@ end
 local function wrapped(stanza)
 	local item = stanza:find("{http://jabber.org/protocol/pubsub#event}event/items/item");
 	local holder = item or stanza:find("{urn:xmpp:mmn:0}mentions/{urn:xmpp:forward:0}forwarded");
-	return holder and holder:get_child("message", "jabber:client");
+	if not holder then return nil end
+	for _, tag in ipairs(holder.tags) do   -- mod_muc_mention_notifications' names no namespace of its own
+		local ns = tag.attr.xmlns;
+		if tag.name == "message" and (ns == nil or ns == "jabber:client" or ns == holder.attr.xmlns) then return tag end
+	end
 end
 
 local function has_words(stanza)

@@ -7,7 +7,7 @@ new=1
 later=1
 order=5
 image=WEB_IMAGE
-image_default=anotherim-js-web:1.5.0-beta3
+image_default=anotherim-js-web:1.5.0-beta4
 # the same file with every server and on every host of a cluster: it asks nothing of the server
 compose_ejabberd=compose/web.yaml
 compose_ejabberd_cluster=compose/web.yaml

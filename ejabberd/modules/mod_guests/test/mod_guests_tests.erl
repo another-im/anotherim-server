@@ -36,6 +36,7 @@ ejabberd_test_() ->
 			       {"over SASL2 the same", fun pow_sasl2/0},
 			       {"no proof asked: none offered, a trace ignored", fun no_pow/0},
 			       {"three logins per address in a window, an IPv6 /64 as one", fun rate/0},
+			       {"in any window, not in each of the clock's", fun rate_slides/0},
 			       {"the window's counts go", fun prune/0},
 			       {"five guests at once", fun cap/0},
 			       {"the sweep removes what a crash left of a guest", fun sweep/0},
@@ -392,12 +393,25 @@ rate() ->
     SqlSt = (state(<<"sql.example">>, anonymous))#{ip => {IP, 1}},
     [begin put({?M, pow_ok}, true), ?assertEqual(SqlSt, auth(SqlSt)) end || _ <- lists:seq(1, 5)].
 
+%% three are let in, whenever they were; the clock's minute may turn between them
+rate_slides() ->
+    IP = {192, 0, 2, 77},
+    Tab = ?M:logins_tab(<<"nopow.example">>),
+    ago(Tab, IP, 59000), ago(Tab, IP, 58000), ago(Tab, IP, 61000),
+    ?assertMatch(#{}, login(IP)),
+    [?assertMatch({stop, _}, login(IP)) || _ <- [1, 2, 3]],
+    %% those refused left nothing: when the two are a minute old, there is room for two
+    ?assertEqual(4, length(ets:match(Tab, {{IP, '$1', '_'}}))).
+
+ago(Tab, IP, Ms) -> ets:insert(Tab, {{IP, erlang:monotonic_time(millisecond) - Ms, make_ref()}}).
+
 prune() ->
     Tab = ?M:logins_tab(?HOST),
-    ets:insert(Tab, {{{198, 51, 100, 1}, 0}, 7}),
+    IP = {198, 51, 100, 1},
+    ago(Tab, IP, 60001), ago(Tab, IP, 50000),
     gen_mod:get_module_proc(?HOST, ?M) ! prune,
     {error, badarg} = gen_server:call(gen_mod:get_module_proc(?HOST, ?M), sync),
-    ?assertEqual([], ets:lookup(Tab, {{198, 51, 100, 1}, 0})).
+    ?assertEqual(1, length(ets:match(Tab, {{IP, '$1', '_'}}))).
 
 cap() ->
     Host = <<"nopow.example">>,

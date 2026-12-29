@@ -28,7 +28,7 @@ SERVER=${1:-${SERVER:-ejabberd}}
 COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 IMAGE=${IMAGE:?IMAGE=<the $SERVER image>}
-APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:0.6-rc3}
+APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:0.6-rc4}
 NODE_IMAGE=${NODE_IMAGE:-docker.io/library/node:22-alpine}
 NGINX_IMAGE=${NGINX_IMAGE:-docker.io/library/nginx:1.28-alpine}
 NTFY_PORT=${NTFY_PORT:-15451}

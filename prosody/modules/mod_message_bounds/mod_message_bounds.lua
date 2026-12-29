@@ -147,7 +147,7 @@ end
 -- Five lines a minute at most, and how many more there were
 local minute, lines = 0, 0;
 local function log_refusal(stanza, why)
-	local now = os.time() // 60;
+	local now = math.floor(os.time() / 60);
 	if now ~= minute then
 		if lines > 5 then module:log("info", "%d more were refused, not in this log", lines - 5) end
 		minute, lines = now, 0;

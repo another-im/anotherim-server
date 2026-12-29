@@ -133,6 +133,7 @@ for f in "$root"/components/*/component; do
     [ -z "$(cval "$p" rooms_as)" ] || { left+=("$p: the rooms' service, chosen before the first start (WITH_MUX; tests/rooms.sh)"); continue; }
     [ -n "$(cval "$p" "compose_$SERVER")" ] || { left+=("$p: no overlay for $SERVER"); continue; }
     [ -n "$(cval "$p" secret)" ] || { left+=("$p: it has no address on the server (the web client: tests/web.sh)"); continue; }
+    [ "$p" != sso ] || { left+=("$p: it answers no question of a person's, and tests/sso.sh turns it off and on again"); continue; }
     [ -n "$img" ] || { left+=("$p: its description names no image"); continue; }
     eval "i=\${$img:-}"
     [ -n "$i" ] || { left+=("$p: $img is not given"); continue; }

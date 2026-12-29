@@ -11,7 +11,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
 ENGINE=${ENGINE:-podman} DEBIAN=${DEBIAN:-docker.io/library/debian:trixie-slim}
-bare="old-names compat check offered upstream out-of-standard migrate-config migrate-rooms"
+bare="tools old-names compat check offered upstream out-of-standard migrate-config migrate-rooms"
 python="domains rooms"
 I=localhost/anotherim-test-debian
 image() {   # image NAME PACKAGE...

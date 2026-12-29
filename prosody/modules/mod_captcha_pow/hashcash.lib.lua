@@ -1,8 +1,8 @@
 -- Copyright (c) 2026 Another Foundation MTÜ. SPDX-License-Identifier: MPL-2.0
--- The proof of work of registrations, rooms and guests (mod_captcha_pow,
--- mod_registration, mod_muc_captcha, mod_guests), ejabberd's captcha_pow: a
--- text that begins with PREFIX, is at most 256 bytes, and whose SHA-256 in
--- lowercase hex ends with LABEL, some random hex digits.
+-- A proof of work, ejabberd's captcha_pow: a text that begins with PREFIX, is
+-- at most 256 bytes, and whose SHA-256 in lowercase hex ends with LABEL, some
+-- random hex digits. mod_captcha_pow, mod_registration and mod_guests each have
+-- this file, the same one, so that none needs another's directory.
 local hashes = require "prosody.util.hashes";
 local hex = require "prosody.util.hex";
 local ip_util = require "prosody.util.ip";
@@ -11,7 +11,7 @@ local random = require "prosody.util.random";
 local M = { LIFETIME = 120 };   -- seconds a challenge may be answered, as on ejabberd
 
 function M.label(digits)
-	return (hex.encode(random.bytes((digits + 1) // 2)):sub(1, digits));
+	return (hex.encode(random.bytes(math.floor((digits + 1) / 2))):sub(1, digits));
 end
 
 function M.solves(solution, prefix, label)

@@ -33,7 +33,7 @@ COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 IMAGE=${IMAGE:?IMAGE=<the Prosody image: make image SERVER=prosody builds it>}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
-MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc5}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc6}
 TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:latest}
 DELTAGRAM_IMAGE=${DELTAGRAM_IMAGE:-dev.another.im/another-im/deltagram:0.1-rc5} MAILHOST_IMAGE=${MAILHOST_IMAGE:-dev.another.im/another-im/deltagram-mail:0.1-rc5}
 STEP_IMAGE=docker.io/smallstep/step-ca@sha256:a2b17872915c193259b75a5474c398326f41bd199f0842093e52cf4182bc8270
@@ -560,9 +560,9 @@ assert all(not n.startswith('mail.') for _, n in s.getpeercert()['subjectAltName
     check "the mail server has the server's certificate, for $DOMAIN, and none for a name of its own" wait_for 180 mailcert
     compose stop deltagram >/dev/null 2>&1
     out=$(client component localhost 5351 delta.$DOMAIN "$(secret DELTA_SECRET)" | sort)
-    check "its name is granted the roster, messages and pubsub, and nothing more" \
+    check "its name is granted the roster and pubsub, and nothing more" \
         [ "$out" = "$(printf '%s\n' 'handshake: ok' 'privilege iq http://jabber.org/protocol/pubsub: both' \
-            'privilege message: outgoing' 'privilege roster: both')" ]
+            'privilege roster: both')" ]
     out=$(client pepnodes localhost 5351 delta.$DOMAIN "$(secret DELTA_SECRET)" ann@$DOMAIN secret-ann 2>&1 || true)
     check "of pubsub it reaches ann's bookmarks and OpenPGP public keys alone" pep_nodes "$out" delta ;;
 esac

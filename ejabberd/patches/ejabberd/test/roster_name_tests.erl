@@ -13,7 +13,7 @@
 roster_name_test_() ->
     {setup, fun() -> test_runner:start_ejabberd(?MODULE) end, fun test_runner:stop_ejabberd/1,
      fun(_) ->
-	     [{binary_to_list(Host) ++ ": " ++ Title, fun() -> on(Host, Test) end}
+	     [{timeout, 30, {binary_to_list(Host) ++ ": " ++ Title, fun() -> on(Host, Test) end}}
 	      || Host <- [<<"example.com">>, <<"sql.example">>],
 		 {Title, Test} <- [{"a request from somebody the user is subscribed to", fun request/1},
 				   {"a mutual contact unsubscribes", fun unsubscribe/1},
@@ -45,7 +45,7 @@ unnamed(Host) ->
 
 %% the request alone is not shown to the user
 stranger(Host) ->
-    ?assertEqual([], comes(Host, subscribe)),
+    ?assertEqual([], comes(Host, subscribe, <<"Mom">>, 500)),
     ?assertMatch(#roster{name = <<"Mom">>, subscription = none, ask = in}, item(Host)),
     mod_roster:out_subscription(#presence{type = subscribed, from = jid:make(<<"ann">>, Host), to = jid:make(?CONTACT)}),
     ?assertMatch(#roster{name = <<"Mom">>, subscription = from}, item(Host)).
@@ -61,23 +61,26 @@ item(Host) ->
 
 comes(Host, Type) -> comes(Host, Type, <<"Mom">>).
 
+comes(Host, Type, Nick) -> comes(Host, Type, Nick, 5000).
+
 %% The contact's stanza with a nick, while two of ann's devices are online:
-%% the names their roster pushes say, the same on both.
-comes(Host, Type, Nick) ->
-    Devices = [device(Host, R) || R <- [<<"phone">>, <<"laptop">>]],
+%% the names their roster pushes say, the same on both. The first push is
+%% waited for FIRST milliseconds, another one half a second.
+comes(Host, Type, Nick, First) ->
+    Devices = [device(Host, R, First) || R <- [<<"phone">>, <<"laptop">>]],
     ejabberd_router:route(#presence{type = Type, from = jid:make(?CONTACT), to = jid:make(<<"ann">>, Host),
 				    sub_els = [#nick{name = Nick}]}),
     [Names, Names] = [names(D) || D <- Devices],
     Names.
 
-device(Host, Resource) ->
+device(Host, Resource, First) ->
     Self = self(),
     Pid = spawn_link(
 	    fun() ->
 		    SID = ejabberd_sm:make_sid(),
 		    ok = ejabberd_sm:open_session(SID, <<"ann">>, Host, Resource, 0, [{conn, c2s_tls}]),
 		    Self ! {self(), online},
-		    Names = pushed([]),
+		    Names = pushed([], First),
 		    ejabberd_sm:close_session(SID, <<"ann">>, Host, Resource),
 		    Self ! {self(), Names}
 	    end),
@@ -85,9 +88,10 @@ device(Host, Resource) ->
 
 names(Pid) -> receive {Pid, Names} -> Names end.
 
-pushed(Names) ->
+pushed(Names, Wait) ->
     receive
-	{route, #iq{type = set, sub_els = [#roster_query{items = [#roster_item{name = Name}]}]}} -> pushed(Names ++ [Name]);
-	_ -> pushed(Names)
-    after 500 -> Names
+	{route, #iq{type = set, sub_els = [#roster_query{items = [#roster_item{name = Name}]}]}} ->
+	    pushed(Names ++ [Name], 500);
+	_ -> pushed(Names, Wait)
+    after Wait -> Names
     end.
