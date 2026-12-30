@@ -15,9 +15,9 @@ serves_note=every account is a mail address with a mailbox (IMAP), and chats wit
 # email.<domain> is granted nothing
 needs=component privilege
 image=DELTAGRAM_IMAGE
-image_default=deltagram:0.1-rc5
-image_more=MAILHOST_IMAGE deltagram-mail:0.1-rc5
-image_more=WEBMAIL_IMAGE deltagram-webmail:0.1-rc5 WITH_WEBMAIL
+image_default=deltagram:0.1-rc9
+image_more=MAILHOST_IMAGE deltagram-mail:0.1-rc9
+image_more=WEBMAIL_IMAGE deltagram-webmail:0.1-rc9 WITH_WEBMAIL
 # make up looks before it starts anything: a gateway of the line before 0.1,
 # which was its own mail server, and one that cannot ask for the mailboxes
 image_has=/usr/local/bin/postimeesd DELTAGRAM_LMTP it is of the line before 0.1, which has no mail server beside it

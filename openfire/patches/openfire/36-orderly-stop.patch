@@ -1,7 +1,7 @@
 Subject: an orderly stop loses no message that the server had confirmed
 Why: at a stop the archive and the other plugins went first, while components and clients were served, and answered, until the
   end: what was sent in those tenths of a second was confirmed and not archived, and at times delivered to nobody
-Upstream: not offered; no ticket found
+Upstream: offered https://github.com/igniterealtime/Openfire/pull/3678
 Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
 
 Shutdown: do not process stanzas after the plugins have been stopped
@@ -100,7 +100,7 @@ index 3c9d774..ecd144b 100644
          }
      }
 diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/archive/Archiver.java b/xmppserver/src/main/java/org/jivesoftware/openfire/archive/Archiver.java
-index eca8303..3d45d6b 100644
+index eca8303..713d312 100644
 --- a/xmppserver/src/main/java/org/jivesoftware/openfire/archive/Archiver.java
 +++ b/xmppserver/src/main/java/org/jivesoftware/openfire/archive/Archiver.java
 @@ -68,7 +68,7 @@ public abstract class Archiver<E> implements Runnable
@@ -122,6 +122,22 @@ index eca8303..3d45d6b 100644
          {
              // The batch of work for this iteration.
              new ArrayList<>();
+@@ -128,12 +129,13 @@ public abstract class Archiver<E> implements Runnable
+ 
+                 // Continue filling up this batch as long as new archive candidates can be retrieved pretty much
+                 // instantaneously, but don't take longer than the maximum allowed purge interval (this is intended
+-                // to make sure that the database content is updated regularly)
++                // to make sure that the database content is updated regularly). At least one is attempted to be retrieved,
++                // also when the grace period leaves no time for more.
+                 final Instant lastLoopStart = Instant.now();
+                 final Duration maxLoopDuration = maxPurgeInterval.minus( gracePeriod );
+                 Duration runtime = Duration.ZERO;
+                 while ( ( workQueue.size() < maxWorkQueueSize ) // Don't allow the batch to grow to big.
+-                    && ( runtime.compareTo( maxLoopDuration ) < 0 ) // Don't take to long between commits.
++                    && ( workQueue.isEmpty() || runtime.compareTo( maxLoopDuration ) < 0 ) // Don't take to long between commits.
+                     && ( ( work = queue.poll( gracePeriod.toMillis(), TimeUnit.MILLISECONDS ) ) != null ) )
+                 {
+                     workQueue.add( work );
 diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/net/InboundStanzas.java b/xmppserver/src/main/java/org/jivesoftware/openfire/net/InboundStanzas.java
 new file mode 100644
 index 0000000..37e6e9a
@@ -217,14 +233,14 @@ index 0000000..37e6e9a
 +    }
 +}
 diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/net/StanzaHandler.java b/xmppserver/src/main/java/org/jivesoftware/openfire/net/StanzaHandler.java
-index 20f8ace..e0ee059 100644
+index 20f8ace..a04b891 100644
 --- a/xmppserver/src/main/java/org/jivesoftware/openfire/net/StanzaHandler.java
 +++ b/xmppserver/src/main/java/org/jivesoftware/openfire/net/StanzaHandler.java
 @@ -403,6 +403,17 @@ public abstract class StanzaHandler {
                  session.getStreamManager().process( doc );
              }
          }
-+        else if ("message".equals(tag) || "presence".equals(tag) || "iq".equals(tag)) {
++        else if ("message".equals(tag) || "presence".equals(tag) || "iq".equals(tag) || "route".equals(tag)) {
 +            if (!InboundStanzas.getInstance().enter()) {
 +                Log.debug("Not processing a stanza that was received from {}, as the server is stopping.", session);
 +                return;
@@ -239,10 +255,10 @@ index 20f8ace..e0ee059 100644
              process(doc);
          }
 diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/archive/ArchiverTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/archive/ArchiverTest.java
-index f2706aa..6f319e7 100644
+index f2706aa..f7b27bc 100644
 --- a/xmppserver/src/test/java/org/jivesoftware/openfire/archive/ArchiverTest.java
 +++ b/xmppserver/src/test/java/org/jivesoftware/openfire/archive/ArchiverTest.java
-@@ -69,6 +69,31 @@ public class ArchiverTest
+@@ -69,6 +69,57 @@ public class ArchiverTest
          }
      }
  
@@ -271,15 +287,41 @@ index f2706aa..6f319e7 100644
 +        assertEquals( 7, archiver.store.size() );
 +    }
 +
++    /**
++     * Verifies that an archiver of which the grace period equals the maximum purge interval stores what it was offered, and ends
++     * when it is stopped.
++     */
++    @Test
++    public void testStopWithGracePeriodEqualToMaxPurgeInterval() throws Exception
++    {
++        // Setup fixture.
++        final DummyArchiver archiver = new DummyArchiver( "test", 2, Duration.ofMillis( 50 ), Duration.ofMillis( 50 ) );
++        for ( int i = 1; i <= 3; i++ )
++        {
++            archiver.archive( i );
++        }
++
++        // Execute system under test.
++        archiver.stop();
++        final Thread thread = new Thread( archiver );
++        thread.setDaemon( true );
++        thread.start();
++        thread.join( 5000 );
++
++        // Verify result.
++        assertFalse( thread.isAlive() );
++        assertEquals( 3, archiver.store.size() );
++    }
++
      /**
       * The archiver is expected to wait for a certain amount of time, before
       * writing data to the store (this is intended to allow the archiver to batch
 diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/net/InboundStanzasTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/net/InboundStanzasTest.java
 new file mode 100644
-index 0000000..3f0952f
+index 0000000..3ce9a4c
 --- /dev/null
 +++ b/xmppserver/src/test/java/org/jivesoftware/openfire/net/InboundStanzasTest.java
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,153 @@
 +/*
 + * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
 + *
@@ -304,6 +346,7 @@ index 0000000..3f0952f
 +import org.jivesoftware.openfire.PacketRouter;
 +import org.jivesoftware.openfire.XMPPServer;
 +import org.jivesoftware.openfire.session.LocalClientSession;
++import org.jivesoftware.openfire.session.LocalConnectionMultiplexerSession;
 +import org.jivesoftware.openfire.spi.ConnectionConfiguration;
 +import org.junit.jupiter.api.AfterEach;
 +import org.junit.jupiter.api.BeforeAll;
@@ -311,6 +354,7 @@ index 0000000..3f0952f
 +import org.junit.jupiter.api.Test;
 +import org.xmpp.packet.JID;
 +import org.xmpp.packet.Message;
++import org.xmpp.packet.Packet;
 +
 +import java.time.Duration;
 +import java.util.concurrent.CompletableFuture;
@@ -336,6 +380,7 @@ index 0000000..3f0952f
 +    private static final String MESSAGE = "<message to='jane@" + Fixtures.XMPP_DOMAIN + "' type='chat'><body>hello</body></message>";
 +
 +    private PacketRouter router;
++    private Connection connection;
 +    private LocalClientSession session;
 +    private StanzaHandler handler;
 +
@@ -354,7 +399,7 @@ index 0000000..3f0952f
 +        router = mock(PacketRouter.class);
 +        final ConnectionConfiguration configuration = mock(ConnectionConfiguration.class);
 +        when(configuration.getTlsPolicy()).thenReturn(Connection.TLSPolicy.optional);
-+        final Connection connection = mock(Connection.class);
++        connection = mock(Connection.class);
 +        when(connection.getConfiguration()).thenReturn(configuration);
 +        session = mock(LocalClientSession.class);
 +        when(session.getAddress()).thenReturn(new JID("john", Fixtures.XMPP_DOMAIN, "test", true));
@@ -381,6 +426,26 @@ index 0000000..3f0952f
 +
 +        verify(router, times(1)).route(any(Message.class));
 +        verify(session, times(1)).incrementClientPacketCount();
++    }
++
++    /**
++     * A connection manager wraps the stanzas of its clients. As this one is not authenticated, processing results in an error.
++     */
++    @Test
++    public void stanzaFromConnectionManagerIsNotProcessedWhenTheServerStops() throws Exception
++    {
++        final String route = "<route from='cm.example.org' to='" + Fixtures.XMPP_DOMAIN + "' streamid='abc'>" + MESSAGE + "</route>";
++        final LocalConnectionMultiplexerSession multiplexerSession = mock(LocalConnectionMultiplexerSession.class);
++        final StanzaHandler multiplexerHandler = new MultiplexerStanzaHandler(router, connection);
++        multiplexerHandler.setSession(multiplexerSession);
++        multiplexerHandler.sessionCreated = true;
++
++        multiplexerHandler.process(route, new XMPPPacketReader());
++        verify(multiplexerSession, times(1)).process(any(Packet.class));
++        assertTrue(InboundStanzas.getInstance().refuse(Duration.ofSeconds(5)));
++        multiplexerHandler.process(route, new XMPPPacketReader());
++
++        verify(multiplexerSession, times(1)).process(any(Packet.class));
 +    }
 +
 +    @Test

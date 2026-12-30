@@ -150,7 +150,7 @@ for s in ejabberd prosody openfire; do
     out=$(mk env DOMAIN=dg-$s.$D IP=192.0.2.8 SERVER=$s WITH_MAIL=1 MAIL_ADMIN=ann 2>&1)
     f=compose/deltagram.yaml:compose/$s-deltagram.yaml
     check "WITH_MAIL=1 with SERVER=$s: this tree's two images, its compose file, no web mail" \
-        eval 'line "$dg/compose.env" DELTAGRAM_IMAGE=registry.example.org/im/deltagram:0.1-rc5 && line "$dg/compose.env" MAILHOST_IMAGE=registry.example.org/im/deltagram-mail:0.1-rc5 && grep -q "^COMPOSE_FILE=.*:$f\$" "$dg/compose.env" && ! grep -q WITH_WEBMAIL "$dg/compose.env"'
+        eval 'line "$dg/compose.env" DELTAGRAM_IMAGE=registry.example.org/im/deltagram:0.1-rc9 && line "$dg/compose.env" MAILHOST_IMAGE=registry.example.org/im/deltagram-mail:0.1-rc9 && grep -q "^COMPOSE_FILE=.*:$f\$" "$dg/compose.env" && ! grep -q WITH_WEBMAIL "$dg/compose.env"'
     check "  make env says what it means: port 25, a public certificate, records, providers that block it; and the keys to back up" \
         eval 'grep -q "port 25 has to be open to the world, in and out (some hosting providers block it" <<<"$out" && grep -q "a certificate from a public CA" <<<"$out" && grep -q "make dns" <<<"$out" && grep -q "Back up state/dg-$s.$D/deltagram" <<<"$out"'
     check "  no block list is asked about anybody, and nothing is said of it" eval '! grep -qiE "MAIL_BLOCKLISTS|spamhaus" <<<"$out" && ! grep -riqE "MAIL_BLOCKLISTS|spamhaus" "$t/state/dg-$s.$D"'
@@ -275,7 +275,7 @@ check "a block list turned on: make env says who learns what, and the way back" 
 check "  as Postfix writes them, kept by the next make env; none turns them off, and that is kept" \
     eval 'line "$dg/mailhost/env" "MAIL_BLOCKLISTS=zen.spamhaus.org=127.0.0.[2..11],bl.example.net" && mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 MAIL_BLOCKLISTS=none >/dev/null 2>&1 && mk env DOMAIN=dg-ejabberd.$D IP=192.0.2.8 >/dev/null 2>&1 && ! grep -q MAIL_BLOCKLISTS "$dg/mailhost/env"'
 check "WITH_WEBMAIL=1: its image, its compose file and its record; the mail server knows its address" \
-    eval 'line "$dg/compose.env" WEBMAIL_IMAGE=registry.example.org/im/deltagram-webmail:0.1-rc5 && grep -q "^COMPOSE_FILE=.*:compose/webmail.yaml" "$dg/compose.env" && line "$dg/mailhost/env" WEBMAIL_ADDRESS=10.254.25.3 && mk dns DOMAIN=dg-ejabberd.$D IP=192.0.2.8 WITH_MAIL=1 | grep -E "^webmail +IN A " >/dev/null'
+    eval 'line "$dg/compose.env" WEBMAIL_IMAGE=registry.example.org/im/deltagram-webmail:0.1-rc9 && grep -q "^COMPOSE_FILE=.*:compose/webmail.yaml" "$dg/compose.env" && line "$dg/mailhost/env" WEBMAIL_ADDRESS=10.254.25.3 && mk dns DOMAIN=dg-ejabberd.$D IP=192.0.2.8 WITH_MAIL=1 | grep -E "^webmail +IN A " >/dev/null'
 out=$(mk show DOMAIN=dg-ejabberd.$D)
 check "make show: who gets postmaster's mail, web mail, the three images" \
     eval 'grep -q "MAIL_ADMIN=ann" <<<"$out" && grep -q "WITH_WEBMAIL=yes" <<<"$out" && [ "$(grep -o "deltagram[a-z-]*:0.1" <<<"$out" | sort -u | wc -l)" = 3 ]'
@@ -323,7 +323,7 @@ sed -i 's|^COMPOSE_FILE=.*|&:compose/deltagram.yaml:compose/ejabberd-deltagram.y
 check "a deployment on 0.0.6: MAIL_ADMIN is asked for first" grep -q 'needs MAIL_ADMIN' <<<"$(mk env DOMAIN=dgold.$D IP=192.0.2.8 ENABLE_MAIL_FOR_STRANGERS=1 2>&1 || true)"
 out=$(mk env DOMAIN=dgold.$D IP=192.0.2.8 MAIL_ADMIN=ann ENABLE_MAIL_FOR_STRANGERS=1 2>&1)
 check "  it is taken over: this tree's image, its keys as they were, the old settings gone, the old queue marked to be looked at once more" \
-    eval 'line "$old/compose.env" DELTAGRAM_IMAGE=registry.example.org/im/deltagram:0.1-rc5 && line "$old/deltagram/key" 0123 && line "$old/deltagram/dkim.pem" pem && ! grep -q "LEGACY_MX\|SMARTHOST" "$old/deltagram/env" && line "$old/deltagram/old-queue" registry.example.org/im/deltagram:0.0.6'
+    eval 'line "$old/compose.env" DELTAGRAM_IMAGE=registry.example.org/im/deltagram:0.1-rc9 && line "$old/deltagram/key" 0123 && line "$old/deltagram/dkim.pem" pem && ! grep -q "LEGACY_MX\|SMARTHOST" "$old/deltagram/env" && line "$old/deltagram/old-queue" registry.example.org/im/deltagram:0.0.6'
 check "  make env says so: what ran, what is taken over, whose the MX, the certificate and the PTR are, and where the forwarded mail now stays" \
     eval 'grep -q "ran registry.example.org/im/deltagram:0.0.6, which was its own mail server" <<<"$out" && grep -q "are taken over" <<<"$out" && grep -q "The MX record, the certificate and the PTR stay dgold.$D.s" <<<"$out" && grep -q "mx.old.example now stays in mailboxes here" <<<"$out"'
 check "  its smarthost goes on, with user and password" \
@@ -332,9 +332,9 @@ mk env DOMAIN=dgold.$D IP=192.0.2.8 >/dev/null 2>&1
 check "  a second make env leaves the mark for make up" [ -s "$old/deltagram/old-queue" ]
 # matrigram: its place on every server, taken once it has an image
 for s in ejabberd prosody openfire; do
-    out=$(mk env DOMAIN=mg-$s.$D IP=192.0.2.8 SERVER=$s WITH_MATRIX=1 || true)
-    check "WITH_MATRIX=1 with SERVER=$s and no image: not available yet, nothing written" \
-        eval 'grep -q "WITH_MATRIX=yes is not available yet: matrigram, the Matrix gateway, has no released image yet. With an image of your own: MATRIGRAM_IMAGE=" <<<"$out" && [ ! -e "$t/state/mg-$s.$D" ]'
+    mk env DOMAIN=md-$s.$D IP=192.0.2.8 SERVER=$s WITH_MATRIX=1 >/dev/null
+    check "WITH_MATRIX=1 with SERVER=$s and no image given: the released one" \
+        grep -qx 'MATRIGRAM_IMAGE=.*/matrigram:0\.1-rc9' "$t/state/md-$s.$D/compose.env"
     mk env DOMAIN=mg-$s.$D IP=192.0.2.8 SERVER=$s >/dev/null
     check "  a deployment without it has no trace of it, no secret either" \
         eval '! grep -rqi "matrigram\|MATRIX_COMPONENT\|MATRIX_SECRET" "$t/state/mg-$s.$D" && [ ! -e "$t/state/mg-$s.$D/matrigram" ]'
@@ -1195,11 +1195,11 @@ out=$(mk env DOMAIN=old.$D IP=192.0.2.8)
 check "a deployment keeps the images of MUX, the Telegram gateway and apushd that it names" \
     eval 'line "$t/state/old.$D/compose.env" MUX_IMAGE=registry.example.org/im/mux:0.2 && line "$t/state/old.$D/compose.env" TACKYGRAM_IMAGE=registry.example.org/im/tackygram:0.6.4 && line "$t/state/old.$D/compose.env" APUSHD_IMAGE=registry.example.org/im/apushd:0.5.2'
 check "and make env says for each which image this tree would take, with the way to it (a newer one may be a security release)" \
-    eval 'grep -q "the group rooms (MUX): the deployment runs registry.example.org/im/mux:0.2, this tree would take registry.example.org/im/mux:0.4-rc6: make env DOMAIN=old.$D IP=... MUX_IMAGE=registry.example.org/im/mux:0.4-rc6 and make up DOMAIN=old.$D update it" <<<"$out" &&
-          grep -q "the Telegram gateway: the deployment runs registry.example.org/im/tackygram:0.6.4, this tree would take registry.example.org/im/tackygram:0.7-rc5" <<<"$out" &&
+    eval 'grep -q "the group rooms (MUX): the deployment runs registry.example.org/im/mux:0.2, this tree would take registry.example.org/im/mux:0.4-rc9: make env DOMAIN=old.$D IP=... MUX_IMAGE=registry.example.org/im/mux:0.4-rc9 and make up DOMAIN=old.$D update it" <<<"$out" &&
+          grep -q "the Telegram gateway: the deployment runs registry.example.org/im/tackygram:0.6.4, this tree would take registry.example.org/im/tackygram:0.7-rc9" <<<"$out" &&
           grep -q "apushd: the deployment runs registry.example.org/im/apushd:0.5.2, this tree would take registry.example.org/im/apushd:0.6-rc4" <<<"$out"'
 check "make show says the same three" eval 'out=$(mk show DOMAIN=old.$D); [ "$(grep -c "the deployment runs .*, this tree would take" <<<"$out")" = 3 ]'
-mk env DOMAIN=old.$D IP=192.0.2.8 MUX_IMAGE=registry.example.org/im/mux:0.4-rc6 >/dev/null
+mk env DOMAIN=old.$D IP=192.0.2.8 MUX_IMAGE=registry.example.org/im/mux:0.4-rc9 >/dev/null
 check "given the tree's image, the line for it is gone" eval '! grep -q "mux:0.2" <<<"$(mk env DOMAIN=old.$D IP=192.0.2.8)"'
 check "a deployment on the tree's own image is told nothing of it" eval '! grep -q "this tree is" <<<"$(mk env DOMAIN=im-prosody.$D IP=192.0.2.8 SERVER=prosody; mk show DOMAIN=im-prosody.$D)"'
 # Docker writes its containers' logs without a bound unless told otherwise

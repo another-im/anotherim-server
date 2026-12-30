@@ -174,8 +174,10 @@ client webroom localhost 5223 "ann@$DOMAIN" secret-ann "dave@$DOMAIN" secret-dav
 url=$(url_in "$work/out" "body url: ")
 out=$(browser page "$url" phone send); wait $pid || true; out2=$(cat "$work/out")
 show "$out"; show "$out2"
+# (a lucky one is solved before its status is read: 13,747 tries, once, where 16.7 million are usual)
 check "a phone's browser solves a room's challenge by the page's script alone, nothing refused by the policy" \
-    has_in "$out" "secure context: yes" "status: Your browser is solving a proof of work. Keep this page open." "send button: yes" "csp violations: 0"
+    eval 'has_in "$out" "secure context: yes" "digits: 6" "send button: yes" "csp violations: 0" &&
+          grep -qxE "status: (Your browser is solving a proof of work. Keep this page open.|The proof of work is solved.)" <<<"$out"'
 check "sent from the page it lets the person in, whose client shows no form" \
     eval 'grep -q "^answer: 200 The CAPTCHA is valid" <<<"$out" && has_in "$out2" "joined: yes"'
 http() {  # http METHOD URL [BODY]: the status (by python: Prosody's image has no curl)

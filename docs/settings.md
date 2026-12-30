@@ -72,7 +72,7 @@ A list has commas or spaces (`ENV_VARS` spaces alone). Up to 2026.12-4 many sett
 | `WITH_NTFY` | `yes`: a UnifiedPush server ([ntfy.md](ntfy.md)) | `no` | free |
 | `NTFY_PORT` | its port on the host's loopback, for your proxy | 5451 | free |
 | `ENABLE_NTFY_ACCOUNTS` | `yes`: only people with an account of it receive; `no`: strangers can use it too | `yes` | free |
-| `WITH_MATRIX` | `yes`: the Matrix gateway; no released image yet ([matrix.md](matrix.md)) | `no` | free |
+| `WITH_MATRIX` | `yes`: the Matrix gateway ([matrix.md](matrix.md)) | `no` | free |
 | `ENABLE_MATRIX_FEDERATION` | `yes`: the gateway may talk to every Matrix server although `ENABLE_FEDERATION=no` or `FEDERATION_DOMAINS` holds for XMPP | `no` | free |
 | `MATRIX_ACCOUNTS` | `all`: every account can be found from Matrix; `known`: only one that has used the gateway | `all` | free |
 | `S3_ENDPOINT`, `S3_REGION` | an S3 store elsewhere for the parts that keep files; empty: RustFS beside the server ([store.md](store.md)) | none, `us-east-1` | refused once files lie in the other |

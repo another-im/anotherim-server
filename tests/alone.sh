@@ -34,8 +34,8 @@ COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 DOMAIN=${DOMAIN:-alone-$SERVER.test} IP=127.0.0.1
 project anotherim-alone-$SERVER
-MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc6}
-TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:0.7-rc5}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc9}
+TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:0.7-rc9}
 state=$root/state/$DOMAIN
 nextcloud=()
 [ -z "${NEXTCLOUD_SIGNIN_IMAGE:-}" ] || nextcloud=(WITH_NEXTCLOUD=1 NEXTCLOUD_SIGNIN_IMAGE="$NEXTCLOUD_SIGNIN_IMAGE" TLS_CA_BUNDLE="$state/ca.pem")

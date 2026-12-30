@@ -108,4 +108,4 @@ an authority of your own.
 |---|---|---|
 | `WITH_WEB` | `yes`: the web client | `yes` on a new deployment |
 | `WEB_PORT` | its port on the host's loopback, for your proxy | 5446 |
-| `WEB_IMAGE` | another image | `anotherim-js-web:1.5.0-beta4` |
+| `WEB_IMAGE` | another image | `anotherim-js-web:1.5.0-rc9` |

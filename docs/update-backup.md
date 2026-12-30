@@ -263,12 +263,12 @@ and change nothing. They go on working with their own tree and image. To move on
 | apushd | `APUSHD_IMAGE` | `apushd:0.6-rc4` |
 | the uploads in S3 (`UPLOAD_STORE=s3`) | `S3UPLOADS_IMAGE` | `s3uploads:1.0`; `make s3uploads-image` builds it |
 | fpush (`PUSH_SERVICE=fpush`) | `FPUSH_IMAGE` | `fpush:9c69814`, named by fpush's commit; `make fpush-image` builds it |
-| tackygram | `TACKYGRAM_IMAGE` | `tackygram:0.7-rc5`, a pre-release |
-| MUX | `MUX_IMAGE` | `mux:0.4-rc6`, a pre-release |
-| the web client | `WEB_IMAGE` | `anotherim-js-web:1.5.0-beta4` |
+| tackygram | `TACKYGRAM_IMAGE` | `tackygram:0.7-rc9`, a pre-release |
+| MUX | `MUX_IMAGE` | `mux:0.4-rc9`, a pre-release |
+| the web client | `WEB_IMAGE` | `anotherim-js-web:1.5.0-rc9` |
 | FreeSWITCH, the telephone | `SIP_IMAGE` | `anotherim-server-sip:0.2` |
-| deltagram, its mail server, its web mail | `DELTAGRAM_IMAGE`, `MAILHOST_IMAGE`, `WEBMAIL_IMAGE` | `deltagram:0.1-rc5`, `deltagram-mail:0.1-rc5`, `deltagram-webmail:0.1-rc5`, a pre-release; the three go together |
-| matrigram | `MATRIGRAM_IMAGE` | none yet ([not-yet.md](not-yet.md)) |
+| deltagram, its mail server, its web mail | `DELTAGRAM_IMAGE`, `MAILHOST_IMAGE`, `WEBMAIL_IMAGE` | `deltagram:0.1-rc9`, `deltagram-mail:0.1-rc9`, `deltagram-webmail:0.1-rc9`, a pre-release; the three go together |
+| matrigram | `MATRIGRAM_IMAGE` | `matrigram:0.1-rc9`, a pre-release |
 | LiveKit | `LIVEKIT_IMAGE` | its authors' own, 1.13.11 by digest |
 | ntfy | `NTFY_IMAGE` | its author's own, 2.39.0 by digest |
 | PostgreSQL 17 | `POSTGRES_IMAGE` | Docker's own, 17.12 by digest |

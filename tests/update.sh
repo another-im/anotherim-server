@@ -213,7 +213,7 @@ check "nothing changed: no container taken down, the server's not started anew (
 same() { echo "$(compose ps -q "$SERVER" 2>/dev/null) $(started)"; }     # the server's container and when it started
 before=$(same)
 missing=${MISSING_IMAGE:-localhost/anotherim-test/no-such-image:0}
-out=$(mk env IP=$IP "${settings[@]}" IMAGE="$missing" APUSHD_IMAGE="$APUSHD_IMAGE" 2>&1; mk up 2>&1) && rc=0 || rc=$?
+out=$(mk env IP=$IP "${settings[@]}" IMAGE="$missing" APUSHD_IMAGE="$APUSHD_IMAGE" 2>&1 && mk up 2>&1) && rc=0 || rc=$?     # (with Docker and no root it is make env that needs the image)
 sed 's/^/      /' <<<"$out" | grep -i 'make \(env\|up\)\|error\|pull\|manifest\|not ' | head -5 | cut -c1-240 || true
 check "a new image that does not exist: make env or make up ends with an error" [ "$rc" != 0 ]
 after=$(same)
@@ -274,7 +274,7 @@ if [ -n "$work" ]; then
         check "and bob has what they wrote" matches "^archive: .*between zoe and bob"
     fi
 fi
-MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc6}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc9}
 if [ -n "$OLD_TREE" ] && [ "$(git -C "$root" rev-parse "$OLD_TREE^{commit}")" = e51ab2411681150aa3e9f09e25b588955921346a ] && [ -z "${SETTINGS:-}" ] && "$ENGINE" image inspect "$MUX_IMAGE" >/dev/null 2>&1; then
     place "$OLD_TREE"
     alone=("${settings[@]}") settings+=(MUX=1 MUX_IMAGE="$MUX_IMAGE") parts=2

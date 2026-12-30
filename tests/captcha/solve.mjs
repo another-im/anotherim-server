@@ -5,8 +5,8 @@
 //   solve.mjs page URL [phone] [send]
 //       opens a challenge's page (as a phone with `phone`), waits for the
 //       page's script to show the answer and prints `secure context:
-//       yes|no`, `webcrypto: yes|no`, `status: TEXT` (the page's line once
-//       the script runs), `shown: ANSWER` (to be pasted into a client's
+//       yes|no`, `webcrypto: yes|no`, `digits: N` (how many the hash must
+//       end with), `status: TEXT` (the page's line once the script runs), `shown: ANSWER` (to be pasted into a client's
 //       field), `send button: yes|no`; with `send` it presses the page's
 //       Send and prints `posted: counter=N` and `answer: STATUS TEXT` (the
 //       server's answer to it); then `csp violations: N` and `seconds: S`.
@@ -49,6 +49,7 @@ const say = (k, v) => console.log(k + ': ' + v);
 if (mode === 'page') {
   say('secure context', (await page.evaluate(() => window.isSecureContext)) ? 'yes' : 'no');
   say('webcrypto', (await page.evaluate(() => !!(window.crypto && window.crypto.subtle))) ? 'yes' : 'no');
+  say('digits', ((await page.getAttribute('#pow', 'data-label')) || '').length);
   say('status', (await page.textContent('#pow-status')).trim());
   await page.waitForSelector('#pow-answer', { state: 'visible', timeout: 110000 });
   say('shown', await page.inputValue('#pow-answer'));

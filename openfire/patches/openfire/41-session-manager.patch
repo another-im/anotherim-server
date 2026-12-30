@@ -1,0 +1,20 @@
+Subject: update
+Why: update
+Upstream: not offered
+Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
+
+SessionManager: update
+
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/SessionManager.java b/xmppserver/src/main/java/org/jivesoftware/openfire/SessionManager.java
+index 3b323db..5e38547 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/SessionManager.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/SessionManager.java
+@@ -1888,7 +1888,7 @@ public class SessionManager extends BasicModule implements ClusterEventListener
+             }
+ 
+             // OF-1923: a kicked session must never be resumed.
+-            if (oldSession instanceof LocalClientSession localOldSession && removeDetached(localOldSession)) {
++            if (oldSession instanceof LocalClientSession localOldSession && detachedSessions.remove(localOldSession)) {
+                 kickedDetachedSession = localOldSession;
+             }
+ 

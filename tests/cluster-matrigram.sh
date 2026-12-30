@@ -70,10 +70,11 @@ o1=$((at % 3 + 1))
 xmpp $o1 ann "send:$bob:hello-bob" sleep:2 > "$out/first"
 mx bob accept:60 history:invited "expect:invited:body=hello-bob:30" send:invited:hello-ann > "$out/accept"
 check "a chat begun by ann reaches bob" there accept '^m.room.message .*body=hello-bob'
-said=$(compose logs --no-log-prefix names 2>&1)
+# its log can lag a moment behind; what it holds is said when the row is red
+by_srv() { said=$(compose logs --no-log-prefix names 2>&1); grep "^asked _matrix-fed._tcp.$DOMAIN 33" <<<"$said" >/dev/null; }
 check "Synapse came by the SRV record, to matrix.$DOMAIN, and took a certificate that names $DOMAIN alone" \
-    eval 'grep "^asked _matrix-fed._tcp.$DOMAIN 33" <<<"$said" >/dev/null && ! openssl x509 -in "$MG_CA/gateway.crt" -noout -text | grep "matrix\." >/dev/null'
-[ "$fail" = 0 ] || { tail -5 "$out"/*; compose logs --tail 20 matrigram; exit 1; }
+    eval 'wait_for 10 by_srv && ! openssl x509 -in "$MG_CA/gateway.crt" -noout -text | grep "matrix\." >/dev/null'
+[ "$fail" = 0 ] || { echo "$said"; tail -n 5 "$out"/*; compose logs --tail 20 matrigram; exit 1; }
 
 # judged TEXT NAME PREFIX N FILES [WORD]...: matrigram's judge of numbered messages on what the files hold
 judged() {

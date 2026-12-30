@@ -254,7 +254,7 @@ Also ours: the configuration, `prosody/prosody.cfg.lua`.
 ### Openfire
 
 <!-- made patches openfire/patches/openfire -->
-38 patches, applied in the order of the numbers.
+41 patches, applied in the order of the numbers.
 
 | patch | what it does | why | upstream |
 |---|---|---|---|
@@ -293,9 +293,12 @@ Also ours: the configuration, `prosody/prosody.cfg.lua`.
 | [`33-photo-namespace`](../openfire/patches/openfire/33-photo-namespace.patch) | puts the picture into the vCard where clients look for it, whatever way the vCard is written | a vCard that a client wrote with a namespace prefix got the picture outside its namespace, and every later picture went to that same place: none was ever seen again by who looks at the vCard | not offered yet; no ticket found |
 | [`34-abandoned-login`](../openfire/patches/openfire/34-abandoned-login.patch) | a login that its client gave up before the password was judged does not count towards shutting anybody out | with PostgreSQL there and silent a login waits, the client gives up and tries again. Ten such tries, all with the right password, shut the person out for a quarter of an hour, and an app can take that for a wrong password or token | not offered yet; no ticket found |
 | [`35-account-deletion`](../openfire/patches/openfire/35-account-deletion.patch) | update; deleting an account | update; deleting an account | not offered yet; no ticket found |
-| [`36-orderly-stop`](../openfire/patches/openfire/36-orderly-stop.patch) | an orderly stop loses no message that the server had confirmed | at a stop the archive and the other plugins went first, while components and clients were served, and answered, until the end: what was sent in those tenths of a second was confirmed and not archived, and at times delivered to nobody | not offered yet; no ticket found |
+| [`36-orderly-stop`](../openfire/patches/openfire/36-orderly-stop.patch) | an orderly stop loses no message that the server had confirmed | at a stop the archive and the other plugins went first, while components and clients were served, and answered, until the end: what was sent in those tenths of a second was confirmed and not archived, and at times delivered to nobody | offered, [#3678](https://github.com/igniterealtime/Openfire/pull/3678) |
 | [`37-unacknowledged-stanzas`](../openfire/patches/openfire/37-unacknowledged-stanzas.patch) | a plugin can ask which stanzas a client has not acknowledged | a phone frozen by its system keeps its connection and reads nothing: only what it has not acknowledged shows that it has to be pushed. Openfire has their number for a plugin, not the stanzas | not offered yet; no ticket found |
-| [`38-orderly-stop-bosh`](../openfire/patches/openfire/38-orderly-stop-bosh.patch) | the same for BOSH: a request that comes while the server stops is not answered as received | 36-orderly-stop is where stanzas of streams and WebSockets come in; those of BOSH requests come another way | not offered yet; goes with 36-orderly-stop |
+| [`38-orderly-stop-bosh`](../openfire/patches/openfire/38-orderly-stop-bosh.patch) | the same for BOSH: a request that comes while the server stops is not answered as received | 36-orderly-stop is where stanzas of streams and WebSockets come in; those of BOSH requests come another way | offered, [#3678](https://github.com/igniterealtime/Openfire/pull/3678); goes with 36-orderly-stop |
+| [`39-replaced-session-route`](../openfire/patches/openfire/39-replaced-session-route.patch) | a client that signs in with the resource of a session that is still there gets its answers | the closing of the old session, on another thread, could put its own route over the new one's and then take it away: the client was signed in, its requests went out and nothing came back until it signed in again. 103 of 2155 such sign-ins in a test on our image, over TCP and WebSocket, with stream management and without | not offered yet; no ticket found |
+| [`40-old-session-presence`](../openfire/patches/openfire/40-old-session-presence.patch) | a session that is replaced by one with the same resource leaves its rooms, and never shows the new one offline | the kicked session's rooms were not told, kept it as present and sent their messages to a client that had not joined; now and then its "unavailable" came after the new session's presence, so that contacts saw a client that was there as offline until it sent presence again | not offered yet; no ticket found |
+| [`41-session-manager`](../openfire/patches/openfire/41-session-manager.patch) | update | update | not offered yet |
 <!-- end -->
 
 ### Openfire's plugins

@@ -15,9 +15,8 @@ federation=on
 yesno=ENABLE_MATRIX_FEDERATION
 peers=every Matrix server
 image=MATRIGRAM_IMAGE
-# no released image yet: WITH_MATRIX=yes is taken with MATRIGRAM_IMAGE given (or
-# as the deployment has it) and else answered "not available yet"
-awaits=matrigram, the Matrix gateway, has no released image yet
+# a release candidate: its tag alone, no line that follows it
+image_default=matrigram:0.1-rc9
 # the server's hosts map for its listener: macro, the secret's first letter, the name
 secret=MATRIX_COMPONENT x matrix
 # made when the part is first on: a deployment without it has no line of it

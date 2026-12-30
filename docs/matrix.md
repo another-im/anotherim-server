@@ -1,8 +1,6 @@
 # The Matrix gateway
 
-**It is not in this release.** `make env` answers `WITH_MATRIX=yes` with "not
-available yet", unless you name an image of your own (`MATRIGRAM_IMAGE=`). This page
-is for who tries that; the gateway is to come with the next release.
+A pre-release.
 
 [matrigram](https://dev.another.im/another-im/matrigram) lets the people of your
 domain talk to Matrix users in their XMPP app: chats, rooms, files, voice calls
@@ -23,7 +21,7 @@ In Dino and Conversations people have to turn OMEMO off for such a chat, or noth
 
 **There is no encryption between the two sides yet.** Messages of an encrypted
 Matrix chat cannot be read here, and what your users write to Matrix goes there
-unencrypted. What else is missing: matrigram's `docs/release-0.1.md`.
+unencrypted. What else is missing: matrigram's `docs/bridged.md`.
 
 ## Turning it on
 

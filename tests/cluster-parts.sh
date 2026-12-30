@@ -109,7 +109,7 @@ fi
 
 if wants rooms && [ -n "${MUX_IMAGE:-}" ]; then
     echo "MUX ($MUX_IMAGE, $mux)"
-    wait_for 60 eval '[ "$(mux_said "connected as $mux")" -gt 0 ]' || true
+    wait_for 60 eval '[ -n "$(part_on "$mux")" ]' || true
     at=$(part_on "$mux")
     check "one MUX connected, to one node (ejabberd${at:-?})" eval '[[ "$at" =~ ^[123]$ ]]'
     out=$(x muxroom ejabberd1 5223 "ann@$DOMAIN" secret-ann "$mux" town 2>&1 || true); show

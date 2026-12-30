@@ -10,7 +10,7 @@ the two and never both, made **before the first `make up`**:
 
 With either, an ordinary client joins rooms, talks in them and makes new ones.
 
-**MUX 0.4-rc6 is a pre-release.** Its rooms were tried with our own client and by our tests' protocol,
+**MUX 0.4-rc9 is a pre-release.** Its rooms were tried with our own client and by our tests' protocol,
 not yet with the real Dino, Conversations, Gajim or Monal.
 
 In an encrypted private room Psi 2.1 reads what Conversations and Dino write,
@@ -71,7 +71,7 @@ other servers cannot. One person makes at most 10 rooms; one they delete counts 
 An older MUX is kept by a deployment until you give the newer name: read
 [what changes](https://dev.another.im/another-im/mux/src/branch/main/docs/upgrades.md) from yours on, back up the
 volume `mux`, then
-`make env ... MUX_IMAGE=dev.another.im/another-im/mux:0.4-rc6` and `make up`.
+`make env ... MUX_IMAGE=dev.another.im/another-im/mux:0.4-rc9` and `make up`.
 
 ## A deployment that runs already
 
@@ -196,7 +196,7 @@ too MUX is one instance ([cluster.md](cluster.md)).
 
 ```sh
 podman run -d --name mux --network host --restart unless-stopped \
-    --env-file /etc/mux/env -v mux:/var/lib/mux dev.another.im/another-im/mux:0.4-rc6 \
+    --env-file /etc/mux/env -v mux:/var/lib/mux dev.another.im/another-im/mux:0.4-rc9 \
     -data /var/lib/mux -public-ip <the host's address> -turn off -voice-turn-udp 3479
 ```
 

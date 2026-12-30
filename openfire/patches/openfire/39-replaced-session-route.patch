@@ -1,0 +1,492 @@
+Subject: a client that signs in with the resource of a session that is still there gets its answers
+Why: the closing of the old session, on another thread, could put its own route over the new one's and then take it
+  away: the client was signed in, its requests went out and nothing came back until it signed in again. 103 of
+  2155 such sign-ins in a test on our image, over TCP and WebSocket, with stream management and without
+Upstream: not offered; no ticket found
+Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
+
+Keep the route of a session that replaced another for the same full JID
+
+When a resource is bound that another session uses, that session is closed. This
+happens asynchronously, and can overlap with the bind. While it closes, the old
+session becomes unavailable, which adds its route to the routing table again, to
+record that it is not available. If that happens after the route of the new
+session was added, it takes the place of that route. The old session then owns
+the route, and removes it. The new session is left without a route: its requests
+are processed, but it is sent no answers, nor anything else.
+
+The route is now only updated when no other session owns it. That is evaluated
+under the lock with which a resource is bound. The removal of a route is done
+under the same lock as the evaluation of its ownership, as another session could
+be bound between the two.
+
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/SessionManager.java b/xmppserver/src/main/java/org/jivesoftware/openfire/SessionManager.java
+index ac4b35a..d9af0ea 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/SessionManager.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/SessionManager.java
+@@ -937,16 +937,11 @@ public class SessionManager extends BasicModule implements ClusterEventListener
+      * @param presence the presence for the session.
+      */
+     public void sessionAvailable(LocalClientSession session, Presence presence) {
+-        if (session.getAuthToken().isAnonymous()) {
+-            // Anonymous session always have resources so we only need to add one route. That is
+-            // the route to the anonymous session
+-            routingTable.addClientRoute(session.getAddress(), session);
+-        }
+-        else {
+-            // A non-anonymous session is now available
+-            // Add route to the new session
+-            routingTable.addClientRoute(session.getAddress(), session);
+-            // Broadcast presence between the user's resources
++        // Update the route to the session, which is now available (anonymous or not)
++        final boolean updated = updateClientRoute(session);
++
++        // Broadcast presence between the user's resources (an anonymous session has no other resources)
++        if (updated && !session.getAuthToken().isAnonymous()) {
+             broadcastPresenceOfOtherResource(session);
+         }
+     }
+@@ -1027,7 +1022,35 @@ public class SessionManager extends BasicModule implements ClusterEventListener
+     public void sessionUnavailable(LocalClientSession session) {
+         if (routingTable != null && !session.getAddress().toBareJID().trim().isEmpty()) {
+             // Update route to unavailable session (anonymous or not)
+-            routingTable.addClientRoute(session.getAddress(), session); // Note that _adding_ the route is not a typo, as previously assumed. See OF-2210 and OF-2012.
++            updateClientRoute(session); // Note that this _adds_ the route, which is not a typo, as previously assumed. See OF-2210 and OF-2012.
++        }
++    }
++
++    /**
++     * Adds the route of a session again, which records in the routing table whether the session is available. This does
++     * nothing when the route for the address of the session is owned by another session.
++     *
++     * A session that is replaced by another one for the same full JID can still change its presence, as its connection is
++     * closed asynchronously. Its route must then not take the place of that of the session that replaced it, which would
++     * no longer be sent anything. Ownership is evaluated while holding the lock under which a resource is bound.
++     *
++     * @param session the session for which to update the route.
++     * @return false if the route is owned by another session, otherwise true.
++     */
++    private boolean updateClientRoute(@Nonnull final LocalClientSession session)
++    {
++        final JID address = session.getAddress();
++        final Lock lock = routingTable.getClientRouteLock(address);
++        lock.lock();
++        try {
++            if (isRouteOwnedByOther(session, address)) {
++                Log.debug("Not updating the route for '{}': session with streamID {} was replaced by another session.", address, session.getStreamID());
++                return false;
++            }
++            routingTable.addClientRoute(address, session);
++            return true;
++        } finally {
++            lock.unlock();
+         }
+     }
+ 
+@@ -1498,6 +1521,21 @@ public class SessionManager extends BasicModule implements ClusterEventListener
+         }
+     }
+ 
++    /**
++     * Determines whether a client route exists for an address that is owned by another session than the one supplied.
++     *
++     * To act on the result, hold the lock of the client route ({@link RoutingTable#getClientRouteLock(JID)}).
++     *
++     * @param session the session being evaluated.
++     * @param fullJID the address of the route.
++     * @return true if there is a route for the address that is owned by another session.
++     */
++    private boolean isRouteOwnedByOther(@Nonnull final ClientSession session, @Nonnull final JID fullJID)
++    {
++        final ClientSession current = routingTable.getClientRoute(fullJID);
++        return current != null && !Objects.equals(session.getStreamID(), current.getStreamID());
++    }
++
+     /**
+      * Determines whether the supplied session currently owns the client route for its own address.
+      *
+@@ -1563,12 +1601,23 @@ public class SessionManager extends BasicModule implements ClusterEventListener
+         // route or mark it offline.
+         // Ownership is captured before removal (the route still exists at this point). Bookkeeping (session_destroyed
+         // dispatch) is still performed for stale sessions below, so they are not leaked.
+-        final ClientSession current = (session == null) ? null : routingTable.getClientRoute(fullJID);
+-        final boolean ownsRoute = current != null && Objects.equals(session.getStreamID(), current.getStreamID());
+-        final boolean replacedByOther = current != null && !ownsRoute; // a route exists, owned by a different session
++        // Ownership is evaluated and the route is removed under the lock with which a resource is bound: another session
++        // could otherwise be bound to the same full JID in between, and have its route removed.
++        final boolean ownsRoute;
++        final boolean replacedByOther;
++        final boolean removed;
++        final Lock lock = routingTable.getClientRouteLock(fullJID);
++        lock.lock();
++        try {
++            final ClientSession current = (session == null) ? null : routingTable.getClientRoute(fullJID);
++            ownsRoute = current != null && Objects.equals(session.getStreamID(), current.getStreamID());
++            replacedByOther = current != null && !ownsRoute; // a route exists, owned by a different session
+ 
+-        // Remove route to the removed session (anonymous or not), but only when this session owns it.
+-        boolean removed = ownsRoute && routingTable.removeClientRoute(fullJID);
++            // Remove route to the removed session (anonymous or not), but only when this session owns it.
++            removed = ownsRoute && routingTable.removeClientRoute(fullJID);
++        } finally {
++            lock.unlock();
++        }
+ 
+         if (removed) {
+             // Fire session event.
+@@ -1600,7 +1649,15 @@ public class SessionManager extends BasicModule implements ClusterEventListener
+         // Stop tracking information about the session and share it with other cluster nodes.
+         // Note that, unlike other caches, this cache is populated only when clustering is enabled.
+         if (ownsRoute) { // OF-3318: only clear when this session owns the route, otherwise the live session's cached info is evicted.
+-            sessionInfoCache.remove(fullJID.toString());
++            lock.lock();
++            try {
++                // Another session can have been bound to the same full JID since the route was removed.
++                if (!isRouteOwnedByOther(session, fullJID)) {
++                    sessionInfoCache.remove(fullJID.toString());
++                }
++            } finally {
++                lock.unlock();
++            }
+         }
+ 
+         if (removed || preauth_removed) {
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/SessionManagerCloseListenerRouteOwnershipTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/SessionManagerCloseListenerRouteOwnershipTest.java
+index 0eecfa7..8e152a9 100644
+--- a/xmppserver/src/test/java/org/jivesoftware/openfire/SessionManagerCloseListenerRouteOwnershipTest.java
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/SessionManagerCloseListenerRouteOwnershipTest.java
+@@ -33,6 +33,7 @@ import org.xmpp.packet.Presence;
+ import java.lang.reflect.Field;
+ import java.lang.reflect.Method;
+ import java.util.concurrent.CompletableFuture;
++import java.util.concurrent.locks.ReentrantLock;
+ 
+ import static org.mockito.Mockito.*;
+ 
+@@ -68,6 +69,7 @@ public class SessionManagerCloseListenerRouteOwnershipTest
+     public void setUp()
+     {
+         routingTable = mock(RoutingTable.class, withSettings().strictness(Strictness.LENIENT));
++        doReturn(new ReentrantLock()).when(routingTable).getClientRouteLock(any(JID.class));
+         packetRouter = mock(PacketRouter.class, withSettings().strictness(Strictness.LENIENT));
+ 
+         final XMPPServer server = Fixtures.mockXMPPServer();
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/SessionManagerCloseListenerUnacknowledgedStanzasTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/SessionManagerCloseListenerUnacknowledgedStanzasTest.java
+index 6a512f4..ad14df6 100644
+--- a/xmppserver/src/test/java/org/jivesoftware/openfire/SessionManagerCloseListenerUnacknowledgedStanzasTest.java
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/SessionManagerCloseListenerUnacknowledgedStanzasTest.java
+@@ -93,6 +93,7 @@ public class SessionManagerCloseListenerUnacknowledgedStanzasTest
+     public void setUp()
+     {
+         routingTable = mock(RoutingTable.class, withSettings().lenient());
++        doReturn(new ReentrantLock()).when(routingTable).getClientRouteLock(any(JID.class));
+         packetRouter = mock(PacketRouter.class, withSettings().lenient());
+         senderSessionRegisteredWhenRouted.clear();
+         recipientRouteExistedWhenRouted.clear();
+@@ -429,7 +430,6 @@ public class SessionManagerCloseListenerUnacknowledgedStanzasTest
+         message.setFrom(SENDER);
+         message.setTo(FULL_JID);
+         connected.getStreamManager().sentStanza(message);
+-        doReturn(new ReentrantLock()).when(routingTable).getClientRouteLock(FULL_JID);
+         sessionManager.setConflictKickLimit(0);
+         final LocalClientSession binding = bindingSession();
+         final CountDownLatch routed = new CountDownLatch(1);
+@@ -609,7 +609,6 @@ public class SessionManagerCloseListenerUnacknowledgedStanzasTest
+         doReturn(Session.Status.AUTHENTICATED).when(session).getStatus();
+         doReturn(false).when(session).isClosed();
+         doReturn(1).when(session).incrementConflictCount();
+-        doReturn(new ReentrantLock()).when(routingTable).getClientRouteLock(FULL_JID);
+         sessionManager.setConflictKickLimit(0);
+         return session;
+     }
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/SessionManagerDetachedSessionTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/SessionManagerDetachedSessionTest.java
+index 963e921..a2e090b 100644
+--- a/xmppserver/src/test/java/org/jivesoftware/openfire/SessionManagerDetachedSessionTest.java
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/SessionManagerDetachedSessionTest.java
+@@ -49,6 +49,7 @@ import java.util.Set;
+ import java.util.concurrent.CompletableFuture;
+ import java.util.concurrent.CopyOnWriteArrayList;
+ import java.util.concurrent.atomic.AtomicBoolean;
++import java.util.concurrent.locks.ReentrantLock;
+ 
+ import static org.junit.jupiter.api.Assertions.*;
+ import static org.mockito.Mockito.*;
+@@ -82,6 +83,7 @@ public class SessionManagerDetachedSessionTest
+     public void setUp()
+     {
+         routingTable = mock(RoutingTable.class, withSettings().strictness(Strictness.LENIENT));
++        doReturn(new ReentrantLock()).when(routingTable).getClientRouteLock(any(JID.class));
+         final PacketRouter packetRouter = mock(PacketRouter.class, withSettings().strictness(Strictness.LENIENT));
+ 
+         final XMPPServer server = Fixtures.mockXMPPServer();
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/SessionManagerReplacedSessionRouteTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/SessionManagerReplacedSessionRouteTest.java
+new file mode 100644
+index 0000000..8d2ffce
+--- /dev/null
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/SessionManagerReplacedSessionRouteTest.java
+@@ -0,0 +1,244 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.jivesoftware.openfire;
++
++import org.jivesoftware.Fixtures;
++import org.jivesoftware.openfire.auth.AuthToken;
++import org.jivesoftware.openfire.cluster.NodeID;
++import org.jivesoftware.openfire.handler.PresenceUpdateHandler;
++import org.jivesoftware.openfire.session.LocalClientSession;
++import org.jivesoftware.openfire.spi.BasicStreamIDFactory;
++import org.jivesoftware.openfire.spi.RoutingTableImpl;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.BeforeAll;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++import org.junit.jupiter.api.Timeout;
++import org.xmpp.packet.JID;
++import org.xmpp.packet.Presence;
++
++import java.nio.charset.StandardCharsets;
++import java.util.List;
++import java.util.concurrent.CompletableFuture;
++import java.util.concurrent.TimeUnit;
++import java.util.concurrent.TimeoutException;
++import java.util.concurrent.locks.Lock;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.Mockito.*;
++
++/**
++ * Verifies that the route of a session stays in place while another session for the same full JID, which it replaced,
++ * is being closed. That happens asynchronously: it can overlap with, and end after, the bind of the new session.
++ *
++ * As opposed to {@link SessionManagerRouteOwnershipTest}, this uses an actual routing table, to cover its interaction
++ * with the session manager.
++ *
++ * @see SessionManagerRouteOwnershipTest
++ * @see SessionManagerCloseListenerRouteOwnershipTest
++ */
++@Timeout(60)
++public class SessionManagerReplacedSessionRouteTest
++{
++    private static final JID FULL_JID = new JID("johndoe", Fixtures.XMPP_DOMAIN, "resourcepart-used-for-testing", true);
++
++    private RoutingTableImpl routingTable;
++    private SessionManager sessionManager;
++
++    @BeforeAll
++    public static void setUpClass() throws Exception
++    {
++        Fixtures.reconfigureOpenfireHome();
++        Fixtures.disableDatabasePersistence();
++    }
++
++    @BeforeEach
++    public void setUp()
++    {
++        final XMPPServer server = Fixtures.mockXMPPServer();
++        doReturn(NodeID.getInstance("this-node".getBytes(StandardCharsets.UTF_8))).when(server).getNodeID();
++        doReturn(mock(PacketRouter.class)).when(server).getPacketRouter();
++        doReturn(mock(PresenceUpdateHandler.class)).when(server).getPresenceUpdateHandler();
++        //noinspection deprecation
++        XMPPServer.setInstance(server);
++
++        routingTable = spy(new RoutingTableImpl());
++        doReturn(routingTable).when(server).getRoutingTable();
++        routingTable.initialize(server);
++
++        sessionManager = new SessionManager();
++        sessionManager.initialize(server);
++    }
++
++    @AfterEach
++    public void tearDown()
++    {
++        routingTable.removeClientRoute(FULL_JID);
++        sessionManager.stop();
++        Fixtures.clearExistingProperties();
++    }
++
++    private static LocalClientSession session(final String streamId, final Presence.Type presenceType)
++    {
++        final LocalClientSession session = mock(LocalClientSession.class);
++        doReturn(BasicStreamIDFactory.createStreamID(streamId)).when(session).getStreamID();
++        doReturn(FULL_JID).when(session).getAddress();
++        doReturn(mock(AuthToken.class)).when(session).getAuthToken();
++        setPresence(session, presenceType);
++        return session;
++    }
++
++    private static void setPresence(final LocalClientSession session, final Presence.Type presenceType)
++    {
++        final Presence presence = new Presence();
++        presence.setType(presenceType);
++        doReturn(presence).when(session).getPresence();
++    }
++
++    /**
++     * Installs the route for a session in the way in which a bind of a resource does that: under the lock for the route.
++     */
++    private void bind(final LocalClientSession session)
++    {
++        final Lock lock = routingTable.getClientRouteLock(FULL_JID);
++        lock.lock();
++        try {
++            routingTable.addClientRoute(FULL_JID, session);
++        } finally {
++            lock.unlock();
++        }
++    }
++
++    /**
++     * When a session that was replaced becomes unavailable (as it does when its connection closes), the session that
++     * replaced it must keep its route.
++     */
++    @Test
++    public void replacedSessionBecomingUnavailable_doesNotTakeRoute()
++    {
++        // Setup test fixture.
++        final LocalClientSession replaced = session("replaced", Presence.Type.unavailable);
++        final LocalClientSession live = session("live", Presence.Type.unavailable);
++        bind(replaced);
++        bind(live);
++
++        // Execute system under test.
++        sessionManager.sessionUnavailable(replaced);
++
++        // Verify results.
++        assertSame(live, routingTable.getClientRoute(FULL_JID), "Expected the route to still be that of the session that was bound last.");
++    }
++
++    /**
++     * When a session that was replaced becomes available (its client sent presence right before it was replaced), the
++     * session that replaced it must keep its route.
++     */
++    @Test
++    public void replacedSessionBecomingAvailable_doesNotTakeRoute()
++    {
++        // Setup test fixture.
++        final LocalClientSession replaced = session("replaced", null);
++        final LocalClientSession live = session("live", Presence.Type.unavailable);
++        bind(replaced);
++        bind(live);
++
++        // Execute system under test.
++        sessionManager.sessionAvailable(replaced, replaced.getPresence());
++
++        // Verify results.
++        assertSame(live, routingTable.getClientRoute(FULL_JID), "Expected the route to still be that of the session that was bound last.");
++    }
++
++    /**
++     * The two steps in which a session that was replaced is torn down (it becomes unavailable, after which it is removed)
++     * must leave the session that replaced it with a route.
++     */
++    @Test
++    public void tearingDownReplacedSession_leavesRouteOfLiveSession()
++    {
++        // Setup test fixture.
++        final LocalClientSession replaced = session("replaced", Presence.Type.unavailable);
++        final LocalClientSession live = session("live", Presence.Type.unavailable);
++        bind(replaced);
++        bind(live);
++
++        // Execute system under test.
++        sessionManager.sessionUnavailable(replaced);
++        sessionManager.removeSession(replaced, FULL_JID, false, false);
++
++        // Verify results.
++        assertSame(live, routingTable.getClientRoute(FULL_JID), "Expected the session that was bound last to still have a route.");
++    }
++
++    /**
++     * A session that is bound while the session that owned the route until then is being removed must have a route
++     * afterwards: no session can be bound between the check of the ownership of the route and the removal of the route.
++     */
++    @Test
++    public void bindDuringRemovalOfOwner_leavesRouteOfNewSession() throws Exception
++    {
++        // Setup test fixture: another thread starts a bind when the route is about to be removed.
++        final LocalClientSession closing = session("closing", Presence.Type.unavailable);
++        final LocalClientSession live = session("live", Presence.Type.unavailable);
++        bind(closing);
++        final CompletableFuture<Void> bound = new CompletableFuture<>();
++        doAnswer(invocation -> {
++            final Thread binder = new Thread(() -> {
++                bind(live);
++                bound.complete(null);
++            }, "binder");
++            binder.start();
++            try {
++                bound.get(1, TimeUnit.SECONDS); // Gives a bind that is not held off the time to complete.
++            } catch (final TimeoutException e) {
++                // The bind is held off until the route is removed, which is as intended.
++            }
++            return invocation.callRealMethod();
++        }).doCallRealMethod().when(routingTable).removeClientRoute(FULL_JID);
++
++        // Execute system under test.
++        sessionManager.removeSession(closing, FULL_JID, false, false);
++        bound.get(30, TimeUnit.SECONDS);
++
++        // Verify results.
++        assertSame(live, routingTable.getClientRoute(FULL_JID), "Expected the session that was bound during the removal of the other session to have a route.");
++    }
++
++    /**
++     * The route of a session that is not replaced records whether that session is available (OF-2012, OF-2210), and
++     * remains in place when the session becomes unavailable.
++     */
++    @Test
++    public void presenceOfOwner_isRecordedInRoute()
++    {
++        // Setup test fixture.
++        final JID bareJID = FULL_JID.asBareJID();
++        final JID other = new JID("janedoe", Fixtures.XMPP_DOMAIN, "test", true);
++        final LocalClientSession owner = session("owner", Presence.Type.unavailable);
++        bind(owner);
++        assertEquals(List.of(), routingTable.getRoutes(bareJID, other), "Test precondition: a session that sent no presence is not available.");
++
++        // Execute system under test & verify results.
++        setPresence(owner, null);
++        sessionManager.sessionAvailable(owner, owner.getPresence());
++        assertEquals(List.of(FULL_JID), routingTable.getRoutes(bareJID, other), "Expected the session to be available for others.");
++
++        setPresence(owner, Presence.Type.unavailable);
++        sessionManager.sessionUnavailable(owner);
++        assertEquals(List.of(), routingTable.getRoutes(bareJID, other), "Expected the session to no longer be available for others.");
++        assertSame(owner, routingTable.getClientRoute(FULL_JID), "Expected the session to still have a route.");
++    }
++}
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/SessionManagerRouteOwnershipTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/SessionManagerRouteOwnershipTest.java
+index b209729..1d71363 100644
+--- a/xmppserver/src/test/java/org/jivesoftware/openfire/SessionManagerRouteOwnershipTest.java
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/SessionManagerRouteOwnershipTest.java
+@@ -29,6 +29,8 @@ import org.mockito.quality.Strictness;
+ import org.xmpp.packet.JID;
+ import org.xmpp.packet.Presence;
+ 
++import java.util.concurrent.locks.ReentrantLock;
++
+ import static org.junit.jupiter.api.Assertions.*;
+ import static org.mockito.Mockito.*;
+ 
+@@ -63,6 +65,7 @@ public class SessionManagerRouteOwnershipTest
+     public void setUp()
+     {
+         routingTable = mock(RoutingTable.class, withSettings().strictness(Strictness.LENIENT));
++        doReturn(new ReentrantLock()).when(routingTable).getClientRouteLock(any(JID.class));
+         packetRouter = mock(PacketRouter.class, withSettings().strictness(Strictness.LENIENT));
+ 
+         // Wire the two collaborators SessionManager.initialize(...) pulls from the server, on top of the standard mock

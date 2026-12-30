@@ -1,0 +1,547 @@
+Subject: a session that is replaced by one with the same resource leaves its rooms, and never shows the new one offline
+Why: the kicked session's rooms were not told, kept it as present and sent their messages to a client that had not
+  joined; now and then its "unavailable" came after the new session's presence, so that contacts saw a client
+  that was there as offline until it sent presence again
+Upstream: not offered; no ticket found
+Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
+
+End the presence of a session before another session replaces it
+
+When a resource is bound that another session uses, that session is closed. Its
+connection was closed asynchronously, which had one of two results. Mostly, the
+new session was bound first. Then no unavailable presence was sent for the old
+session. Entities to which it had sent directed presence, such as chat rooms,
+kept it as present, and sent their stanzas to the new session, which never
+joined them. Otherwise, the unavailable presence was sent, sometimes after the
+presence of the new session. As both have the same address, the new session then
+seemed to be offline to others until it sent presence again.
+
+The bind now ends the presence of the old session itself, before it installs the
+route of the new session. When the old session is doing that already, the bind
+awaits that, for no longer than it waits for the lock of the route. It does not
+wait for the connection of the old session, which may be dead, to be closed.
+
+diff --git a/xmppserver/src/main/java/org/jivesoftware/openfire/SessionManager.java b/xmppserver/src/main/java/org/jivesoftware/openfire/SessionManager.java
+index d9af0ea..3b323db 100644
+--- a/xmppserver/src/main/java/org/jivesoftware/openfire/SessionManager.java
++++ b/xmppserver/src/main/java/org/jivesoftware/openfire/SessionManager.java
+@@ -61,6 +61,7 @@ import java.util.*;
+ import java.util.LinkedList;
+ import java.util.concurrent.*;
+ import java.util.concurrent.atomic.AtomicInteger;
++import java.util.concurrent.atomic.AtomicReference;
+ import java.util.concurrent.locks.Lock;
+ import java.util.function.Consumer;
+ import java.util.function.Function;
+@@ -146,6 +147,12 @@ public class SessionManager extends BasicModule implements ClusterEventListener
+ 
+     public static final int NEVER_KICK = -1;
+ 
++    /**
++     * The number of attempts of a bind to install its route. All but the last end the presence of the session that owns
++     * the route first. More than two are needed only when others bind the same resource at the same time.
++     */
++    private static final int MAX_BIND_ATTEMPTS = 4;
++
+     /**
+      * Key of the session data that holds the detached session that a bind of a resource to a session replaced.
+      */
+@@ -285,6 +292,12 @@ public class SessionManager extends BasicModule implements ClusterEventListener
+      */
+     private final Set<LocalSession> detachedSessions = ConcurrentHashMap.newKeySet();
+ 
++    /**
++     * The client sessions of which the presence is being ended, or was ended, because the session ends. The value
++     * completes when that is done. See {@link #endPresence(LocalClientSession)}.
++     */
++    private final ConcurrentMap<LocalClientSession, CompletableFuture<Void>> endedPresences = new ConcurrentHashMap<>();
++
+     /**
+      * Local session manager responsible for keeping sessions connected to this JVM that are not
+      * present in the routing table.
+@@ -497,15 +510,10 @@ public class SessionManager extends BasicModule implements ClusterEventListener
+         // OF-1923 / OF-3318: Only close the session if it has not been replaced by another session for the same full JID.
+         if (isRouteOwner(clientSession)) {
+             try {
+-                if ((clientSession.getPresence().isAvailable() || !clientSession.wasAvailable()) &&
+-                    routingTable.hasClientRoute(session.getAddress())) {
+-                    // Send an unavailable presence to the user's subscribers
+-                    // Note: This gives us a chance to send an unavailable presence to the
+-                    // entities that the user sent directed presences
+-                    Presence presence = new Presence();
+-                    presence.setType(Presence.Type.unavailable);
+-                    presence.setFrom(session.getAddress());
+-                    router.route(presence);
++                // When a bind of the same resource is doing this already, that is not waited for: that bind takes over the route.
++                final CompletableFuture<Void> presenceEnded = endPresence(clientSession);
++                if (presenceEnded.isCompletedExceptionally()) {
++                    presenceEnded.join();
+                 }
+             } finally {
+                 try {
+@@ -1556,6 +1564,44 @@ public class SessionManager extends BasicModule implements ClusterEventListener
+         return current != null && Objects.equals(session.getStreamID(), current.getStreamID());
+     }
+ 
++    /**
++     * Ends the presence of a client session that ends: sends an unavailable presence to the user's subscribers, and to
++     * the entities to which the session sent directed presence, such as chat rooms.
++     *
++     * This is done at most once for a session, by the first caller, which is either the one that ends the session, or a
++     * bind that replaces it. It is done before the caller returns. Others are given a future that completes when it is
++     * done. A bind does not install the route of the new session before that, to have the unavailable presence of the
++     * replaced session precede anything that is sent by the new session, which has the same address.
++     *
++     * Nothing is sent when the session does not own the route for its address (OF-3318): two sessions can briefly exist
++     * for the same full JID. The unavailable presence would then be that of the session that owns the route.
++     *
++     * No lock should be held by the caller, as the presence is routed to other users.
++     *
++     * @param session the session that ends.
++     * @return a future that completes when the presence of the session is ended.
++     */
++    private CompletableFuture<Void> endPresence(@Nonnull final LocalClientSession session)
++    {
++        final CompletableFuture<Void> ended = new CompletableFuture<>();
++        final CompletableFuture<Void> earlier = endedPresences.putIfAbsent(session, ended);
++        if (earlier != null) {
++            return earlier;
++        }
++        try {
++            if ((session.getPresence().isAvailable() || !session.wasAvailable()) && isRouteOwner(session)) {
++                final Presence presence = new Presence();
++                presence.setType(Presence.Type.unavailable);
++                presence.setFrom(session.getAddress());
++                router.route(presence);
++            }
++            ended.complete(null);
++        } catch (final Throwable t) {
++            ended.completeExceptionally(t);
++        }
++        return ended;
++    }
++
+     /**
+      * Removes a session.
+      *
+@@ -1660,6 +1706,10 @@ public class SessionManager extends BasicModule implements ClusterEventListener
+             }
+         }
+ 
++        if (session instanceof LocalClientSession localSession) {
++            endedPresences.remove(localSession);
++        }
++
+         if (removed || preauth_removed) {
+             // Decrement the counter of user sessions
+             connectionsCounter.decrementAndGet();
+@@ -1736,6 +1786,49 @@ public class SessionManager extends BasicModule implements ClusterEventListener
+             CacheFactory.doSynchronousClusterTask(new ClientSessionTask(desiredJid, RemoteSessionTask.Operation.removeDetached), true);
+         }
+ 
++        // Before a session on this cluster node is replaced, its presence is ended. That is done without holding the lock, as
++        // it is routed to other users. Which session owns the route is then evaluated again: a second session is replaced
++        // only when it was bound in the meantime.
++        LocalClientSession ended = null;
++        for (int attempt = 1; ; attempt++) {
++            final AtomicReference<LocalClientSession> toEnd = new AtomicReference<>();
++            final BindResult result = tryResolveConflictAndBind(session, authToken, resource, desiredJid, ended, attempt < MAX_BIND_ATTEMPTS ? toEnd : null);
++            if (result != null) {
++                return result;
++            }
++            ended = toEnd.get();
++            try {
++                // Done by this thread, or completes when another thread that ends the session has done it.
++                endPresence(ended).get(BIND_CONFLICT_SERVICE_LOCK_TIMEOUT.getValue().toMillis(), TimeUnit.MILLISECONDS);
++            } catch (final InterruptedException e) {
++                Thread.currentThread().interrupt();
++                Log.warn("Interrupted while ending the presence of the session that is replaced for '{}'. Rejecting bind.", desiredJid);
++                return BindResult.CONFLICT;
++            } catch (final TimeoutException e) {
++                Log.debug("The presence of the session with streamID {} that is replaced for '{}' has not ended in time. Not waiting for it any longer.", ended.getStreamID(), desiredJid);
++            } catch (final ExecutionException e) {
++                Log.warn("Unable to end the presence of the session with streamID {} that is replaced for '{}'.", ended.getStreamID(), desiredJid, e);
++            }
++        }
++    }
++
++    /**
++     * Makes one attempt to resolve a conflict and to install the route of a session, under the lock for that route. When
++     * the route is owned by a session on this cluster node of which the presence is to be ended first, nothing is
++     * installed: that session is closed, and passed to the caller.
++     *
++     * @param ended the session of which the presence was ended after an earlier attempt, if any.
++     * @param toEnd receives the session of which the presence is to be ended, or null to install the route regardless.
++     * @return the outcome, or null when the presence of the session in {@code toEnd} must be ended before another attempt.
++     */
++    @Nullable
++    private BindResult tryResolveConflictAndBind(@Nonnull final LocalClientSession session,
++                                                 @Nonnull final AuthToken authToken,
++                                                 @Nonnull final String resource,
++                                                 @Nonnull final JID desiredJid,
++                                                 @Nullable final LocalClientSession ended,
++                                                 @Nullable final AtomicReference<LocalClientSession> toEnd)
++    {
+         final Lock lock = routingTable.getClientRouteLock(desiredJid);
+         final Duration timeout = BIND_CONFLICT_SERVICE_LOCK_TIMEOUT.getValue();
+ 
+@@ -1762,7 +1855,9 @@ public class SessionManager extends BasicModule implements ClusterEventListener
+             // Re-obtain ClientRoute, now under the lock: The closed session may have just been cleared; a live session
+             // may have raced in. Decide based on what the route is NOW, not what it was before the lock.
+             final ClientSession oldSession = routingTable.getClientRoute(desiredJid);
+-            if (oldSession != null && !oldSession.isClosed()) {
++            // A session that was closed by an earlier attempt is not a conflict again, unless it was resumed since.
++            final boolean isEnded = ended != null && oldSession == ended && (ended.getConnection() == null || ended.getConnection().isClosed());
++            if (oldSession != null && !oldSession.isClosed() && !isEnded) {
+                 // removeDetached for a closed prior session is handled lock-free above, before this lock was acquired:
+                 // that task re-enters this same bare-JID lock on another thread and would deadlock if run here. So only
+                 // a live conflict remains to resolve.
+@@ -1786,16 +1881,24 @@ public class SessionManager extends BasicModule implements ClusterEventListener
+                 // of the displaced session will not remove our freshly installed route.
+                 Log.debug("Kicking existing session for '{}' (conflict count {} exceeds limit {}).", desiredJid, conflictCount, conflictLimit);
+                 oldSession.close(new StreamError(StreamError.Condition.conflict));
++            }
++            if (toEnd != null && oldSession != ended && oldSession instanceof LocalClientSession localOldSession) {
++                toEnd.set(localOldSession);
++                return null;
++            }
+ 
+-                // OF-1923: a kicked session must never be resumed.
+-                if (oldSession instanceof LocalClientSession localOldSession && removeDetached(localOldSession)) {
+-                    kickedDetachedSession = localOldSession;
+-                }
++            // OF-1923: a kicked session must never be resumed.
++            if (oldSession instanceof LocalClientSession localOldSession && removeDetached(localOldSession)) {
++                kickedDetachedSession = localOldSession;
+             }
+-            // else: oldSession == null (cleared, or never existed) or isClosed (will be gone): safe to install the new session's route..
+ 
++            // oldSession is null (cleared, or never existed), kicked, or isClosed (will be gone): safe to install the new session's route.
+             // Install the new session's route.
+             session.setAuthToken(authToken, resource);
++            if (oldSession instanceof LocalClientSession localOldSession) {
++                // No longer owns the route, so its presence cannot be ended again.
++                endedPresences.remove(localOldSession);
++            }
+             if (kickedDetachedSession != null) {
+                 // OF-3442: The kicked session has no connection whose close handles its unacknowledged stanzas. They are handled once the client has the result of this bind.
+                 session.setSessionData(REPLACED_DETACHED_SESSION, kickedDetachedSession);
+@@ -1932,21 +2035,8 @@ public class SessionManager extends BasicModule implements ClusterEventListener
+ 
+             CompletableFuture<Void> result = CompletableFuture.runAsync(() -> Log.debug("Closing client session with address {} and streamID {} that does not have SM resume.", session.getAddress(), session.getStreamID()));
+ 
+-            // OF-3318: Only emit unavailable when this closing session still owns the route (two LocalClientSession instances
+-            // can briefly exist for the same full JID - for example after a reconnect. Only one owns the route). Verifying
+-            // ownership (as terminateDetached() does for OF-1923) prevents sending unavailable presence for a live session
+-            // when a stale session closes.
+-            result = result.thenRunAsync(() -> {
+-                if ((session.getPresence().isAvailable() || !session.wasAvailable()) && isRouteOwner(session)) {
+-                    // Send an unavailable presence to the user's subscribers. This gives us a chance to send an
+-                    // unavailable presence to the entities that the user sent directed presences
+-                    final Presence presence = new Presence();
+-                    presence.setType(Presence.Type.unavailable);
+-                    presence.setFrom(session.getAddress());
+-
+-                    router.route(presence);
+-                }
+-            });
++            // Send an unavailable presence to the user's subscribers, unless a bind that replaces this session does so.
++            result = result.thenComposeAsync(v -> endPresence(session));
+ 
+             // In the completion stage remove the session (which means it'll be removed no matter if the previous stage had exceptions).
+             // This is not to be done by the thread that closes the session: that can hold the lock of the routes of the user, while
+diff --git a/xmppserver/src/test/java/org/jivesoftware/openfire/SessionManagerReplacedSessionPresenceTest.java b/xmppserver/src/test/java/org/jivesoftware/openfire/SessionManagerReplacedSessionPresenceTest.java
+new file mode 100644
+index 0000000..d4b24cd
+--- /dev/null
++++ b/xmppserver/src/test/java/org/jivesoftware/openfire/SessionManagerReplacedSessionPresenceTest.java
+@@ -0,0 +1,289 @@
++/*
++ * Copyright (C) 2026 Ignite Realtime Foundation. All rights reserved.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package org.jivesoftware.openfire;
++
++import org.jivesoftware.Fixtures;
++import org.jivesoftware.openfire.auth.AuthToken;
++import org.jivesoftware.openfire.cluster.NodeID;
++import org.jivesoftware.openfire.session.LocalClientSession;
++import org.jivesoftware.openfire.session.LocalSession;
++import org.jivesoftware.openfire.spi.BasicStreamIDFactory;
++import org.jivesoftware.openfire.spi.RoutingTableImpl;
++import org.jivesoftware.openfire.streammanagement.AnsweringStreamManager;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.BeforeAll;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++import org.junit.jupiter.api.Timeout;
++import org.xmpp.packet.JID;
++import org.xmpp.packet.Presence;
++import org.xmpp.packet.StreamError;
++
++import java.lang.reflect.Field;
++import java.nio.charset.StandardCharsets;
++import java.util.List;
++import java.util.concurrent.CompletableFuture;
++import java.util.concurrent.CopyOnWriteArrayList;
++import java.util.concurrent.CountDownLatch;
++import java.util.concurrent.TimeUnit;
++import java.util.concurrent.TimeoutException;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.Mockito.*;
++
++/**
++ * Verifies that the presence of a session that is replaced by another session for the same full JID is ended once, and
++ * before the new session is bound. Its unavailable presence has the address of the new session, which would seem to be
++ * offline to others when that is sent after the presence of the new session.
++ */
++@Timeout(60)
++public class SessionManagerReplacedSessionPresenceTest
++{
++    private static final String RESOURCE = "resourcepart-used-for-testing";
++    private static final JID FULL_JID = new JID("johndoe", Fixtures.XMPP_DOMAIN, RESOURCE, true);
++
++    private RoutingTableImpl routingTable;
++    private PacketRouter packetRouter;
++    private SessionManager sessionManager;
++
++    /**
++     * For each unavailable presence that was routed, the session that owned the route at that time.
++     */
++    private final List<Object> ownersWhenUnavailable = new CopyOnWriteArrayList<>();
++
++    @BeforeAll
++    public static void setUpClass() throws Exception
++    {
++        Fixtures.reconfigureOpenfireHome();
++        Fixtures.disableDatabasePersistence();
++    }
++
++    @BeforeEach
++    public void setUp()
++    {
++        final XMPPServer server = Fixtures.mockXMPPServer();
++        packetRouter = mock(PacketRouter.class);
++        doReturn(NodeID.getInstance("this-node".getBytes(StandardCharsets.UTF_8))).when(server).getNodeID();
++        doReturn(packetRouter).when(server).getPacketRouter();
++        //noinspection deprecation
++        XMPPServer.setInstance(server);
++
++        routingTable = new RoutingTableImpl();
++        doReturn(routingTable).when(server).getRoutingTable();
++        routingTable.initialize(server);
++
++        sessionManager = new SessionManager();
++        sessionManager.initialize(server);
++        doReturn(sessionManager).when(server).getSessionManager();
++
++        doAnswer(invocation -> recordUnavailable()).when(packetRouter).route(any(Presence.class));
++    }
++
++    @AfterEach
++    public void tearDown()
++    {
++        routingTable.removeClientRoute(FULL_JID);
++        sessionManager.stop();
++        Fixtures.clearExistingProperties();
++    }
++
++    private Object recordUnavailable()
++    {
++        ownersWhenUnavailable.add(routingTable.getClientRoute(FULL_JID));
++        return null;
++    }
++
++    private LocalClientSession session(final String streamId)
++    {
++        final LocalClientSession session = mock(LocalClientSession.class);
++        doReturn(BasicStreamIDFactory.createStreamID(streamId)).when(session).getStreamID();
++        doReturn(FULL_JID).when(session).getAddress();
++        doReturn(new Presence()).when(session).getPresence(); // default type == available
++        doReturn(1).when(session).incrementConflictCount();
++        doReturn(mock(AuthToken.class)).when(session).getAuthToken();
++        doReturn(mock(AnsweringStreamManager.class)).when(session).getStreamManager();
++        doAnswer(invocation -> {
++            routingTable.addClientRoute(FULL_JID, session);
++            return null;
++        }).when(session).setAuthToken(any(AuthToken.class), anyString());
++        return session;
++    }
++
++    private SessionManager.BindResult bind(final LocalClientSession session)
++    {
++        return sessionManager.resolveConflictAndBind(session, mock(AuthToken.class), RESOURCE, FULL_JID);
++    }
++
++    /**
++     * Notifies the session manager that the connection of a session closed.
++     */
++    private CompletableFuture<?> connectionCloses(final LocalClientSession session) throws Exception
++    {
++        final Field field = SessionManager.class.getDeclaredField("clientSessionListener");
++        field.setAccessible(true);
++        return ((ConnectionCloseListener) field.get(sessionManager)).onConnectionClosing(session);
++    }
++
++    /**
++     * The presence of the replaced session is ended while that session still owns the route, and thus before the new
++     * session can send anything.
++     */
++    @Test
++    public void presenceOfReplacedSession_isEndedBeforeRouteIsInstalled()
++    {
++        // Setup test fixture.
++        final LocalClientSession replaced = session("replaced");
++        final LocalClientSession live = session("live");
++        assertEquals(SessionManager.BindResult.BOUND, bind(replaced));
++
++        // Execute system under test.
++        final SessionManager.BindResult result = bind(live);
++
++        // Verify results.
++        assertEquals(SessionManager.BindResult.BOUND, result);
++        assertSame(live, routingTable.getClientRoute(FULL_JID));
++        assertEquals(List.of(replaced), ownersWhenUnavailable, "Expected one unavailable presence, routed while the replaced session owned the route.");
++        verify(replaced, times(1)).close(any(StreamError.class));
++        verify(replaced, times(1)).incrementConflictCount();
++    }
++
++    /**
++     * When the connection of a replaced session is found to be closed after another session was bound, no unavailable
++     * presence is sent again.
++     */
++    @Test
++    public void presenceOfReplacedSession_isNotEndedAgainWhenItsConnectionCloses() throws Exception
++    {
++        // Setup test fixture.
++        final LocalClientSession replaced = session("replaced");
++        final LocalClientSession live = session("live");
++        bind(replaced);
++        bind(live);
++
++        // Execute system under test.
++        connectionCloses(replaced).get(30, TimeUnit.SECONDS);
++
++        // Verify results.
++        assertEquals(List.of(replaced), ownersWhenUnavailable, "Expected no unavailable presence other than that of the bind.");
++        assertSame(live, routingTable.getClientRoute(FULL_JID));
++    }
++
++    /**
++     * When the presence of the replaced session is being ended already, as its connection closed, the new session is not
++     * bound until that is done.
++     */
++    @Test
++    public void bind_awaitsPresenceThatIsBeingEnded() throws Exception
++    {
++        // Setup test fixture: the connection closes, and its unavailable presence is being routed.
++        final LocalClientSession replaced = session("replaced");
++        final LocalClientSession live = session("live");
++        bind(replaced);
++        final CountDownLatch routing = new CountDownLatch(1);
++        final CountDownLatch proceed = new CountDownLatch(1);
++        doAnswer(invocation -> {
++            routing.countDown();
++            assertTrue(proceed.await(30, TimeUnit.SECONDS));
++            return recordUnavailable();
++        }).when(packetRouter).route(any(Presence.class));
++        final CompletableFuture<?> closed = connectionCloses(replaced);
++        assertTrue(routing.await(30, TimeUnit.SECONDS));
++
++        // Execute system under test.
++        final CompletableFuture<SessionManager.BindResult> bound = CompletableFuture.supplyAsync(() -> bind(live));
++
++        // Verify results.
++        assertThrows(TimeoutException.class, () -> bound.get(300, TimeUnit.MILLISECONDS), "Expected the bind to not complete while the unavailable presence of the replaced session is routed.");
++        proceed.countDown();
++        assertEquals(SessionManager.BindResult.BOUND, bound.get(30, TimeUnit.SECONDS));
++        closed.get(30, TimeUnit.SECONDS);
++        assertEquals(List.of(replaced), ownersWhenUnavailable);
++        assertSame(live, routingTable.getClientRoute(FULL_JID));
++    }
++
++    /**
++     * A bind is not held up when the presence of the replaced session does not end.
++     */
++    @Test
++    public void bind_doesNotAwaitPresenceForever() throws Exception
++    {
++        // Setup test fixture: the connection closes, and routing its unavailable presence takes long.
++        final LocalClientSession replaced = session("replaced");
++        final LocalClientSession live = session("live");
++        bind(replaced);
++        final CountDownLatch routing = new CountDownLatch(1);
++        final CountDownLatch proceed = new CountDownLatch(1);
++        doAnswer(invocation -> {
++            routing.countDown();
++            assertTrue(proceed.await(30, TimeUnit.SECONDS));
++            return null;
++        }).when(packetRouter).route(any(Presence.class));
++        final CompletableFuture<?> closed = connectionCloses(replaced);
++        assertTrue(routing.await(30, TimeUnit.SECONDS));
++
++        // Execute system under test.
++        final SessionManager.BindResult result = CompletableFuture.supplyAsync(() -> bind(live)).get(20, TimeUnit.SECONDS);
++
++        // Verify results.
++        assertEquals(SessionManager.BindResult.BOUND, result);
++        proceed.countDown();
++        closed.get(30, TimeUnit.SECONDS);
++        assertSame(live, routingTable.getClientRoute(FULL_JID));
++    }
++
++    /**
++     * The presence of a session that is detached is ended when it is replaced, after which it is no longer detached.
++     */
++    @Test
++    public void presenceOfReplacedDetachedSession_isEnded()
++    {
++        // Setup test fixture.
++        final LocalClientSession replaced = session("replaced");
++        final LocalClientSession live = session("live");
++        bind(replaced);
++        sessionManager.addDetached((LocalSession) replaced);
++
++        // Execute system under test.
++        final SessionManager.BindResult result = bind(live);
++
++        // Verify results.
++        assertEquals(SessionManager.BindResult.BOUND, result);
++        assertEquals(List.of(replaced), ownersWhenUnavailable);
++        assertFalse(sessionManager.isDetached(replaced));
++        assertSame(live, routingTable.getClientRoute(FULL_JID));
++    }
++
++    /**
++     * A session that is refused because of a conflict leaves the presence of the other session as it is.
++     */
++    @Test
++    public void refusedBind_doesNotEndPresence()
++    {
++        // Setup test fixture.
++        final LocalClientSession owner = session("owner");
++        final LocalClientSession refused = session("refused");
++        bind(owner);
++        sessionManager.setConflictKickLimit(SessionManager.NEVER_KICK);
++
++        // Execute system under test.
++        final SessionManager.BindResult result = bind(refused);
++
++        // Verify results.
++        assertEquals(SessionManager.BindResult.CONFLICT, result);
++        assertEquals(List.of(), ownersWhenUnavailable);
++        assertSame(owner, routingTable.getClientRoute(FULL_JID));
++    }
++}

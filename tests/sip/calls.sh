@@ -31,11 +31,11 @@ company_hears() {   # the last 3 s it recorded are the client's 440 Hz
 }
 company_hears_nothing() { local h; h=$(op python3 /tone.py /tmp/heard.wav 1.5); echo "      the company hears: $h"; awk '{exit !($1 < 0.005)}' <<<"$h"; }
 hears() {   # hears NAME: some 50 packets a second, with a level
-    local h; h=$(dev "$1" hear 2) || return 1
+    local h; h=$(dev "$1" hear 2) || return 1; h=${h##*$'\n'}
     echo "      $1 hears: $h (packets in 2 s, level)"
     awk '{exit !($1 > 60 && $2 > 0.02)}' <<<"$h"
 }
-hears_nothing() { local h; h=$(dev "$1" hear 2) || return 1; echo "      $1 hears: $h"; awk '{exit !($2 < 0.005)}' <<<"$h"; }
+hears_nothing() { local h; h=$(dev "$1" hear 2) || return 1; h=${h##*$'\n'}; echo "      $1 hears: $h"; awk '{exit !($2 < 0.005)}' <<<"$h"; }
 both_ways() {   # both_ways WHAT NAME: sound each way, and the client's level is the company's tone
     sleep 4
     check "$1: the company hears $2's tone" company_hears

@@ -12,6 +12,38 @@ tags v2026.10.26 and v2026.11.07.
 newer release refuses it and leaves it as it is. A 0.1.x one that does nothing goes on working with the image it has.
 One of v2026.10.26 or v2026.11.07 does **not** go to 202612.1, which would start with no accounts: [ask first](docs/update-backup.md#coming-from-before-2026121).
 
+## 2026.12-10 — 2026-12-30
+
+A deployment keeps the images it has until you name the new ones; `make env` prints the commands.
+
+### New
+
+- `WITH_MATRIX=yes`: a Matrix gateway, matrigram 0.1-rc9. Chats, rooms, files and calls of two with people on Matrix servers,
+  unencrypted between the two sides. Off by default; in a cluster too; needs tcp 8448 ([docs/matrix.md](docs/matrix.md))
+
+### Changed
+
+- the parts that stand on our library take its number, 1.5-rc9: MUX, tackygram, matrigram and deltagram
+- MUX is 0.4-rc9 ([its list](https://dev.another.im/another-im/mux/src/tag/v0.4-rc9/CHANGELOG.md)): at a stop, whichever way it comes, everybody in the rooms is told,
+  and the apps join again. The store and the settings stay as they are: `make env ... MUX_IMAGE=dev.another.im/another-im/mux:0.4-rc9`
+- the Telegram gateway is tackygram 0.7-rc9 ([its list](https://dev.another.im/another-im/tackygram/releases/tag/v0.7-rc9)): the list of a person's groups comes in
+  clients that know MUX's channels too, and at a stop everybody in the groups is told:
+  `make env ... TACKYGRAM_IMAGE=dev.another.im/another-im/tackygram:0.7-rc9`
+- mail and Delta Chat: deltagram 0.1-rc9 ([its list](https://dev.another.im/another-im/deltagram/src/tag/v0.1-rc9/CHANGELOG.md)): at a stop everybody in the rooms is
+  told, and the apps join again. The three images go together:
+  `make env ... DELTAGRAM_IMAGE=dev.another.im/another-im/deltagram:0.1-rc9 MAILHOST_IMAGE=dev.another.im/another-im/deltagram-mail:0.1-rc9`,
+  and with web mail `WEBMAIL_IMAGE=dev.another.im/another-im/deltagram-webmail:0.1-rc9`
+- the web client is 1.5.0-rc9 ([its list](https://dev.another.im/another-im/anotherim-js/src/tag/v1.5.0-rc9/CHANGELOG.md)). People should update every device they
+  have: `make env ... WEB_IMAGE=dev.another.im/another-im/anotherim-js-web:1.5.0-rc9`
+
+### Fixed
+
+- Openfire: at a stop, a message over BOSH is not told as arrived when it was not taken in
+- Openfire: a client that signed in with the resource of a session still there, as one back after a lost connection, sometimes got no
+  answer to anything until it signed in again
+- Openfire: when a client signs in with the resource of a session still there, the old one leaves its rooms, and no longer shows the
+  new one offline to contacts
+
 ## 2026.12-9 — 2026-12-29
 
 A deployment keeps the images it has until you name the new ones; `make env` prints the commands.
@@ -590,7 +622,7 @@ What changed since 20261225.1. How to update: [docs/update-backup.md](docs/updat
 - These parts can no longer reach the server's admin API: it listens on the server's own loopback, which they do not
   share.
 - **The Matrix gateway inside ejabberd (`mod_matrix_gw`, `MATRIX_GW=1`) is removed**, switched off since 20261225.0. Its
-  place is matrigram's ([docs/not-yet.md](docs/not-yet.md)). A deployment that had it goes on without it, and
+  place is matrigram's ([docs/matrix.md](docs/matrix.md)). A deployment that had it goes on without it, and
   `make env` says so in one sentence, also when `MATRIX_GW=1` is still given. Its key in `secrets.env`
   (`MATRIX_KEY`) and its table `matrix_gw` are left alone; a new deployment gets neither.
 - **Prosody's package has the version `1:202612.1`:** the `1:` tells apt that it is newer than 20261225.0 and .1.

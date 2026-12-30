@@ -26,11 +26,10 @@ Start with the [README](../README.md).
 - [guests.md](guests.md): people without an account in a room
 - [sso.md](sso.md): one sign-on for chat, mail and files, by Keycloak, your company's provider or its LDAP
 - [telegram.md](telegram.md): the Telegram gateway
-- [matrix.md](matrix.md): the Matrix gateway, which is not in this release
+- [matrix.md](matrix.md): the Matrix gateway, a pre-release
 - [nextcloud.md](nextcloud.md): files for every account, a trial; [for its people](nextcloud-first-minute.md)
 - [sip.md](sip.md): calls to and from telephone numbers
 - [deltagram.md](deltagram.md): Delta Chat, mail and mailboxes
-- [not-yet.md](not-yet.md): Matrix, not there yet
 - [cluster.md](cluster.md): several ejabberd hosts for one domain
 - [migrate.md](migrate.md): moving here from an ejabberd or a Prosody, or several; [details](migrate-details.md)
 - [move-from-package.md](move-from-package.md): from ProcessOne's ejabberd package to the image

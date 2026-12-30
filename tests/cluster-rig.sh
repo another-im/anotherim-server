@@ -97,8 +97,6 @@ rig_up() {
     check "the three nodes list each other" all_three
     clients_up
 }
-# mux_said PATTERN: how many lines of MUX's log hold it
-mux_said() { grep -c "$1" <<<"$(compose logs --no-log-prefix mux 2>&1)" || true; }
 
 # part_on NAME [N]: the nodes the component NAME is connected to, as node N sees it
 part_on() {
@@ -124,8 +122,10 @@ people_start() {
         x mucroom ejabberd1 5223 "w1@$DOMAIN" secret-w1 "loss@conference.$DOMAIN" w1 >/dev/null
         rooms=muc=loss@conference.$DOMAIN kinds=muc
     else
-        wait_for 60 eval '[ "$(mux_said "connected as $mux")" -gt 0 ]' || true
-        echo "      MUX $MUX_IMAGE: $(x muxroom ejabberd1 5223 "w1@$DOMAIN" secret-w1 "$mux" loss 2>&1 | tail -1 || true)"
+        # (asked of the cluster: MUX's log also tells of a connection to a node that was then started anew, to join the others)
+        wait_for 60 eval '[ -n "$(part_on "$mux")" ]' || true
+        local made; made=$(x muxroom ejabberd1 5223 "w1@$DOMAIN" secret-w1 "$mux" loss 2>&1 | tail -1 || true)
+        check "MUX $MUX_IMAGE makes the room ($made)" grep -q "^created " <<<"$made"
         rooms=mux=loss@$mux kinds=mux
     fi
     names=

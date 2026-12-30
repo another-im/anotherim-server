@@ -7,7 +7,7 @@
 #               YAML), and LIVEKIT_KEYS, the key pairs of those who may make rooms and tokens
 #     mux.env   0600: the pair again, as MUX reads it. Made once and kept
 livekit_check() {
-    is_on mux || die "WITH_LIVEKIT=yes needs WITH_MUX=yes: LiveKit carries the calls, and somebody has to let people into them. MUX does it for its voice channels; the Matrix gateway will, and is not released yet"
+    is_on mux || die "WITH_LIVEKIT=yes needs WITH_MUX=yes: LiveKit carries the calls, and somebody has to let people into them. MUX does it for its voice channels; the Matrix gateway does not yet"
     lk_size=$(pick compose.env LIVEKIT_CALL_SIZE 10)
     case $lk_size in 0*|*[!0-9]*|????*) die "LIVEKIT_CALL_SIZE is a number of people from 2 to 250, not '$lk_size'" ;; esac
     [ "$lk_size" -ge 2 ] && [ "$lk_size" -le 250 ] || die "LIVEKIT_CALL_SIZE is a number of people from 2 to 250, not '$lk_size'"

@@ -33,9 +33,9 @@ COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 IMAGE=${IMAGE:?IMAGE=<the Prosody image: make image SERVER=prosody builds it>}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
-MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc6}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc9}
 TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:latest}
-DELTAGRAM_IMAGE=${DELTAGRAM_IMAGE:-dev.another.im/another-im/deltagram:0.1-rc5} MAILHOST_IMAGE=${MAILHOST_IMAGE:-dev.another.im/another-im/deltagram-mail:0.1-rc5}
+DELTAGRAM_IMAGE=${DELTAGRAM_IMAGE:-dev.another.im/another-im/deltagram:0.1-rc9} MAILHOST_IMAGE=${MAILHOST_IMAGE:-dev.another.im/another-im/deltagram-mail:0.1-rc9}
 STEP_IMAGE=docker.io/smallstep/step-ca@sha256:a2b17872915c193259b75a5474c398326f41bd199f0842093e52cf4182bc8270
 DOMAIN=prosody.test IP=192.0.2.60
 state=$root/state/$DOMAIN
@@ -73,7 +73,7 @@ for s in ENABLE_CLUSTER=1 CAPTCHA_DIFFICULTY=0 REGISTRATION=yes GUESTS_DIFFICULT
         eval 'matches "^make env: .*${s%%=*}" && [ ! -e "$state" ]'
 done
 menv >/dev/null
-check "make env without SERVER is ejabberd's" grep -q '^COMPOSE_FILE=compose.yaml:compose/ejabberd.yaml:' "$state/compose.env"
+check "make env without SERVER is ejabberd's" grep -Eq '^COMPOSE_FILE=(.*:)?compose/ejabberd.yaml:' "$state/compose.env"
 # as a deployment from before SERVER is: no line for it, and long started
 sed -i '/^SERVER=/d' "$state/compose.env"
 rm -f "$state/unstarted"
@@ -105,7 +105,7 @@ wait_for 30 logged apushd msg=connected || true
 check "apushd connected as push.$DOMAIN" logged apushd msg=connected
 out=$(compose exec -T prosody sh -c 'id -u; cat /proc/[0-9]*/status | sed -n "s/^Uid:\t\([0-9]*\).*/\1/p" | sort -u; grep CapEff /proc/1/status')
 check "nothing in the container is root, no capabilities" has 9000 "$(printf 'CapEff:\t0000000000000000')"
-out=$(compose exec -T prosody cat /proc/net/tcp /proc/net/tcp6 | awk '$4 == "0A" {print $2}' | sort)
+out=$(compose exec -T prosody cat /proc/net/tcp /proc/net/tcp6 | awk '$4 == "0A" && $2 !~ /^0B00007F:/ {print $2}' | sort)     # (127.0.0.11 is Docker's own name server)
 check "the documented ports, and none else (the components' and 5445 unpublished or on the host's loopback) ($(xargs <<<"$out"))" \
     eval '[ "$(sed "s/.*://" <<<"$out" | sort -u | while read -r p; do printf "%d " 0x$p; done | tr " " "\n" | sort -n | grep -vxE "[45][0-9]{4}" | xargs)" = "5222 5223 5269 5347 5348 5350 5351 5352 5353 5354 5443 5445 7777" ]'
 out=$(c offer $DOMAIN 5222)

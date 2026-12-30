@@ -105,7 +105,7 @@ one() {
     { echo "ended with $rc"; grep -v 'the old name is understood until' "$f.raw" || :
       for x in compose.env settings.env; do [ ! -f "$tmp/t/state/$d/$x" ] || sed "s/^/$x: /" "$tmp/t/state/$d/$x"; done
       if [ -d "$tmp/t/state/$d" ]; then (cd "$tmp/t/state/$d" && find . -type f | sort); else echo "nothing written"; fi
-    } | sed "s/$d/@D@/g" > "$f"
+    } | sed -E "s/$d/@D@/g; s/(MATRIGRAM_CONFIG=)[0-9a-f]{16}$/\\1a sum over the domain and its secret/" > "$f"
 }
 export -f one; export tmp here
 n=0

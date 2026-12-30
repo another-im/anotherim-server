@@ -136,12 +136,12 @@ IMAGE        ?= $(REGISTRY)/$(IMAGE_NAME):$(or $(VERSION),dev)
 # follow the line's patches: make update brings those), never :latest, so
 # that a tree with a newer line says so to a deployment on the older one
 APUSHD_IMAGE ?= $(REGISTRY)/apushd:0.6-rc4
-TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:0.7-rc5
-DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:0.1-rc5
-MAILHOST_IMAGE ?= $(REGISTRY)/deltagram-mail:0.1-rc5
-WEBMAIL_IMAGE ?= $(REGISTRY)/deltagram-webmail:0.1-rc5
+TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:0.7-rc9
+DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:0.1-rc9
+MAILHOST_IMAGE ?= $(REGISTRY)/deltagram-mail:0.1-rc9
+WEBMAIL_IMAGE ?= $(REGISTRY)/deltagram-webmail:0.1-rc9
 # (the tests' default. A deployment's is its description's, components/mux/component)
-MUX_IMAGE ?= $(REGISTRY)/mux:0.4-rc6
+MUX_IMAGE ?= $(REGISTRY)/mux:0.4-rc9
 NEXTCLOUD_SIGNIN_IMAGE ?= $(REGISTRY)/nextcloud-signin:0.1
 # the bundled PostgreSQL (compose/postgres.yaml): 17.12
 POSTGRES_IMAGE ?= docker.io/library/postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
@@ -153,8 +153,7 @@ RUSTFS_IMAGE ?= docker.io/rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec8
 BUILD_ARGS = --ulimit nofile=1024:4096
 # The mail side (WITH_MAIL=yes): the Delta Chat gateway and the mail server
 WITH_MAIL ?=
-# The Matrix gateway, matrigram (WITH_MATRIX=yes): no released image yet, so
-# make env takes it only with MATRIGRAM_IMAGE given (components/matrigram/component)
+# The Matrix gateway, matrigram (WITH_MATRIX=yes); its image's default is its description's (components/matrigram/component)
 WITH_MATRIX ?=
 MATRIGRAM_IMAGE ?=
 # The telephone (WITH_SIP=yes): FreeSWITCH, made here (make sip-image). The tag is
@@ -801,7 +800,7 @@ up:
 
 # The deployment's images fetched anew from their registries, then make up:
 # how a deployment gets a newer image of a tag that moves (a release line's:
-# mux:0.3, tackygram:0.6, apushd:0.5; an exact tag such as mux:0.4-rc6, and a date tag of the server's never
+# mux:0.3, tackygram:0.6, apushd:0.5; an exact tag such as mux:0.4-rc9, and a date tag of the server's never
 # moves: a newer release is a newer name, given to make env). make
 # up alone starts what is on this machine and fetches only what is missing.
 # An image that is on this machine alone (make image, a localhost/ name)

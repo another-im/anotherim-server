@@ -109,6 +109,7 @@ out=$(components/nextcloud/ctl.sh $DOMAIN occ files:scan --all 2>&1) || true
 out=$(cloud PROPFIND '' -H 'Depth: infinity'); check "nor when it looks for files anew" eval 'matches "mine.txt" && ! matches "holiday|secret-letter"'
 object=$(compose exec -T rustfs sh -c 'cd /data/upload && find . -name xl.meta | head -n 1' | sed 's|^\./||; s|/xl.meta$||')
 theirs=$(compose exec -T rustfs sh -c 'cd /data/nextcloud && find . -name xl.meta | grep urn | head -n 1' | sed 's|^\./||; s|/xl.meta$||')
+object=${object//%/%25} theirs=${theirs//%/%25}     # Prosody's names have a % in them: 01a2%2da0df.bin
 out="$(as nextcloud GET 'upload?list-type=2') $(as nextcloud GET "upload/$object") $(as nextcloud PUT upload/planted -d x) $(as nextcloud DELETE "upload/$object")"
 check "Nextcloud's key at the chat's bucket: no list, read, write, delete ($out)" eval '[ -n "$object" ] && [ "$out" = "403 403 403 403" ] && [ "$(as upload GET "upload/$object")" = 200 ]'
 out="$(as upload GET 'nextcloud?list-type=2') $(as upload GET "nextcloud/$theirs") $(as upload PUT nextcloud/planted -d x) $(as upload DELETE "nextcloud/$theirs")"

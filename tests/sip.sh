@@ -180,7 +180,7 @@ case_out() {
     check "out: the company answers, and the call is up" ends phone Active 20
     both_ways out phone
     check "out: the company was told her number" eval 'op tail -1 /tmp/called | grep "+37251234567$" >/dev/null'
-    dev phone mute 1 >/dev/null; sleep 3
+    dev phone mute 1 >/dev/null; sleep 6   # the recording is written two seconds at a time
     check "out: she mutes herself: the company hears nothing" company_hears_nothing
     dev phone mute 0 >/dev/null; sleep 4
     check "out: and again something" company_hears
@@ -280,7 +280,7 @@ case_digits() {
 }
 case_hold() {
     rings phone 0001; ends phone Active 20 >/dev/null || true
-    dev phone hold 1 >/dev/null; sleep 4
+    dev phone hold 1 >/dev/null; sleep 6
     check "hold: held, the company hears nothing" company_hears_nothing
     check "hold: and the call stands" eval '! ends phone Ended 1'
     dev phone hold 0 >/dev/null
