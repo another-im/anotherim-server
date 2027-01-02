@@ -45,7 +45,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 IMAGE=${1:-${IMAGE:-localhost/anotherim-server:ejabberd}}
-MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc9}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4}
 DOMAIN=guests.test
 IP=192.0.2.9
 NAME=anotherim-server-guests-test-$$

@@ -53,7 +53,8 @@ A room's owner can ask for a CAPTCHA before somebody joins:
   `mod_muc_moderation`; `mod_block_registrations`; with a gateway
   `mod_privilege`, with a patch of ours: it names the personal data a gateway
   may use, the bookmarks and for Delta Chat the OpenPGP public keys, and OMEMO
-  device lists are not among it. On a Prosody of your own the community's module
+  device lists are not among it. The Telegram gateway may also make a user's
+  bookmarks node keep more items (pubsub#owner, by node). On a Prosody of your own the community's module
   has no such choice; there, after any change of a gateway's rights, restart
   Prosody: after a reload the old ones can stay in force.
 - Ours: `mod_apush`, `mod_account_quota` for messages, `mod_upload_quota` for files,

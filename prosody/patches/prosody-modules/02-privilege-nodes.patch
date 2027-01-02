@@ -19,23 +19,26 @@ A node ending with ":*" stands for all the nodes whose name continues after
 that colon. Such a component can get, publish and retract items in those nodes
 of the user's own account, and nothing else. A publish of bookmarks must say
 access_model whitelist, and a message sent as a user with a pubsub notification in it is refused.
+Nodes named under http://jabber.org/protocol/pubsub#owner let it read their
+options and set max_items to "max" or persist_items to true, nothing else.
 For prosody-modules: to be sent upstream; until it is in, applied to the pinned
 file.
 
 --- a/mod_privilege/mod_privilege.lua
 +++ b/mod_privilege/mod_privilege.lua
-@@ -40,6 +40,10 @@
+@@ -40,6 +40,11 @@
  local _TO_CHECK = {roster=_ALLOWED_ROSTER, message=_ALLOWED_MESSAGE, presence=_ALLOWED_PRESENCE}
  local _PRIV_ENT_NS = 'urn:xmpp:privilege:2'
  local _FORWARDED_NS = 'urn:xmpp:forward:0'
 +local _PUBSUB_NS = 'http://jabber.org/protocol/pubsub'
++local _OWNER_NS = _PUBSUB_NS..'#owner'
 +local _DATA_NS = 'jabber:x:data'
 +local _BOOKMARKS_NODE = 'urn:xmpp:bookmarks:1'
 +local _PUBSUB_ITEMS = set.new({'items', 'publish', 'retract'})
  local _MODULE_HOST = module:get_host()
  
  
-@@ -140,6 +144,26 @@
+@@ -140,6 +145,26 @@
  end
  
  
@@ -62,7 +65,7 @@ file.
  local function on_auth(event)
      -- Check if entity is privileged according to configuration,
      -- and set session.privileges accordingly
-@@ -182,10 +206,14 @@
+@@ -182,10 +207,14 @@
              local iq_perm = {}
              ent_priv["iq"] = iq_perm
              for ns, ns_perm_config in pairs(iq_perm_config) do
@@ -81,7 +84,7 @@ file.
              end
          else
              ent_priv["iq"] = nil
-@@ -382,6 +410,16 @@
+@@ -382,6 +411,16 @@
      end
  end
  
@@ -98,7 +101,7 @@ file.
  module:hook("message/host", function(event)
      local session, stanza = event.origin, event.stanza
      local privilege_elt = stanza:get_child('privilege', _PRIV_ENT_NS)
-@@ -389,7 +427,12 @@
+@@ -389,7 +428,12 @@
      local _, to_host = jid.split(stanza.attr.to)
      local session_privileges = get_session_privileges(session, to_host)
  
@@ -112,7 +115,7 @@ file.
          if #privilege_elt.tags==1 and privilege_elt.tags[1].name == "forwarded"
              and privilege_elt.tags[1].attr.xmlns==_FORWARDED_NS then
              local message_elt = privilege_elt.tags[1]:get_child('message', 'jabber:client')
-@@ -509,6 +552,71 @@
+@@ -509,6 +553,102 @@
  
  --> IQ permission <--
  
@@ -181,16 +184,48 @@ file.
 +    return permitted
 +end
 +
++local _CONFIGURE_FIELDS = set.new({'FORM_TYPE', 'pubsub#max_items', 'pubsub#persist_items'})
++
++local function is_configure_permitted(nodes, wrapped_iq, user_jid, iq_type)
++    -- with permission for single nodes of pubsub#owner, only a request to the
++    -- user's own account to read the options of one of those nodes, or to set
++    -- max_items to "max" and/or persist_items to true there, nothing else
++    local payload = wrapped_iq.tags[1]
++    local configure = #payload.tags == 1 and payload.tags[1]
++    if wrapped_iq.name ~= "iq" or (wrapped_iq.attr.to or user_jid) ~= user_jid
++        or payload.name ~= "pubsub" or payload.attr.xmlns ~= _OWNER_NS
++        or not configure or configure.name ~= "configure" or (configure.attr.xmlns or _OWNER_NS) ~= _OWNER_NS
++        or not configure.attr.node or not is_node_permitted(nodes, configure.attr.node, iq_type) then
++        return false
++    end
++    if iq_type == "get" then return #configure.tags == 0; end
++    local form = #configure.tags == 1 and configure.tags[1]
++    if not form or form.name ~= "x" or form.attr.xmlns ~= _DATA_NS or form.attr.type ~= "submit" then return false; end
++    for _, field in ipairs(form.tags) do
++        if field.name ~= "field" or (field.attr.xmlns or _DATA_NS) ~= _DATA_NS
++            or not _CONFIGURE_FIELDS:contains(field.attr.var) then
++            return false
++        end
++    end
++    local max_items = get_field_value(form, "pubsub#max_items")
++    local persist_items = get_field_value(form, "pubsub#persist_items")
++    return get_field_value(form, "FORM_TYPE") == _PUBSUB_NS.."#node_config"
++        and (max_items == nil or max_items == "max")
++        and (persist_items == nil or persist_items == "true" or persist_items == "1")
++        and (max_items ~= nil or persist_items ~= nil)
++end
++
  module:hook("iq/bare/".._PRIV_ENT_NS..":privileged_iq", function(event)
      local session, stanza = event.origin, event.stanza
      if not stanza.attr.to then
-@@ -609,6 +717,18 @@
+@@ -609,6 +749,19 @@
              )
          )
          return true
 +    end
 +
-+    if ns_perms.nodes and not are_nodes_permitted(ns_perms.nodes, wrapped_iq, stanza.attr.to, iq_type) then
++    local nodes_permitted = priv_ns == _OWNER_NS and is_configure_permitted or are_nodes_permitted
++    if ns_perms.nodes and not nodes_permitted(ns_perms.nodes, wrapped_iq, stanza.attr.to, iq_type) then
 +        session.send(
 +            st.error_reply(
 +                stanza,

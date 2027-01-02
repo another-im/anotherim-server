@@ -43,7 +43,7 @@ what people have instead.
 | our apps: who wrote, sealed; mutes; calls ring and stop; a wake for encrypted rooms | our module | our module | our plugin |
 | **Parts** | | | |
 | Telegram | yes | yes | yes; with tackygram 0.6, which an older deployment keeps, groups come as invitations |
-| Delta Chat and mail ([deltagram.md](deltagram.md)), a pre-release | yes | yes | yes |
+| Delta Chat and mail ([deltagram.md](deltagram.md)) | yes | yes | yes |
 | MUX as the rooms (`WITH_MUX=yes`), with voice | yes | yes | yes |
 | MUX's guests from a link, with `ENABLE_GUESTS=yes` | our module | our module | our plugin |
 | Nextcloud, experimental | yes | yes | yes |

@@ -26,7 +26,7 @@ COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 case $SERVER in ejabberd | prosody | openfire) ;; *) echo "tests/captcha.sh: $SERVER has no proof of work before a registration"; exit 2 ;; esac
 IMAGE=${IMAGE:?IMAGE=<the $SERVER image>}
-APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:0.6-rc4}
+APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:0.6}
 BROWSER_IMAGE=${BROWSER_IMAGE:-localhost/anotherim-captcha-browser:1}
 project anotherim-captcha-test-$SERVER
 project_free

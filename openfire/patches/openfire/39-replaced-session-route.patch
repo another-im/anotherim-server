@@ -2,7 +2,7 @@ Subject: a client that signs in with the resource of a session that is still the
 Why: the closing of the old session, on another thread, could put its own route over the new one's and then take it
   away: the client was signed in, its requests went out and nothing came back until it signed in again. 103 of
   2155 such sign-ins in a test on our image, over TCP and WebSocket, with stream management and without
-Upstream: not offered; no ticket found
+Upstream: not offered; upstream mends it its own way in OF-3543, open as https://github.com/igniterealtime/Openfire/pull/3672
 Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
 
 Keep the route of a session that replaced another for the same full JID

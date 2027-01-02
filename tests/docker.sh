@@ -125,7 +125,7 @@ up() {
 }
 
 REGISTRY=${REGISTRY:-dev.another.im/another-im}
-RELEASE=${RELEASE:-$(git -C "$root" describe --tags --abbrev=0 --match '[0-9][0-9][0-9][0-9].[0-9][0-9]-[0-9]*' --match '[0-9][0-9][0-9][0-9][0-9][0-9].[0-9]*')}
+RELEASE=${RELEASE:-$(git -C "$root" describe --tags --abbrev=0 --match '20[0-9][0-9].[1-9]' --match '20[0-9][0-9].[1-9][0-9]' --match '[0-9][0-9][0-9][0-9].[0-9][0-9]-[0-9]*' --match '[0-9][0-9][0-9][0-9][0-9][0-9].[0-9]*')}
 default() { sed -n "s|^$1 ?= \$(REGISTRY)|$REGISTRY|p" "$root/Makefile"; }
 # take IMAGE: there already, or taken along from here (localhost/...), or pulled without a login as an operator does
 take() {

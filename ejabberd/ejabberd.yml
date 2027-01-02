@@ -706,7 +706,9 @@ modules:
   ## Telegram groups into their PEP as XEP-0402 bookmarks (tackygram 0.4).
   ## Of pubsub each gateway gets the nodes it needs, by name (`nodes`,
   ## ejabberd/patches/ejabberd/17-privilege-nodes.patch), never all of it: that
-  ## would be everybody's OMEMO device lists too.
+  ## would be everybody's OMEMO device lists too. Of pubsub#owner the Telegram
+  ## gateway gets the bookmarks node alone: it may read its options and raise
+  ## max_items or persist_items, nothing else (tackygram 0.7).
   ## The Delta Chat gateway gets less: the people the user exchanged mail with
   ## in their roster, and the user's Delta Chat groups as XEP-0402 bookmarks.
   ## No message as the user, and nobody's presence. It also publishes the OpenPGP public key it holds
@@ -731,6 +733,10 @@ modules:
             set: delta_gateway
           "urn:xmpp:openpgp:0:public-keys:*":
             set: delta_gateway
+      http://jabber.org/protocol/pubsub#owner:
+        nodes:
+          "urn:xmpp:bookmarks:1":
+            both: telegram_gateway
   ## XEP-0065 SOCKS5 bytestreams on proxy.<domain>: the relay a Jingle file
   ## transfer's SOCKS5 transport (XEP-0260) falls back on when the peers
   ## cannot connect to each other. Its own TCP listener on 7777 (ejabberd's

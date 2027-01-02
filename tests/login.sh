@@ -152,11 +152,11 @@ secret=$(own PUSH_COMPONENT)
 out=$(client component 127.0.0.1 5350 "telegram.$DOMAIN" "$(own TELEGRAM_COMPONENT)" 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 check "telegram.$DOMAIN gets the gateway's privileges" \
-    [ "$(grep '^privilege ' <<<"$out" | sort | tr '\n' ' ')" = "privilege iq http://jabber.org/protocol/pubsub: both privilege iq urn:xmpp:blocking: both privilege message: outgoing privilege presence: roster privilege roster: both " ]
+    [ "$(grep '^privilege ' <<<"$out" | LC_ALL=C sort | tr '\n' ' ')" = "privilege iq http://jabber.org/protocol/pubsub#owner: both privilege iq http://jabber.org/protocol/pubsub: both privilege iq urn:xmpp:blocking: both privilege message: outgoing privilege presence: roster privilege roster: both " ]
 out=$(client component 127.0.0.1 5351 "delta.$DOMAIN" "$(own DELTA_COMPONENT)" 2>&1 || true)
 echo "$out" | sed 's/^/      /'
 check "delta.$DOMAIN gets the Delta Chat gateway's: the roster and its nodes of pubsub alone" \
-    [ "$(grep '^privilege ' <<<"$out" | sort | tr '\n' ' ')" = "privilege iq http://jabber.org/protocol/pubsub: both privilege roster: both " ]
+    [ "$(grep '^privilege ' <<<"$out" | LC_ALL=C sort | tr '\n' ' ')" = "privilege iq http://jabber.org/protocol/pubsub: both privilege roster: both " ]
 # of pubsub the nodes each needs alone
 for gw in "telegram 5350 TELEGRAM" "delta 5351 DELTA"; do
     read -r gw port macro <<<"$gw"

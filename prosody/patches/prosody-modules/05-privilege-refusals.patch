@@ -12,7 +12,7 @@ client would be told goes to the entity now, as the error of its own message.
 
 --- a/mod_privilege/mod_privilege.lua
 +++ b/mod_privilege/mod_privilege.lua
-@@ -440,11 +440,18 @@ module:hook("message/host", function(event)
+@@ -441,11 +441,18 @@ module:hook("message/host", function(event)
                  local username, from_host, from_resource = jid.split(message_elt.attr.from)
                  if from_resource == nil and hosts[from_host] then -- we only accept bare jids from one of the server hosts
                      clean_xmlns(message_elt);  -- needed do to proper routing

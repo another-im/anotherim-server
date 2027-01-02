@@ -1,7 +1,7 @@
 -- mod_privilege, the community module as patches/mod_privilege-nodes.patch
 -- leaves it, on Prosody's own util libraries, the server around it a stub:
 -- what a component with permission for single pubsub nodes may send as a
--- user, by iq and by message, and what it is told when a message is refused. The cases are openfire/modules/privilege's GrantTest's and
+-- user, by iq and by message, of pubsub#owner by node too, and what it is told when a message is refused. The cases are openfire/modules/privilege's GrantTest's and
 -- ejabberd/patches/ejabberd/test/mod_privilege_tests.erl's. No network
 -- (tests/prosody.sh asks a live server).
 --   lua5.4 test_privilege.lua DIR (in the Prosody image; the image's build runs it)
@@ -25,6 +25,7 @@ local function eq(name, got, want)
 end
 
 local PUBSUB, BOOKMARKS, KEYS = "http://jabber.org/protocol/pubsub", "urn:xmpp:bookmarks:1", "urn:xmpp:openpgp:0:public-keys";
+local OWNER = PUBSUB .. "#owner";
 local USER = "ann@home.test";
 local parse = require "prosody.util.xml".parse;
 
@@ -38,6 +39,8 @@ local options = { privileged_entities = {
 	["whole.home.test"] = { message = "outgoing"; iq = { [PUBSUB] = "both", ["urn:xmpp:blocking"] = "both" } };
 	["none.home.test"] = { iq = { [PUBSUB] = { nodes = {} } } };
 	["elsewhere.home.test"] = { iq = { ["urn:xmpp:blocking"] = { nodes = { [BOOKMARKS] = "both" } } } };
+	["owner.home.test"] = { iq = { [OWNER] = { nodes = { [BOOKMARKS] = "both", ["urn:x:read"] = "get" } } } };
+	["all-owner.home.test"] = { iq = { [OWNER] = "both" } };
 } };
 local hooks, routed = {}, nil;
 module = { _log = function () end };
@@ -129,6 +132,57 @@ eq("the whole namespace stays the whole namespace", ask(whole, "set", USER, pubs
 eq("  to another address too", ask(whole, "get", "bob@home.test", pubsub("<items node='x'/>")), "passes");
 eq("no node, nothing", ask(component "none.home.test", "get", USER, items), "forbidden");
 eq("nodes in another namespace grant nothing", ask(component "elsewhere.home.test", "get", USER, "<blocklist xmlns='urn:xmpp:blocking'/>"), "forbidden");
+
+-- pubsub#owner by node: read a node's options, raise its max_items or persist_items, nothing else
+local owner = component "owner.home.test";
+local function config(...)
+	local fields = "<field var='FORM_TYPE' type='hidden'><value>http://jabber.org/protocol/pubsub#node_config</value></field>";
+	for i = 1, select("#", ...), 2 do
+		fields = fields .. ("<field var='pubsub#%s'><value>%s</value></field>"):format((select(i, ...)), (select(i + 1, ...)));
+	end
+	return "<x xmlns='jabber:x:data' type='submit'>" .. fields .. "</x>";
+end
+local function configure(kind, form, node, to)
+	return ask(owner, kind, to or USER, pubsub(("<configure node='%s'>%s</configure>"):format(node or BOOKMARKS, form or ""), OWNER));
+end
+eq("#owner: get the options", configure("get"), "passes");
+eq("#owner: max_items max", configure("set", config("max_items", "max")), "passes");
+eq("#owner: persist_items true", configure("set", config("persist_items", "true")), "passes");
+eq("#owner: persist_items 1 and max_items max", configure("set", config("persist_items", "1", "max_items", "max")), "passes");
+eq("#owner: no address is the user's own", ask(owner, "get", nil, pubsub("<configure node='urn:xmpp:bookmarks:1'/>", OWNER)), "passes");
+eq("#owner: a node granted to get is read", configure("get", nil, "urn:x:read"), "passes");
+for name, c in pairs {
+	["access_model"] = { "set", config("access_model", "open") },
+	["access_model beside max_items"] = { "set", config("max_items", "max", "access_model", "whitelist") },
+	["max_items 10"] = { "set", config("max_items", "10") },
+	["persist_items false"] = { "set", config("persist_items", "false") },
+	["max_items twice"] = { "set", config("max_items", "max", "max_items", "10") },
+	["only FORM_TYPE"] = { "set", config() },
+	["no FORM_TYPE"] = { "set", (config("max_items", "max"):gsub("<field var='FORM_TYPE'.-</field>", "")) },
+	["a form for publish-options"] = { "set", (config("max_items", "max"):gsub("node_config", "publish-options")) },
+	["a form that is no answer"] = { "set", (config("max_items", "max"):gsub("submit", "form")) },
+	["two forms"] = { "set", config("max_items", "max") .. config("max_items", "max") },
+	["a set with no form"] = { "set", "" },
+	["a get with a form"] = { "get", config("max_items", "max") },
+	["another node"] = { "get", nil, "urn:xmpp:omemo:2:devices" },
+	["another node, set"] = { "set", config("max_items", "max"), "urn:xmpp:omemo:2:devices" },
+	["a node granted to get is not set"] = { "set", config("max_items", "max"), "urn:x:read" },
+	["to another account"] = { "get", nil, nil, "bob@home.test" },
+	["to another account, set"] = { "set", config("max_items", "max"), nil, "bob@home.test" },
+	["to the pubsub service"] = { "get", nil, nil, "pubsub.home.test" },
+} do
+	eq("refused: #owner, " .. name, configure(c[1], c[2], c[3], c[4]), "forbidden");
+end
+for _, c in ipairs { "<delete node='urn:xmpp:bookmarks:1'/>", "<purge node='urn:xmpp:bookmarks:1'/>",
+	"<subscriptions node='urn:xmpp:bookmarks:1'/>", "<affiliations node='urn:xmpp:bookmarks:1'/>", "<default/>", "<configure/>",
+	"<configure node='urn:xmpp:bookmarks:1'/><delete node='urn:xmpp:bookmarks:1'/>",
+	"<configure xmlns='http://jabber.org/protocol/pubsub' node='urn:xmpp:bookmarks:1'/>" } do
+	eq("refused: #owner, " .. c, ask(owner, "set", USER, pubsub(c, OWNER)), "forbidden");
+end
+eq("refused: #owner's nodes grant no pubsub", ask(owner, "get", USER, items), "forbidden");
+local all_owner = component "all-owner.home.test";
+eq("the whole #owner namespace stays the whole namespace", ask(all_owner, "set", USER, pubsub("<delete node='urn:xmpp:omemo:2:devices'/>", OWNER)), "passes");
+eq("  to another address too", ask(all_owner, "get", "bob@home.test", pubsub("<configure node='x'/>", OWNER)), "passes");
 
 -- a publish may create the node
 local function options(...)
@@ -229,6 +283,9 @@ do
 end
 
 eq("the component is told the namespace", by_nodes.told:find("<namespace[^>]*type='both'[^>]*/>") and by_nodes.told:find(PUBSUB, 1, true) and true, true);
+
+eq("the component is told #owner's namespace, the types joined", owner.told:find("<namespace[^>]*ns='" .. OWNER .. "'[^>]*/>")
+	and owner.told:find("<namespace[^>]*type='both'[^>]*/>") and true, true);
 
 print(("%d checks, %d failed"):format(ran, failed));
 os.exit(failed == 0 and 0 or 1);

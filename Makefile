@@ -123,25 +123,25 @@ STATE   = $(CURDIR)/state/$(DOMAIN)
 # ejabberd, prosody or openfire: SERVER as given, else as make env kept it
 server     := $(or $(SERVER),$(shell sed -n 's/^SERVER=//p' '$(STATE)/compose.env' 2>/dev/null),ejabberd)
 IMAGE_NAME  = anotherim-server$(if $(filter-out ejabberd,$(server)),-$(server))
-# The release: a tag YYYY.MM-N, N from 1 to 99 (2026.12-3; before it 202612.1 and
-# 202612.2), with nothing behind it. The server's image is named by it, never by :latest:
+# The release: a tag YYYY.N, N from 1 to 99 (2027.1; before it YYYY.MM-N, 2026.12-3
+# to 2026.12-10, and 202612.1 and 202612.2), with nothing behind it. The server's image is named by it, never by :latest:
 # IMAGE's default is <name>:<VERSION>, the tag itself at a release, and
 # elsewhere what git describe says (or `dev` where no such tag is reached),
 # which is the name make image builds under. make publish pushes at a
 # release tag alone, that one name. :latest is not moved here, but by hand
 # after a release.
-VERSION      ?= $(shell git describe --tags --match '[0-9][0-9][0-9][0-9].[0-9][0-9]-[0-9]*' --match '[0-9][0-9][0-9][0-9][0-9][0-9].[0-9]*' 2>/dev/null)
+VERSION      ?= $(shell git describe --tags --match '20[0-9][0-9].[1-9]' --match '20[0-9][0-9].[1-9][0-9]' --match '[0-9][0-9][0-9][0-9].[0-9][0-9]-[0-9]*' --match '[0-9][0-9][0-9][0-9][0-9][0-9].[0-9]*' 2>/dev/null)
 IMAGE        ?= $(REGISTRY)/$(IMAGE_NAME):$(or $(VERSION),dev)
 # apushd's and the parts' defaults name their release lines (tags that
 # follow the line's patches: make update brings those), never :latest, so
 # that a tree with a newer line says so to a deployment on the older one
-APUSHD_IMAGE ?= $(REGISTRY)/apushd:0.6-rc4
-TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:0.7-rc9
-DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:0.1-rc9
-MAILHOST_IMAGE ?= $(REGISTRY)/deltagram-mail:0.1-rc9
-WEBMAIL_IMAGE ?= $(REGISTRY)/deltagram-webmail:0.1-rc9
+APUSHD_IMAGE ?= $(REGISTRY)/apushd:0.6
+TACKYGRAM_IMAGE ?= $(REGISTRY)/tackygram:0.7
+DELTAGRAM_IMAGE ?= $(REGISTRY)/deltagram:0.1
+MAILHOST_IMAGE ?= $(REGISTRY)/deltagram-mail:0.1
+WEBMAIL_IMAGE ?= $(REGISTRY)/deltagram-webmail:0.1
 # (the tests' default. A deployment's is its description's, components/mux/component)
-MUX_IMAGE ?= $(REGISTRY)/mux:0.4-rc9
+MUX_IMAGE ?= $(REGISTRY)/mux:0.4
 NEXTCLOUD_SIGNIN_IMAGE ?= $(REGISTRY)/nextcloud-signin:0.1
 # the bundled PostgreSQL (compose/postgres.yaml): 17.12
 POSTGRES_IMAGE ?= docker.io/library/postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
@@ -196,7 +196,7 @@ test-sip-cluster:
 # `$(ENGINE) login dev.another.im` first. apushd's image is its repository's.
 publish:
 	$(need_server)
-	@v='$(VERSION)'; printf '%s\n' "$$v" | grep -qxE '20[0-9]{2}\.(0[1-9]|1[0-2])-[1-9][0-9]?' || { echo "make publish: this tree is not at a release tag, YYYY.MM-N (VERSION is '$$v'): an image is published under its release's tag alone, and :latest is not moved" >&2; exit 1; }
+	@v='$(VERSION)'; printf '%s\n' "$$v" | grep -qxE '20[0-9]{2}\.[1-9][0-9]?|20[0-9]{2}\.(0[1-9]|1[0-2])-[1-9][0-9]?' || { echo "make publish: this tree is not at a release tag, YYYY.N (VERSION is '$$v'): an image is published under its release's tag alone, and :latest is not moved" >&2; exit 1; }
 	$(ENGINE) push $(REGISTRY)/$(IMAGE_NAME):$(VERSION)
 
 test:
@@ -800,7 +800,7 @@ up:
 
 # The deployment's images fetched anew from their registries, then make up:
 # how a deployment gets a newer image of a tag that moves (a release line's:
-# mux:0.3, tackygram:0.6, apushd:0.5; an exact tag such as mux:0.4-rc9, and a date tag of the server's never
+# mux:0.4, tackygram:0.7, apushd:0.6; an exact tag such as mux:0.4-rc9, and the server's release tag never
 # moves: a newer release is a newer name, given to make env). make
 # up alone starts what is on this machine and fetches only what is missing.
 # An image that is on this machine alone (make image, a localhost/ name)

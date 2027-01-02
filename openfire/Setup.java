@@ -360,10 +360,12 @@ public class Setup {
         // a node named after it. By node, and not pubsub whole, which has everybody's OMEMO device lists too. Openfire
         // had no pubsub#send_last_published_item before patch 11 and refused a publish that asked for it. tackygram 0.6 takes that
         // refusal for a success and would lose its groups, so to it the bookmarks are not granted (TELEGRAM_BOOKMARKS, env.sh),
-        // and its groups come as invitations. email. (deltagram's ordinary mail), matrix. (matrigram) and sip. (the telephone)
+        // and its groups come as invitations. From 0.7 on it may raise that node's options where another app made it to keep
+        // too few (pubsub#owner, the options of that one node alone). email. (deltagram's ordinary mail), matrix. (matrigram) and sip. (the telephone)
         // are components like any other and are granted nothing.
         grant(db, "telegram", parts, "roster both nopush; message outgoing; iq both urn:xmpp:blocking"
-            + ("1".equals(env.get("TELEGRAM_BOOKMARKS")) ? "; iq both http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1" : ""));
+            + ("1".equals(env.get("TELEGRAM_BOOKMARKS")) ? "; iq both http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1"
+                + "; iq both http://jabber.org/protocol/pubsub#owner node urn:xmpp:bookmarks:1" : ""));
         grant(db, "delta", parts, "roster both nopush; "
             + "iq both http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1 "
             + "urn:xmpp:openpgp:0:public-keys urn:xmpp:openpgp:0:public-keys:*");

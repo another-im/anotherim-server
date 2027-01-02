@@ -13,16 +13,29 @@ component can get, publish and retract items in those nodes of the user's own
 account, and nothing else, and is answered with forbidden when a privileged IQ
 of its is refused (one without such nodes gets no answer, as before). A publish
 of bookmarks must say access_model whitelist, and a message sent as a user with a pubsub
-notification in it is refused. A permission for the whole namespace works as
-before.
+notification in it is refused. The namespace
+http://jabber.org/protocol/pubsub#owner takes `nodes` too: there the component
+can only get the configuration of such a node of the user's own account, and
+set in it max_items "max" or persist_items "true", nothing else. A permission
+for the whole namespace works as before.
 mod_privilege_tests; upstream's own test is test_component_privilege_nodes, of
 its common tests.
 
 diff --git a/src/mod_privilege.erl b/src/mod_privilege.erl
-index 8b7fe0612..8cecf6e5a 100644
+index 8b7fe0612..53ce17eb1 100644
 --- a/src/mod_privilege.erl
 +++ b/src/mod_privilege.erl
-@@ -50,11 +50,14 @@
+@@ -33,6 +33,9 @@
+ %% API
+ -export([start/2, stop/1, reload/3, mod_opt_type/1, mod_options/1, depends/2]).
+ -export([mod_doc/0]).
++-ifdef(TEST).
++-export([advertised_namespaces/2]).
++-endif.
+ %% gen_server callbacks
+ -export([init/1, handle_call/3, handle_cast/2, handle_info/2,
+ 	 terminate/2, code_change/3]).
+@@ -50,11 +53,15 @@
  -type presence_permission() :: managed_entity | roster.
  -type message_permission() :: outgoing.
  -type roster_permissions() :: [{roster_permission(), acl:acl()}].
@@ -35,10 +48,11 @@ index 8b7fe0612..8cecf6e5a 100644
  -type access() :: [{roster, roster_permission()} |
  		   {iq, [privilege_namespace()]} |
 +		   {iq_nodes, iq_nodes()} |
++		   {iq_owner_nodes, iq_nodes()} |
  		   {presence, presence_permission()} |
  		   {message, message_permission()}].
  -type permissions() :: #{binary() => access()}.
-@@ -78,7 +81,14 @@ mod_opt_type(roster) ->
+@@ -78,7 +85,14 @@ mod_opt_type(roster) ->
  mod_opt_type(iq) ->
      econf:map(
        econf:binary(),
@@ -54,7 +68,7 @@ index 8b7fe0612..8cecf6e5a 100644
  mod_opt_type(message) ->
      econf:options(
        #{outgoing => econf:acl()});
-@@ -160,7 +170,24 @@ mod_doc() ->
+@@ -160,7 +174,27 @@ mod_doc() ->
                #{value => ?T("AccessName"),
                  desc =>
                      ?T("Allows sending IQ stanzas of type 'set'. "
@@ -64,8 +78,9 @@ index 8b7fe0612..8cecf6e5a 100644
 +              #{value => "{Node: Options}",
 +                note => "added in 27.01",
 +                desc =>
-+                    ?T("Only for the namespace "
-+                       "'http://jabber.org/protocol/pubsub': permissions "
++                    ?T("Only for the namespaces "
++                       "'http://jabber.org/protocol/pubsub' and "
++                       "'http://jabber.org/protocol/pubsub#owner': permissions "
 +                       "for single nodes of the user's own account (PEP), "
 +                       "for a component without permission for the whole "
 +                       "namespace. The component can get, publish and retract "
@@ -73,14 +88,16 @@ index 8b7fe0612..8cecf6e5a 100644
 +                       "pubsub notifications as a user. Bookmarks "
 +                       "('urn:xmpp:bookmarks:1') it can publish only with the "
 +                       "publish option 'pubsub#access_model' set to "
-+                       "'whitelist'. "
++                       "'whitelist'. In 'pubsub#owner' it can only get the "
++                       "configuration of those nodes and set 'pubsub#max_items' "
++                       "to 'max' or 'pubsub#persist_items' to 'true'. "
 +                       "A node that ends in ':*' stands for all the nodes "
 +                       "whose name continues after that colon. The 'Options' "
 +                       "are 'both', 'get' and 'set', as above.")}}]},
             {message,
              #{value => ?T("Options"),
                desc =>
-@@ -198,6 +225,9 @@ mod_doc() ->
+@@ -198,6 +232,9 @@ mod_doc() ->
             "    iq:",
             "      http://jabber.org/protocol/pubsub:",
             "        get: all",
@@ -90,7 +107,7 @@ index 8b7fe0612..8cecf6e5a 100644
             "    roster:",
             "      get: all",
             "    presence:",
-@@ -241,7 +271,15 @@ process_message(#message{from = #jid{luser = <<"">>, lresource = <<"">>} = From,
+@@ -241,7 +278,15 @@ process_message(#message{from = #jid{luser = <<"">>, lresource = <<"">>} = From,
  	{ok, Access} ->
  	    case proplists:get_value(message, Access, none) of
  		outgoing ->
@@ -107,7 +124,7 @@ index 8b7fe0612..8cecf6e5a 100644
  		_ ->
  		    Txt = ?T("Insufficient privilege"),
  		    Err = xmpp:err_forbidden(Txt, Lang),
-@@ -288,9 +326,10 @@ component_send_packet({#iq{from = From,
+@@ -288,10 +333,18 @@ component_send_packet({#iq{from = From,
                          _ ->
                              none
                      end,
@@ -115,20 +132,29 @@ index 8b7fe0612..8cecf6e5a 100644
 -                     orelse Permission == get andalso Type == get
 -                     orelse Permission == set andalso Type == set
 +                Nodes = proplists:get_value(iq_nodes, Access, []),
++                OwnerNodes = proplists:get_value(iq_owner_nodes, Access, []),
++                Configure = EncapNs == ?NS_PUBSUB_OWNER
++                            andalso is_configure_permitted(IQ, EncIq#iq.to, OwnerNodes),
 +                case is_iq_permitted(Permission, Type)
 +                     orelse EncapNs == ?NS_PUBSUB
 +                            andalso are_nodes_permitted(IQ, EncIq#iq.to, Nodes)
++                     orelse Configure
                  of
++                    true when Configure ->
++                        %% one without a to is for the user's own account
++                        forward_iq(Host, To, Id, EncIq#iq{to = To});
                      true ->
                          forward_iq(Host, To, Id, EncIq);
-@@ -318,6 +357,19 @@ component_send_packet({#iq{from = From,
+                     false ->
+@@ -318,6 +371,20 @@ component_send_packet({#iq{from = From,
                            [ErrType]),
                  drop
          end,
 +    %% A component with permission for single nodes is told of a refusal
 +    case Result == drop andalso maps:find(Host, Permissions) of
 +        {ok, Granted} ->
-+            case proplists:get_value(iq_nodes, Granted, []) of
++            case proplists:get_value(iq_nodes, Granted, [])
++                 ++ proplists:get_value(iq_owner_nodes, Granted, []) of
 +                [] ->
 +                    ok;
 +                _ ->
@@ -141,38 +167,43 @@ index 8b7fe0612..8cecf6e5a 100644
      {Result, State};
  component_send_packet(Acc) ->
      Acc.
-@@ -435,6 +487,7 @@ handle_cast({component_connected, Host}, State) ->
+@@ -435,6 +502,8 @@ handle_cast({component_connected, Host}, State) ->
      To = jid:make(Host),
      RosterPerm = get_roster_permission(ServerHost, Host),
      IqNamespaces = get_iq_namespaces(ServerHost, Host),
-+    IqNodes = get_iq_nodes(ServerHost, Host),
++    IqNodes = get_iq_nodes(ServerHost, Host, ?NS_PUBSUB),
++    IqOwnerNodes = get_iq_nodes(ServerHost, Host, ?NS_PUBSUB_OWNER),
      PresencePerm = get_presence_permission(ServerHost, Host),
      MessagePerm = get_message_permission(ServerHost, Host),
      if RosterPerm /= none; IqNamespaces /= []; PresencePerm /= none; MessagePerm /= none ->
-@@ -443,17 +496,19 @@ handle_cast({component_connected, Host}, State) ->
+@@ -443,17 +512,23 @@ handle_cast({component_connected, Host}, State) ->
  				       #privilege_perm{access = roster,
  						       type = RosterPerm},
  				       #privilege_perm{access = iq,
 -						       namespaces = IqNamespaces},
 +						       namespaces = advertised_namespaces(
-+								      IqNamespaces, IqNodes)},
++								      IqNamespaces,
++								      [{?NS_PUBSUB, IqNodes},
++								       {?NS_PUBSUB_OWNER, IqOwnerNodes}])},
  				       #privilege_perm{access = presence,
  						       type = PresencePerm}]},
  	    ?INFO_MSG("Granting permissions to external "
  		      "component '~ts': roster = ~ts, presence = ~ts, "
 -		      "message = ~ts,~n iq = ~p",
 -		      [Host, RosterPerm, PresencePerm, MessagePerm, IqNamespaces]),
-+		      "message = ~ts,~n iq = ~p,~n iq nodes = ~p",
-+		      [Host, RosterPerm, PresencePerm, MessagePerm, IqNamespaces, IqNodes]),
++		      "message = ~ts,~n iq = ~p,~n iq nodes = ~p,~n iq owner nodes = ~p",
++		      [Host, RosterPerm, PresencePerm, MessagePerm, IqNamespaces, IqNodes,
++		       IqOwnerNodes]),
  	    Msg = #message{from = From, to = To,  sub_els = [Priv]},
  	    ejabberd_router:route(Msg),
  	    Permissions = maps:put(Host, [{roster, RosterPerm},
  					  {iq, IqNamespaces},
 +					  {iq_nodes, IqNodes},
++					  {iq_owner_nodes, IqOwnerNodes},
  					  {presence, PresencePerm},
  					  {message, MessagePerm}],
  				   get_permissions(ServerHost)),
-@@ -560,6 +615,34 @@ forward_message(#message{to = To} = Msg) ->
+@@ -560,6 +635,34 @@ forward_message(#message{to = To} = Msg) ->
  	    ejabberd_router:route_error(Msg, Err)
      end.
  
@@ -207,7 +238,7 @@ index 8b7fe0612..8cecf6e5a 100644
  %%
  %% IQ
  %%
-@@ -587,6 +670,105 @@ get_iq_encapsulated_details(#iq{sub_els = [IqSub]} = Msg) ->
+@@ -587,6 +690,161 @@ get_iq_encapsulated_details(#iq{sub_els = [IqSub]} = Msg) ->
              {error, codec_error, Err}
      end.
  
@@ -293,6 +324,62 @@ index 8b7fe0612..8cecf6e5a 100644
 +        lists:member(xmpp:get_ns(El), [<<"">>, ?NS_XDATA]),
 +        fxml:get_attr_s(<<"var">>, Attrs) == Var].
 +
++%% Whether the IQ, which encapsulates a pubsub#owner request to EncapTo, asks
++%% the user's own account for the configuration of one permitted node, or
++%% sets in it no more than max_items "max" and persist_items
++-spec is_configure_permitted(iq(), jid() | undefined, iq_nodes()) -> boolean().
++is_configure_permitted(#iq{type = Type,
++                           to = User,
++                           sub_els = [PrivilegedIq]},
++                       EncapTo,
++                       Nodes)
++    when User#jid.luser /= <<"">>, EncapTo == undefined orelse EncapTo == User ->
++    [EncIq] = xmpp:get_els(PrivilegedIq),
++    case xmpp:get_els(EncIq) of
++        [#xmlel{name = <<"pubsub">>, children = Children}] ->
++            case [El || #xmlel{} = El <- Children] of
++                [#xmlel{name = <<"configure">>, attrs = Attrs, children = Form} = El] ->
++                    lists:member(xmpp:get_ns(El), [<<"">>, ?NS_PUBSUB_OWNER])
++                    andalso is_node_permitted(fxml:get_attr_s(<<"node">>, Attrs), Type, Nodes)
++                    andalso is_config_permitted(Type, [X || #xmlel{} = X <- Form]);
++                _ ->
++                    false
++            end;
++        _ ->
++            false
++    end;
++is_configure_permitted(_, _, _) ->
++    false.
++
++-spec is_config_permitted(iq_type(), [xmlel()]) -> boolean().
++is_config_permitted(get, []) ->
++    true;
++is_config_permitted(set, [#xmlel{name = <<"x">>, attrs = Attrs, children = Children}]) ->
++    Fields = [El || #xmlel{} = El <- Children],
++    Vars = [fxml:get_attr_s(<<"var">>, FieldAttrs) || #xmlel{attrs = FieldAttrs} <- Fields],
++    fxml:get_attr_s(<<"xmlns">>, Attrs) == ?NS_XDATA
++    andalso fxml:get_attr_s(<<"type">>, Attrs) == <<"submit">>
++    andalso lists:member(<<"FORM_TYPE">>, Vars)
++    andalso length(Vars) > 1
++    andalso lists:usort(Vars) == lists:sort(Vars)
++    andalso lists:all(fun(Var) ->
++                         lists:member(get_field_values(Var, Fields), config_values(Var))
++                      end,
++                      Vars);
++is_config_permitted(_, _) ->
++    false.
++
++%% What a field may say: a raise, never fewer items or another access model
++-spec config_values(binary()) -> [[[binary()]]].
++config_values(<<"FORM_TYPE">>) ->
++    [[[?NS_PUBSUB_NODE_CONFIG]]];
++config_values(<<"pubsub#max_items">>) ->
++    [[[<<"max">>]]];
++config_values(<<"pubsub#persist_items">>) ->
++    [[[<<"true">>]], [[<<"1">>]]];
++config_values(_) ->
++    [].
++
 +-spec is_node_permitted(binary(), iq_type(), iq_nodes()) -> boolean().
 +is_node_permitted(Node, Type, Nodes) ->
 +    lists:any(fun({Pattern, Permission}) ->
@@ -313,30 +400,27 @@ index 8b7fe0612..8cecf6e5a 100644
  -spec forward_iq(binary(), jid(), binary(), iq()) -> iq().
  forward_iq(Host, ToplevelTo, Id, Iq) ->
      FromJID = ToplevelTo,
-@@ -619,7 +801,32 @@ get_iq_namespaces(ServerHost, Host) ->
+@@ -619,7 +877,29 @@ get_iq_namespaces(ServerHost, Host) ->
      NsPerms = mod_privilege_opt:iq(ServerHost),
      [#privilege_namespace{ns = Ns, type = get_iq_permission(ServerHost, Host, Perms)} || {Ns, Perms} <- NsPerms].
  
 --spec get_iq_permission(binary(), binary(), [iq_permission()]) -> iq_permission() | none.
-+-spec get_iq_nodes(binary(), binary()) -> iq_nodes().
-+get_iq_nodes(ServerHost, Host) ->
-+    Perms = proplists:get_value(?NS_PUBSUB, mod_privilege_opt:iq(ServerHost), []),
++-spec get_iq_nodes(binary(), binary(), binary()) -> iq_nodes().
++get_iq_nodes(ServerHost, Host, Ns) ->
++    Perms = proplists:get_value(Ns, mod_privilege_opt:iq(ServerHost), []),
 +    [{Node, Permission} || {Node, NodePerms} <- proplists:get_value(nodes, Perms, []),
 +			   Permission <- [get_iq_permission(ServerHost, Host, NodePerms)],
 +			   Permission /= none].
 +
 +%% XEP-0356 has no words for nodes: the component is told the namespace,
 +%% with what it may do in any of the nodes
-+-spec advertised_namespaces([privilege_namespace()], iq_nodes()) -> [privilege_namespace()].
-+advertised_namespaces(Namespaces, Nodes) ->
-+    [case Ns of
-+	 #privilege_namespace{ns = ?NS_PUBSUB, type = Type} ->
-+	     Ns#privilege_namespace{
-+	       type = lists:foldl(fun({_, Perm}, Acc) -> join_iq_permissions(Perm, Acc) end,
-+				  Type, Nodes)};
-+	 _ ->
-+	     Ns
-+     end || Ns <- Namespaces].
++-spec advertised_namespaces([privilege_namespace()], [{binary(), iq_nodes()}]) ->
++				   [privilege_namespace()].
++advertised_namespaces(Namespaces, NodesByNs) ->
++    [Ns#privilege_namespace{
++       type = lists:foldl(fun({_, Perm}, Acc) -> join_iq_permissions(Perm, Acc) end,
++			  Type, proplists:get_value(Name, NodesByNs, []))}
++     || #privilege_namespace{ns = Name, type = Type} = Ns <- Namespaces].
 +
 +-spec join_iq_permissions(iq_permission(), iq_permission() | none) -> iq_permission().
 +join_iq_permissions(Perm, none) -> Perm;

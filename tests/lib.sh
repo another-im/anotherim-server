@@ -227,10 +227,10 @@ start_server() {
 
 # pep_nodes OUT GATEWAY: the answers of xmpp-client.py's pepnodes for telegram
 # or delta: each has its nodes of pubsub, and nothing else of it; telegram
-# alone sends messages as the user.
+# alone sends messages as the user, and reads and raises its bookmarks' options.
 pep_nodes() {
     local line label own='openpgp key|openpgp list'
-    [ "$2" = delta ] || own=message
+    [ "$2" = delta ] || own='message|bookmarks options|bookmarks options raised'
     while IFS= read -r line; do
         label=${line%: *}
         case $line in
@@ -243,7 +243,7 @@ pep_nodes() {
             *) echo "      $line"; return 1 ;;
         esac
     done <<<"$1"
-    [ "$(wc -l <<<"$1")" = 40 ] || { echo "      $(wc -l <<<"$1") answers, not 40"; return 1; }
+    [ "$(wc -l <<<"$1")" = 44 ] || { echo "      $(wc -l <<<"$1") answers, not 44"; return 1; }
 }
 
 # compose_up: a compose deployment (the script's compose, its ctl the

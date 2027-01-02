@@ -29,6 +29,7 @@ with entries divided by semicolons:
 | `presence roster` | and the presence of their contacts elsewhere; needs `roster get` or `both` |
 | `iq get`, `set` or `both` and a namespace | send requests in that namespace as a user; one entry a namespace |
 | ... `http://jabber.org/protocol/pubsub node` and nodes | only these of the user's own personal nodes: read, publish, retract. A name that ends in `:*` stands for every node that goes on after that colon: `urn:xmpp:openpgp:0:public-keys:*` for the keys' own nodes, and not for `urn:xmpp:openpgp:0:public-keys` itself. A publish of `urn:xmpp:bookmarks:1` must say `pubsub#access_model` `whitelist` in its options, since it may create the node |
+| ... `http://jabber.org/protocol/pubsub#owner node` and nodes | only the options of these of the user's own personal nodes: read them, and raise them, with `pubsub#max_items` `max`, `pubsub#persist_items` `true`, or both, and no other field |
 
 A gateway that keeps contacts, mirrors messages and keeps its rooms in the
 users' bookmarks:

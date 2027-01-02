@@ -33,7 +33,9 @@ import java.util.Set;
  * presence managed_entity|roster
  * iq get|set|both NAMESPACE [node NODE...]
  * </pre>
- * A NODE that ends in {@code :*} stands for every node whose name goes on after that colon.
+ * A NODE that ends in {@code :*} stands for every node whose name goes on after that colon. Nodes go with pubsub and
+ * pubsub#owner alone; of pubsub#owner a grant limited to nodes covers reading their options, and raising them: more items
+ * kept ({@code max}), and kept at all, nothing else.
  * A text with anything else in it is no grant at all.
  *
  * @param roster   which roster requests
@@ -46,6 +48,7 @@ record Grant(Access roster, boolean push, boolean message, Presence presence, Ma
 
     static final Grant NONE = new Grant(Access.NONE, false, false, Presence.NONE, Map.of());
     static final String NS_PUBSUB = "http://jabber.org/protocol/pubsub";
+    static final String NS_PUBSUB_OWNER = NS_PUBSUB + "#owner";
     private static final String NS_DATA = "jabber:x:data";
     private static final String BOOKMARKS = "urn:xmpp:bookmarks:1";
     private static final int MAX_LENGTH = 8192;
@@ -183,8 +186,8 @@ record Grant(Access roster, boolean push, boolean message, Presence presence, Ma
         if (!"node".equals(w[3]) || w.length == 4) {
             throw new IllegalArgumentException("after 'iq " + w[1] + " " + ns + "' comes nothing, or 'node' and the nodes");
         }
-        if (!NS_PUBSUB.equals(ns)) {
-            throw new IllegalArgumentException("'node' goes with " + NS_PUBSUB + " alone");
+        if (!NS_PUBSUB.equals(ns) && !NS_PUBSUB_OWNER.equals(ns)) {
+            throw new IllegalArgumentException("'node' goes with " + NS_PUBSUB + " and " + NS_PUBSUB_OWNER + " alone");
         }
         final Set<String> nodes = new LinkedHashSet<>();
         for (int i = 4; i < w.length; i++) {
@@ -214,6 +217,9 @@ record Grant(Access roster, boolean push, boolean message, Presence presence, Ma
         if (!own || !"pubsub".equals(payload.getName())) {
             return false;
         }
+        if (NS_PUBSUB_OWNER.equals(payload.getNamespaceURI())) {
+            return isRaise(type, payload, granted);
+        }
         boolean operation = false;
         boolean bookmarks = false;
         for (final Element child : payload.elements()) {
@@ -233,6 +239,41 @@ record Grant(Access roster, boolean push, boolean message, Presence presence, Ma
         // a publish may create the node, for the user's contacts to read if the options do not say another access model:
         // bookmarks are private (XEP-0402)
         return operation && (!bookmarks || isPrivate(payload.elements().stream().filter(e -> "publish-options".equals(e.getName())).toList()));
+    }
+
+    /**
+     * Whether a pubsub#owner request reads the options of a granted node, or raises them: one {@code <configure/>}, empty
+     * to read; to set, a form with the node_config FORM_TYPE and {@code pubsub#max_items} {@code max} or
+     * {@code pubsub#persist_items} true, or both, and no other field. Never fewer items, nor another access model.
+     */
+    private static boolean isRaise(final IQ.Type type, final Element payload, final Iq granted) {
+        final List<Element> children = payload.elements();
+        if (children.size() != 1) {
+            return false;
+        }
+        final Element configure = children.get(0);
+        final String node = configure.attributeValue("node");
+        if (!"configure".equals(configure.getName()) || !NS_PUBSUB_OWNER.equals(configure.getNamespaceURI()) || node == null
+                || !granted.names(node)) {
+            return false;
+        }
+        if (type == IQ.Type.get) {
+            return configure.elements().isEmpty();
+        }
+        if (configure.elements().size() != 1) {
+            return false;
+        }
+        final Element form = configure.elements().get(0);
+        if (!"x".equals(form.getName()) || !NS_DATA.equals(form.getNamespaceURI()) || !"submit".equals(form.attributeValue("type"))
+                || !values(form, "FORM_TYPE").equals(List.of(List.of(NS_PUBSUB + "#node_config")))) {
+            return false;
+        }
+        final List<List<String>> max = values(form, "pubsub#max_items");
+        final List<List<String>> persist = values(form, "pubsub#persist_items");
+        final long fields = form.elements().stream().filter(e -> "field".equals(e.getName())).count();
+        return form.elements().size() == fields && fields == 1 + max.size() + persist.size() && max.size() + persist.size() > 0
+            && Set.of(List.of(), List.of(List.of("max"))).contains(max)
+            && Set.of(List.of(), List.of(List.of("true")), List.of(List.of("1"))).contains(persist);
     }
 
     /** Whether the publish options, said where Openfire reads them, make a node nobody else can read or write. */

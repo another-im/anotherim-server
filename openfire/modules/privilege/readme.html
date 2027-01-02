@@ -27,7 +27,9 @@ is made of entries divided by semicolons:</p>
     <li><code>message outgoing</code></li>
     <li><code>presence managed_entity</code>, or <code>presence roster</code> for the users' contacts too</li>
     <li><code>iq get</code>, <code>iq set</code> or <code>iq both</code>, and a namespace; after <code>http://jabber.org/protocol/pubsub</code>
-        may come <code>node</code> and the personal nodes it is limited to</li>
+        may come <code>node</code> and the personal nodes it is limited to; after
+        <code>http://jabber.org/protocol/pubsub#owner</code> the same, for these nodes' options alone: read, and raised
+        (<code>pubsub#max_items</code> <code>max</code>, <code>pubsub#persist_items</code> <code>true</code>)</li>
 </ul>
 
 <p>For example <code>plugin.privilege.grant.gateway.example.org</code> with the value<br>

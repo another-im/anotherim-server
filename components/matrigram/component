@@ -15,8 +15,8 @@ federation=on
 yesno=ENABLE_MATRIX_FEDERATION
 peers=every Matrix server
 image=MATRIGRAM_IMAGE
-# a release candidate: its tag alone, no line that follows it
-image_default=matrigram:0.1-rc9
+# its release line, a tag that follows the line's patches
+image_default=matrigram:0.1
 # the server's hosts map for its listener: macro, the secret's first letter, the name
 secret=MATRIX_COMPONENT x matrix
 # made when the part is first on: a deployment without it has no line of it

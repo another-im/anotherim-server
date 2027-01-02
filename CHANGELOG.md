@@ -1,7 +1,7 @@
 # Changelog
 
-A release is a tag `YYYY.MM-N`, N from 1 to 99. N counts on from 202612.1 and 202612.2, so the first tag of this form is
-2026.12-3. Those two are older, though a sort by name puts them after it. Its image is
+A release is a tag `YYYY.N`, N from 1 to 99, from 2027.1 on. Before it they were `YYYY.MM-N`, 2026.12-3 to 2026.12-10,
+and before those 202612.1 and 202612.2, though a sort by name puts those two after them. A release's image is
 `dev.another.im/another-im/anotherim-server:<that tag>`; `:latest` is the newest one's. The images of the
 releases before 2026.12-5 are gone; the tags 2026.12-3 and 2026.12-4 are there for the source. Those before them have no tag
 any more, their commits are here. They were: 202612.1 and 202612.2, the
@@ -11,6 +11,30 @@ tags v2026.10.26 and v2026.11.07.
 **A deployment from before 202612.1 (0.1.x, 20261225.0, 20261225.1) goes to 202612.1 first**, the commit `e51ab2411681`, by its own pages; a
 newer release refuses it and leaves it as it is. A 0.1.x one that does nothing goes on working with the image it has.
 One of v2026.10.26 or v2026.11.07 does **not** go to 202612.1, which would start with no accounts: [ask first](docs/update-backup.md#coming-from-before-2026121).
+
+## 2027.1 — 2027-01-02
+
+A deployment keeps the images it has until you name the new ones; `make env` prints the commands.
+
+### Changed
+
+- a release is named `YYYY.N` from now on: 2027.1, 2027.2, and so on
+- the parts are releases, no longer pre-releases; all of them stand on our library 1.5
+- MUX is 0.4 ([its list](https://dev.another.im/another-im/mux/src/tag/v0.4/CHANGELOG.md)): an encrypted message without a text is a
+  message also when a read marker, a typing state, a reaction or a retraction goes with it: `make env ... MUX_IMAGE=dev.another.im/another-im/mux:0.4`
+- the Telegram gateway is tackygram 0.7: `make env ... TACKYGRAM_IMAGE=dev.another.im/another-im/tackygram:0.7`
+- the Telegram gateway may read and raise the options of a user's bookmarks node, that node alone (`pubsub#owner`), on
+  ejabberd, Prosody and Openfire. Where another app made the node keep too few items, the groups come as bookmarks again,
+  not as invitations. The `make env` above gives it; on Openfire it is given to tackygram 0.7 and later
+- mail and Delta Chat: deltagram 0.1 ([its list](https://dev.another.im/another-im/deltagram/src/tag/v0.1/CHANGELOG.md)). The three images go together:
+  `make env ... DELTAGRAM_IMAGE=dev.another.im/another-im/deltagram:0.1 MAILHOST_IMAGE=dev.another.im/another-im/deltagram-mail:0.1`,
+  and with web mail `WEBMAIL_IMAGE=dev.another.im/another-im/deltagram-webmail:0.1`
+- the Matrix gateway is matrigram 0.1: `make env ... MATRIGRAM_IMAGE=dev.another.im/another-im/matrigram:0.1`
+- apushd is 0.6: `make env ... APUSHD_IMAGE=dev.another.im/another-im/apushd:0.6`
+- the web client is 1.5.0 ([its list](https://dev.another.im/another-im/anotherim-js/src/tag/v1.5.0/CHANGELOG.md)). People should update every device they
+  have: `make env ... WEB_IMAGE=dev.another.im/another-im/anotherim-js-web:1.5.0`
+- Openfire: PEP and pubsub items are written at once; a crash no longer loses the last two minutes
+- Openfire: update
 
 ## 2026.12-10 — 2026-12-30
 

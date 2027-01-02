@@ -2,7 +2,7 @@ Subject: a session that is replaced by one with the same resource leaves its roo
 Why: the kicked session's rooms were not told, kept it as present and sent their messages to a client that had not
   joined; now and then its "unavailable" came after the new session's presence, so that contacts saw a client
   that was there as offline until it sent presence again
-Upstream: not offered; no ticket found
+Upstream: not offered; OF-3543, open as https://github.com/igniterealtime/Openfire/pull/3672, mends the late "unavailable", not the rooms
 Applies-to: Openfire 0493fa90039e18242ed40f4f054ffcfde05106f1
 
 End the presence of a session before another session replaces it

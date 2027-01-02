@@ -260,15 +260,15 @@ and change nothing. They go on working with their own tree and image. To move on
 | image | setting | default, under `dev.another.im/another-im/` |
 |---|---|---|
 | the server | `IMAGE` | `anotherim-server:<release>`, `anotherim-server-prosody:<release>`, `anotherim-server-openfire:<release>` |
-| apushd | `APUSHD_IMAGE` | `apushd:0.6-rc4` |
+| apushd | `APUSHD_IMAGE` | `apushd:0.6` |
 | the uploads in S3 (`UPLOAD_STORE=s3`) | `S3UPLOADS_IMAGE` | `s3uploads:1.0`; `make s3uploads-image` builds it |
 | fpush (`PUSH_SERVICE=fpush`) | `FPUSH_IMAGE` | `fpush:9c69814`, named by fpush's commit; `make fpush-image` builds it |
-| tackygram | `TACKYGRAM_IMAGE` | `tackygram:0.7-rc9`, a pre-release |
-| MUX | `MUX_IMAGE` | `mux:0.4-rc9`, a pre-release |
-| the web client | `WEB_IMAGE` | `anotherim-js-web:1.5.0-rc9` |
+| tackygram | `TACKYGRAM_IMAGE` | `tackygram:0.7` |
+| MUX | `MUX_IMAGE` | `mux:0.4` |
+| the web client | `WEB_IMAGE` | `anotherim-js-web:1.5.0` |
 | FreeSWITCH, the telephone | `SIP_IMAGE` | `anotherim-server-sip:0.2` |
-| deltagram, its mail server, its web mail | `DELTAGRAM_IMAGE`, `MAILHOST_IMAGE`, `WEBMAIL_IMAGE` | `deltagram:0.1-rc9`, `deltagram-mail:0.1-rc9`, `deltagram-webmail:0.1-rc9`, a pre-release; the three go together |
-| matrigram | `MATRIGRAM_IMAGE` | `matrigram:0.1-rc9`, a pre-release |
+| deltagram, its mail server, its web mail | `DELTAGRAM_IMAGE`, `MAILHOST_IMAGE`, `WEBMAIL_IMAGE` | `deltagram:0.1`, `deltagram-mail:0.1`, `deltagram-webmail:0.1`; the three go together |
+| matrigram | `MATRIGRAM_IMAGE` | `matrigram:0.1` |
 | LiveKit | `LIVEKIT_IMAGE` | its authors' own, 1.13.11 by digest |
 | ntfy | `NTFY_IMAGE` | its author's own, 2.39.0 by digest |
 | PostgreSQL 17 | `POSTGRES_IMAGE` | Docker's own, 17.12 by digest |
@@ -284,7 +284,7 @@ dev.another.im`. The parts' images are built in their own repositories.
 
 ## Releases and tags
 
-- A release is a tag `YYYY.MM-N`, as 2026.12-5. Its image has that tag
+- A release is a tag `YYYY.N`, as 2027.1; before it `YYYY.MM-N`, as 2026.12-5. Its image has that tag
   and `:latest` while it is the newest. Never use `:latest` for a deployment.
 - The images of the releases before 2026.12-5 are gone from the registry. 2026.12-3 and
   2026.12-4 have their tags, for the source; those before them (202612.1 and 202612.2,

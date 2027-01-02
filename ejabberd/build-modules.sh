@@ -64,9 +64,10 @@ done
 # shellcheck disable=SC2086
 compile /build/testbeam "{d, 'TEST'}" $modules /build/test_runner.erl \
     /build/mod_*/test/*.erl /build/patches/test/*_tests.erl /build/patched-test/*_tests.erl
-# the patched files whose internals upstream's suites call, with TEST too:
-# muc_captcha_grace_tests and captcha_pow_tests
-compile /build/testbeam "{d, 'TEST'}" /build/patched/mod_muc_room.erl /build/patched/ejabberd_captcha.erl
+# the patched files whose internals the suites call, with TEST too:
+# muc_captcha_grace_tests, captcha_pow_tests and mod_privilege_tests
+compile /build/testbeam "{d, 'TEST'}" /build/patched/mod_muc_room.erl /build/patched/ejabberd_captcha.erl \
+    /build/patched/mod_privilege.erl
 cp /build/mod_*/test/*.yml /build/patches/test/*.yml /build/testbeam/
 # upstream's suites last: captcha_pow_tests leaves ejabberd_captcha's table
 # behind, owned by the test, where no ejabberd may start after it

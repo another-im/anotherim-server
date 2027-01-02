@@ -280,12 +280,16 @@ turn_external_secret = ENV_TURN_SECRET
 -- (patches/prosody-modules/02-privilege-nodes.patch), never all of it: that would be
 -- everybody's OMEMO device lists too. The Delta Chat one also publishes the
 -- OpenPGP public key it holds for a user (XEP-0373): the list of keys, and
--- each key in a node named after its fingerprint. Loaded only with a gateway.
+-- each key in a node named after its fingerprint. The Telegram one may also
+-- raise max_items and persist_items of the bookmarks node (pubsub#owner, by node).
+-- Loaded only with a gateway.
 local xmlns_pubsub, with_gateway = "http://jabber.org/protocol/pubsub", false
 local gateways, uploaders = { }, { }
 if ENV_TACKYGRAM == "1" then
 	gateways["telegram."..domain] = { roster = "both"; message = "outgoing";
-		iq = { [xmlns_pubsub] = { nodes = { ["urn:xmpp:bookmarks:1"] = "both" } }; ["urn:xmpp:blocking"] = "both" } }
+		iq = { [xmlns_pubsub] = { nodes = { ["urn:xmpp:bookmarks:1"] = "both" } };
+			["http://jabber.org/protocol/pubsub#owner"] = { nodes = { ["urn:xmpp:bookmarks:1"] = "both" } };
+			["urn:xmpp:blocking"] = "both" } }
 	uploaders[#uploaders + 1] = "telegram."..domain
 	with_gateway = true
 end

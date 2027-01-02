@@ -64,8 +64,8 @@ out=$(menv MUX=1 || true); echo "      $(head -1 <<<"$out")"
 check "MUX=1, the old name, is WITH_MUX=yes, and said" \
     eval 'grep -q "MUX is WITH_MUX now; the old name" <<<"$out" && line "$state/compose.env" WITH_MUX=1'; wipe
 out=$(menv WITH_MUX=yes)
-check "a deployment made new with WITH_MUX=yes: the default image, said to be a pre-release, and rooms by joining from the start" \
-    eval '{ [ "$live" = 1 ] || line "$state/compose.env" MUX_IMAGE=registry.example.org/im/mux:0.4-rc9; } && { grep -q "these rooms run on a pre-release of MUX\|only from MUX 0.4.0 on" <<<"$out" || { [ "$live" = 1 ] && grep -qF "this deployment keeps its MUX, $MUX_IMAGE." <<<"$out"; }; } && line "$state/compose.env" ENABLE_ROOMS_BY_JOIN=1 && line "$state/mux/env" MUX_POLICY_CREATE_BY_PRESENCE=1 && grep -q "a client makes a room by entering an address nobody uses" <<<"$out"'
+check "a deployment made new with WITH_MUX=yes: the default image, said which MUX it is, and rooms by joining from the start" \
+    eval '{ [ "$live" = 1 ] || line "$state/compose.env" MUX_IMAGE=registry.example.org/im/mux:0.4; } && { grep -q "these rooms run on MUX 0.4 (\|only from MUX 0.4.0 on" <<<"$out" || { [ "$live" = 1 ] && grep -qF "this deployment keeps its MUX, $MUX_IMAGE." <<<"$out"; }; } && line "$state/compose.env" ENABLE_ROOMS_BY_JOIN=1 && line "$state/mux/env" MUX_POLICY_CREATE_BY_PRESENCE=1 && grep -q "a client makes a room by entering an address nobody uses" <<<"$out"'
 wipe; menv >/dev/null
 check "without WITH_MUX: nothing of it in compose.env or settings.env" eval '! grep -q "^WITH_MUX\|mux" "$state/compose.env" && ! grep -q ROOMS "$state/settings.env"'
 [ $SERVER != ejabberd ] || check "and no anonymous logins" line "$state/settings.env" EJABBERD_MACRO_AUTH_METHOD=sql

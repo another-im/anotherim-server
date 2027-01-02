@@ -52,21 +52,22 @@ it early, or at a time when people can link again.
 
 ## The version
 
-The gateway of this release is tackygram 0.7-rc9, **a pre-release**. A deployment
+The gateway of this release is tackygram 0.7. A deployment
 that has 0.6 keeps it until you give the newer name: back up the volume
 `tackygram` and its key, then
-`make env ... TACKYGRAM_IMAGE=dev.another.im/another-im/tackygram:0.7-rc9` and
+`make env ... TACKYGRAM_IMAGE=dev.another.im/another-im/tackygram:0.7` and
 `make up`. From 0.7-rc3 on no setting has changed.
 
-Its own pages: [what is bridged and what is not](https://dev.another.im/another-im/tackygram/src/tag/v0.7-rc9/docs/features.md),
-[running it](https://dev.another.im/another-im/tackygram/src/tag/v0.7-rc9/docs/running.md) with all its settings.
+Its own pages: [what is bridged and what is not](https://dev.another.im/another-im/tackygram/src/tag/v0.7/docs/features.md),
+[running it](https://dev.another.im/another-im/tackygram/src/tag/v0.7/docs/running.md) with all its settings.
 
 ## What it may do
 
 The server gives the name `telegram.<domain>`, and no other, rights over your
 users' accounts (XEP-0356): it puts Telegram contacts into their contact list,
 adds messages they wrote in Telegram's own apps, keeps the two block lists the
-same, and adds their groups as bookmarks. It may also upload files. Of a user's
+same, and adds their groups as bookmarks. Where another app made the bookmarks
+keep too few, it may make them keep more. It may also upload files. Of a user's
 other personal data on the server, the OMEMO device list for one, it can change
 nothing.
 

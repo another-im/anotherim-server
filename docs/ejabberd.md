@@ -38,6 +38,8 @@ use (`nodes`) in place of all of them. The image's Telegram gateway gets the
 bookmarks, the Delta Chat one also the OpenPGP public keys. Neither can change
 OMEMO device lists, nor send a made-up notice of a change as a user; with a
 grant of all of pubsub, or none of single nodes, a component can send such
-notices. In an `ejabberd.yml` of your own nothing changes until you write it so.
+notices. The same `nodes` work for pubsub#owner: there a component can only read
+a node's options and raise its max_items to "max" or set persist_items. The
+Telegram gateway gets that for the bookmarks. In an `ejabberd.yml` of your own nothing changes until you write it so.
 After such a change the gateway has to connect anew: `reload_config` alone
 leaves it the rights it had.

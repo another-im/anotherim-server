@@ -23,8 +23,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 SERVER=${1:-ejabberd}
 COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
-MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc9}
-APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:0.6-rc4}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4}
+APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:0.6}
 NGINX_IMAGE=${NGINX_IMAGE:-docker.io/library/nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236}
 DOMAIN=livekit-$SERVER.test
 case $SERVER in ejabberd) net=10.254.94 ;; prosody) net=10.254.95 ;; *) net=10.254.96 ;; esac

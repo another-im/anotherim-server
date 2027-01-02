@@ -39,9 +39,9 @@ COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 IMAGE=${IMAGE:?IMAGE=<the Openfire image>: make image SERVER=openfire builds it}
 APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:latest}
-MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc9}
+MUX_IMAGE=${MUX_IMAGE:-dev.another.im/another-im/mux:0.4}
 TACKYGRAM_IMAGE=${TACKYGRAM_IMAGE:-dev.another.im/another-im/tackygram:latest}
-DELTAGRAM_IMAGE=${DELTAGRAM_IMAGE:-dev.another.im/another-im/deltagram:0.1-rc9} MAILHOST_IMAGE=${MAILHOST_IMAGE:-dev.another.im/another-im/deltagram-mail:0.1-rc9}
+DELTAGRAM_IMAGE=${DELTAGRAM_IMAGE:-dev.another.im/another-im/deltagram:0.1} MAILHOST_IMAGE=${MAILHOST_IMAGE:-dev.another.im/another-im/deltagram-mail:0.1}
 # a JDK: the one the image is built with
 JAVA_IMAGE=${JAVA_IMAGE:-$("$root/scripts/upstream.sh" image openfire maven)}
 # a device's key pair, for the pushes
@@ -606,8 +606,8 @@ case " ${parts[*]:-} " in *" WITH_TELEGRAM=1 "*)
         wait $dumps 2>/dev/null || true
         ! matches "FAIL\|Traceback" || compose logs --no-log-prefix --since "$since" openfire 2>&1 | sed 's/^/      openfire: /'
         bookmarks=$(sed -n 's/^TELEGRAM_BOOKMARKS=//p' "$state/settings.env")
-        check "the rooms' bookmarks are in its grant from tackygram 0.7 on ($TACKYGRAM_IMAGE: $bookmarks)" [ "$bookmarks" = "$(sql "SELECT count(*)
-            FROM ofProperty WHERE name = 'plugin.privilege.grant.telegram.$DOMAIN' AND propValue LIKE '%; iq both http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1'")" ]
+        check "the rooms' bookmarks, and their node's options, are in its grant from tackygram 0.7 on ($TACKYGRAM_IMAGE: $bookmarks)" [ "$bookmarks" = "$(sql "SELECT count(*)
+            FROM ofProperty WHERE name = 'plugin.privilege.grant.telegram.$DOMAIN' AND propValue LIKE '%; iq both http://jabber.org/protocol/pubsub node urn:xmpp:bookmarks:1; iq both http://jabber.org/protocol/pubsub#owner node urn:xmpp:bookmarks:1'")" ]
         client grants localhost 5347 telegram.$DOMAIN "$(secret TELEGRAM_SECRET)" 25 > "$state/grants" 2>&1 & a=$!
         told() { [ "$(grep -c '^grant:' "$state/grants")" = "$1" ]; }
         wait_for 15 told 1 || true

@@ -154,6 +154,46 @@ class GrantTest {
         assertFalse(permits(grant, IQ.Type.set, "<pubsub xmlns='" + PUBSUB + "'><publish xmlns='" + PUBSUB + "#owner' node='urn:x:keys'/></pubsub>", true));
     }
 
+    /** What tackygram needs of a bookmarks node another app made, which keeps too few: its options read, and raised. */
+    @Test
+    void ofPubsubOwnerANodesOptionsAreReadAndRaisedAlone() {
+        final String grant = "iq both " + PUBSUB + " node urn:xmpp:bookmarks:1; iq both " + PUBSUB + "#owner node urn:xmpp:bookmarks:1";
+        final String open = "<pubsub xmlns='" + PUBSUB + "#owner'>%s</pubsub>";
+        final String type = "<field var='FORM_TYPE' type='hidden'><value>" + PUBSUB + "#node_config</value></field>";
+        final String set = "<configure node='urn:xmpp:bookmarks:1'><x xmlns='jabber:x:data' type='submit'>" + type + "%s</x></configure>";
+        final String max = "<field var='pubsub#max_items'><value>max</value></field>";
+        final String persist = "<field var='pubsub#persist_items'><value>true</value></field>";
+        assertTrue(permits(grant, IQ.Type.get, open.formatted("<configure node='urn:xmpp:bookmarks:1'/>"), true));
+        assertFalse(permits(grant, IQ.Type.get, open.formatted("<configure node='urn:xmpp:bookmarks:1'/>"), false));
+        for (final String fields : new String[] {max, persist, max + persist, persist.replace("true", "1")}) {
+            assertTrue(permits(grant, IQ.Type.set, open.formatted(set.formatted(fields)), true), fields);
+            assertFalse(permits(grant, IQ.Type.set, open.formatted(set.formatted(fields)), false), fields);
+            assertFalse(permits(grant, IQ.Type.set, open.formatted(set.formatted(fields).replace("bookmarks:1", "omemo:2:devices")), true), fields);
+        }
+        final String[] bad = {set.formatted(""), set.formatted(max.replace(">max<", ">10<")), set.formatted(persist.replace("true", "false")),
+            set.formatted(max + "<field var='pubsub#access_model'><value>open</value></field>"), set.formatted(max + max),
+            set.formatted(max.replace("<value>max</value>", "<value>max</value><value>5</value>")), set.formatted(max).replace(type, ""),
+            set.formatted(max).replace("node_config", "publish-options"), set.formatted(max).replace("submit", "form"),
+            set.formatted(max).replace("jabber:x:data", "urn:y"), set.formatted(max + "<y xmlns='urn:y'/>"),
+            set.formatted(max.replace("<field ", "<field xmlns='urn:y' ") + persist), set.formatted(max) + set.formatted(persist),
+            "<configure node='urn:xmpp:bookmarks:1'/>", "<configure/>", "<delete node='urn:xmpp:bookmarks:1'/>", "<purge node='urn:xmpp:bookmarks:1'/>",
+            "<subscriptions node='urn:xmpp:bookmarks:1'/>", "<affiliations node='urn:xmpp:bookmarks:1'/>", "<default/>", "",
+            set.formatted(max).replace("<configure ", "<configure xmlns='" + PUBSUB + "' ")};
+        for (final String s : bad) {
+            assertFalse(permits(grant, IQ.Type.set, open.formatted(s), true), s);
+        }
+        assertFalse(permits(grant, IQ.Type.get, open.formatted("<configure node='urn:xmpp:bookmarks:1'>" + type + "</configure>"), true));
+        assertFalse(permits("iq get " + PUBSUB + "#owner node urn:xmpp:bookmarks:1", IQ.Type.set, open.formatted(set.formatted(max)), true));
+        assertFalse(permits("iq both " + PUBSUB + " node urn:xmpp:bookmarks:1", IQ.Type.get, open.formatted("<configure node='urn:xmpp:bookmarks:1'/>"), true));
+        assertTrue(permits("iq both " + PUBSUB + "#owner", IQ.Type.set, open.formatted("<delete node='x'/>"), false));
+        assertThrows(IllegalArgumentException.class, () -> Grant.parse("iq both " + PUBSUB + "#event node urn:xmpp:bookmarks:1"));
+        final Element p = xml("<privilege xmlns='urn:xmpp:privilege:2'/>");
+        Grant.parse(grant).describe(p);
+        assertEquals("[" + PUBSUB + " both, " + PUBSUB + "#owner both]", p.elements().get(2).elements().stream()
+            .map(e -> e.attributeValue("ns") + " " + e.attributeValue("type")).toList().toString());
+        assertFalse(Grant.parse(grant).notifications());
+    }
+
     /** What deltagram needs: the bookmarks, the list of OpenPGP keys, and the keys' own nodes, which are named by fingerprint. */
     @Test
     void aNodeMayBeNamedByTheBeginningOfItsName() {

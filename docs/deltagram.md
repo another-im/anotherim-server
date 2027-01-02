@@ -3,8 +3,7 @@
 [deltagram](https://dev.another.im/another-im/deltagram) makes every account of
 your domain a mail address, `name@<domain>`, with a mailbox. People chat with
 [Delta Chat](https://delta.chat) users from their XMPP app, and read and write
-ordinary mail in a mail program or in the app. The version is 0.1-rc9,
-a pre-release.
+ordinary mail in a mail program or in the app. The version is 0.1.
 
 **Turned on, this host is the mail server of your domain.** All mail for
 `<domain>` comes here and no longer to where it goes now.

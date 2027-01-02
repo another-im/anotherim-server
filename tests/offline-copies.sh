@@ -19,7 +19,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 : "${OLD_IMAGE:?the older image of Prosody}" "${IMAGE:?}"
-APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:0.6-rc4}
+APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:0.6}
 MANY=${MANY:-2500}
 NEW_IMAGE=$IMAGE; unset IMAGE   # compose would take it before compose.env's
 project anotherim-offline-copies

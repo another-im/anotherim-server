@@ -134,6 +134,7 @@ call each check the `<what>: <outcome>` lines it prints):
   iqto HOST PORT JID PASSWORD TO get|set XML
   iqxml ...                                     the same, the answer printed as it is
   xguest PORT DOMAIN GUESTHOST ROOM MEMBER PASSWORD MEMBERHOST HOLD
+  tgupdate HOST PORT link|after JID PASSWORD
   pepnodes HOST PORT NAME SECRET JID PASSWORD
       the component NAME (PORT its listener on HOST) asks pubsub things as JID (XEP-0356), whose own
       session made its OMEMO device lists and bookmarks: a line each, `allowed` (the server ran it),
@@ -4976,6 +4977,83 @@ def xroster(port, name, secret, component_port, component_host, jid, password, h
     c.s.close()
 
 
+def tgupdate(host, port, step, jid, password):
+    """The person's side of tests/gateway-update.sh, with the Telegram gateway on its fake Telegram. link: a bookmarks
+    node of her own first, made by another app to keep one item, then linked; after: what there is after the update.
+    Subscriptions the gateway asks for are approved."""
+    dom = jid.split("@", 1)[1]
+    gw, own = "telegram." + dom, "own@conference." + dom
+    c = Session(host, port, jid, password)
+    c.s.write("<presence/>")
+    got = []
+
+    def until(pred, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            c.ask("<ping xmlns='urn:xmpp:ping'/>")
+            for el in c.events:
+                got.append(el)
+                if el.tag.endswith("}presence") and el.get("type") == "subscribe":
+                    c.s.write("<presence type='subscribed' to=%s/>" % quoteattr(el.get("from")))
+            c.events.clear()
+            if any(pred(el) for el in got):
+                return
+            time.sleep(1)
+
+    def body(el):
+        b = el.find(q(NS_CLIENT, "body"))
+        return b.text if b is not None and b.text else ""
+
+    def linked():
+        r = c.ask("<query xmlns='jabber:iq:register'/>", to=gw)
+        return "registered" if any(e.tag.endswith("}registered") for e in r.iter()) else "not registered"
+
+    def contacts():
+        r = c.ask("<query xmlns='jabber:iq:roster'/>", to=jid)
+        return len([i for i in r.iter("{jabber:iq:roster}item") if i.get("jid", "").split("@")[-1] == gw])
+
+    def marks():
+        r = c.ask("<pubsub xmlns='%s'><items node='urn:xmpp:bookmarks:1'/></pubsub>" % NS_PUBSUB, to=jid)
+        return sorted(i.get("id") for i in r.iter() if i.tag.endswith("}item"))
+
+    if step == "link":
+        r = c.ask("<pubsub xmlns='%s'><publish node='urn:xmpp:bookmarks:1'><item id=%s><conference xmlns='urn:xmpp:bookmarks:1' "
+                  "name='Own'/></item></publish><publish-options><x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE' "
+                  "type='hidden'><value>%s#publish-options</value></field><field var='pubsub#persist_items'><value>true</value></field>"
+                  "<field var='pubsub#access_model'><value>whitelist</value></field><field var='pubsub#max_items'><value>1</value>"
+                  "</field></x></publish-options></pubsub>" % (NS_PUBSUB, quoteattr(own), NS_PUBSUB), "set", jid)
+        print("own bookmark:", outcome(r))
+        c.s.write("<message type='chat' to=%s><body>phone +15550000000</body></message>" % quoteattr(gw))
+        until(lambda e: "login code" in body(e), 60)
+        c.s.write("<message type='chat' to=%s><body>code 12345</body></message>" % quoteattr(gw))
+        until(lambda e: "Linked" in body(e), 60)
+        until(lambda e: False, 15)
+        c.s.write("<message type='chat' id='m1' to='1001@%s'><body>before the update</body></message>" % gw)
+        until(lambda e: "echo" in body(e), 30)
+        print("link:", linked())
+        print("contacts:", contacts())
+        print("chat:", yes(any("echo" in body(e) for e in got)))
+        print("groups bookmarked:", len([i for i in marks() if i != own]))
+    else:
+        until(lambda e: False, 20)
+        print("link:", linked())
+        print("contacts:", contacts())
+        print("invitations:", len([e for e in got if e.find("{jabber:x:conference}x") is not None]))
+        print("asked again:", len([e for e in got if e.tag.endswith("}presence") and e.get("type") == "subscribe"]))
+        c.s.write("<message type='chat' id='m2' to='1001@%s'><body>after the update</body></message>" % gw)
+        until(lambda e: "echo" in body(e) and "after" in body(e), 30)
+        print("chat:", yes(any("echo" in body(e) and "after" in body(e) for e in got)))
+        r = c.ask("<query xmlns='jabber:iq:version'/>", to=gw)
+        print("version:", "".join(r.itertext()))
+        m = marks()
+        print("own bookmark kept:", yes(own in m))
+        print("groups bookmarked:", len([i for i in m if i != own]))
+        r = c.ask("<pubsub xmlns='%s#owner'><configure node='urn:xmpp:bookmarks:1'/></pubsub>" % NS_PUBSUB, to=jid)
+        kept = [f.findtext("{jabber:x:data}value") for f in r.iter("{jabber:x:data}field") if f.get("var") == "pubsub#max_items"]
+        print("the node keeps:", kept[0] if kept else "?")
+    c.s.close()
+
+
 def pepnodes(host, port, name, secret, jid, password):
     """What the component NAME may ask of JID's PEP by its privilege (XEP-0356), a line each."""
     keys, fpr = "urn:xmpp:openpgp:0:public-keys", "0123456789ABCDEF0123456789ABCDEF01234567"
@@ -5018,6 +5096,13 @@ def pepnodes(host, port, name, secret, jid, password):
         asks += [("%s items" % node, "get", "<items node='%s'/>" % node), ("%s publish" % node,) + publish(node),
                  ("%s retract" % node, "set", "<retract node='%s'><item id='current'/></retract>" % node)]
     asks = [(label, type_, "<pubsub xmlns='%s'>%s</pubsub>" % (NS_PUBSUB, els), jid) for label, type_, els in asks]
+    owner = "<pubsub xmlns='%s#owner'>%%s</pubsub>" % NS_PUBSUB
+    form = ("<configure node='%s'><x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE' type='hidden'>"
+            "<value>http://jabber.org/protocol/pubsub#node_config</value></field>%s</x></configure>")
+    asks += [("bookmarks options", "get", owner % "<configure node='urn:xmpp:bookmarks:1'/>", jid),
+             ("bookmarks options raised", "set", owner % form % ("urn:xmpp:bookmarks:1", "<field var='pubsub#max_items'><value>max</value></field>"), jid),
+             ("bookmarks options opened", "set", owner % form % ("urn:xmpp:bookmarks:1", "<field var='pubsub#access_model'><value>open</value></field>"), jid),
+             ("device list options", "get", owner % ("<configure node='%s'/>" % lists[1]), jid)]
     asks += [("bookmarks delete", "set", "<pubsub xmlns='%s#owner'><delete node='urn:xmpp:bookmarks:1'/></pubsub>" % NS_PUBSUB, jid),
              ("device list delete", "set", "<pubsub xmlns='%s#owner'><delete node='%s'/></pubsub>" % (NS_PUBSUB, lists[0]), jid),
              ("another's bookmarks", "get", "<pubsub xmlns='%s'><items node='urn:xmpp:bookmarks:1'/></pubsub>" % NS_PUBSUB,
@@ -5816,6 +5901,8 @@ if __name__ == "__main__":
         xguest(int(args[0]), *args[1:])
     elif cmd == "xroster" and len(args) == 9:
         xroster(int(args[0]), args[1], args[2], int(args[3]), *args[4:])
+    elif cmd == "tgupdate" and len(args) == 5:
+        tgupdate(args[0], int(args[1]), *args[2:])
     elif cmd == "pepnodes" and len(args) == 6:
         pepnodes(args[0], int(args[1]), *args[2:])
     elif cmd == "cert" and len(args) >= 3:

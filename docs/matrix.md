@@ -1,7 +1,5 @@
 # The Matrix gateway
 
-A pre-release.
-
 [matrigram](https://dev.another.im/another-im/matrigram) lets the people of your
 domain talk to Matrix users in their XMPP app: chats, rooms, files, voice calls
 between two. It is no server for Matrix apps: nobody logs in to it with Element.

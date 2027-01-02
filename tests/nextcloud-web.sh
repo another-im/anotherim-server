@@ -27,7 +27,7 @@ SERVER=${1:-${SERVER:-ejabberd}}
 COMPOSE=${COMPOSE:-$ENGINE compose}
 export PODMAN_COMPOSE_WARNING_LOGS=false
 IMAGE=${IMAGE:?IMAGE=<the $SERVER image>}
-APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:0.6-rc4}
+APUSHD_IMAGE=${APUSHD_IMAGE:-dev.another.im/another-im/apushd:0.6}
 NEXTCLOUD_SIGNIN_IMAGE=${NEXTCLOUD_SIGNIN_IMAGE:-dev.another.im/another-im/nextcloud-signin:0.1}
 BROWSER_IMAGE=${BROWSER_IMAGE:-localhost/anotherim-captcha-browser:1}
 GARAGE_IMAGE=${GARAGE_IMAGE:-docker.io/dxflrs/garage:v2.1.0}

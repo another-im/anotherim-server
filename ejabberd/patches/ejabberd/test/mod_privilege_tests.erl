@@ -14,7 +14,9 @@
 %%%  - with permission for single pubsub nodes (17-privilege-nodes)
 %%%    only items of those nodes of the user's own account pass, and no pubsub
 %%%    notification in a message as a user: the cases of
-%%%    openfire/modules/privilege's GrantTest and of prosody/patches/prosody-modules/test/test_privilege.lua.
+%%%    openfire/modules/privilege's GrantTest and of prosody/patches/prosody-modules/test/test_privilege.lua;
+%%%  - with permission for single pubsub#owner nodes only the configuration of
+%%%    those nodes passes, and a raise of max_items or persist_items alone.
 -module(mod_privilege_tests).
 
 -include_lib("eunit/include/eunit.hrl").
@@ -24,6 +26,7 @@
 -define(COMP, <<"gateway.example.com">>).
 -define(BARE, <<"stranger.example.com">>).
 -define(NODES, <<"nodes.example.com">>).
+-define(OWNER, <<"owner.example.com">>).
 -define(USER, <<"ann@example.com">>).
 -define(BOOKMARKS, <<"urn:xmpp:bookmarks:1">>).
 -define(KEYS, <<"urn:xmpp:openpgp:0:public-keys">>).
@@ -49,7 +52,12 @@ privilege_test_() ->
 	      {"nodes: the whole namespace stays the whole namespace", fun nodes_whole/0},
 	      {"nodes: the component's own requests are not looked at", fun nodes_plain/0},
 	      {"nodes: no pubsub notification in a message as a user", fun notifications/0},
-	      {"nodes: what the configuration may say", fun nodes_option/0}]
+	      {"nodes: what the configuration may say", fun nodes_option/0},
+	      {"owner nodes: the configuration of the granted ones passes", fun owner_good/0},
+	      {"owner nodes: anything else is dropped", fun owner_bad/0},
+	      {"owner nodes: the user's own account alone", fun owner_own/0},
+	      {"owner nodes: the whole namespace stays the whole namespace", fun owner_whole/0},
+	      {"owner nodes: the advertisement", fun owner_advertised/0}]
      end}.
 
 %% The table mod_privilege keeps ({ServerHost, #{Component => Access}});
@@ -59,11 +67,14 @@ setup() ->
     Own andalso ets:new(mod_privilege, [named_table, public]),
     true = ets:insert(mod_privilege,
 		      {?HOST, #{?COMP => [{message, outgoing}, {iq, [#privilege_namespace{ns = ?NS_ROSTER, type = both},
-						#privilege_namespace{ns = ?NS_PUBSUB, type = both}]}],
+						#privilege_namespace{ns = ?NS_PUBSUB, type = both},
+						#privilege_namespace{ns = ?NS_PUBSUB_OWNER, type = both}]}],
 				?NODES => [{message, outgoing}, {iq, [#privilege_namespace{ns = ?NS_PUBSUB, type = none}]},
 					   {iq_nodes, [{?BOOKMARKS, both}, {?KEYS, set},
 						       {<<?KEYS/binary, ":*">>, set},
-						       {<<"urn:x:read">>, get}]}]}}),
+						       {<<"urn:x:read">>, get}]}],
+				?OWNER => [{iq, [#privilege_namespace{ns = ?NS_PUBSUB_OWNER, type = none}]},
+					   {iq_owner_nodes, [{?BOOKMARKS, both}, {<<"urn:x:read">>, get}]}]}}),
     Own.
 
 cleanup(true) -> ets:delete(mod_privilege);
@@ -120,17 +131,19 @@ full_jid() ->
     passes(iq(get, ?COMP, <<"ann@example.com/phone">>, [privileged(get, ?NS_DISCO_INFO)])).
 
 %% A privileged pubsub request of the component Comp for ann, as it comes
-%% off the wire: does it pass?
+%% off the wire (To none: without a to): does it pass?
 pubsub(Comp, Type, To, Ns, Children) ->
     Payload = "<pubsub xmlns='" ++ Ns ++ "'>" ++ Children ++ "</pubsub>",
+    ToAttr = case To of none -> ""; _ -> ["' to='", To] end,
     Priv = fxml_stream:parse_element(
 	     iolist_to_binary(
 	       ["<privileged_iq xmlns='urn:xmpp:privilege:2'><iq xmlns='jabber:client' id='inner' type='",
-		atom_to_list(Type), "' from='", ?USER, "' to='", To, "'>", Payload, "</iq></privileged_iq>"])),
+		atom_to_list(Type), "' from='", ?USER, ToAttr, "'>", Payload, "</iq></privileged_iq>"])),
     ?assertMatch(#xmlel{}, Priv),
     case hook(iq(Type, Comp, ?USER, [Priv])) of
 	{#iq{id = <<"inner">>, type = Type} = Fwd, state} ->
 	    ?assertEqual(jid:decode(?USER), xmpp:get_from(Fwd)),
+	    ?assertNotEqual(undefined, xmpp:get_to(Fwd)),
 	    true;
 	{drop, state} ->
 	    false
@@ -307,3 +320,95 @@ nodes_option() ->
     %% the form without nodes
     ?assertMatch([{?NS_PUBSUB, [{both, _}]}],
 		 (mod_privilege:mod_opt_type(iq))([{?NS_PUBSUB, [{<<"both">>, <<"all">>}]}])).
+
+-define(OWNER_NS, "http://jabber.org/protocol/pubsub#owner").
+
+owner(Type, Children) ->
+    pubsub(?OWNER, Type, ?USER, ?OWNER_NS, Children).
+
+%% A configure of the bookmarks with a submitted form of these fields
+configure(Node, Fields) ->
+    lists:flatten(
+      ["<configure node='", Node, "'><x xmlns='jabber:x:data' type='submit'>",
+       [["<field var='", V, "'>", [["<value>", X, "</value>"] || X <- Xs], "</field>"] || {V, Xs} <- Fields],
+       "</x></configure>"]).
+
+-define(FORM_TYPE, {"FORM_TYPE", ["http://jabber.org/protocol/pubsub#node_config"]}).
+
+owner_good() ->
+    Bookmarks = "urn:xmpp:bookmarks:1",
+    ?assert(owner(get, "<configure node='urn:xmpp:bookmarks:1'/>")),
+    ?assert(pubsub(?OWNER, get, none, ?OWNER_NS, "<configure node='urn:xmpp:bookmarks:1'/>")),
+    ?assert(owner(get, "<configure node='urn:x:read'/>")),
+    [?assertEqual({F, true}, {F, owner(set, configure(Bookmarks, F))})
+     || F <- [[?FORM_TYPE, {"pubsub#max_items", ["max"]}],
+	      [?FORM_TYPE, {"pubsub#persist_items", ["true"]}],
+	      [?FORM_TYPE, {"pubsub#persist_items", ["1"]}],
+	      [{"pubsub#persist_items", ["true"]}, ?FORM_TYPE, {"pubsub#max_items", ["max"]}]]],
+    ?assert(pubsub(?OWNER, set, none, ?OWNER_NS, configure(Bookmarks, [?FORM_TYPE, {"pubsub#max_items", ["max"]}]))).
+
+owner_bad() ->
+    Bookmarks = "urn:xmpp:bookmarks:1",
+    Max = {"pubsub#max_items", ["max"]},
+    [?assertEqual({F, false}, {F, owner(set, configure(Bookmarks, F))})
+     || F <- [[], [?FORM_TYPE], [Max], [?FORM_TYPE, {"pubsub#access_model", ["whitelist"]}],
+	      [?FORM_TYPE, Max, {"pubsub#access_model", ["open"]}],
+	      [?FORM_TYPE, {"pubsub#max_items", ["10"]}], [?FORM_TYPE, {"pubsub#max_items", ["max", "max"]}],
+	      [?FORM_TYPE, {"pubsub#max_items", []}], [?FORM_TYPE, Max, Max],
+	      [?FORM_TYPE, {"pubsub#persist_items", ["false"]}], [?FORM_TYPE, {"pubsub#persist_items", ["0"]}],
+	      [?FORM_TYPE, ?FORM_TYPE, Max], [{"FORM_TYPE", ["http://jabber.org/protocol/pubsub#publish-options"]}, Max],
+	      [?FORM_TYPE, Max, {"pubsub#notify_retract", ["true"]}]]],
+    Good = configure(Bookmarks, [?FORM_TYPE, Max]),
+    Change = fun(From, To) ->
+		     Out = lists:flatten(string:replace(Good, From, To)),
+		     ?assertNotEqual(Good, Out),
+		     Out
+	     end,
+    [?assertEqual({C, false}, {C, owner(set, C)})
+     || C <- [configure("urn:xmpp:omemo:2:devices", [?FORM_TYPE, Max]), configure("urn:xmpp:bookmarks:1:x", [?FORM_TYPE, Max]),
+	      configure("urn:x:read", [?FORM_TYPE, Max]), Change("submit", "form"), Change("jabber:x:data", "urn:y"),
+	      Change("<field var='pubsub#max_items'><value>max</value></field>",
+		     "<y var='pubsub#max_items'><value>max</value></y>"),
+	      Change("</x>", "<y xmlns='urn:y'/></x>"), Change("</x>", "</x><x xmlns='jabber:x:data' type='submit'/>"),
+	      Change("<value>max</value>", "<value>max</value><desc/>"),
+	      Change("<configure ", "<configure xmlns='urn:y' "),
+	      Good ++ Good, Good ++ "<options node='urn:xmpp:bookmarks:1'/>",
+	      "<configure node='urn:xmpp:bookmarks:1'/>", "<configure/>",
+	      "<delete node='urn:xmpp:bookmarks:1'/>", "<purge node='urn:xmpp:bookmarks:1'/>",
+	      "<subscriptions node='urn:xmpp:bookmarks:1'/>", "<affiliations node='urn:xmpp:bookmarks:1'/>",
+	      "<default/>", ""]],
+    [?assertEqual({C, false}, {C, owner(get, C)})
+     || C <- ["<configure node='urn:xmpp:omemo:2:devices'/>", Good, "<configure node='urn:xmpp:bookmarks:1'><x/></configure>",
+	      "<subscriptions node='urn:xmpp:bookmarks:1'/>", "<affiliations node='urn:xmpp:bookmarks:1'/>", "<default/>"]],
+    %% in the namespace pubsub the nodes of pubsub#owner are nothing
+    ?assertNot(pubsub(?OWNER, get, ?USER, "http://jabber.org/protocol/pubsub", "<items node='urn:xmpp:bookmarks:1'/>")),
+    %% and the pubsub nodes nothing in pubsub#owner
+    ?assertNot(pubsub(?NODES, get, ?USER, ?OWNER_NS, "<configure node='urn:xmpp:bookmarks:1'/>")).
+
+owner_own() ->
+    Get = "<configure node='urn:xmpp:bookmarks:1'/>",
+    [?assertEqual({To, false}, {To, pubsub(?OWNER, get, To, ?OWNER_NS, Get)})
+     || To <- [<<"bob@example.com">>, <<"pubsub.example.com">>, <<"ann@example.com/phone">>, <<"example.com">>]].
+
+owner_whole() ->
+    ?assert(pubsub(?COMP, set, ?USER, ?OWNER_NS, "<delete node='urn:xmpp:omemo:2:devices'/>")),
+    ?assert(pubsub(?COMP, get, <<"bob@example.com">>, ?OWNER_NS, "<affiliations node='x'/>")).
+
+owner_advertised() ->
+    Pubsub = ?NS_PUBSUB, Owner = ?NS_PUBSUB_OWNER,
+    Ns = fun(N, T) -> #privilege_namespace{ns = N, type = T} end,
+    ?assertEqual([Ns(Pubsub, both), Ns(Owner, both), Ns(?NS_ROSTER, get)],
+		 mod_privilege:advertised_namespaces(
+		   [Ns(Pubsub, none), Ns(Owner, none), Ns(?NS_ROSTER, get)],
+		   [{Pubsub, [{?BOOKMARKS, get}, {?KEYS, set}]}, {Owner, [{?BOOKMARKS, both}]}])),
+    ?assertEqual([Ns(Pubsub, set), Ns(Owner, get)],
+		 mod_privilege:advertised_namespaces(
+		   [Ns(Pubsub, set), Ns(Owner, none)], [{Pubsub, []}, {Owner, [{?BOOKMARKS, get}]}])),
+    ?assertEqual([Ns(Owner, both)],
+		 mod_privilege:advertised_namespaces([Ns(Owner, set)], [{Owner, [{?BOOKMARKS, get}]}])),
+    %% a whole namespace without nodes as it is
+    ?assertEqual([Ns(Owner, get)], mod_privilege:advertised_namespaces([Ns(Owner, get)], [{Owner, []}])),
+    %% and the configuration reads the nodes of pubsub#owner as those of pubsub
+    ?assertMatch([{?NS_PUBSUB_OWNER, [{nodes, [{?BOOKMARKS, [{both, _}]}]}]}],
+		 (mod_privilege:mod_opt_type(iq))(
+		   [{?NS_PUBSUB_OWNER, [{<<"nodes">>, [{?BOOKMARKS, [{<<"both">>, <<"all">>}]}]}]}])).

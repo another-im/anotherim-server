@@ -234,6 +234,24 @@ if PUBSUB in spaces:
         for what, type_, el in (("read", "get", "<items node='%s'/>"), ("changed", "set", "<publish node='%s'><item id='current'/></publish>")):
             r = gw.ask_as(ann_jid, type_, PUB % (el % node), ann_jid)
             check("the OMEMO device list %s is not %s" % (node, what), condition(r) == "forbidden", r)
+OWNER = PUBSUB + "#owner"
+if OWNER in spaces:
+    CONF = "<pubsub xmlns='%s'>%%s</pubsub>" % OWNER
+    FORM = ("<configure node='%s'><x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE' type='hidden'>"
+            "<value>http://jabber.org/protocol/pubsub#node_config</value></field>%s</x></configure>")
+    r = gw.ask_as(ann_jid, "get", CONF % "<configure node='urn:xmpp:bookmarks:1'/>", ann_jid)
+    check("it reads the options of ann's bookmarks", r is not None and r.get("type") == "result", r)
+    r = gw.ask_as(ann_jid, "set", CONF % FORM % ("urn:xmpp:bookmarks:1", "<field var='pubsub#max_items'><value>max</value></field>"
+                                                "<field var='pubsub#persist_items'><value>true</value></field>"), ann_jid)
+    check("and raises them", r is not None and r.get("type") == "result", r)
+    for what, type_, el in (("opening them", "set", FORM % ("urn:xmpp:bookmarks:1", "<field var='pubsub#access_model'><value>open</value></field>")),
+                            ("fewer items", "set", FORM % ("urn:xmpp:bookmarks:1", "<field var='pubsub#max_items'><value>1</value></field>")),
+                            ("deleting them", "set", "<delete node='urn:xmpp:bookmarks:1'/>"),
+                            ("another node's options", "get", "<configure node='urn:xmpp:omemo:2:devices'/>")):
+        r = gw.ask_as(ann_jid, type_, CONF % el, ann_jid)
+        check("%s is refused" % what, condition(r) == "forbidden", r)
+    r = gw.ask_as(ann_jid, "get", CONF % "<configure node='urn:xmpp:bookmarks:1'/>", bob_jid)
+    check("and another's bookmarks' options", condition(r) == "forbidden", r)
 if "http://jabber.org/protocol/disco#info" in spaces:
     r = gw.ask_as(carol_jid, "get", "<query xmlns='http://jabber.org/protocol/disco#info'/>", "conference." + DOMAIN)
     check("an answer that comes from elsewhere finds its way", r is not None and r.get("type") == "result" and r.get("from") == "conference." + DOMAIN
